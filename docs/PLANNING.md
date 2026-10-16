@@ -1,25 +1,19 @@
 # journeymapper planning: a tool for the AI-era service blueprint
 
 > **Status: early thinking, expected to change.**
-> First written on 16 Oct 2026 from Sebastian Nause-Blüml's notes of the same day, "Building a tool for the AI-era service blueprint". Nothing is built yet. The repo stays private until the licence is settled.
+> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. Nothing is built yet. The repo stays private until the licence is settled.
 >
 > - **Settled**: agreed for now. To change one, edit the row, add the date and add a line to the [change log](#change-log).
-> - **Open**: still needs a decision. All open items are under [Open questions](#open-questions).
-> - **Missing**: input the notes refer to that isn't in the repo yet.
+> - **Open**: still needs a decision. Open decisions are in [Decisions](#decisions); other open items are under [Open questions](#open-questions).
 
 **Where things are**
 
 | File | What's in it |
 | --- | --- |
-| `docs/PLANNING.md` (this file) | Vision, purpose and context, decisions, requirements, product concept, how to build it, roadmap, MVP, business model, risks, open questions |
+| `docs/PLANNING.md` (this file) | Vision, purpose and context, decisions, requirements, product concept, how to build it, roadmap, MVP summary, business model, risks, open questions |
+| [`docs/MVP-BUILD-SPEC.md`](MVP-BUILD-SPEC.md) | The MVP build spec for Claude Code: scope, stack, data model types, command API, branches, decisions, views, zoom, MCP tools, seed data, milestones M0 to M6, testing |
 | [`docs/research/landscape.md`](research/landscape.md) | The full market research: vendors scored against the requirements, vendor profiles and prices, adjacent categories |
 | [`docs/research/sources.md`](research/sources.md) | Every source from the notes, grouped by topic |
-
-**Missing inputs**
-
-- **MVP build spec.** The second tab of the original notes, "ready for Claude Code". Not in the repo and not reconstructed here. See [MVP build spec](#mvp-build-spec).
-- **Five-layer diagram** ("living blueprint · 5 layers, 1 decision loop"). See [Five layers](#five-layers).
-- **Architecture diagram** ("9 components, one write path"). See [Architecture and write path](#architecture-and-write-path).
 
 **Contents:** [Summary](#summary) · [Vision](#vision) · [Purpose and context](#purpose-and-context) · [Decisions](#decisions) · [Requirements](#requirements) · [Why this gap](#why-this-gap) · [Product concept](#product-concept) · [How to build it](#how-to-build-it) · [Roadmap](#roadmap) · [MVP](#mvp) · [Business model and data protection](#business-model-and-data-protection) · [Risks](#risks) · [Open questions](#open-questions) · [Sources](#sources) · [Change log](#change-log)
 
@@ -75,29 +69,45 @@ The first demo and pilot are in health and care, but the model isn't health-spec
 - **UXMap.** Sebastian's existing stack. Its MCP server, Yjs layer and annotation-to-prompt pipeline are reused, and an earlier tldraw prototype taught that agents should pin comments rather than draw. See [Reusing UXMap](#reusing-uxmap).
 - **Ben Reason's frailty pathway prototype.** The first thing to rebuild, as a demo with demo data (D9).
 - **Livework.** The first audience for that demo. Whether Livework would rather partner than watch is an open question.
-- **Denmark.** The first pilot: one journey in one Danish organisation. No vendor showed a Danish customer. Danish data and consent rules, and Danish speech-to-text, are still open.
+- **Denmark.** The first pilot: one journey in one Danish organisation. No vendor showed a Danish customer. Danish speech-to-text, consent rules and the pilot partner are open decisions (D13 to D15).
 - **Claude Code and Claude Desktop.** The first build gets all its AI through them over MCP; the app calls no model (D3).
 
 ### The bet
 
-Everything rests on one untested assumption: **agents act better and more safely with a structured blueprint as context.** Nobody has shown it yet. Tugarin and van Husen tested their blueprint extension for agentic AI in only three short pilots. Phase 3 of the [roadmap](#roadmap) exists to test it, and the summary says to test it early.
+Everything rests on one untested assumption: **agents act better and more safely with a structured blueprint as context.** Nobody has shown it yet. Tugarin and van Husen tested their blueprint extension for agentic AI in only three short pilots. Phase 3 of the [roadmap](#roadmap) exists to test it properly. A first, small test comes earlier: MVP milestone M5 has Claude answer five seed scenarios with and without the stage brief, and writes the comparison up in `DECISIONS.md`.
 
 ## Decisions
 
-Nine decisions are settled and one is open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
+Nine decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
 
-| # | Decision | Choice | Why | Status |
-| --- | --- | --- | --- | --- |
-| D1 | Focus | A decision-making tool for people and AI agents. The blueprint is the shared context they reason over | Decisions are what leaders need and what agents need bounds for | Settled |
-| D2 | First build | A local experiment: one user, one machine | Learn fast before solving accounts, hosting and procurement | Settled |
-| D3 | AI in the first build | Through MCP only, from Claude Code and Claude Desktop. The app calls no model | Uses the user's own Claude subscription inside Anthropic's apps; no keys, no extra data flows | Settled |
-| D4 | Data ownership | Open source core, built to be self-hosted later. Customers keep all content on their own infrastructure | Trust, public procurement, smaller data protection exposure | Settled |
-| D5 | Business model | Paid layer on top later: EU-hosted cloud, governance features, enterprise plumbing, services | Pays for the work without locking anyone's data in | Settled |
-| D6 | Canvas | Our own constrained grid. No freeform canvas, no tldraw | Requirement 12, and freedom from licence keys | Settled |
-| D7 | Write path | Every change goes through one command API. Everything Claude writes lands as a suggestion, branch or proposal | Nobody can make it messy, and people stay in charge | Settled |
-| D8 | Branches | Private by default, shared on purpose, merged only through a recorded decision | Staff can speak safely; every change stays traceable | Settled |
-| D9 | Starting point | Reuse UXMap's MCP plumbing. The first demo is a frailty pathway with demo data | Fastest route to something Livework and a pilot can react to | Settled |
-| D10 | Licence | AGPL-3.0 or Apache-2.0, settled before the first public release. The repo stays private until then | A call on protection versus adoption. See [Licence](#licence) | **Open** |
+### Settled
+
+| # | Decision | Choice | Why |
+| --- | --- | --- | --- |
+| D1 | Focus | A decision-making tool for people and AI agents. The blueprint is the shared context they reason over | Decisions are what leaders need and what agents need bounds for |
+| D2 | First build | A local experiment: one user, one machine | Learn fast before solving accounts, hosting and procurement |
+| D3 | AI in the first build | Through MCP only, from Claude Code and Claude Desktop. The app calls no model | Uses the user's own Claude subscription inside Anthropic's apps; no keys, no extra data flows |
+| D4 | Data ownership | Open source core, built to be self-hosted later. Customers keep all content on their own infrastructure. No telemetry, ever (build spec) | Trust, public procurement, smaller data protection exposure |
+| D5 | Business model | Paid layer on top later: EU-hosted cloud, governance features, enterprise plumbing, services | Pays for the work without locking anyone's data in |
+| D6 | Canvas | Our own constrained grid. No freeform canvas, no tldraw | Requirement 12, and freedom from licence keys |
+| D7 | Write path | Every change goes through one command API. Everything Claude writes lands as a suggestion, branch or proposal | Nobody can make it messy, and people stay in charge |
+| D8 | Branches | Private by default, shared on purpose, merged only through a recorded decision | Staff can speak safely; every change stays traceable |
+| D9 | Starting point | Reuse UXMap's MCP plumbing. The first demo is a frailty pathway with demo data | Fastest route to something Livework and a pilot can react to |
+
+### Open
+
+None of these blocks the MVP. Each must be settled before the point named. D10 comes from the main notes; D11 to D17 come from the [build spec](MVP-BUILD-SPEC.md#open-decisions).
+
+| # | Decision | Options or question | Settle before |
+| --- | --- | --- | --- |
+| D10 | Licence | AGPL-3.0 or Apache-2.0: a call on protection versus adoption. The repo stays private until then. See [Licence](#licence) | First public release |
+| D11 | Product name | Not discussed yet | First public release |
+| D12 | AI for people without Claude | API key, OpenRouter, Sign in with ChatGPT, or the tool as a connector in their assistant | Anyone but Sebastian uses it |
+| D13 | Speech-to-text for frontline accounts | Which provider handles Danish well, and whether local Whisper handles Danish clinical vocabulary | The pilot |
+| D14 | Consent and retention for staff accounts | Danish data and consent rules, checked with a Danish data protection lawyer | The pilot |
+| D15 | Pilot partner | Which organisation, and whether to involve Livework (would Livework rather partner than watch?) | The pilot |
+| D16 | Purpose model | How Purpose grows from three text fields into Ben Reason's nine levers | Phase 3 |
+| D17 | What-if | Whether impact moves from rule-based to simulation | Phase 3 |
 
 ## Requirements
 
@@ -141,9 +151,39 @@ The product is a decision tool for people and agents. One typed model with five 
 
 ### Five layers
 
-> **Missing:** the diagram ("living blueprint · 5 layers, 1 decision loop") isn't in the repo, so the five layers aren't named here yet. The text below mentions purpose, the official blueprint, branches, traces and decisions; check those against the diagram.
+Every change to the official blueprint passes a human decision. The diagram from the notes ("living blueprint · 5 layers, 1 decision loop"), redrawn:
 
-Purpose constrains the official blueprint, every branch and trace is checked against it, and only a recorded decision writes a new version back. Rare decisions reach up and change purpose itself.
+```mermaid
+flowchart TB
+    purpose["1 Purpose and governance<br/>levers, hard limits, decision rights, decision log"]
+    intended["2 Intended blueprint<br/>the official version: stages across, lanes down"]
+    actual["3 Actual journeys<br/>staff branches and process traces, gaps marked"]
+    evidence["4 Evidence<br/>metrics, research and accounts, with strength"]
+    work["5 Active work<br/>investigations on gaps, with owner and hypothesis"]
+    decision{{"Decision<br/>made by people, logged with evidence"}}
+    exports["Exports<br/>released versions to agents and regulators"]
+    live["Live data<br/>systems, research, agent telemetry"]
+
+    purpose -->|constrains| intended
+    intended -->|branches and traces fork from it| actual
+    actual -->|gaps become evidence| evidence
+    evidence -->|thresholds open work| work
+    work -->|results| decision
+    decision -->|new version| intended
+    decision -->|purpose change| purpose
+    intended --> exports
+    live --> evidence
+```
+
+| # | Layer | What it holds |
+| --- | --- | --- |
+| 1 | Purpose and governance | Levers, hard limits, decision rights, decision log |
+| 2 | Intended blueprint | The official version: stages across, lanes down |
+| 3 | Actual journeys | Staff branches and process traces, gaps marked |
+| 4 | Evidence | Metrics, research and accounts, with strength |
+| 5 | Active work | Investigations on gaps, with owner and hypothesis |
+
+Purpose constrains the official blueprint, every branch and trace is checked against it, and only a recorded decision writes a new version back. Rare decisions reach up and change purpose itself. Live data feeds the evidence layer, and released versions flow out as exports to agents and regulators.
 
 ### Core data model
 
@@ -168,6 +208,15 @@ Purpose constrains the official blueprint, every branch and trace is checked aga
 | Version | immutable snapshot, release note | created by a Decision; feeds all exports |
 
 The agent fields follow Tugarin and van Husen's blueprint extension for agentic AI, published 11 Oct 2026 and tested in three cases ([Systems][tugarin2026]).
+
+This is the full conceptual model. The [build spec](MVP-BUILD-SPEC.md#data-model) turns it into TypeScript types for the MVP, and those types are the contract for the code. Where they differ:
+
+- **Purpose** is three text fields (identity, intent, operations) plus hard limits. Ben Reason's nine levers come later.
+- **Lanes** are person, frontstage, backstage, support, data and agent. There's no physical evidence lane.
+- **Elements** gain an `agentTask` type, a slot in their cell (no x/y coordinates), a `Freshness` record (verified when, and by a person, Claude, a feed or a branch), and optional detail pages and a child journey.
+- **Gaps** are typed by how a branch differs: differs, missing, extra or moved.
+- **New types for the decision flow:** `Suggestion` (what Claude wrote, waiting for a person), `Proposal` with an `ImpactSummary`, `DetailPage`, and `Actor` (person, Claude as assistant, or later an operational agent).
+- **Not in the MVP model:** actual traces from process data, and a separate AI agent entity; agents are bindings on elements.
 
 ### Three views
 
@@ -226,39 +275,62 @@ Build a schema-first model behind a typed command API, reuse UXMap's Yjs and MCP
 
 ### Architecture and write path
 
-> **Missing:** the architecture diagram ("9 components, one write path"). The sketch below covers only the write path as the text describes it.
+Every write goes through one command API, so nobody can break the model. The diagram from the notes ("architecture · 9 components, one write path"), redrawn:
 
 ```mermaid
-flowchart LR
-    ai["AI output<br/>(Claude over MCP)"] --> cmd
-    accounts["Spoken or written<br/>accounts"] --> cmd
-    hand["Hand edits<br/>in the grid"] --> cmd
-    cmd["Command API<br/>typed operations"] --> check["Validate and lint<br/>(Zod schema)"]
-    check --> layout["Auto-layout<br/>(elkjs)"]
-    layout --> model[("Model")]
-    model --> out["Views and exports<br/>(projections of the model)"]
+flowchart TB
+    views["Three views<br/>board story, working grid, frontline my step"]
+    ai["AI services<br/>speech to text, structuring, clustering, narrative"]
+    mcp["MCP server<br/>agents read stage context and propose changes"]
+    cmd["Command API<br/>typed operations: validate, lint, auto-layout.<br/>Nothing else writes the model."]
+    collab["Collaboration<br/>Yjs and Hocuspocus, one document per version, branch"]
+    branch["Branch engine<br/>fork, diff by entity, merge after a decision"]
+    data["Data plane<br/>Postgres and Electric: metrics, evidence, decisions"]
+    export["Export compiler<br/>released versions to skills, AGENTS.md, policy pairs"]
+    adapters["Data adapters<br/>CSV and sheets first, warehouses and traces later"]
+
+    views --> cmd
+    ai --> cmd
+    mcp --> cmd
+    cmd --> collab
+    cmd --> branch
+    cmd --> data
+    branch --> collab
+    collab --> export
+    adapters --> data
 ```
 
 - **The command API is the guardrail.** AI output, voice accounts and hand edits all arrive as typed operations, get validated and auto-laid out, and only then reach the model. That is what keeps the drawing tidy whoever touches it.
 - **Claude never writes to the official version directly.** What it writes lands as a suggestion, branch or proposal (D7).
 - **Only a recorded decision makes a new Version** (D8). Versions feed all exports.
-- **In the first build**, AI output and structured accounts both come from Claude over MCP. The app itself calls no model (D3).
+
+This is the target architecture. The diagram's data plane names Electric next to Postgres; the stack table below doesn't list it yet.
+
+**In the MVP** ([build spec](MVP-BUILD-SPEC.md#stack-and-repo-layout)) the same shape runs as one local process:
+
+- **Views:** a React web app with the working grid, my step, suggestions inbox, decision inbox and board page.
+- **AI services:** none in the app. Claude Code or Claude Desktop does that work through the MCP server (D3).
+- **MCP server:** a thin stdio process that calls the local server's API.
+- **Command API, branch engine and diff:** the pure `model` package. A branch is a base version plus a list of commands, so it never copies the blueprint.
+- **Collaboration and data plane:** replaced by one SQLite file holding the command log and current state, with server-sent events to update the grid live. The model stays independent of storage, so Postgres and Yjs can replace SQLite when collaboration arrives.
+- **Export compiler:** `packages/exports` writes JSON, Mermaid, SKILL.md per stage and a delivery manual per role.
+- **Data adapters:** CSV metrics only.
 
 ### Stack and licences
 
-| Component | Choice | Licence note |
-| --- | --- | --- |
-| Model and validation | TypeScript, Zod schema, command API, linter | Own code |
-| Canvas | Own constrained grid: CSS grid in the DOM, SVG connectors, elkjs for routing | elkjs is EPL-2.0; check it against the chosen licence |
-| Collaboration | Yjs plus Hocuspocus, self-hosted | MIT; hosted PartyKit [shuts 23 Oct 2026][partykit]; Liveblocks' server is AGPL |
-| Data | Postgres | Permissive PostgreSQL licence |
-| AI | Provider interface with bring-your-own-key, plus a local speech-to-text container | Runs on the customer's own keys and models |
-| Agents | MCP server built on the official TypeScript SDK | Permissive |
-| Exchange formats | JSON schema and Mermaid first; CJML and ArchiMate later | CJML spec is CC-BY-SA, so implement it without copying spec text |
+| Component | Target choice | In the MVP (build spec) | Licence note |
+| --- | --- | --- | --- |
+| Model and validation | TypeScript, Zod schema, command API, linter | Same: TypeScript in strict mode, Zod schemas shared by web, server and MCP; pnpm monorepo on current Node LTS | Own code |
+| Web app | Not named in the notes | React and Vite; plain CSS with design tokens | Both MIT |
+| Canvas | Own constrained grid: CSS grid in the DOM, SVG connectors, elkjs for routing | Same | elkjs is EPL-2.0; check it against the chosen licence |
+| Collaboration | Yjs plus Hocuspocus, self-hosted | None: single user; server-sent events push changes to the grid | MIT; hosted PartyKit [shuts 23 Oct 2026][partykit]; Liveblocks' server is AGPL |
+| Data | Postgres | One SQLite file with the command log and current state | Permissive PostgreSQL licence; SQLite is public domain |
+| AI | Provider interface with bring-your-own-key, plus a local speech-to-text container | None in the app; Claude Code or Claude Desktop over MCP | Runs on the customer's own keys and models |
+| Agents | MCP server built on the official TypeScript SDK | Same, over stdio | Permissive |
+| Exchange formats | JSON schema and Mermaid first; CJML and ArchiMate later | JSON and Mermaid | CJML spec is CC-BY-SA, so implement it without copying spec text |
+| Tests | Not named in the notes | Vitest, fast-check for property tests, Playwright, axe | MIT and Apache-2.0; axe-core is MPL-2.0 (weak copyleft) |
 
-Every dependency is permissive or weak copyleft, so both licence options stay open.
-
-This is the target stack. The first build is single-user and calls no model, so the bring-your-own-key provider interface, speech-to-text and the Hocuspocus server aren't needed yet.
+Every dependency is permissive or weak copyleft, so both licence options stay open. The build spec makes this a rule: stop and ask before adding a dependency without a permissive or weak-copyleft licence.
 
 ### What AI does and what people do
 
@@ -270,10 +342,14 @@ This is the target stack. The first build is single-user and calls no model, so 
 
 | Target | What it is | In the MVP? |
 | --- | --- | --- |
-| MCP server | `get_blueprint_context`, `propose_change`, `record_branch`, `lint_blueprint`, `comment_on`, plus skills over MCP ([spec][mcp]) | Yes |
-| SKILL.md and AGENTS.md | One skill per step and role, with identity and intent as nested instruction files ([Agent Skills][agentskills], [AGENTS.md][agentsmd]) | SKILL.md export, yes |
+| MCP server | `get_blueprint_context`, `propose_change`, `record_branch`, `lint_blueprint`, `comment_on`, plus skills over MCP ([spec][mcp]) | Yes, with a wider tool set; see below |
+| SKILL.md and AGENTS.md | One skill per step and role, with identity and intent as nested instruction files ([Agent Skills][agentskills], [AGENTS.md][agentsmd]) | One SKILL.md per stage, regenerated on every release. AGENTS.md later |
+| Delivery manual | Per role: every element the role owns or touches, its intended outcome, escalation, hard limits and the detail pages addressed to that role | Yes (build spec) |
+| JSON and Mermaid | Open exchange formats | Yes (build spec) |
 | Policy pairs | Each hard limit becomes prompt text plus a Cedar or Rego rule, linked by ID with a drift check. Claude Code already splits guidance from enforcement this way ([docs][claude-code-memory]) | No, later |
 | EU AI Act Art. 27 impact assessment | Requires a description of the deployer's processes, which is a blueprint ([Art. 27][aiact27]). Annex III duties start 2 Dec 2027 ([NLR][omnibus]) | No, later |
+
+**MCP tools in the MVP** ([build spec](MVP-BUILD-SPEC.md#mcp-server)): `list_journeys`, `get_blueprint_context` (any depth from 0 to 4, plus a stage brief with purpose, intended outcome, roles, agent bindings, hard limits and escalation), `get_element_detail`, `suggest_changes`, `list_pending_accounts`, `record_branch`, `list_gaps` and `label_gaps`, `propose_change`, `list_open_decisions` and `get_decision`, `add_evidence` (at most `quantitative` strength), `get_board_data` and `set_board_narrative`, `lint_blueprint`. MCP prompts such as `map_document` and `structure_account`, and a resource that explains the modelling rules, travel with the server. `comment_on` from the notes isn't in the MVP list. Operational agents with their own tokens over streamable HTTP come later.
 
 ### Reusing UXMap
 
@@ -318,7 +394,7 @@ The notes give no dates. Each phase is defined by what it has to prove before th
 
 **How the pieces line up**
 
-1. **[MVP](#mvp): phase 1 and the tool side of phase 2**, built locally for one user. The demo content is the frailty pathway.
+1. **[MVP](#mvp): phase 1 and the tool side of phase 2**, built locally for one user in seven milestones (M0 to M6). The demo content is the frailty pathway. M5 includes a first small test of the core assumption.
 2. **First experiment, step one:** rebuild Ben's frailty pathway in the tool and share it with Livework.
 3. **Accounts, collaboration and self-hosting**, so the tool can run inside an organisation. Not in the MVP.
 4. **First experiment, step two: the Danish pilot.** This completes phase 2 and tests whether staff branch unaided.
@@ -339,68 +415,73 @@ What to measure in the pilot:
 
 ## MVP
 
-**A local, single-user experiment** (D2): one person, one machine. It covers phase 1 and the tool side of phase 2. Accounts, self-hosting and the Danish pilot follow once it works on that machine.
+The full spec for Claude Code is in [MVP-BUILD-SPEC.md](MVP-BUILD-SPEC.md). This section summarises it.
 
-- **AI comes in through MCP only**, from Claude Code and Claude Desktop, on the user's own Claude subscription. The app calls no model (D3).
-- **Every change goes through the command API**, and everything Claude writes lands as a suggestion, branch or proposal (D7).
-- **Demo content:** a frailty pathway with demo data (D9).
+**A local, single-user experiment** (D2): one person, one machine, no login. It covers phase 1 and the tool side of phase 2. Accounts, self-hosting and the Danish pilot follow once it works on that machine.
 
-**What it has to prove**, from phases 1 and 2: talk becomes valid structure, edits can't break it, a merge passes a recorded decision, and agents propose through the same path as people. Whether staff branch unaided needs the pilot.
+- **AI only through MCP.** Claude Code or Claude Desktop does the AI work through the tool's local MCP server, on the user's own Claude subscription. The app never calls a model and needs no API key (D3).
+- **One write path.** Every change is a typed command, validated against invariants. Anything that arrives through MCP becomes a suggestion, branch or proposal that a person accepts or decides on in the app (D7).
+- **Nothing leaves the machine** except what the user sends to Anthropic in their own Claude conversations. The server binds to localhost only: no telemetry, no update checks, no outbound calls.
+- **Demo content:** "Frailty pathway (demo)", with stages Stay well, Access care, Cared for, Manage change and Return home, and lanes Person, Frontstage, Backstage, Support, Data and AI agents. About 25 elements, synthetic metrics marked as such, and 3 shared branches from a nurse, a home care worker and a GP that disagree with the official version in overlapping ways, so gaps cluster. No real patient data, and no invented statistic presented as real.
+
+**What it proves:** talking to Claude produces a valid blueprint, a lived account becomes a branch, and a branch can become a recorded decision and a new version that agents read.
+
+The spec goes further than the short MVP paragraph in the main notes. It also includes semantic zoom across all five levels, optional detail pages and child journeys, the my step view, gaps, proposals with an impact summary, investigations on the grid, and delivery manual, JSON and Mermaid exports. The spec is the reference for MVP scope.
 
 ### In scope
 
-First:
+From the build spec:
 
-- The command API and grid, with lint and auto-layout
-- The MCP server that lets Claude Code and Claude Desktop map, structure accounts and propose
-- A suggestions inbox
-- Branches with diff
-- The decision inbox, with a decision log and versions
+- Services, journeys, stages, lanes, elements, links, outcomes, metrics from CSV, evidence with strength, freshness per element
+- Grid view with semantic zoom across five levels, auto-layout, connectors, keyboard editing, undo, SVG and PNG export
+- Optional detail at the deepest level: detail pages on elements, and child journeys that blueprint a single step
+- MCP server used from Claude Code and Claude Desktop: read context at any depth, structure accounts, suggest changes, record branches, propose, lint
+- Suggestions inbox in the app: what Claude wrote, previewed on the grid, accepted or rejected by the user
+- My step view and branches: write an account, let Claude structure it, preview the difference, save privately, share
+- Gaps from shared branches, grouped by element
+- Proposals with an impact summary, a decision inbox, decisions, versions and version compare
+- Investigations shown on the grid
+- A one-page board view per journey
+- Exports: JSON, Mermaid, a simple SKILL.md per stage, a delivery manual per role
+- One command to start it all locally; no telemetry
 
-Then:
+### Later, not in the MVP
 
-- Evidence with strength badges
-- CSV metrics
-- A one-page board view
-- SKILL.md export
+Accounts and roles, real-time collaboration, Docker self-hosting for organisations, an in-app AI assistant with its own keys, speech-to-text, any freeform canvas, live data connectors beyond CSV, process mining import, SSO, a hosted cloud, billing, policy compilation, AI Act document generation, Jira sync, and real patient data.
 
-### Out of scope for now
+### Milestones
 
-- Accounts, collaboration and self-hosting for organisations
-- An in-app AI assistant
-- Speech-to-text
-- Any freeform canvas
-- Live data connectors beyond CSV
-- Process mining
-- SSO
-- The hosted cloud and billing
-- Policy compilation
-- Impact assessment generation
-- Jira sync
+Each milestone ends in something that can be shown, and has acceptance criteria in the [spec](MVP-BUILD-SPEC.md#milestones). The next one doesn't start until they pass.
+
+| Milestone | Build |
+| --- | --- |
+| M0 Foundations | Monorepo; model package with types, Zod schemas, commands, invariants, lint, diff, impact; SQLite command log; seed loader |
+| M1 Grid and zoom | Grid with semantic zoom levels 0 to 3, auto-layout, connectors, editing through commands, undo, live updates, SVG and PNG export |
+| M2 MCP and suggestions | MCP server with read and suggest tools, MCP prompts and the modelling resource, suggestions inbox |
+| M3 Branches | My step, pending accounts, `record_branch`, preview, save, share; diff overlay and side-by-side; gaps |
+| M4 Decisions | Proposals, impact summary, decision inbox, decide, versions, compare, investigations, board page with narrative |
+| M5 Depth and agent context | Zoom level 4 with detail pages and child journeys; delivery manual and SKILL.md exports; the stage brief in `get_blueprint_context`; a small test of Claude on five seed scenarios with and without the brief |
+| M6 Local packaging | README, one-command start, full JSON export, network check |
 
 ### Requirements the MVP touches
 
-This mapping is a reading of the scope above, not from the notes. Check it against the build spec.
+A reading of the build spec against the [requirements](#requirements), not part of the spec itself.
 
 | Requirement | In the MVP |
 | --- | --- |
-| 1 Structured around experience | Yes: the grid of stages and lanes |
-| 2 Evidence built in | Partly: evidence with strength badges, CSV metrics |
-| 3 Hydrated with live data | Barely: CSV only, no live connectors |
-| 4 Translation to business and delivery | No: Jira sync is out |
-| 5 Works as the system prompt | Partly: MCP context and SKILL.md export; no policy compilation |
-| 6 Feedback loops | Not clear from the scope |
-| 7 A place for human decisions | Yes: decision inbox, decision log, versions |
-| 8 A story at board level | Partly: a one-page board view |
-| 9 Usable by the whole organisation | Partly: accounts structured through Claude; no speech-to-text, no accounts for others |
-| 10 Intended and actual, side by side | Yes: branches with diff |
-| 11 Active work made visible | Not clear from the scope |
-| 12 Edits that can't break it | Yes: command API, lint, auto-layout |
-| 13 Seamless zoom | Not clear from the scope |
-
-### MVP build spec
-
-> **Missing.** The notes say the MVP is specified in detail on a second tab ("MVP build spec"), ready for Claude Code. It isn't in the repo, and this doc doesn't try to reconstruct it. Paste it here, or add it as its own file next to this one and link it, before building starts.
+| 1 Structured around experience | Yes: stages across, lanes down, elements in cells |
+| 2 Evidence built in | Yes: evidence with strength, outcomes, CSV metrics, freshness |
+| 3 Hydrated with live data | Barely: CSV metrics only, no live connectors |
+| 4 Translation to business and delivery | Partly: delivery manual per role; no Jira sync |
+| 5 Works as the system prompt | Partly: stage brief over MCP and SKILL.md per stage; hard limits as text, no policy compilation |
+| 6 Feedback loops | Partly: each decision records its loop level; thresholds turn gaps into proposals; no agent telemetry yet |
+| 7 A place for human decisions | Yes: proposals, decision inbox, decisions with rationale, versions |
+| 8 A story at board level | Yes: one-page board view per journey, printable on A4 |
+| 9 Usable by the whole organisation | Partly: mobile-first my step with typed accounts that Claude structures; one user, no speech-to-text |
+| 10 Intended and actual, side by side | Yes: branches with diff overlay and side-by-side compare; gaps |
+| 11 Active work made visible | Yes: investigations shown on the grid |
+| 12 Edits that can't break it | Yes: command API, invariants, lint, auto-layout, undo |
+| 13 Seamless zoom | Yes: semantic zoom levels 0 to 4 |
 
 ## Business model and data protection
 
@@ -451,25 +532,24 @@ The biggest risk is the core assumption; the most likely risk is that someone wi
 
 ## Open questions
 
-**Open decision**
+Open decisions (D10 to D17) are in [Decisions](#decisions). The three open questions in the main notes (Danish data and consent rules, Danish speech-to-text, and Livework) are now D13 to D15.
 
-- D10 Licence: AGPL-3.0 or Apache-2.0. See [Licence](#licence).
+**Still open** (raised while writing this doc, not in the notes; keep, answer or delete)
 
-**From the notes**
+- **SKILL.md granularity:** the notes say one skill per step and role; the build spec exports one per stage. Is per stage the MVP step towards per step and role, or the target?
+- **`comment_on`:** the notes list it as an MCP tool; the build spec's MCP tools don't include it. Dropped, or later?
+- **Electric:** the architecture diagram's data plane pairs Postgres with Electric, but the stack table doesn't list it. Is it part of the target stack?
+- **Source of truth:** these docs are copies of the Claude Doc as of 16 Oct 2026. Will planning continue here in the repo, or in the Doc with copies synced back?
 
-- Danish data and consent rules for staff accounts.
-- Which speech-to-text provider handles Danish well.
-- Whether Livework would rather partner than watch.
+**Answered by the build spec**
 
-**Raised while writing this doc** (not in the notes; keep, answer or delete)
-
-- **Five layers:** what are they? The diagram is missing. See [Five layers](#five-layers).
-- **Voice in phase 1:** phase 1 lists "voice" and "talk-to-it capture", but the MVP leaves out speech-to-text and an in-app assistant. Does talk-to-it in the first build mean talking to Claude Desktop over MCP?
-- **Hand edits and decisions:** the concept says every change to the official version passes a recorded decision. D7 and D8 cover Claude's writes and branches. Do a person's own hand edits to the official version also need a decision, or do they apply directly?
-- **Testing the core assumption early:** the summary says to test early whether agents behave better with a blueprint as context, but the eval harness sits in phase 3. Should a small version of that test move into the MVP?
-- **Views and zoom in the MVP:** the MVP lists the grid and a one-page board view. Are the "my step" view and the zoom levels (requirement 13) in or out? The build spec may say.
-- **Freshness in the data model:** "last verified, and by whom" is a design rule but isn't a field in the [core data model](#core-data-model) yet.
-- **Local storage for the MVP:** the target stack names Postgres and Yjs; the first build is one user on one machine. The build spec may already answer what the local build needs.
+- **The five layers:** purpose and governance, intended blueprint, actual journeys, evidence, active work. See [Five layers](#five-layers).
+- **Voice in phase 1:** in the MVP, frontline staff type an account in my step (or tell Claude), and Claude structures it through MCP into a draft branch. Speech-to-text comes later (D13).
+- **Hand edits and decisions:** each journey has one working draft, edited with commands. The official version is the last released snapshot. Contributors never edit the draft; they branch. A coordinator's own draft changes reach the official version through a proposal and a decision, like branch clusters and agent proposals.
+- **Testing the core assumption early:** milestone M5 has Claude answer five seed scenarios with and without the stage brief, written up in `DECISIONS.md`. The full eval harness stays in phase 3.
+- **Views and zoom in the MVP:** all in. The working grid, suggestions inbox, my step, decision inbox and board page, with semantic zoom levels 0 to 3 in M1 and level 4 in M5.
+- **Freshness in the data model:** every element and detail page carries a `Freshness` record (verified when, and by whom). Lint warns when an element hasn't been verified for 90 days.
+- **Local storage for the MVP:** one SQLite file with the command log and current state. Postgres and Yjs replace it when collaboration arrives.
 
 ## Sources
 
@@ -528,3 +608,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | --- | --- |
 | 16 Oct 2026 | First version, drawn from Sebastian's notes of the same day. MVP build spec and both diagrams still missing. |
 | 16 Oct 2026 | Second pass: added Vision, Purpose and context, Roadmap and a fuller MVP section; restored every source link; moved the full market research and source list into `docs/research/`. |
+| 16 Oct 2026 | Third pass, from the Claude Doc itself: added the MVP build spec as `docs/MVP-BUILD-SPEC.md`; redrew the five-layer and architecture diagrams; split decisions into settled and open, adding D11 to D17 from the spec; rewrote the MVP section from the spec; answered most open questions. |
