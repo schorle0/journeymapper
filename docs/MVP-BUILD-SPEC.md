@@ -1,7 +1,9 @@
 # MVP build spec
 
 > **Status: early thinking, expected to change.**
-> Copied on 16 Oct 2026 from the "MVP build spec" tab of Sebastian's Claude Doc, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ). The text below is unchanged apart from this note and two internal links. If the Doc keeps changing, re-copy it here.
+> Copied on 16 Oct 2026 from the "MVP build spec" tab of Sebastian's Claude Doc, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ). The text below is unchanged apart from this note and two internal links. This file is now the source of truth for the MVP build, and the Doc is no longer updated: change the spec here, in conversation (D18).
+>
+> Build it with the sebastians-orchestrator skill, following the working rules in [CLAUDE.md](../CLAUDE.md) (D19).
 >
 > Context, vision and the wider roadmap are in [PLANNING.md](PLANNING.md). Open decisions are tracked there too.
 

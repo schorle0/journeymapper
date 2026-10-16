@@ -3,6 +3,8 @@
 > **Status: early thinking, expected to change.**
 > First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. Nothing is built yet. The repo stays private until the licence is settled.
 >
+> **Source of truth:** decisions are now made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is no longer updated (D18).
+>
 > - **Settled**: agreed for now. To change one, edit the row, add the date and add a line to the [change log](#change-log).
 > - **Open**: still needs a decision. Open decisions are in [Decisions](#decisions); other open items are under [Open questions](#open-questions).
 
@@ -10,6 +12,7 @@
 
 | File | What's in it |
 | --- | --- |
+| [`CLAUDE.md`](../CLAUDE.md) | How Claude Code works in this repo: source of truth, the orchestrator build method, the task ledger, git habits |
 | `docs/PLANNING.md` (this file) | Vision, purpose and context, decisions, requirements, product concept, how to build it, roadmap, MVP summary, business model, risks, open questions |
 | [`docs/MVP-BUILD-SPEC.md`](MVP-BUILD-SPEC.md) | The MVP build spec for Claude Code: scope, stack, data model types, command API, branches, decisions, views, zoom, MCP tools, seed data, milestones M0 to M6, testing |
 | [`docs/research/landscape.md`](research/landscape.md) | The full market research: vendors scored against the requirements, vendor profiles and prices, adjacent categories |
@@ -78,7 +81,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Nine decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
+Eleven decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
 
 ### Settled
 
@@ -93,6 +96,8 @@ Nine decisions are settled and eight are open. Settled decisions date from 16 Oc
 | D7 | Write path | Every change goes through one command API. Everything Claude writes lands as a suggestion, branch or proposal | Nobody can make it messy, and people stay in charge |
 | D8 | Branches | Private by default, shared on purpose, merged only through a recorded decision | Staff can speak safely; every change stays traceable |
 | D9 | Starting point | Reuse UXMap's MCP plumbing. The first demo is a frailty pathway with demo data | Fastest route to something Livework and a pilot can react to |
+| D18 | Source of truth | Decisions are made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is a frozen starting point | One place to read and change the plan |
+| D19 | Build method | All multi-task build work follows the sebastians-orchestrator skill: an Opus 5.5 orchestrator directing Opus, Sonnet and Haiku 5.5 builders at xhigh effort, with review gates and a `tasks.md` ledger. See [How we build](#how-we-build) | Quality is decided in one place, and work goes to the cheapest model that can pass review |
 
 ### Open
 
@@ -272,6 +277,16 @@ Visibility alone changes little: an evaluation of Bradford's hospital command ce
 ## How to build it
 
 Build a schema-first model behind a typed command API, reuse UXMap's Yjs and MCP plumbing, and treat every canvas as a view of the model.
+
+### How we build
+
+Build work follows the sebastians-orchestrator skill (D19). The working rules are in [`CLAUDE.md`](../CLAUDE.md).
+
+- **One orchestrator, a fleet of builders.** The main session runs on Opus 5.5 and plans, writes briefs, routes, reviews and integrates. Builders on Opus, Sonnet and Haiku 5.5 do the building, several in parallel. Every model runs at xhigh effort, pinned in `.claude/settings.json` and `.claude/agents/`.
+- **Milestones are gates.** The spec's milestones M0 to M6 run in order. Inside each, work runs in waves of independent tasks with disjoint files.
+- **Nothing is done without a PASS.** The orchestrator reviews the actual diffs and test runs against each brief's acceptance criteria and the spec's definition of done. Failed work is redone, then escalated a tier, and ends with the orchestrator if needed.
+- **Decisions stay with people.** Builders stop and report instead of deciding. Licence-sensitive dependencies, outbound network calls and data model changes go to Sebastian.
+- **The ledger survives sessions.** `tasks.md` at the repo root tracks every task's milestone, wave, tier, files, state and redos.
 
 ### Architecture and write path
 
@@ -539,7 +554,6 @@ Open decisions (D10 to D17) are in [Decisions](#decisions). The three open quest
 - **SKILL.md granularity:** the notes say one skill per step and role; the build spec exports one per stage. Is per stage the MVP step towards per step and role, or the target?
 - **`comment_on`:** the notes list it as an MCP tool; the build spec's MCP tools don't include it. Dropped, or later?
 - **Electric:** the architecture diagram's data plane pairs Postgres with Electric, but the stack table doesn't list it. Is it part of the target stack?
-- **Source of truth:** these docs are copies of the Claude Doc as of 16 Oct 2026. Will planning continue here in the repo, or in the Doc with copies synced back?
 
 **Answered by the build spec**
 
@@ -609,3 +623,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 16 Oct 2026 | First version, drawn from Sebastian's notes of the same day. MVP build spec and both diagrams still missing. |
 | 16 Oct 2026 | Second pass: added Vision, Purpose and context, Roadmap and a fuller MVP section; restored every source link; moved the full market research and source list into `docs/research/`. |
 | 16 Oct 2026 | Third pass, from the Claude Doc itself: added the MVP build spec as `docs/MVP-BUILD-SPEC.md`; redrew the five-layer and architecture diagrams; split decisions into settled and open, adding D11 to D17 from the spec; rewrote the MVP section from the spec; answered most open questions. |
+| 16 Oct 2026 | Settled D18 (source of truth: conversations here, recorded in these docs) and D19 (build with the sebastians-orchestrator skill). Added `CLAUDE.md`, the three builder definitions in `.claude/agents/` and `.claude/settings.json`, and a How we build section. |
