@@ -155,14 +155,14 @@ Every change to the official blueprint passes a human decision. The diagram from
 
 ```mermaid
 flowchart TB
-    purpose["1 Purpose and governance<br/>levers, hard limits, decision rights, decision log"]
-    intended["2 Intended blueprint<br/>the official version: stages across, lanes down"]
-    actual["3 Actual journeys<br/>staff branches and process traces, gaps marked"]
-    evidence["4 Evidence<br/>metrics, research and accounts, with strength"]
-    work["5 Active work<br/>investigations on gaps, with owner and hypothesis"]
-    decision{{"Decision<br/>made by people, logged with evidence"}}
-    exports["Exports<br/>released versions to agents and regulators"]
-    live["Live data<br/>systems, research, agent telemetry"]
+    purpose["1 Purpose and governance<br/>Levers, hard limits, decision rights, decision log"]
+    intended["2 Intended blueprint<br/>The official version: stages across, lanes down"]
+    actual["3 Actual journeys<br/>Staff branches and process traces, gaps marked"]
+    evidence["4 Evidence<br/>Metrics, research and accounts, with strength"]
+    work["5 Active work<br/>Investigations on gaps, with owner and hypothesis"]
+    decision{{"Decision<br/>Made by people, logged with evidence"}}
+    exports["Exports<br/>Released versions to agents and regulators"]
+    live["Live data<br/>Systems, research, agent telemetry"]
 
     purpose -->|constrains| intended
     intended -->|branches and traces fork from it| actual
@@ -279,14 +279,14 @@ Every write goes through one command API, so nobody can break the model. The dia
 
 ```mermaid
 flowchart TB
-    views["Three views<br/>board story, working grid, frontline my step"]
-    ai["AI services<br/>speech to text, structuring, clustering, narrative"]
-    mcp["MCP server<br/>agents read stage context and propose changes"]
-    cmd["Command API<br/>typed operations: validate, lint, auto-layout.<br/>Nothing else writes the model."]
+    views["Three views<br/>Board story, working grid, frontline my step"]
+    ai["AI services<br/>Speech to text, structuring, clustering, narrative"]
+    mcp["MCP server<br/>Agents read stage context and propose changes"]
+    cmd["Command API<br/>Typed operations: validate, lint, auto-layout.<br/>Nothing else writes the model."]
     collab["Collaboration<br/>Yjs and Hocuspocus, one document per version, branch"]
-    branch["Branch engine<br/>fork, diff by entity, merge after a decision"]
+    branch["Branch engine<br/>Fork, diff by entity, merge after a decision"]
     data["Data plane<br/>Postgres and Electric: metrics, evidence, decisions"]
-    export["Export compiler<br/>released versions to skills, AGENTS.md, policy pairs"]
+    export["Export compiler<br/>Released versions to skills, AGENTS.md, policy pairs"]
     adapters["Data adapters<br/>CSV and sheets first, warehouses and traces later"]
 
     views --> cmd
