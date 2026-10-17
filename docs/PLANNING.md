@@ -17,6 +17,7 @@
 | [`docs/MVP-BUILD-SPEC.md`](MVP-BUILD-SPEC.md) | The MVP build spec for Claude Code: scope, stack, data model types, command API, branches, decisions, views, zoom, MCP tools, seed data, milestones M0 to M6, testing |
 | [`docs/research/landscape.md`](research/landscape.md) | The full market research: vendors scored against the requirements, vendor profiles and prices, adjacent categories |
 | [`docs/research/sources.md`](research/sources.md) | Every source from the notes, grouped by topic |
+| [Roadmap tracker](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) | A live page of what's built and what's next: milestones and their gates, decisions, activity. Claude updates it after each wave, gate and decision (D20) |
 
 **Contents:** [Summary](#summary) · [Vision](#vision) · [Purpose and context](#purpose-and-context) · [Decisions](#decisions) · [Requirements](#requirements) · [Why this gap](#why-this-gap) · [Product concept](#product-concept) · [How to build it](#how-to-build-it) · [Roadmap](#roadmap) · [MVP](#mvp) · [Business model and data protection](#business-model-and-data-protection) · [Risks](#risks) · [Open questions](#open-questions) · [Sources](#sources) · [Change log](#change-log)
 
@@ -81,7 +82,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Eleven decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
+Twelve decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
 
 ### Settled
 
@@ -98,6 +99,7 @@ Eleven decisions are settled and eight are open. Settled decisions date from 16 
 | D9 | Starting point | Reuse UXMap's MCP plumbing. The first demo is a frailty pathway with demo data | Fastest route to something Livework and a pilot can react to |
 | D18 | Source of truth | Decisions are made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is a frozen starting point | One place to read and change the plan |
 | D19 | Build method | All multi-task build work follows the sebastians-orchestrator skill: an Opus 5.5 orchestrator directing Opus, Sonnet and Haiku 5.5 builders at xhigh effort, with review gates and a `tasks.md` ledger. See [How we build](#how-we-build) | Quality is decided in one place, and work goes to the cheapest model that can pass review |
+| D20 | Progress tracking | A [roadmap tracker](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) page, drawn from its own database. The orchestrator updates it after each wave, milestone gate and decision, prompted by a hook. Settled 17 Oct 2026 | Sebastian sees what's built and what's next without reading `tasks.md` |
 
 ### Open
 
@@ -287,6 +289,7 @@ Build work follows the sebastians-orchestrator skill (D19). The working rules ar
 - **Nothing is done without a PASS.** The orchestrator reviews the actual diffs and test runs against each brief's acceptance criteria and the spec's definition of done. Failed work is redone, then escalated a tier, and ends with the orchestrator if needed.
 - **Decisions stay with people.** Builders stop and report instead of deciding. Licence-sensitive dependencies, outbound network calls and data model changes go to Sebastian.
 - **The ledger survives sessions.** `tasks.md` at the repo root tracks every task's milestone, wave, tier, files, state and redos.
+- **Progress is visible.** The [roadmap tracker](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) shows milestones, gates, decisions and activity at a glance, updated after each wave, gate and decision (D20).
 
 ### Architecture and write path
 
@@ -624,3 +627,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 16 Oct 2026 | Second pass: added Vision, Purpose and context, Roadmap and a fuller MVP section; restored every source link; moved the full market research and source list into `docs/research/`. |
 | 16 Oct 2026 | Third pass, from the Claude Doc itself: added the MVP build spec as `docs/MVP-BUILD-SPEC.md`; redrew the five-layer and architecture diagrams; split decisions into settled and open, adding D11 to D17 from the spec; rewrote the MVP section from the spec; answered most open questions. |
 | 16 Oct 2026 | Settled D18 (source of truth: conversations here, recorded in these docs) and D19 (build with the sebastians-orchestrator skill). Added `CLAUDE.md`, the three builder definitions in `.claude/agents/` and `.claude/settings.json`, and a How we build section. |
+| 17 Oct 2026 | Settled D20 (progress tracking): added the roadmap tracker page, its update rules in `CLAUDE.md`, and a reminder hook in `scripts/hooks/` registered in `.claude/settings.json`. |

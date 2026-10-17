@@ -26,6 +26,20 @@ For any multi-task implementation work in this repo, follow the sebastians-orche
 
   After a compaction or a new session, re-read `tasks.md` before doing anything else.
 
+## Roadmap tracker
+
+[journeymapper Roadmap](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) is a claude.ai artifact that shows what's built and what's still to come (D20). The page draws everything from its own small database, so update it with the `ArtifactData` tool (load it with ToolSearch). The page itself never needs republishing for a data change.
+
+- **Update it in the same turn** as any of these: the last task of a wave passes review, a milestone gate criterion is met, a milestone gate passes, a decision is settled, opened or changed, or the roadmap itself changes. Task-level state changes stay in `tasks.md` only.
+- **One `batch` per update**, touching what changed:
+  - `stages/<id>`: `status` (`done`, `active`, `next`, `planned`, `blocked`), the gate's `met` flags, `tasks` as `{passed, total}` from `tasks.md`, `started` and `finished` dates, and `evidence` (what proved the gate, such as the test run or commit). Stage ids: `planning`, `m0` to `m6`, `demo`, `orgs`, `pilot`, `phase3`, `phase4`.
+  - `decisions/D<nn>` with two digits (`D07`, `D20`): `status` and `settledOn`, or a new row with `num`, `code`, `title`, `choice`, `settleBefore`.
+  - `meta/roadmap`: `focus` (a stage code such as `M1`), `focusNote`, `updatedAt` (ISO time), `updatedBy`.
+  - One new `log/<YYYY-MM-DD>-<nn>` entry: `{at, seq, kind, stage, title, detail}`, where `kind` is `wave`, `milestone`, `decision`, `planning`, `setup` or `other`.
+- **When a gate passes:** set that stage to `done` with `finished` and `evidence`, set the next stage to `active`, and point `meta/roadmap.focus` at it.
+- **A hook reminds you.** `scripts/hooks/roadmap-reminder.mjs`, registered in `.claude/settings.json`, adds a reminder after any edit to `tasks.md` or `docs/PLANNING.md`. It only prompts the update; the update is still yours to make.
+- If you're unsure of a field, `list` the collection first and match what's there.
+
 ## Git
 
 Work locally. Commit and merge into local `main` when Sebastian asks for it. Push to GitHub only on Sebastian's request.
