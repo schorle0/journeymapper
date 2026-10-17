@@ -1,6 +1,6 @@
 # journeymapper
 
-A decision-making tool for people and AI agents, built on a living service blueprint. Early stage: planning is done, nothing is built yet.
+A decision-making tool for people and AI agents, built on a living service blueprint. Early stage: M0 Foundations is built (the model package, the SQLite command log and the seed); M1 is next. Progress is in `tasks.md` and the roadmap tracker.
 
 Read [docs/PLANNING.md](docs/PLANNING.md) first for the vision, decisions and roadmap. Read [docs/MVP-BUILD-SPEC.md](docs/MVP-BUILD-SPEC.md) in full before any build work.
 

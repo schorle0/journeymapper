@@ -1,7 +1,7 @@
 # journeymapper planning: a tool for the AI-era service blueprint
 
 > **Status: early thinking, expected to change.**
-> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. Nothing is built yet. The repo stays private until the licence is settled.
+> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026; M1 is next. The repo stays private until the licence is settled.
 >
 > **Source of truth:** decisions are now made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is no longer updated (D18).
 >
@@ -15,6 +15,9 @@
 | [`CLAUDE.md`](../CLAUDE.md) | How Claude Code works in this repo: source of truth, the orchestrator build method, the task ledger, git habits |
 | `docs/PLANNING.md` (this file) | Vision, purpose and context, decisions, requirements, product concept, how to build it, roadmap, MVP summary, business model, risks, open questions |
 | [`docs/MVP-BUILD-SPEC.md`](MVP-BUILD-SPEC.md) | The MVP build spec for Claude Code: scope, stack, data model types, command API, branches, decisions, views, zoom, MCP tools, seed data, milestones M0 to M6, testing |
+| [`docs/MODEL-CONTRACT.md`](MODEL-CONTRACT.md) | The exact contract for the model package: command payloads and inverses, invariants, lint rules, diff, impact, the command log |
+| [`DECISIONS.md`](../DECISIONS.md) | Build choices made where the spec is silent (B1, B2, …) |
+| [`tasks.md`](../tasks.md) | The orchestrator's task ledger: every task's milestone, wave, tier, files and state |
 | [`docs/research/landscape.md`](research/landscape.md) | The full market research: vendors scored against the requirements, vendor profiles and prices, adjacent categories |
 | [`docs/research/sources.md`](research/sources.md) | Every source from the notes, grouped by topic |
 | [Roadmap tracker](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) | A live page of what's built and what's next: milestones and their gates, decisions, activity. Claude updates it after each wave, gate and decision (D20) |
@@ -82,7 +85,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Twelve decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise.
+Fourteen decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -100,6 +103,8 @@ Twelve decisions are settled and eight are open. Settled decisions date from 16 
 | D18 | Source of truth | Decisions are made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is a frozen starting point | One place to read and change the plan |
 | D19 | Build method | All multi-task build work follows the sebastians-orchestrator skill: an Opus 5.5 orchestrator directing Opus, Sonnet and Haiku 5.5 builders at xhigh effort, with review gates and a `tasks.md` ledger. See [How we build](#how-we-build) | Quality is decided in one place, and work goes to the cheapest model that can pass review |
 | D20 | Progress tracking | A [roadmap tracker](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) page, drawn from its own database. The orchestrator updates it after each wave, milestone gate and decision, prompted by a hook. Settled 17 Oct 2026 | Sebastian sees what's built and what's next without reading `tasks.md` |
+| D21 | Purpose and detail in the snapshot | Each journey's snapshot holds its purpose (with hard limits) and its detail pages. They change only through commands and decisions, and every version keeps them. `Service.purposeId` is dropped: each journey has its own purpose. Settled 17 Oct 2026 | Purpose changes go through decisions (the triple loop), detail is versioned like everything else, and exports from a released version need its hard limits |
+| D22 | Evidence and metrics are live records | Evidence and metric data sit beside each journey, not inside its versions. New evidence and CSV updates show at once everywhere, and Claude's `add_evidence` writes them directly. Outcomes point at metrics by id. Settled 17 Oct 2026 | Evidence is an observation, not a design choice: it shouldn't wait for a release, and Claude adding it must not change the draft |
 
 ### Open
 
@@ -218,7 +223,8 @@ The agent fields follow Tugarin and van Husen's blueprint extension for agentic 
 
 This is the full conceptual model. The [build spec](MVP-BUILD-SPEC.md#data-model) turns it into TypeScript types for the MVP, and those types are the contract for the code. Where they differ:
 
-- **Purpose** is three text fields (identity, intent, operations) plus hard limits. Ben Reason's nine levers come later.
+- **Purpose** is three text fields (identity, intent, operations) plus hard limits. Ben Reason's nine levers come later. Each journey carries its own purpose in its snapshot (D21).
+- **Evidence and metrics** are live records beside each journey, not part of its versions (D22).
 - **Lanes** are person, frontstage, backstage, support, data and agent. There's no physical evidence lane.
 - **Elements** gain an `agentTask` type, a slot in their cell (no x/y coordinates), a `Freshness` record (verified when, and by a person, Claude, a feed or a branch), and optional detail pages and a child journey.
 - **Gaps** are typed by how a branch differs: differs, missing, extra or moved.
@@ -628,3 +634,5 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 16 Oct 2026 | Third pass, from the Claude Doc itself: added the MVP build spec as `docs/MVP-BUILD-SPEC.md`; redrew the five-layer and architecture diagrams; split decisions into settled and open, adding D11 to D17 from the spec; rewrote the MVP section from the spec; answered most open questions. |
 | 16 Oct 2026 | Settled D18 (source of truth: conversations here, recorded in these docs) and D19 (build with the sebastians-orchestrator skill). Added `CLAUDE.md`, the three builder definitions in `.claude/agents/` and `.claude/settings.json`, and a How we build section. |
 | 17 Oct 2026 | Settled D20 (progress tracking): added the roadmap tracker page, its update rules in `CLAUDE.md`, and a reminder hook in `scripts/hooks/` registered in `.claude/settings.json`. |
+| 17 Oct 2026 | M0 started. Settled D21 (purpose and detail pages in the journey snapshot) and D22 (evidence and metrics as live records). Added `docs/MODEL-CONTRACT.md` with the command, invariant, lint, diff and log contract, and `DECISIONS.md` for build choices. Updated the data model in the build spec to match. |
+| 17 Oct 2026 | M0 Foundations passed its gate: 14 tasks, 1,115 tests. Build choices B16 (test helpers subpath) and B17 (store journal and other writers) added to `DECISIONS.md`. |

@@ -1,0 +1,393 @@
+import { z } from 'zod';
+
+import {
+  AgentBindingSchema,
+  DetailPageSchema,
+  ElementSchema,
+  ElementTypeSchema,
+  EvidenceSchema,
+  FreshnessSchema,
+  HardLimitSchema,
+  IdSchema,
+  LaneSchema,
+  LinkSchema,
+  MetricPointSchema,
+  MetricSchema,
+  NonBlankSchema,
+  NonNegativeIntSchema,
+  OutcomeSchema,
+  PositiveIntSchema,
+  StageSchema,
+} from './entities.js';
+
+// Every command is `{ type: '<name>', ...payload }`: one member of a discriminated union on
+// `type`. Payloads follow the contract's section 3. The caller supplies ids and timestamps, so a
+// command that creates something carries the whole entity.
+
+/** A patch must change something: at least one of its keys holds a value. */
+function hasDefinedValue(patch: Record<string, unknown>): boolean {
+  return Object.values(patch).some((value) => value !== undefined);
+}
+
+const AT_LEAST_ONE_FIELD = 'a patch must set at least one field';
+
+// --- Structure (3.1) ---------------------------------------------------------------------------
+
+export const AddStageCommandSchema = z.strictObject({
+  type: z.literal('addStage'),
+  stage: StageSchema, // its `order` is the insertion point
+});
+
+export const RenameStageCommandSchema = z.strictObject({
+  type: z.literal('renameStage'),
+  stageId: IdSchema,
+  name: NonBlankSchema,
+});
+
+export const MoveStageCommandSchema = z.strictObject({
+  type: z.literal('moveStage'),
+  stageId: IdSchema,
+  toIndex: NonNegativeIntSchema,
+});
+
+export const RemoveStageCommandSchema = z.strictObject({
+  type: z.literal('removeStage'),
+  stageId: IdSchema,
+  cascade: z.boolean().optional(),
+});
+
+export const AddLaneCommandSchema = z.strictObject({
+  type: z.literal('addLane'),
+  lane: LaneSchema, // its `order` is the insertion point
+});
+
+export const MoveLaneCommandSchema = z.strictObject({
+  type: z.literal('moveLane'),
+  laneId: IdSchema,
+  toIndex: NonNegativeIntSchema,
+});
+
+export const RemoveLaneCommandSchema = z.strictObject({
+  type: z.literal('removeLane'),
+  laneId: IdSchema,
+  cascade: z.boolean().optional(),
+});
+
+// --- Elements (3.2) ----------------------------------------------------------------------------
+
+export const AddElementCommandSchema = z.strictObject({
+  type: z.literal('addElement'),
+  // Detail pages are added with `addDetailPage`, so a new element never carries `detailIds`.
+  element: ElementSchema.omit({ detailIds: true }),
+});
+
+export const UpdateElementCommandSchema = z.strictObject({
+  type: z.literal('updateElement'),
+  elementId: IdSchema,
+  patch: z
+    .strictObject({
+      type: ElementTypeSchema.optional(),
+      title: NonBlankSchema.optional(),
+      description: z.string().nullable().optional(), // null removes it
+      ownerRole: z.string().nullable().optional(), // null removes it
+    })
+    .refine(hasDefinedValue, AT_LEAST_ONE_FIELD),
+});
+
+export const MoveElementCommandSchema = z.strictObject({
+  type: z.literal('moveElement'),
+  elementId: IdSchema,
+  stageId: IdSchema,
+  laneId: IdSchema,
+  slot: NonNegativeIntSchema,
+});
+
+export const RemoveElementCommandSchema = z.strictObject({
+  type: z.literal('removeElement'),
+  elementId: IdSchema,
+});
+
+export const LinkElementsCommandSchema = z.strictObject({
+  type: z.literal('linkElements'),
+  link: LinkSchema,
+});
+
+export const UnlinkElementsCommandSchema = z.strictObject({
+  type: z.literal('unlinkElements'),
+  linkId: IdSchema,
+});
+
+// --- Meaning and purpose (3.3) -----------------------------------------------------------------
+
+export const SetIntendedOutcomeCommandSchema = z.strictObject({
+  type: z.literal('setIntendedOutcome'),
+  stageId: IdSchema,
+  intendedOutcome: z.string(), // may be empty
+});
+
+export const AddOutcomeCommandSchema = z.strictObject({
+  type: z.literal('addOutcome'),
+  outcome: OutcomeSchema,
+});
+
+export const RemoveOutcomeCommandSchema = z.strictObject({
+  type: z.literal('removeOutcome'),
+  outcomeId: IdSchema,
+});
+
+export const AttachMetricCommandSchema = z.strictObject({
+  type: z.literal('attachMetric'),
+  outcomeId: IdSchema,
+  metricId: IdSchema,
+  index: NonNegativeIntSchema.optional(),
+});
+
+export const DetachMetricCommandSchema = z.strictObject({
+  type: z.literal('detachMetric'),
+  outcomeId: IdSchema,
+  metricId: IdSchema,
+});
+
+export const VerifyElementCommandSchema = z.strictObject({
+  type: z.literal('verifyElement'),
+  elementId: IdSchema,
+  freshness: FreshnessSchema,
+});
+
+export const BindAgentCommandSchema = z.strictObject({
+  type: z.literal('bindAgent'),
+  elementId: IdSchema,
+  binding: AgentBindingSchema,
+});
+
+export const UnbindAgentCommandSchema = z.strictObject({
+  type: z.literal('unbindAgent'),
+  elementId: IdSchema,
+});
+
+export const SetPurposeCommandSchema = z.strictObject({
+  type: z.literal('setPurpose'),
+  // Hard limits have their own commands, so the payload has no `hardLimits`.
+  purpose: z.strictObject({
+    id: IdSchema,
+    identity: z.string(),
+    intent: z.string(),
+    operations: z.string(),
+  }),
+});
+
+export const ClearPurposeCommandSchema = z.strictObject({
+  type: z.literal('clearPurpose'),
+});
+
+export const AddHardLimitCommandSchema = z.strictObject({
+  type: z.literal('addHardLimit'),
+  hardLimit: HardLimitSchema,
+  index: NonNegativeIntSchema.optional(),
+});
+
+export const RemoveHardLimitCommandSchema = z.strictObject({
+  type: z.literal('removeHardLimit'),
+  hardLimitId: IdSchema,
+});
+
+// --- Detail (3.4) ------------------------------------------------------------------------------
+
+export const AddDetailPageCommandSchema = z.strictObject({
+  type: z.literal('addDetailPage'),
+  page: DetailPageSchema,
+  index: NonNegativeIntSchema.optional(),
+});
+
+export const UpdateDetailPageCommandSchema = z.strictObject({
+  type: z.literal('updateDetailPage'),
+  pageId: IdSchema,
+  patch: z
+    .strictObject({
+      kind: DetailPageSchema.shape.kind.optional(),
+      title: DetailPageSchema.shape.title.optional(),
+      body: DetailPageSchema.shape.body.optional(),
+      audienceRoles: DetailPageSchema.shape.audienceRoles.optional(),
+      refs: DetailPageSchema.shape.refs.optional(),
+      freshness: DetailPageSchema.shape.freshness.optional(),
+    })
+    .refine(hasDefinedValue, AT_LEAST_ONE_FIELD),
+});
+
+export const RemoveDetailPageCommandSchema = z.strictObject({
+  type: z.literal('removeDetailPage'),
+  pageId: IdSchema,
+});
+
+export const AttachChildJourneyCommandSchema = z.strictObject({
+  type: z.literal('attachChildJourney'),
+  elementId: IdSchema,
+  childJourneyId: IdSchema,
+});
+
+export const DetachChildJourneyCommandSchema = z.strictObject({
+  type: z.literal('detachChildJourney'),
+  elementId: IdSchema,
+});
+
+// --- Record commands (3.5, D22) ----------------------------------------------------------------
+
+export const AddEvidenceCommandSchema = z.strictObject({
+  type: z.literal('addEvidence'),
+  evidence: EvidenceSchema,
+});
+
+export const RemoveEvidenceCommandSchema = z.strictObject({
+  type: z.literal('removeEvidence'),
+  evidenceId: IdSchema,
+});
+
+export const AddMetricCommandSchema = z.strictObject({
+  type: z.literal('addMetric'),
+  metric: MetricSchema,
+});
+
+export const RemoveMetricCommandSchema = z.strictObject({
+  type: z.literal('removeMetric'),
+  metricId: IdSchema,
+});
+
+export const SetMetricSeriesCommandSchema = z.strictObject({
+  type: z.literal('setMetricSeries'),
+  metricId: IdSchema,
+  series: z.array(MetricPointSchema),
+});
+
+// --- Workspace commands (3.6) ------------------------------------------------------------------
+
+export const CreateServiceCommandSchema = z.strictObject({
+  type: z.literal('createService'),
+  service: z.strictObject({
+    id: IdSchema,
+    name: NonBlankSchema,
+    audience: z.string(),
+  }),
+});
+
+export const CreateJourneyCommandSchema = z.strictObject({
+  type: z.literal('createJourney'),
+  journey: z.strictObject({
+    id: IdSchema,
+    serviceId: IdSchema,
+    name: NonBlankSchema,
+    gapThreshold: PositiveIntSchema.optional(),
+  }),
+});
+
+// --- The unions --------------------------------------------------------------------------------
+
+/** The blueprint commands (3.1 to 3.4): what `apply` takes and what snapshots, branches and proposals carry. */
+export const CommandSchema = z.discriminatedUnion('type', [
+  AddStageCommandSchema,
+  RenameStageCommandSchema,
+  MoveStageCommandSchema,
+  RemoveStageCommandSchema,
+  AddLaneCommandSchema,
+  MoveLaneCommandSchema,
+  RemoveLaneCommandSchema,
+  AddElementCommandSchema,
+  UpdateElementCommandSchema,
+  MoveElementCommandSchema,
+  RemoveElementCommandSchema,
+  LinkElementsCommandSchema,
+  UnlinkElementsCommandSchema,
+  SetIntendedOutcomeCommandSchema,
+  AddOutcomeCommandSchema,
+  RemoveOutcomeCommandSchema,
+  AttachMetricCommandSchema,
+  DetachMetricCommandSchema,
+  VerifyElementCommandSchema,
+  BindAgentCommandSchema,
+  UnbindAgentCommandSchema,
+  SetPurposeCommandSchema,
+  ClearPurposeCommandSchema,
+  AddHardLimitCommandSchema,
+  RemoveHardLimitCommandSchema,
+  AddDetailPageCommandSchema,
+  UpdateDetailPageCommandSchema,
+  RemoveDetailPageCommandSchema,
+  AttachChildJourneyCommandSchema,
+  DetachChildJourneyCommandSchema,
+]);
+
+/** The record commands (3.5): applied to a journey's records, never part of a snapshot. */
+export const RecordCommandSchema = z.discriminatedUnion('type', [
+  AddEvidenceCommandSchema,
+  RemoveEvidenceCommandSchema,
+  AddMetricCommandSchema,
+  RemoveMetricCommandSchema,
+  SetMetricSeriesCommandSchema,
+]);
+
+/** The workspace commands (3.6): they create services and journeys and can't be undone. */
+export const WorkspaceCommandSchema = z.discriminatedUnion('type', [
+  CreateServiceCommandSchema,
+  CreateJourneyCommandSchema,
+]);
+
+export const AnyCommandSchema = z.discriminatedUnion('type', [
+  ...CommandSchema.options,
+  ...RecordCommandSchema.options,
+  ...WorkspaceCommandSchema.options,
+]);
+
+export type Command = z.infer<typeof CommandSchema>;
+export type RecordCommand = z.infer<typeof RecordCommandSchema>;
+export type WorkspaceCommand = z.infer<typeof WorkspaceCommandSchema>;
+export type AnyCommand = z.infer<typeof AnyCommandSchema>;
+
+/** The union member with the given `type`. */
+export type CommandOf<T extends AnyCommand['type']> = Extract<AnyCommand, { type: T }>;
+
+// --- Type-name lists ---------------------------------------------------------------------------
+
+export const BLUEPRINT_COMMAND_TYPES = [
+  'addStage',
+  'renameStage',
+  'moveStage',
+  'removeStage',
+  'addLane',
+  'moveLane',
+  'removeLane',
+  'addElement',
+  'updateElement',
+  'moveElement',
+  'removeElement',
+  'linkElements',
+  'unlinkElements',
+  'setIntendedOutcome',
+  'addOutcome',
+  'removeOutcome',
+  'attachMetric',
+  'detachMetric',
+  'verifyElement',
+  'bindAgent',
+  'unbindAgent',
+  'setPurpose',
+  'clearPurpose',
+  'addHardLimit',
+  'removeHardLimit',
+  'addDetailPage',
+  'updateDetailPage',
+  'removeDetailPage',
+  'attachChildJourney',
+  'detachChildJourney',
+] as const satisfies readonly Command['type'][];
+
+export const RECORD_COMMAND_TYPES = [
+  'addEvidence',
+  'removeEvidence',
+  'addMetric',
+  'removeMetric',
+  'setMetricSeries',
+] as const satisfies readonly RecordCommand['type'][];
+
+export const WORKSPACE_COMMAND_TYPES = [
+  'createService',
+  'createJourney',
+] as const satisfies readonly WorkspaceCommand['type'][];

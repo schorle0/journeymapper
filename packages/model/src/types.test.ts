@@ -1,0 +1,150 @@
+import { describe, expectTypeOf, it } from 'vitest';
+import type { z } from 'zod';
+
+import {
+  ActorSchema,
+  AgentBindingSchema,
+  BranchSchema,
+  CommandErrorSchema,
+  ConflictSchema,
+  DecisionSchema,
+  DetailPageSchema,
+  DomainEventSchema,
+  ElementSchema,
+  ElementTypeSchema,
+  EntityKindSchema,
+  ErrorCodeSchema,
+  EvidenceSchema,
+  EvidenceStrengthSchema,
+  FreshnessSchema,
+  GapSchema,
+  HardLimitSchema,
+  ImpactSummarySchema,
+  InvariantViolationSchema,
+  InvestigationSchema,
+  JourneyRecordsSchema,
+  JourneySchema,
+  JourneySnapshotSchema,
+  LaneKindSchema,
+  LaneSchema,
+  LinkSchema,
+  LintIssueSchema,
+  LintRuleSchema,
+  LogEntrySchema,
+  MetricSchema,
+  OutcomeSchema,
+  ProposalSchema,
+  PurposeSchema,
+  ServiceSchema,
+  StageSchema,
+  SuggestionSchema,
+  VersionSchema,
+} from './schemas/index.js';
+import type {
+  Actor,
+  AgentBinding,
+  Branch,
+  CommandError,
+  Conflict,
+  Decision,
+  DetailPage,
+  DomainEvent,
+  Element,
+  ElementType,
+  EntityKind,
+  ErrorCode,
+  Evidence,
+  EvidenceStrength,
+  Freshness,
+  Gap,
+  HardLimit,
+  ImpactSummary,
+  InvariantViolation,
+  Investigation,
+  Journey,
+  JourneyRecords,
+  JourneySnapshot,
+  Lane,
+  LaneKind,
+  Link,
+  LintIssue,
+  LintRule,
+  LogEntry,
+  Metric,
+  Outcome,
+  Proposal,
+  Purpose,
+  Service,
+  Stage,
+  Suggestion,
+  Version,
+} from './types.js';
+
+// Each schema's inferred type must be the hand-written type: the schemas match the types
+// exactly. `expectTypeOf` is checked by `pnpm typecheck`; at runtime these tests only run the
+// calls, so a mismatch fails the typecheck, not the test run.
+describe('schemas match the hand-written types', () => {
+  it('actor and freshness', () => {
+    expectTypeOf<z.infer<typeof ActorSchema>>().toEqualTypeOf<Actor>();
+    expectTypeOf<z.infer<typeof FreshnessSchema>>().toEqualTypeOf<Freshness>();
+  });
+
+  it('service, purpose and journey', () => {
+    expectTypeOf<z.infer<typeof ServiceSchema>>().toEqualTypeOf<Service>();
+    expectTypeOf<z.infer<typeof PurposeSchema>>().toEqualTypeOf<Purpose>();
+    expectTypeOf<z.infer<typeof HardLimitSchema>>().toEqualTypeOf<HardLimit>();
+    expectTypeOf<z.infer<typeof JourneySchema>>().toEqualTypeOf<Journey>();
+  });
+
+  it('stages, lanes and elements', () => {
+    expectTypeOf<z.infer<typeof StageSchema>>().toEqualTypeOf<Stage>();
+    expectTypeOf<z.infer<typeof LaneKindSchema>>().toEqualTypeOf<LaneKind>();
+    expectTypeOf<z.infer<typeof LaneSchema>>().toEqualTypeOf<Lane>();
+    expectTypeOf<z.infer<typeof ElementTypeSchema>>().toEqualTypeOf<ElementType>();
+    expectTypeOf<z.infer<typeof ElementSchema>>().toEqualTypeOf<Element>();
+    expectTypeOf<z.infer<typeof AgentBindingSchema>>().toEqualTypeOf<AgentBinding>();
+    expectTypeOf<z.infer<typeof LinkSchema>>().toEqualTypeOf<Link>();
+  });
+
+  it('outcomes, metrics and evidence', () => {
+    expectTypeOf<z.infer<typeof OutcomeSchema>>().toEqualTypeOf<Outcome>();
+    expectTypeOf<z.infer<typeof MetricSchema>>().toEqualTypeOf<Metric>();
+    expectTypeOf<z.infer<typeof EvidenceStrengthSchema>>().toEqualTypeOf<EvidenceStrength>();
+    expectTypeOf<z.infer<typeof EvidenceSchema>>().toEqualTypeOf<Evidence>();
+  });
+
+  it('suggestions, branches, gaps and investigations', () => {
+    expectTypeOf<z.infer<typeof SuggestionSchema>>().toEqualTypeOf<Suggestion>();
+    expectTypeOf<z.infer<typeof BranchSchema>>().toEqualTypeOf<Branch>();
+    expectTypeOf<z.infer<typeof GapSchema>>().toEqualTypeOf<Gap>();
+    expectTypeOf<z.infer<typeof InvestigationSchema>>().toEqualTypeOf<Investigation>();
+  });
+
+  it('proposals, decisions and versions', () => {
+    expectTypeOf<z.infer<typeof ProposalSchema>>().toEqualTypeOf<Proposal>();
+    expectTypeOf<z.infer<typeof ImpactSummarySchema>>().toEqualTypeOf<ImpactSummary>();
+    expectTypeOf<z.infer<typeof DecisionSchema>>().toEqualTypeOf<Decision>();
+    expectTypeOf<z.infer<typeof VersionSchema>>().toEqualTypeOf<Version>();
+  });
+
+  it('snapshot, records and detail pages', () => {
+    expectTypeOf<z.infer<typeof JourneySnapshotSchema>>().toEqualTypeOf<JourneySnapshot>();
+    expectTypeOf<z.infer<typeof JourneyRecordsSchema>>().toEqualTypeOf<JourneyRecords>();
+    expectTypeOf<z.infer<typeof DetailPageSchema>>().toEqualTypeOf<DetailPage>();
+  });
+
+  it('events, errors, lint, conflicts and invariants', () => {
+    expectTypeOf<z.infer<typeof EntityKindSchema>>().toEqualTypeOf<EntityKind>();
+    expectTypeOf<z.infer<typeof DomainEventSchema>>().toEqualTypeOf<DomainEvent>();
+    expectTypeOf<z.infer<typeof ErrorCodeSchema>>().toEqualTypeOf<ErrorCode>();
+    expectTypeOf<z.infer<typeof CommandErrorSchema>>().toEqualTypeOf<CommandError>();
+    expectTypeOf<z.infer<typeof LintRuleSchema>>().toEqualTypeOf<LintRule>();
+    expectTypeOf<z.infer<typeof LintIssueSchema>>().toEqualTypeOf<LintIssue>();
+    expectTypeOf<z.infer<typeof ConflictSchema>>().toEqualTypeOf<Conflict>();
+    expectTypeOf<z.infer<typeof InvariantViolationSchema>>().toEqualTypeOf<InvariantViolation>();
+  });
+
+  it('log entries', () => {
+    expectTypeOf<z.infer<typeof LogEntrySchema>>().toEqualTypeOf<LogEntry>();
+  });
+});

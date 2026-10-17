@@ -1,7 +1,7 @@
 # MVP build spec
 
 > **Status: early thinking, expected to change.**
-> Copied on 16 Oct 2026 from the "MVP build spec" tab of Sebastian's Claude Doc, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ). The text below is unchanged apart from this note and two internal links. This file is now the source of truth for the MVP build, and the Doc is no longer updated: change the spec here, in conversation (D18).
+> Copied on 16 Oct 2026 from the "MVP build spec" tab of Sebastian's Claude Doc, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ). The text below was copied unchanged apart from this note and two internal links; later decisions are marked where they change it (D21 and D22 in the data model). This file is now the source of truth for the MVP build, and the Doc is no longer updated: change the spec here, in conversation (D18).
 >
 > Build it with the sebastians-orchestrator skill, following the working rules in [CLAUDE.md](../CLAUDE.md) (D19).
 >
@@ -99,7 +99,8 @@ type Freshness = {
   verifiedBy: Actor | { kind: 'feed'; source: string } | { kind: 'branch'; branchId: Id };
 };
 
-interface Service { id: Id; name: string; audience: string; purposeId?: Id; journeyIds: Id[] }
+// D21: purpose lives on each journey's snapshot, so the service no longer points to one.
+interface Service { id: Id; name: string; audience: string; journeyIds: Id[] }
 
 // MVP: three text fields plus hard limits. Ben Reason's nine levers come later.
 interface Purpose { id: Id; identity: string; intent: string; operations: string; hardLimits: HardLimit[] }
@@ -176,11 +177,18 @@ interface Decision {
 interface Version { id: Id; journeyId: Id; number: number; snapshot: JourneySnapshot; note: string; decisionId?: Id; releasedAt: string }
 
 // Normalised, keyed by id. Diff, impact and exports all work on snapshots.
+// D21: purpose (with its hard limits) and detail pages are part of the snapshot.
 interface JourneySnapshot {
   journey: Journey; stages: Record<Id, Stage>; lanes: Record<Id, Lane>;
   elements: Record<Id, Element>; links: Record<Id, Link>; outcomes: Record<Id, Outcome>;
+  purpose?: Purpose; detailPages: Record<Id, DetailPage>;
 }
+
+// D22: evidence and metrics are live records beside each journey, never inside a version.
+interface JourneyRecords { evidence: Record<Id, Evidence>; metrics: Record<Id, Metric> }
 ```
+
+Changed on 17 Oct 2026 by D21 and D22 (see [PLANNING.md](PLANNING.md#decisions)). The exact command payloads, inverses, invariants, lint rules, diff and log format are in [MODEL-CONTRACT.md](MODEL-CONTRACT.md).
 
 The optional detail level adds two fields to `Element` and one type. All of it can be empty: a blueprint is valid without any detail.
 

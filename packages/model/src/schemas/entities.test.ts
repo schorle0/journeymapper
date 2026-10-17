@@ -1,0 +1,595 @@
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+
+import type {
+  Actor,
+  AgentBinding,
+  DetailPage,
+  Element,
+  Evidence,
+  Freshness,
+  HardLimit,
+  Journey,
+  JourneyRecords,
+  JourneySnapshot,
+  Lane,
+  Link,
+  Metric,
+  Outcome,
+  Purpose,
+  Service,
+  Stage,
+} from '../types.js';
+import {
+  ActorSchema,
+  AgentBindingSchema,
+  DetailPageSchema,
+  ElementSchema,
+  EvidenceSchema,
+  FreshnessSchema,
+  HardLimitSchema,
+  IdSchema,
+  IdSetSchema,
+  IsoDateTimeSchema,
+  JourneyRecordsSchema,
+  JourneySchema,
+  JourneySnapshotSchema,
+  LaneSchema,
+  LinkSchema,
+  MetricSchema,
+  NonBlankSchema,
+  OutcomeSchema,
+  PurposeSchema,
+  ServiceSchema,
+  StageSchema,
+  ULID_PATTERN,
+} from './entities.js';
+
+// --- Fixtures ----------------------------------------------------------------------------------
+
+/** A valid ULID: `01HZZZ` plus 20 digits. */
+const id = (n: number): string => `01HZZZ${String(n).padStart(20, '0')}`;
+
+const AT = '2026-10-17T12:00:00.000Z';
+
+const person: Actor = { kind: 'person', userId: id(1) };
+const freshness: Freshness = { verifiedAt: AT, verifiedBy: person };
+
+const service: Service = {
+  id: id(10),
+  name: 'Frailty pathway',
+  audience: 'Older adults',
+  journeyIds: [id(11)],
+};
+const hardLimit: HardLimit = {
+  id: id(60),
+  text: 'Never discharge without a plan',
+  appliesTo: [id(30)],
+};
+const purpose: Purpose = {
+  id: id(50),
+  identity: 'We help older people stay independent.',
+  intent: 'Fewer avoidable admissions.',
+  operations: 'A single front door.',
+  hardLimits: [hardLimit],
+};
+const journey: Journey = {
+  id: id(11),
+  serviceId: id(10),
+  name: 'Admission to home',
+  stageIds: [id(20)],
+  laneIds: [id(21)],
+  gapThreshold: 3,
+};
+const stage: Stage = { id: id(20), name: 'Arrive', intendedOutcome: 'Seen quickly', order: 0 };
+const lane: Lane = { id: id(21), kind: 'person', name: 'Patient', order: 0 };
+const binding: AgentBinding = {
+  agentName: 'Triage assistant',
+  authority: 'assistive',
+  escalatesTo: 'Charge nurse',
+  accountableRole: 'Ward manager',
+};
+const element: Element = {
+  id: id(30),
+  stageId: id(20),
+  laneId: id(21),
+  slot: 0,
+  type: 'action',
+  title: 'Check in at reception',
+  freshness,
+};
+const link: Link = { id: id(31), from: id(30), to: id(32), kind: 'flow' };
+const outcome: Outcome = {
+  id: id(40),
+  stageId: id(20),
+  level: 'person',
+  statement: 'Seen within 15 minutes',
+  metricIds: [id(70)],
+};
+const metric: Metric = {
+  id: id(70),
+  name: 'Wait time',
+  unit: 'minutes',
+  source: 'manual',
+  synthetic: false,
+  series: [{ at: AT, value: 12.5 }],
+  threshold: { op: '<', value: 15 },
+};
+const evidence: Evidence = {
+  id: id(80),
+  attachedTo: id(30),
+  strength: 'anecdote',
+  summary: 'A nurse said so.',
+  source: 'Ward round',
+  addedBy: person,
+  addedAt: AT,
+};
+const detailPage: DetailPage = {
+  id: id(90),
+  elementId: id(30),
+  kind: 'manual',
+  title: 'Reception script',
+  body: '# Steps\n\n1. Greet.',
+  audienceRoles: ['Receptionist'],
+  refs: [
+    { label: 'Policy', url: 'https://example.org/policy' },
+    { label: 'EPR', system: 'Cerner' },
+  ],
+  freshness,
+};
+const snapshot: JourneySnapshot = {
+  journey,
+  stages: { [stage.id]: stage },
+  lanes: { [lane.id]: lane },
+  elements: { [element.id]: { ...element, detailIds: [detailPage.id] } },
+  links: {},
+  outcomes: {},
+  purpose,
+  detailPages: { [detailPage.id]: detailPage },
+};
+const records: JourneyRecords = {
+  evidence: { [evidence.id]: evidence },
+  metrics: { [metric.id]: metric },
+};
+
+// --- Helpers -----------------------------------------------------------------------------------
+
+interface Issue {
+  path: string;
+  code: string;
+}
+
+/** The issues Zod reports for a value, or null when the value is valid. */
+function issuesOf(schema: z.ZodType, value: unknown): Issue[] | null {
+  const result = schema.safeParse(value);
+  if (result.success) return null;
+  return result.error.issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code }));
+}
+
+/** A copy of an object without one key. */
+function without(value: object, key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([name]) => name !== key));
+}
+
+function expectRejected(schema: z.ZodType, value: unknown, path?: string): void {
+  const issues = issuesOf(schema, value);
+  expect(issues).not.toBeNull();
+  if (path !== undefined) {
+    expect(issues?.map((issue) => issue.path)).toContain(path);
+  }
+}
+
+// --- Tests -------------------------------------------------------------------------------------
+
+describe('valid entities', () => {
+  const cases: [string, z.ZodType, unknown][] = [
+    ['Actor (person)', ActorSchema, person],
+    ['Actor (assistant)', ActorSchema, { kind: 'assistant', client: 'claude-code' }],
+    ['Actor (agent)', ActorSchema, { kind: 'agent', agentId: id(2) }],
+    [
+      'Freshness (feed)',
+      FreshnessSchema,
+      { verifiedAt: AT, verifiedBy: { kind: 'feed', source: 'EPR' } },
+    ],
+    [
+      'Freshness (branch)',
+      FreshnessSchema,
+      { verifiedAt: AT, verifiedBy: { kind: 'branch', branchId: id(3) } },
+    ],
+    ['Service', ServiceSchema, service],
+    ['Purpose', PurposeSchema, purpose],
+    ['HardLimit', HardLimitSchema, hardLimit],
+    ['Journey', JourneySchema, journey],
+    ['Journey with officialVersionId', JourneySchema, { ...journey, officialVersionId: id(4) }],
+    ['Stage with an empty intendedOutcome', StageSchema, { ...stage, intendedOutcome: '' }],
+    ['Lane', LaneSchema, lane],
+    ['AgentBinding with an empty escalatesTo', AgentBindingSchema, { ...binding, escalatesTo: '' }],
+    ['Element', ElementSchema, element],
+    [
+      'Element with every optional field',
+      ElementSchema,
+      {
+        ...element,
+        description: 'At the front desk',
+        ownerRole: 'Receptionist',
+        agent: binding,
+        detailIds: [id(90)],
+        childJourneyId: id(12),
+      },
+    ],
+    ['Link', LinkSchema, link],
+    ['Outcome', OutcomeSchema, outcome],
+    ['Metric', MetricSchema, metric],
+    ['Metric without threshold', MetricSchema, { ...metric, threshold: undefined }],
+    ['Evidence', EvidenceSchema, evidence],
+    ['DetailPage', DetailPageSchema, detailPage],
+    ['JourneySnapshot', JourneySnapshotSchema, snapshot],
+    ['JourneyRecords', JourneyRecordsSchema, records],
+  ];
+
+  it.each(cases)('%s parses', (_name, schema, value) => {
+    expect(schema.safeParse(value).success).toBe(true);
+  });
+
+  it('keeps the data as given', () => {
+    expect(ElementSchema.parse(element)).toStrictEqual(element);
+    expect(JourneySnapshotSchema.parse(snapshot)).toStrictEqual(snapshot);
+    expect(JourneyRecordsSchema.parse(records)).toStrictEqual(records);
+  });
+});
+
+describe('strict objects', () => {
+  const cases: [string, z.ZodType, unknown][] = [
+    ['Actor', ActorSchema, person],
+    ['Freshness', FreshnessSchema, freshness],
+    ['Service', ServiceSchema, service],
+    ['Purpose', PurposeSchema, purpose],
+    ['HardLimit', HardLimitSchema, hardLimit],
+    ['Journey', JourneySchema, journey],
+    ['Stage', StageSchema, stage],
+    ['Lane', LaneSchema, lane],
+    ['AgentBinding', AgentBindingSchema, binding],
+    ['Element', ElementSchema, element],
+    ['Link', LinkSchema, link],
+    ['Outcome', OutcomeSchema, outcome],
+    ['Metric', MetricSchema, metric],
+    ['Evidence', EvidenceSchema, evidence],
+    ['DetailPage', DetailPageSchema, detailPage],
+    ['JourneySnapshot', JourneySnapshotSchema, snapshot],
+    ['JourneyRecords', JourneyRecordsSchema, records],
+  ];
+
+  it.each(cases)('%s rejects an unknown key', (_name, schema, value) => {
+    const issues = issuesOf(schema, { ...(value as object), unknownKey: 1 });
+    expect(issues?.map((issue) => issue.code)).toContain('unrecognized_keys');
+  });
+
+  it('rejects an unknown key in a nested object', () => {
+    expectRejected(
+      ElementSchema,
+      { ...element, freshness: { ...freshness, extra: true } },
+      'freshness',
+    );
+    expectRejected(
+      MetricSchema,
+      { ...metric, threshold: { op: '<', value: 1, extra: 1 } },
+      'threshold',
+    );
+  });
+
+  it('rejects an unknown kind of actor', () => {
+    expectRejected(ActorSchema, { kind: 'robot', userId: id(1) });
+    expectRejected(FreshnessSchema, { verifiedAt: AT, verifiedBy: { kind: 'robot' } });
+  });
+
+  it('rejects an actor with the fields of another kind', () => {
+    expectRejected(ActorSchema, { kind: 'person', client: 'claude-code' });
+  });
+});
+
+describe('ids', () => {
+  const valid = [
+    id(1),
+    '00000000000000000000000001',
+    '7ZZZZZZZZZZZZZZZZZZZZZZZZZ',
+    '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+  ];
+  const invalid: [string, string][] = [
+    ['lower case', id(1).toLowerCase()],
+    ['25 characters', id(1).slice(1)],
+    ['27 characters', `${id(1)}0`],
+    ['starts with 8', `8${id(1).slice(1)}`],
+    ['contains I', `${id(1).slice(0, 25)}I`],
+    ['contains L', `${id(1).slice(0, 25)}L`],
+    ['contains O', `${id(1).slice(0, 25)}O`],
+    ['contains U', `${id(1).slice(0, 25)}U`],
+    ['empty', ''],
+    ['has a space', ` ${id(1).slice(1)}`],
+    ['has a trailing newline', `${id(1)}\n`],
+  ];
+
+  it.each(valid)('accepts %s', (value) => {
+    expect(IdSchema.safeParse(value).success).toBe(true);
+    expect(ULID_PATTERN.test(value)).toBe(true);
+  });
+
+  it.each(invalid)('rejects an id that is %s', (_name, value) => {
+    expect(IdSchema.safeParse(value).success).toBe(false);
+    expect(ULID_PATTERN.test(value)).toBe(false);
+  });
+
+  it('rejects a non-string id', () => {
+    expect(IdSchema.safeParse(123).success).toBe(false);
+    expect(IdSchema.safeParse(null).success).toBe(false);
+  });
+
+  it('rejects a malformed id wherever an entity holds one', () => {
+    expectRejected(StageSchema, { ...stage, id: id(20).toLowerCase() }, 'id');
+    expectRejected(ElementSchema, { ...element, stageId: id(20).slice(1) }, 'stageId');
+    expectRejected(LinkSchema, { ...link, to: `8${id(32).slice(1)}` }, 'to');
+    expectRejected(JourneySchema, { ...journey, stageIds: ['nope'] }, 'stageIds.0');
+    expectRejected(ActorSchema, { kind: 'person', userId: 'local' }, 'userId');
+    expectRejected(
+      JourneySnapshotSchema,
+      { ...snapshot, stages: { 'not-an-id': stage } },
+      'stages.not-an-id',
+    );
+  });
+});
+
+describe('timestamps', () => {
+  const valid = ['2026-10-17T12:00:00.000Z', '2026-10-17T12:00:00Z', '2026-10-17T12:00:00.5Z'];
+  const invalid: [string, string][] = [
+    ['has no timezone', '2026-10-17T12:00:00'],
+    ['has no timezone and milliseconds', '2026-10-17T12:00:00.000'],
+    ['has an offset', '2026-10-17T14:00:00+02:00'],
+    ['is a date only', '2026-10-17'],
+    ['is not a date', 'yesterday'],
+    ['is not a real day', '2026-13-45T12:00:00Z'],
+    ['is empty', ''],
+  ];
+
+  it.each(valid)('accepts %s', (value) => {
+    expect(IsoDateTimeSchema.safeParse(value).success).toBe(true);
+  });
+
+  it.each(invalid)('rejects a datetime that %s', (_name, value) => {
+    expect(IsoDateTimeSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('rejects a datetime without a timezone wherever an entity holds one', () => {
+    expectRejected(
+      FreshnessSchema,
+      { ...freshness, verifiedAt: '2026-10-17T12:00:00' },
+      'verifiedAt',
+    );
+    expectRejected(EvidenceSchema, { ...evidence, addedAt: '2026-10-17T12:00:00' }, 'addedAt');
+    expectRejected(
+      MetricSchema,
+      { ...metric, series: [{ at: '2026-10-17T12:00:00', value: 1 }] },
+      'series.0.at',
+    );
+  });
+});
+
+describe('names and titles', () => {
+  const cases: [string, z.ZodType, unknown, string][] = [
+    ['Service.name', ServiceSchema, service, 'name'],
+    ['Journey.name', JourneySchema, journey, 'name'],
+    ['Stage.name', StageSchema, stage, 'name'],
+    ['Lane.name', LaneSchema, lane, 'name'],
+    ['Element.title', ElementSchema, element, 'title'],
+    ['DetailPage.title', DetailPageSchema, detailPage, 'title'],
+    ['Metric.name', MetricSchema, metric, 'name'],
+    ['AgentBinding.agentName', AgentBindingSchema, binding, 'agentName'],
+    ['AgentBinding.accountableRole', AgentBindingSchema, binding, 'accountableRole'],
+    ['HardLimit.text', HardLimitSchema, hardLimit, 'text'],
+  ];
+  const blanks = ['', ' ', '   ', '\t\n '];
+
+  describe.each(cases)('%s', (_name, schema, value, field) => {
+    it.each(blanks)('rejects the blank value %j', (blank) => {
+      expectRejected(schema, { ...(value as object), [field]: blank }, field);
+    });
+
+    it('accepts text with surrounding spaces and keeps them', () => {
+      const padded = { ...(value as object), [field]: '  Padded  ' };
+      expect(schema.parse(padded)).toStrictEqual(padded);
+    });
+  });
+
+  it('allows an empty value in the other text fields', () => {
+    expect(StageSchema.safeParse({ ...stage, intendedOutcome: '' }).success).toBe(true);
+    expect(AgentBindingSchema.safeParse({ ...binding, escalatesTo: '' }).success).toBe(true);
+    expect(ServiceSchema.safeParse({ ...service, audience: '' }).success).toBe(true);
+    expect(
+      PurposeSchema.safeParse({ ...purpose, identity: '', intent: '', operations: '' }).success,
+    ).toBe(true);
+    expect(EvidenceSchema.safeParse({ ...evidence, summary: '', source: '' }).success).toBe(true);
+    expect(
+      DetailPageSchema.safeParse({ ...detailPage, body: '', audienceRoles: [], refs: [] }).success,
+    ).toBe(true);
+  });
+
+  it('exports the blank check on its own', () => {
+    expect(NonBlankSchema.safeParse('a').success).toBe(true);
+    expect(NonBlankSchema.safeParse('  ').success).toBe(false);
+  });
+});
+
+describe('numbers', () => {
+  const bad: [string, number][] = [
+    ['negative', -1],
+    ['fractional', 1.5],
+    ['NaN', Number.NaN],
+    ['infinite', Number.POSITIVE_INFINITY],
+  ];
+
+  describe.each(bad)('a %s number', (_name, value) => {
+    it('is rejected as a slot', () => {
+      expectRejected(ElementSchema, { ...element, slot: value }, 'slot');
+    });
+    it('is rejected as a stage order', () => {
+      expectRejected(StageSchema, { ...stage, order: value }, 'order');
+    });
+    it('is rejected as a lane order', () => {
+      expectRejected(LaneSchema, { ...lane, order: value }, 'order');
+    });
+  });
+
+  it('accepts 0 and larger whole numbers for slot and order', () => {
+    expect(ElementSchema.safeParse({ ...element, slot: 0 }).success).toBe(true);
+    expect(ElementSchema.safeParse({ ...element, slot: 7 }).success).toBe(true);
+    expect(StageSchema.safeParse({ ...stage, order: 12 }).success).toBe(true);
+    expect(LaneSchema.safeParse({ ...lane, order: 12 }).success).toBe(true);
+  });
+
+  it('requires a gapThreshold of at least 1', () => {
+    expectRejected(JourneySchema, { ...journey, gapThreshold: 0 }, 'gapThreshold');
+    expectRejected(JourneySchema, { ...journey, gapThreshold: -3 }, 'gapThreshold');
+    expectRejected(JourneySchema, { ...journey, gapThreshold: 2.5 }, 'gapThreshold');
+    expect(JourneySchema.safeParse({ ...journey, gapThreshold: 1 }).success).toBe(true);
+  });
+
+  it('requires finite metric values', () => {
+    expectRejected(
+      MetricSchema,
+      { ...metric, series: [{ at: AT, value: Number.NaN }] },
+      'series.0.value',
+    );
+    expectRejected(
+      MetricSchema,
+      { ...metric, series: [{ at: AT, value: Number.POSITIVE_INFINITY }] },
+      'series.0.value',
+    );
+    expectRejected(
+      MetricSchema,
+      { ...metric, series: [{ at: AT, value: Number.NEGATIVE_INFINITY }] },
+      'series.0.value',
+    );
+    expectRejected(
+      MetricSchema,
+      { ...metric, threshold: { op: '>', value: Number.NaN } },
+      'threshold.value',
+    );
+  });
+
+  it('accepts negative and fractional metric values', () => {
+    const series = [
+      { at: AT, value: -3 },
+      { at: AT, value: 0.25 },
+    ];
+    expect(MetricSchema.safeParse({ ...metric, series }).success).toBe(true);
+  });
+});
+
+describe('id lists act as sets', () => {
+  const dup = [id(5), id(6), id(5)];
+
+  it('rejects a duplicate in IdSetSchema and accepts an empty or unique list', () => {
+    expect(IdSetSchema.safeParse(dup).success).toBe(false);
+    expect(IdSetSchema.safeParse([]).success).toBe(true);
+    expect(IdSetSchema.safeParse([id(5), id(6)]).success).toBe(true);
+  });
+
+  it('rejects a duplicate in metricIds', () => {
+    expectRejected(OutcomeSchema, { ...outcome, metricIds: dup }, 'metricIds');
+  });
+
+  it('rejects a duplicate in journeyIds, stageIds, laneIds, appliesTo and detailIds', () => {
+    expectRejected(ServiceSchema, { ...service, journeyIds: dup }, 'journeyIds');
+    expectRejected(JourneySchema, { ...journey, stageIds: dup }, 'stageIds');
+    expectRejected(JourneySchema, { ...journey, laneIds: dup }, 'laneIds');
+    expectRejected(HardLimitSchema, { ...hardLimit, appliesTo: dup }, 'appliesTo');
+    expectRejected(ElementSchema, { ...element, detailIds: dup }, 'detailIds');
+  });
+
+  it('does not require the other lists to be sets', () => {
+    expect(
+      DetailPageSchema.safeParse({ ...detailPage, audienceRoles: ['Nurse', 'Nurse'] }).success,
+    ).toBe(true);
+  });
+});
+
+describe('optional fields', () => {
+  it('accept a field that is absent', () => {
+    expect(ElementSchema.safeParse(element).success).toBe(true);
+    expect(JourneySchema.safeParse(journey).success).toBe(true);
+    expect(MetricSchema.safeParse({ ...metric, threshold: undefined }).success).toBe(true);
+  });
+
+  it('reject null where the type has no null', () => {
+    expectRejected(ElementSchema, { ...element, description: null }, 'description');
+    expectRejected(ElementSchema, { ...element, agent: null }, 'agent');
+    expectRejected(JourneySchema, { ...journey, officialVersionId: null }, 'officialVersionId');
+  });
+});
+
+describe('required fields', () => {
+  it('rejects an element without a freshness', () => {
+    expectRejected(ElementSchema, without(element, 'freshness'), 'freshness');
+  });
+
+  it('rejects an invalid enum value', () => {
+    expectRejected(ElementSchema, { ...element, type: 'swimlane' }, 'type');
+    expectRejected(LaneSchema, { ...lane, kind: 'overhead' }, 'kind');
+    expectRejected(LinkSchema, { ...link, kind: 'loop' }, 'kind');
+    expectRejected(OutcomeSchema, { ...outcome, level: 'team' }, 'level');
+    expectRejected(EvidenceSchema, { ...evidence, strength: 'hunch' }, 'strength');
+    expectRejected(AgentBindingSchema, { ...binding, authority: 'rogue' }, 'authority');
+    expectRejected(MetricSchema, { ...metric, source: 'api' }, 'source');
+    expectRejected(DetailPageSchema, { ...detailPage, kind: 'video' }, 'kind');
+  });
+});
+
+describe('JourneySnapshot', () => {
+  it('parses a snapshot with a stage, a lane, an element, a purpose with a hard limit and a detail page', () => {
+    const result = JourneySnapshotSchema.safeParse(snapshot);
+    expect(result.success).toBe(true);
+    expect(Object.keys(snapshot.stages)).toHaveLength(1);
+    expect(Object.keys(snapshot.lanes)).toHaveLength(1);
+    expect(Object.keys(snapshot.elements)).toHaveLength(1);
+    expect(snapshot.purpose?.hardLimits).toHaveLength(1);
+    expect(Object.keys(snapshot.detailPages)).toHaveLength(1);
+  });
+
+  it('rejects the same snapshot without detailPages', () => {
+    expectRejected(JourneySnapshotSchema, without(snapshot, 'detailPages'), 'detailPages');
+  });
+
+  it('accepts a snapshot without a purpose', () => {
+    expect(JourneySnapshotSchema.safeParse(without(snapshot, 'purpose')).success).toBe(true);
+  });
+
+  it('accepts an empty snapshot', () => {
+    const empty: JourneySnapshot = {
+      journey: { ...journey, stageIds: [], laneIds: [] },
+      stages: {},
+      lanes: {},
+      elements: {},
+      links: {},
+      outcomes: {},
+      detailPages: {},
+    };
+    expect(JourneySnapshotSchema.safeParse(empty).success).toBe(true);
+  });
+
+  it('rejects an invalid entity inside a record', () => {
+    expectRejected(
+      JourneySnapshotSchema,
+      { ...snapshot, stages: { [stage.id]: { ...stage, name: '  ' } } },
+      `stages.${stage.id}.name`,
+    );
+  });
+});
+
+describe('JourneyRecords', () => {
+  it('rejects a missing evidence or metrics record', () => {
+    expectRejected(JourneyRecordsSchema, { metrics: {} }, 'evidence');
+    expectRejected(JourneyRecordsSchema, { evidence: {} }, 'metrics');
+  });
+
+  it('accepts empty records', () => {
+    expect(JourneyRecordsSchema.safeParse({ evidence: {}, metrics: {} }).success).toBe(true);
+  });
+});
