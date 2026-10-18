@@ -42,4 +42,10 @@ For any multi-task implementation work in this repo, follow the sebastians-orche
 
 ## Git
 
-Work locally. Commit and merge into local `main` when Sebastian asks for it. Push to GitHub only on Sebastian's request.
+Work locally. Push to GitHub only on Sebastian's request. Merging into local `main` doesn't need asking (D23):
+
+- **Merge when work is finished and verified:** a milestone gate passes, or a self-contained change (docs, a decision record) is done and `pnpm check` is green. Commit on the session's branch first. Work in progress doesn't go to `main`.
+- **Check the main folder first.** It must be on `main` with a clean working tree (`git -C "<main folder>" status`). If Sebastian has uncommitted work there, stop and tell him instead of merging.
+- **Fast-forward only:** `git -C "<main folder>" merge --ff-only <branch>`, which works from a worktree session. If `main` has moved since the branch was cut, first merge `main` into the branch in the session's own worktree, resolve any conflicts there and run `pnpm check`, then fast-forward. Never resolve conflicts in the main folder.
+- **Tell Sebastian what landed**, in one line: the commit and how far `main` is ahead of GitHub.
+- Build sessions keep their own worktrees, so several can run side by side.
