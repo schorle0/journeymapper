@@ -208,7 +208,7 @@ function dependencyClosure(deps: readonly number[][], start: number, direction: 
 - **Dependencies.** Line `j` needs line `i` (`i < j`) when `j`'s payload holds, anywhere, an id that `i` creates (the R2 fields), other than `j`'s own created id; and when `j` is `addHardLimit`, `removeHardLimit` or `clearPurpose` and `i` is the line that creates the purpose because `base` has none. `lineDependencies` returns each line's direct needs, ascending.
 - `dependencyClosure(deps, i, 'needs')` is every line `i` needs, directly or through others; `'neededBy'` every line that needs `i`. Sorted, without `i`.
 
-A property ties these together: for any resolved suggestion and any selection closed under `needs`, no selected line fails with `NOT_FOUND` for an id the suggestion creates.
+A property ties these together: for any suggestion and any selection closed under `needs`, a selected line that fails with `NOT_FOUND` for an id the suggestion creates does so only because its creating line was ticked and failed for another reason, or because an earlier applied line removed it (a cascade, say). Id dependencies can't see those two, so they show in the preview as failed lines with their reason, and the first one is the root cause.
 
 ### 3.6 Context for Claude
 
