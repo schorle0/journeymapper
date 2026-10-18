@@ -231,7 +231,7 @@ Plain JSON for `get_blueprint_context`, `get_element_detail` and `list_journeys`
 
 **`blueprintContext`**, by depth:
 
-- **Depth 0, service:** `{ depth: 0, services: [...] }`, each service as in `journeyList` plus, for each journey, `stages: [{ id, name }]` and `health` (`journeyHealth(…).status`). A `service` focus keeps that service only. Other focus kinds and `journeyId` are ignored at depth 0.
+- **Depth 0, service:** `{ depth: 0, services: [...] }`, each service as in `journeyList` (without `pendingSuggestions`, which only `list_journeys` knows) plus, for each journey, `stages: [{ id, name }]` and `health` (`journeyHealth(…).status`). A `service` focus keeps that service only. Other focus kinds and `journeyId` are ignored at depth 0.
 - **Depth 1, journey:** `{ depth: 1, journey: { id, serviceId, name }, stages: [{ id, name, order, intendedOutcome }], lanes: [{ id, name, kind, order }], elements: [{ id, title, type, stageId, laneId, slot }], links: [{ id, kind, from, to, fromTitle, toTitle }] }`.
 - **Depth 2, stage:** depth 1, and each element gains `ownerRole`, `agent`, `freshness` (`{ verifiedAt, verifiedBy, days }` with `days` from `daysSinceVerified`), `childJourneyId`, `detailCount`; the context gains `outcomes: [{ id, stageId, level, statement, metricIds }]` and `purpose: { identity, intent, operations, hardLimits: [{ id, text, appliesTo }] }` when there is one. Optional fields are left out when absent.
 - **Depth 3, element:** depth 2, and each element gains `description` and `evidence: [{ id, strength, summary, source, addedAt, addedBy }]` (records attached to it); the context gains `metrics: [{ id, name, unit, synthetic, threshold, latest, health }]` for every metric the included outcomes name.
@@ -239,7 +239,7 @@ Plain JSON for `get_blueprint_context`, `get_element_detail` and `list_journeys`
 
 **The journey** is `focus`'s journey (the one that holds the focused stage, lane or element), else `journeyId`. For depths 1 to 4 one of them is needed; a mismatch between the two is `INVALID_COMMAND`, and an id that isn't found is `NOT_FOUND` with the model's plain message.
 
-**Focus** narrows the elements; stages and lanes are always all listed, because they're the frame Claude writes into. `journey` or none: every element. `stage`: the elements in that stage. `lane`: the elements in that lane. `element`: that element. Links: every link with at least one included end. Outcomes: those of the stages that hold an included element, or every stage's for a journey focus. The context records `focus` as given, and `version: 'draft'`.
+**Focus** narrows the elements; stages and lanes are always all listed, because they're the frame Claude writes into. `journey` or none: every element. `stage`: the elements in that stage. `lane`: the elements in that lane. `element`: that element. Links: every link with at least one included end. Outcomes: those of the stages that hold an included element, and always a focused stage's own; every stage's for a journey focus or none. The context records `focus` as given, and `version: 'draft'`.
 
 **`elementDetail`**: `{ journeyId, element: { id, title, type, stageId, laneId }, detailPages: [...as depth 4], childJourney?: { id, name, stages: [{ id, name }], elementCount } }`. An unknown element is `NOT_FOUND`.
 
@@ -477,7 +477,7 @@ rejectSuggestion(id: Id): Promise<ApiResult<{ suggestion: Suggestion }>>;
 
 - The store fetches `GET /api/suggestions?status=pending` on `start()`, on every `hello`, and on a `suggestion` event whose rev is above the current one. Refreshes coalesce like state refreshes do, and an older response is dropped.
 - Accept and reject count in `pending`, set `lastError` on failure, and resolve after both the state and the suggestions have been refetched.
-- History (`src/details/helpers.ts`, `HistoryList`): an entry with `source.kind === 'suggestion'` reads `From Claude's suggestion`, after the usual label.
+- History (`src/details/helpers.ts`, `HistoryList`): `historySource(entry)` is `From Claude's suggestion` for an entry with `source.kind === 'suggestion'`, else null, and the list shows it as its own line under the entry's label.
 
 ### 8.2 The review model
 

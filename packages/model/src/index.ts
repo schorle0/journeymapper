@@ -6,6 +6,7 @@ export const MODEL_PACKAGE = '@journeymapper/model';
 export { apply, applyAll } from './apply/index.js';
 export { applyRecord } from './apply/records.js';
 export type { ApplyRecordResult } from './apply/records.js';
+export * from './context/index.js';
 export * from './diff.js';
 export { diffToCommands } from './diff-to-commands.js';
 export * from './freshness.js';
