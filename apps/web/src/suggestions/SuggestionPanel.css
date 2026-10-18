@@ -1,0 +1,210 @@
+/* The Suggestions panel: the inbox and a suggestion's review (MCP contract 8.3). It stands in
+   the side panel's place, so it has the side panel's width and look (APP-CONTRACT 9.1, 6.2) and
+   scrolls on its own. Colours, spacing and type are tokens only; nothing here moves, so there is
+   nothing for prefers-reduced-motion to turn off. The base styles give everything focusable a
+   visible ring. Text on every surface here has at least 4.5:1 contrast. */
+.jm-suggestions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  width: 360px;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--jm-space-4);
+  border-left: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+}
+
+/* The panel scrolls rather than squashing what is in it. */
+.jm-suggestions > * {
+  flex: none;
+}
+
+.jm-suggestions__title {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-suggestions__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-suggestions__note {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-suggestions__back {
+  align-self: flex-start;
+}
+
+.jm-suggestions__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}
+
+.jm-suggestions__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* --- The inbox ------------------------------------------------------------------------------ */
+
+.jm-suggestion-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-suggestion-item:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-suggestion-item__title {
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-suggestion-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--jm-space-2);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* A dot between who wrote it and when; the second declaration gives it an empty text alternative
+   where that is supported. */
+.jm-suggestion-item__meta > span + span::before {
+  content: '·';
+  content: '·' / '';
+  margin-right: var(--jm-space-2);
+}
+
+/* --- The review ----------------------------------------------------------------------------- */
+
+.jm-suggestions__source {
+  font-size: var(--jm-text-md);
+}
+
+/* The summary is a control, so it is at least 24 px tall. */
+.jm-suggestions__source summary {
+  min-height: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The text keeps its own line breaks and long lines wrap. It has no scroll box of its own: the
+   panel scrolls, so there is no second scroll area that the keyboard would have to reach. */
+.jm-suggestions__source-text {
+  margin: var(--jm-space-2) 0 0;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jm-suggestions__lines {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A line is a whole row to point at, at least 44 px tall. The row follows the pointer and the
+   keyboard focus, as the canvas does for the same line. */
+.jm-suggestion-line {
+  border-radius: var(--jm-radius-1);
+}
+
+.jm-suggestion-line:hover,
+.jm-suggestion-line:focus-within {
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-suggestion-line__label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--jm-space-3);
+  min-height: 44px;
+  padding: var(--jm-space-3) var(--jm-space-2);
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* 24 px square, the smallest touch target, and nudged up to sit on the first line of words. */
+.jm-suggestion-line__box {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0 0;
+  accent-color: var(--jm-color-accent);
+  cursor: pointer;
+}
+
+/* Lined up under the line's words. The message carries the meaning; the colour and the border
+   only back it up. */
+.jm-suggestion-line__problem {
+  margin: 0 var(--jm-space-2) var(--jm-space-2) calc(var(--jm-space-2) + 24px + var(--jm-space-3));
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-off-target);
+  overflow-wrap: anywhere;
+}
+
+/* The actions stay in view while a long list scrolls under them. The negative margins reach the
+   panel's edges, so nothing shows past the sides or underneath. */
+.jm-suggestions__footer {
+  position: sticky;
+  bottom: 0;
+  margin: 0 calc(-1 * var(--jm-space-4)) calc(-1 * var(--jm-space-4));
+  padding: var(--jm-space-3) var(--jm-space-4) var(--jm-space-4);
+  border-top: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+}
+
+/* A live region, so it is in the page even when empty and takes no room then. */
+.jm-suggestions__announcement {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-suggestions__announcement:not(:empty) {
+  margin-bottom: var(--jm-space-2);
+}
+
+.jm-suggestions__footer .jm-panel-error {
+  margin-bottom: var(--jm-space-2);
+}
+
+.jm-suggestions__reason {
+  margin: var(--jm-space-2) 0 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
