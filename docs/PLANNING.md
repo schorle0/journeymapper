@@ -85,7 +85,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Fourteen decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Fifteen decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -105,6 +105,7 @@ Fourteen decisions are settled and eight are open. Settled decisions date from 1
 | D20 | Progress tracking | A [roadmap tracker](https://claude.ai/artifact/K5VbC8GZFZaPumosYKGQXu) page, drawn from its own database. The orchestrator updates it after each wave, milestone gate and decision, prompted by a hook. Settled 17 Oct 2026 | Sebastian sees what's built and what's next without reading `tasks.md` |
 | D21 | Purpose and detail in the snapshot | Each journey's snapshot holds its purpose (with hard limits) and its detail pages. They change only through commands and decisions, and every version keeps them. `Service.purposeId` is dropped: each journey has its own purpose. Settled 17 Oct 2026 | Purpose changes go through decisions (the triple loop), detail is versioned like everything else, and exports from a released version need its hard limits |
 | D22 | Evidence and metrics are live records | Evidence and metric data sit beside each journey, not inside its versions. New evidence and CSV updates show at once everywhere, and Claude's `add_evidence` writes them directly. Outcomes point at metrics by id. Settled 17 Oct 2026 | Evidence is an observation, not a design choice: it shouldn't wait for a release, and Claude adding it must not change the draft |
+| D23 | Merging into main | Claude merges finished, verified work into local `main` without asking: at every milestone gate, and for self-contained changes once `pnpm check` is green. Fast-forward only, and only when the main folder is clean. Pushing to GitHub still waits for Sebastian. Settled 18 Oct 2026 | Sebastian shouldn't have to run merges by hand, and `main` should always hold the latest finished work |
 
 ### Open
 
@@ -636,3 +637,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 17 Oct 2026 | Settled D20 (progress tracking): added the roadmap tracker page, its update rules in `CLAUDE.md`, and a reminder hook in `scripts/hooks/` registered in `.claude/settings.json`. |
 | 17 Oct 2026 | M0 started. Settled D21 (purpose and detail pages in the journey snapshot) and D22 (evidence and metrics as live records). Added `docs/MODEL-CONTRACT.md` with the command, invariant, lint, diff and log contract, and `DECISIONS.md` for build choices. Updated the data model in the build spec to match. |
 | 17 Oct 2026 | M0 Foundations passed its gate: 14 tasks, 1,115 tests. Build choices B16 (test helpers subpath) and B17 (store journal and other writers) added to `DECISIONS.md`. |
+| 18 Oct 2026 | Settled D23 (merging into main): Claude merges finished, verified work into local `main` without asking; the Git rules in `CLAUDE.md` say how. M0 is in `main`. |
