@@ -15,6 +15,8 @@ import {
 } from './server.js';
 import { connectClient, connectModernClient, fakeApi } from './testing.js';
 import type { ConnectedClient } from './testing.js';
+import { PROMPTS } from './prompts/index.js';
+import { RESOURCES } from './resources/index.js';
 import { TOOLS } from './tools/index.js';
 import type { McpContext, ToolDefinition } from './tools/index.js';
 
@@ -81,8 +83,8 @@ describe('createMcpServer', () => {
   it('lists lint_blueprint with its title, annotations and described input', async () => {
     connected = await connectClient(createMcpServer({ api: fakeApi() }));
     const { tools } = await connected.client.listTools();
-    expect(tools.map((tool) => tool.name)).toStrictEqual(['lint_blueprint']);
-    const [lint] = tools;
+    expect(tools.map((tool) => tool.name)).toContain('lint_blueprint');
+    const lint = tools.find((tool) => tool.name === 'lint_blueprint');
     expect(lint?.title).toBe('Lint a journey');
     expect(lint?.annotations).toStrictEqual({ readOnlyHint: true, openWorldHint: false });
     expect(lint?.inputSchema).toMatchObject({
@@ -107,10 +109,16 @@ describe('createMcpServer', () => {
     }
   });
 
-  it('lists no prompts and no resources while their registries are empty', async () => {
+  it('lists every registry prompt and resource, and no resource templates', async () => {
     connected = await connectClient(createMcpServer({ api: fakeApi() }));
-    expect((await connected.client.listPrompts()).prompts).toStrictEqual([]);
-    expect((await connected.client.listResources()).resources).toStrictEqual([]);
+    const { prompts } = await connected.client.listPrompts();
+    expect(prompts.map((prompt) => prompt.name)).toStrictEqual(
+      PROMPTS.map((prompt) => prompt.name),
+    );
+    const { resources } = await connected.client.listResources();
+    expect(resources.map((resource) => resource.uri)).toStrictEqual(
+      RESOURCES.map((resource) => resource.uri),
+    );
     expect((await connected.client.listResourceTemplates()).resourceTemplates).toStrictEqual([]);
   });
 
@@ -119,7 +127,7 @@ describe('createMcpServer', () => {
     expect(connected.client.getProtocolEra()).toBe('modern');
     expect(connected.client.getInstructions()).toBe(MCP_SERVER_INSTRUCTIONS);
     const { tools } = await connected.client.listTools();
-    expect(tools.map((tool) => tool.name)).toStrictEqual(['lint_blueprint']);
+    expect(tools.map((tool) => tool.name)).toStrictEqual(TOOLS.map((tool) => tool.name));
   });
 });
 

@@ -228,7 +228,11 @@ describe('the stdio entry', () => {
     expect(messages[0]?.result).toMatchObject({
       serverInfo: { name: 'journeymapper', version: MCP_SERVER_VERSION },
     });
-    expect(messages[1]?.result).toMatchObject({ tools: [{ name: 'lint_blueprint' }] });
+    expect(messages[1]?.result).toMatchObject({
+      tools: expect.arrayContaining([
+        expect.objectContaining({ name: 'lint_blueprint' }),
+      ]) as unknown,
+    });
     expect(messages[2]?.result).toMatchObject({ structuredContent: { journeyId } });
   }, 30_000);
 

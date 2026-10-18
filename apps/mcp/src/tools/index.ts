@@ -2,7 +2,10 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/serv
 import type { z } from 'zod';
 
 import type { LocalApi } from '../api.js';
+import { getBlueprintContextTool } from './get-blueprint-context.js';
+import { getElementDetailTool } from './get-element-detail.js';
 import { lintBlueprintTool } from './lint-blueprint.js';
+import { listJourneysTool } from './list-journeys.js';
 
 // The tool registry (MCP-CONTRACT 7.5). Each tool lives in its own file in this folder and is
 // listed in `TOOLS`; `createMcpServer` registers every entry, so adding a tool never touches
@@ -36,4 +39,9 @@ export interface ToolDefinition<Input extends z.ZodObject = z.ZodObject> {
 }
 
 /** Every tool the MCP server offers, in the order `tools/list` shows them. */
-export const TOOLS: readonly ToolDefinition[] = Object.freeze([lintBlueprintTool]);
+export const TOOLS: readonly ToolDefinition[] = Object.freeze([
+  listJourneysTool,
+  getBlueprintContextTool,
+  getElementDetailTool,
+  lintBlueprintTool,
+]);
