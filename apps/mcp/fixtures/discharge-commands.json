@@ -1,0 +1,293 @@
+{
+  "newJourney": { "serviceId": "01M3TC5H00F0Q4SNSVWKEDY76B", "name": "Leaving hospital" },
+  "commands": [
+    { "type": "addStage", "stage": { "id": "$prepare", "name": "Prepare to leave" } },
+    { "type": "addStage", "stage": { "id": "$plan", "name": "Plan the day" } },
+    { "type": "addStage", "stage": { "id": "$leave", "name": "Leave the ward" } },
+    { "type": "addStage", "stage": { "id": "$settle", "name": "Settle in at home" } },
+    { "type": "addStage", "stage": { "id": "$follow", "name": "Follow up" } },
+
+    {
+      "type": "addLane",
+      "lane": { "id": "$person", "kind": "person", "name": "Older person and family" }
+    },
+    {
+      "type": "addLane",
+      "lane": { "id": "$front", "kind": "frontstage", "name": "Staff the person meets" }
+    },
+    {
+      "type": "addLane",
+      "lane": { "id": "$back", "kind": "backstage", "name": "Ward and community team" }
+    },
+    { "type": "addLane", "lane": { "id": "$data", "kind": "data", "name": "Records" } },
+    { "type": "addLane", "lane": { "id": "$agent", "kind": "agent", "name": "AI assistant" } },
+
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$ask-matters",
+        "stageId": "$prepare",
+        "laneId": "$front",
+        "type": "touchpoint",
+        "title": "Ask what matters most",
+        "description": "The ward nurse sits down with the older person and their family and asks what matters most to them.",
+        "ownerRole": "Ward nurse"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$say-matters",
+        "stageId": "$prepare",
+        "laneId": "$person",
+        "type": "action",
+        "title": "Say what matters most",
+        "ownerRole": "Older person"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$write-record",
+        "stageId": "$prepare",
+        "laneId": "$data",
+        "type": "system",
+        "title": "Write what matters in the shared care record",
+        "description": "The shared care record is the one place every service can read and add to.",
+        "ownerRole": "Ward nurse"
+      }
+    },
+
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$ring-family",
+        "stageId": "$plan",
+        "laneId": "$front",
+        "type": "touchpoint",
+        "title": "Ring the family to agree a date",
+        "ownerRole": "Discharge coordinator"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$check-meds",
+        "stageId": "$plan",
+        "laneId": "$back",
+        "type": "action",
+        "title": "Check the medicines against the hospital list",
+        "description": "The pharmacist sorts out any differences.",
+        "ownerRole": "Pharmacist"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$meds-pack",
+        "stageId": "$plan",
+        "laneId": "$back",
+        "type": "action",
+        "title": "Prepare the medicines pack and printed list",
+        "ownerRole": "Pharmacist"
+      }
+    },
+
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$ready",
+        "stageId": "$leave",
+        "laneId": "$back",
+        "type": "decision",
+        "title": "Is the person ready to go home today?",
+        "description": "The ward nurse looks at how the person is doing, whether the medicines are ready and whether the discharge coordinator has confirmed that the help and equipment are in place. If not, the date moves.",
+        "ownerRole": "Ward nurse"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$draft",
+        "stageId": "$leave",
+        "laneId": "$agent",
+        "type": "agentTask",
+        "title": "Draft the discharge summary",
+        "description": "The assistant drafts the summary from the notes in the shared care record. It never sends anything itself.",
+        "ownerRole": "Ward nurse",
+        "agent": {
+          "agentName": "AI assistant",
+          "authority": "assistive",
+          "escalatesTo": "Ward nurse",
+          "accountableRole": "Discharge coordinator"
+        }
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$sign-off",
+        "stageId": "$leave",
+        "laneId": "$back",
+        "type": "action",
+        "title": "Read, correct and sign off the summary",
+        "ownerRole": "Ward nurse"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$hand-over",
+        "stageId": "$leave",
+        "laneId": "$back",
+        "type": "handoff",
+        "title": "Hand the plan to the home care agency",
+        "description": "The home care worker gets the visit times, the medicines list and what matters to the person. The coordinator rings the agency to check it arrived.",
+        "ownerRole": "Discharge coordinator"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$go-home",
+        "stageId": "$leave",
+        "laneId": "$person",
+        "type": "action",
+        "title": "Go home",
+        "ownerRole": "Older person"
+      }
+    },
+
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$evening-visit",
+        "stageId": "$settle",
+        "laneId": "$front",
+        "type": "touchpoint",
+        "title": "Visit that evening to help them settle",
+        "description": "A meal, a wash and their medicines.",
+        "ownerRole": "Home care worker"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$visit-note",
+        "stageId": "$settle",
+        "laneId": "$data",
+        "type": "system",
+        "title": "Add a note to the shared care record",
+        "ownerRole": "Home care worker"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$routines",
+        "stageId": "$settle",
+        "laneId": "$person",
+        "type": "action",
+        "title": "Get back into their own routines",
+        "ownerRole": "Older person"
+      }
+    },
+
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$gp-summary",
+        "stageId": "$follow",
+        "laneId": "$back",
+        "type": "action",
+        "title": "Receive the signed summary",
+        "ownerRole": "GP"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$gp-sees",
+        "stageId": "$follow",
+        "laneId": "$front",
+        "type": "touchpoint",
+        "title": "See the person within a week",
+        "ownerRole": "GP"
+      }
+    },
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$repeats",
+        "stageId": "$follow",
+        "laneId": "$back",
+        "type": "action",
+        "title": "Update the repeat prescriptions",
+        "description": "Matched to the new medicines list.",
+        "ownerRole": "GP"
+      }
+    },
+
+    {
+      "type": "linkElements",
+      "link": { "from": "$ask-matters", "to": "$say-matters", "kind": "flow" }
+    },
+    {
+      "type": "linkElements",
+      "link": { "from": "$say-matters", "to": "$write-record", "kind": "flow" }
+    },
+    {
+      "type": "linkElements",
+      "link": { "from": "$write-record", "to": "$ring-family", "kind": "flow" }
+    },
+    {
+      "type": "linkElements",
+      "link": { "from": "$check-meds", "to": "$meds-pack", "kind": "flow" }
+    },
+    { "type": "linkElements", "link": { "from": "$ring-family", "to": "$ready", "kind": "flow" } },
+    { "type": "linkElements", "link": { "from": "$meds-pack", "to": "$ready", "kind": "flow" } },
+    { "type": "linkElements", "link": { "from": "$ready", "to": "$draft", "kind": "flow" } },
+    { "type": "linkElements", "link": { "from": "$ready", "to": "$go-home", "kind": "flow" } },
+    { "type": "linkElements", "link": { "from": "$draft", "to": "$sign-off", "kind": "flow" } },
+    {
+      "type": "linkElements",
+      "link": { "from": "$draft", "to": "$sign-off", "kind": "escalation" }
+    },
+    { "type": "linkElements", "link": { "from": "$sign-off", "to": "$hand-over", "kind": "flow" } },
+    {
+      "type": "linkElements",
+      "link": { "from": "$hand-over", "to": "$evening-visit", "kind": "handoff" }
+    },
+    {
+      "type": "linkElements",
+      "link": { "from": "$sign-off", "to": "$gp-summary", "kind": "handoff" }
+    },
+    {
+      "type": "linkElements",
+      "link": { "from": "$evening-visit", "to": "$visit-note", "kind": "flow" }
+    },
+    {
+      "type": "linkElements",
+      "link": { "from": "$evening-visit", "to": "$routines", "kind": "flow" }
+    },
+    { "type": "linkElements", "link": { "from": "$gp-summary", "to": "$gp-sees", "kind": "flow" } },
+    { "type": "linkElements", "link": { "from": "$gp-sees", "to": "$repeats", "kind": "flow" } },
+
+    {
+      "type": "addOutcome",
+      "outcome": {
+        "stageId": "$settle",
+        "level": "person",
+        "statement": "The older person feels safe and looked after in their first days at home, and the family knows who to call."
+      }
+    },
+    {
+      "type": "addOutcome",
+      "outcome": {
+        "stageId": "$follow",
+        "level": "business",
+        "statement": "Fewer people come back to hospital because something was missed."
+      }
+    }
+  ]
+}

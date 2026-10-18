@@ -163,7 +163,16 @@ function elementChanges(patch: CommandOf<'updateElement'>['patch']): string[] {
     changes.push(`make it ${withArticle(ELEMENT_TYPE_WORDS[patch.type])}`);
   }
   if (patch.description !== undefined) {
-    changes.push(patch.description === null ? 'remove the description' : 'set the description');
+    if (patch.description === null) {
+      changes.push('remove the description');
+    } else {
+      // The new text itself, so the person can judge the line without opening anything.
+      changes.push(
+        hasText(patch.description)
+          ? `set the description to ${quote(patch.description)}`
+          : 'set an empty description',
+      );
+    }
   }
   if (patch.ownerRole !== undefined) {
     changes.push(

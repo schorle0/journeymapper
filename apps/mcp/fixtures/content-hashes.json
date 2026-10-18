@@ -1,0 +1,14 @@
+{
+  "map_document": {
+    "version": 1,
+    "sha256": "fe0fbbe7662f9e9d4762342fbd94ccb41706e91360380685413fbbfd24eadcec"
+  },
+  "structure_account": {
+    "version": 1,
+    "sha256": "1ccaa871b0ae5ed1937f41a01ae262d766d1f8cb14a8956ee8977afa48f86673"
+  },
+  "guide/modelling": {
+    "version": 1,
+    "sha256": "781befe9624956c3d118a5d40723472fa00442983af1133082a9becf2312cbb8"
+  }
+}

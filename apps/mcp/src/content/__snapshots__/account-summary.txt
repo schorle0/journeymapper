@@ -1,0 +1,5 @@
+Add 'Do a last check before the decision' in Backstage, Return home
+Link 'Do a last check before the decision' to 'Decide if they are ready to go home'
+Change 'Call the family': set the description to 'The ward nurse phones the family the afternoon before to gi…'; set the owner role to 'Ward nurse'
+Change 'Hand over to home care': set the description to 'The discharge coordinator passes the plan to the home care …'
+Add a handoff from 'Hand over to home care' to 'Start the home care visits'

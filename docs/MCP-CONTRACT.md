@@ -160,7 +160,7 @@ One line per command, in plain English, naming things as they are just before th
 | `addLane` | `Add the agent lane 'AI agents'`, placed like stages (`before …`, `after …`); the kind is the lane kind's own word |
 | `moveLane`, `removeLane` | As for stages: `Move the lane 'Data' to position 2 of 6`; `Remove the lane 'Data'` plus ` and the 3 elements in it` |
 | `addElement` | `Add 'Call the family' in Frontstage, Return home` for an action; other types name it: `Add the decision 'Ready to go home?' in Backstage, Return home`, `the touchpoint`, `the handoff`, `the system`, `the agent task` |
-| `updateElement` | `Change 'X': ` then the changes joined by `; `: `rename it 'Y'`, `make it a decision`, `set the description`, `remove the description`, `set the owner role to 'Ward nurse'`, `remove the owner role` |
+| `updateElement` | `Change 'X': ` then the changes joined by `; `: `rename it 'Y'`, `make it a decision`, `set the description to 'text'` (`set an empty description` for blank text), `remove the description`, `set the owner role to 'Ward nurse'`, `remove the owner role` |
 | `moveElement` | `Move 'X' to Backstage, Cared for`; within its own cell, `Move 'X' to position 2 in its cell` |
 | `removeElement` | `Remove 'X' from Frontstage, Return home`, plus ` and its 2 links` when it has any |
 | `linkElements` | flow: `Link 'A' to 'B'`; handoff: `Add a handoff from 'A' to 'B'`; escalation: `Add an escalation from 'A' to 'B'` |

@@ -1,0 +1,46 @@
+Add the stage 'Prepare to leave'
+Add the stage 'Plan the day' after 'Prepare to leave'
+Add the stage 'Leave the ward' after 'Plan the day'
+Add the stage 'Settle in at home' after 'Leave the ward'
+Add the stage 'Follow up' after 'Settle in at home'
+Add the person lane 'Older person and family'
+Add the frontstage lane 'Staff the person meets' after 'Older person and family'
+Add the backstage lane 'Ward and community team' after 'Staff the person meets'
+Add the data lane 'Records' after 'Ward and community team'
+Add the agent lane 'AI assistant' after 'Records'
+Add the touchpoint 'Ask what matters most' in Staff the person meets, Prepare to leave
+Add 'Say what matters most' in Older person and family, Prepare to leave
+Add the system 'Write what matters in the shared care record' in Records, Prepare to leave
+Add the touchpoint 'Ring the family to agree a date' in Staff the person meets, Plan the day
+Add 'Check the medicines against the hospital list' in Ward and community team, Plan the day
+Add 'Prepare the medicines pack and printed list' in Ward and community team, Plan the day
+Add the decision 'Is the person ready to go home today?' in Ward and community team, Leave the ward
+Add the agent task 'Draft the discharge summary' in AI assistant, Leave the ward
+Add 'Read, correct and sign off the summary' in Ward and community team, Leave the ward
+Add the handoff 'Hand the plan to the home care agency' in Ward and community team, Leave the ward
+Add 'Go home' in Older person and family, Leave the ward
+Add the touchpoint 'Visit that evening to help them settle' in Staff the person meets, Settle in at home
+Add the system 'Add a note to the shared care record' in Records, Settle in at home
+Add 'Get back into their own routines' in Older person and family, Settle in at home
+Add 'Receive the signed summary' in Ward and community team, Follow up
+Add the touchpoint 'See the person within a week' in Staff the person meets, Follow up
+Add 'Update the repeat prescriptions' in Ward and community team, Follow up
+Link 'Ask what matters most' to 'Say what matters most'
+Link 'Say what matters most' to 'Write what matters in the shared care record'
+Link 'Write what matters in the shared care record' to 'Ring the family to agree a date'
+Link 'Check the medicines against the hospital list' to 'Prepare the medicines pack and printed list'
+Link 'Ring the family to agree a date' to 'Is the person ready to go home today?'
+Link 'Prepare the medicines pack and printed list' to 'Is the person ready to go home today?'
+Link 'Is the person ready to go home today?' to 'Draft the discharge summary'
+Link 'Is the person ready to go home today?' to 'Go home'
+Link 'Draft the discharge summary' to 'Read, correct and sign off the summary'
+Add an escalation from 'Draft the discharge summary' to 'Read, correct and sign off the summary'
+Link 'Read, correct and sign off the summary' to 'Hand the plan to the home care agency'
+Add a handoff from 'Hand the plan to the home care agency' to 'Visit that evening to help them settle'
+Add a handoff from 'Read, correct and sign off the summary' to 'Receive the signed summary'
+Link 'Visit that evening to help them settle' to 'Add a note to the shared care record'
+Link 'Visit that evening to help them settle' to 'Get back into their own routines'
+Link 'Receive the signed summary' to 'See the person within a week'
+Link 'See the person within a week' to 'Update the repeat prescriptions'
+Add a person outcome to 'Settle in at home': 'The older person feels safe and looked after in their first…'
+Add a business outcome to 'Follow up': 'Fewer people come back to hospital because something was mi…'

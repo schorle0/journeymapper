@@ -1,0 +1,269 @@
+import { CONTENT_VERSIONS } from './versions.js';
+
+// The modelling guide's text (MCP-CONTRACT 7.7): written for Claude, served as the resource
+// journeymapper://guide/modelling and embedded in both prompts, so Claude Code and Claude
+// Desktop get the same rules. Its heading and the resource's title take the version from
+// CONTENT_VERSIONS.
+//
+// Changing any character changes the hash that content.test.ts checks: bump the version in
+// versions.ts and record the new hash in fixtures/content-hashes.json. The command table in
+// section 11 is checked against the model's draft schemas, and the worked example in section 12
+// and the error in section 13 against resolveDraft, so none of them can drift unnoticed.
+
+const GUIDE_VERSION = CONTENT_VERSIONS['guide/modelling'];
+
+/** The modelling guide, as Markdown. */
+export const MODELLING_GUIDE = `# Modelling guide (v${GUIDE_VERSION})
+
+Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. Everything you write becomes a suggestion that a person reviews in the app, so write for someone who will approve or reject it line by line.
+
+## The tools
+
+- \`list_journeys\`: the services and journeys with their ids. Start here.
+- \`get_blueprint_context\`: a journey's draft as JSON. \`depth\` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence and metrics. Depth 4 adds detail pages and child journeys. \`focus\` narrows the elements to one stage, lane or element.
+- \`get_element_detail\`: one element's detail pages and child journey.
+- \`lint_blueprint\`: the lint warnings for a journey's draft.
+- \`list_suggestions\`: the suggestions already filed and what became of them.
+- \`suggest_changes\`: files your draft commands as one suggestion.
+
+Every tool except \`suggest_changes\` only reads. Use ids exactly as the tools give them. Never make one up.
+
+## 1. What a journey is here
+
+A service holds journeys, and a journey belongs to one service. A journey is a grid.
+
+- Stages run across, left to right, in the order the person served goes through them. A stage has a name and an intended outcome: a sentence about what the stage should achieve for that person.
+- Lanes run down, top to bottom. A lane has a name and one of six kinds (section 2).
+- Elements are the steps. An element sits in one cell, where one stage meets one lane, and takes its place in that cell by its slot: 0 for the first, 1 for the second, and so on. There are no coordinates anywhere. A step's place is its stage, its lane and its slot.
+- Links join elements: this step leads to that one.
+- A stage can hold outcomes. A journey can have a purpose with hard limits. An element can have detail pages and a child journey.
+
+A journey has one working draft. It is what \`get_blueprint_context\` reads and what a suggestion changes.
+
+Everything has an id: 26 capital letters and digits. Ids of things that already exist come from the tools. For things you create, use placeholders (section 10).
+
+## 2. Lane kinds
+
+| Kind | Use it for |
+| --- | --- |
+| \`person\` | What the person served does in each stage, and how it feels to them. |
+| \`frontstage\` | What the person served sees and meets: the calls, visits, letters, forms and the staff they deal with. |
+| \`backstage\` | Work staff do that the person doesn't see: checks, decisions, handoffs between teams. |
+| \`support\` | Work and resources that make the rest possible and sit outside the main team, such as transport, equipment or a volunteer service. |
+| \`data\` | The systems, records and data feeds the work reads or writes. |
+| \`agent\` | Work an AI agent does. The only kind of lane an \`agentTask\` can sit in. |
+
+Add only the kinds the text needs, and keep them in this order from top to bottom: person, frontstage, backstage, support, data, agent. A lane's name is free text. Use the text's own words, for example "Ward staff".
+
+## 3. Element types
+
+| Type | Use it for |
+| --- | --- |
+| \`action\` | A step someone does. Use it when nothing else fits. |
+| \`touchpoint\` | A moment where the person served and the service meet: a call, a visit, a letter, a form. |
+| \`handoff\` | Work or responsibility passing from one role or team to another. Link it to the step that receives it with a \`handoff\` link. |
+| \`decision\` | A point where someone chooses. Lint warns about a decision backed only by assumption or anecdote. A suggestion can't add evidence, so if the text gives none for a decision, say so in your reply. |
+| \`system\` | A system, record or data store the work reads or updates. Usually in the \`data\` lane. |
+| \`agentTask\` | Work an AI agent does. It needs an \`agent\` lane and an agent binding. |
+
+Titles are short: a verb and what it acts on, such as "Call the family". An element can also have a description of one or two sentences, an owner role, and freshness.
+
+The owner role is the role that does the step, such as "Ward nurse". It is a job, never a person's name. Give one when the text names who does the step, and leave it out when it doesn't.
+
+An agent binding is \`{ agentName, authority, escalatesTo, accountableRole }\`. \`authority\` is one of \`assistive\`, \`collaborative\`, \`delegated\` or \`autonomous\`, from least to most independent. Use the least independent one the text supports. When the text doesn't say, use \`assistive\` and tell the person you chose it. \`escalatesTo\` is the role the agent hands over to when it can't go on. \`accountableRole\` is the role answerable for what the agent does, and it can't be blank.
+
+## 4. Slots and positions
+
+Positions are insertion points. \`order\` (stages and lanes), \`slot\` (elements in a cell) and \`index\` (a place in a list, such as a purpose's hard limits, an element's detail pages or an outcome's metrics) are 0-based positions in the list as it is, from 0 to its length. Put something at position 1 and it becomes second, and what was second becomes third. Removing something closes the gap. So the orders of stages and lanes are always 0 to n−1, and so are the slots in a cell.
+
+Leave a position out and the new thing goes at the end. \`stage.order\` in \`addStage\`, \`lane.order\` in \`addLane\`, \`element.slot\` in \`addElement\` and \`slot\` in \`moveElement\` can be left out. The optional \`index\` fields stay optional as they are. \`toIndex\` in \`moveStage\` and \`moveLane\` is required.
+
+A position refers to the list as it is when its command is reached, after the commands before it in the same suggestion. A position past the end is an error (\`INVALID_POSITION\`). For \`moveElement\` the limit is the number of elements already in the target cell, not counting the one you move.
+
+The simplest way to get the order right: write stages and lanes in the order they should appear, write the elements of each cell in the order they happen, and leave every position out.
+
+## 5. Links
+
+A link goes from one element to another and has a kind.
+
+- \`flow\`: the work, or the person, moves on from this step to that one.
+- \`handoff\`: work passes from one role or team to another. It goes from the step that hands over to the step that receives.
+- \`escalation\`: when this step can't settle something, it goes to that step. For example, from an \`agentTask\` to the step where the role it escalates to works.
+
+A link can join elements in different stages and lanes. Both ends must be elements. No element links to itself, and no two links have the same \`from\`, \`to\` and \`kind\` (the same pair can have a \`flow\` link and an \`escalation\` link). Removing an element removes its links. Lint warns about a \`handoff\` element with no outgoing \`handoff\` or \`flow\` link.
+
+## 6. Outcomes, purpose and hard limits
+
+**Intended outcome.** Each stage has one: a sentence on what the stage should achieve for the person. Set it with \`stage.intendedOutcome\` in \`addStage\`, or with \`setIntendedOutcome\`. Left out, it is empty, and lint warns.
+
+**Outcomes.** \`addOutcome\` puts an outcome on a stage. Its \`level\` is \`person\` (what changes for the person served), \`business\` (what the organisation gains, saves or avoids) or \`operations\` (how well the work itself runs). \`statement\` is a sentence. A stage can have several outcomes.
+
+**Metrics.** A metric measures an outcome. Metrics are records, and no command creates one. So \`metricIds\` in \`addOutcome\` and the metric ids in \`attachMetric\` and \`detachMetric\` must be ids of metrics that already exist, and a placeholder there is an error. Commands don't check that a metric id exists, so a made-up id would be accepted and point at nothing. \`get_blueprint_context\` at depth 2 shows each outcome's \`metricIds\`, and at depth 3 the metrics themselves. Never invent a metric, a number or a target. Without a metric, leave \`metricIds\` out.
+
+**Purpose.** A journey can have one purpose, made of three pieces of text: \`identity\` (who the service is for and what it does), \`intent\` (what it aims for) and \`operations\` (how it works). \`setPurpose\` creates it, or changes the text of the one that exists. Leave \`purpose.id\` out, which means the existing purpose. \`clearPurpose\` removes the purpose and its hard limits.
+
+**Hard limits.** A hard limit is a rule that must always hold, such as "An agent never makes a clinical decision". It belongs to the purpose, so \`addHardLimit\` fails when the journey has no purpose. Send \`setPurpose\` first. \`appliesTo\` lists the ids of the elements and stages it applies to. Lint warns about a hard limit that applies to nothing.
+
+Only record a purpose or a hard limit that the text states.
+
+## 7. Detail pages and child journeys
+
+An element can carry detail pages: longer notes that don't belong on the grid. \`kind\` is \`technical\` (how a system or connection works), \`manual\` (how to do the step, written for the role that does it) or \`note\`. \`body\` is Markdown. \`audienceRoles\` lists the roles the page is for, and \`refs\` lists the systems, APIs and documents it points to, each as \`{ label, url?, system? }\`. Use \`addDetailPage\`, \`updateDetailPage\` and \`removeDetailPage\`. Add a page only when the text gives that detail.
+
+An element can have a child journey: another journey that maps that one step in more detail. Use \`attachChildJourney\` and \`detachChildJourney\`. The child must be a journey that already exists, so take its id from \`list_journeys\`. A placeholder doesn't work there, because a suggestion can't create a journey except as its target (section 9). A journey can't be its own child, and journeys can't contain each other in a loop.
+
+## 8. What a command can break
+
+A command that breaks one of these rules fails, and the server tells you which command and why.
+
+- **Things must exist.** An id that names nothing fails with \`NOT_FOUND\`: an element needs a real stage and lane, a link needs two real elements, and so on. Inside one suggestion, what an earlier command creates exists for the commands after it.
+- **Ids are unique** across the whole journey, whatever they name (\`DUPLICATE_ID\`). Placeholders get fresh ids, so only an id you write out yourself can clash.
+- **Positions are in range** (\`INVALID_POSITION\`, section 4).
+- **Names and titles aren't blank:** a stage's name, a lane's name, an element's title, a detail page's title, a hard limit's text, \`agentName\` and \`accountableRole\`. Other text can be empty, and lint may warn.
+- **Removing needs \`cascade\`.** A stage that still holds elements or outcomes, or a lane that still holds elements, can't be removed unless you send \`cascade: true\` (\`STAGE_NOT_EMPTY\`, \`LANE_NOT_EMPTY\`). With it, the elements go too, with their links and detail pages, and a stage's outcomes go with it. Use it only when the text says the whole stage or lane goes.
+- **An \`agentTask\` sits in an \`agent\` lane** (\`AGENT_LANE_REQUIRED\`) **and has an agent binding** with an accountable role (\`AGENT_BINDING_REQUIRED\`). So \`addElement\` of an \`agentTask\` needs \`element.agent\`. \`updateElement\` can make an element an \`agentTask\` only if it already sits in an agent lane and has a binding. \`moveElement\` can't take an \`agentTask\` out of an agent lane. \`unbindAgent\` can't remove an \`agentTask\`'s binding.
+- **Links** never join an element to itself (\`SELF_LINK\`), and a link with the same \`from\`, \`to\` and \`kind\` can't be added twice (\`DUPLICATE_LINK\`).
+- **Attaching and detaching:** a metric already on an outcome can't be attached again (\`ALREADY_ATTACHED\`). A metric not on the outcome, an agent binding that isn't there and a child journey that isn't there can't be detached (\`NOT_ATTACHED\`).
+- **Purpose:** \`addHardLimit\`, \`removeHardLimit\` and \`clearPurpose\` need a purpose (\`NO_PURPOSE\`). \`setPurpose\` with the id of a different purpose fails (\`PURPOSE_ID_MISMATCH\`), so leave \`purpose.id\` out.
+- **A journey is never its own child** (\`CHILD_JOURNEY_SELF\`).
+- **A patch changes something.** \`patch\` in \`updateElement\` and \`updateDetailPage\` needs at least one field.
+- **Lists of ids are sets:** \`metricIds\` and \`appliesTo\` can't repeat an id.
+- **Objects are strict.** A field that isn't in the command's table (section 11) is an error, so a typo fails loudly.
+
+A command that changes nothing, such as a move to where the thing already is, succeeds.
+
+## 9. How suggestions work
+
+\`suggest_changes\` sends your draft commands to journeymapper's local server, which checks every command against the journey's draft, writes one plain-English line for each command, and files the lot as one suggestion. You don't write the lines. The server writes each from its command, so a line says exactly what its command does.
+
+**Nothing changes until the person accepts.** Filing a suggestion leaves the draft exactly as it was. The person opens the Suggestions panel in the app, sees your lines, previews the result on the grid, and ticks the lines they want. They can accept all of it, accept only some lines or reject all of it. Accepted lines apply together as one change from the person, and the person can undo it. You can't accept or reject anything.
+
+Because the person can take some lines and not others, make each command one clear change they can judge on its own. In the app, ticking a line also ticks the lines it needs, and unticking a line also unticks the lines that need it. A line needs another when it uses something the other creates.
+
+**The target.** Give exactly one of these:
+
+- \`journeyId\`: the id of an existing journey. The suggestion changes that journey's draft.
+- \`newJourney\`: \`{ serviceId, name }\`. This proposes a whole new journey in that service. The journey exists only once the person accepts, so you can't read it with a tool, and nothing can attach it as a child journey. It starts empty, so your commands must create every stage, lane and element it needs.
+
+**One call per job.** Put the whole job in one \`suggest_changes\` call, with placeholders, so the person has one suggestion to review. Do not send one call per stage or per command. One suggestion holds at most 500 commands; if a job needs more, split it into several suggestions. Check \`list_suggestions\` first if you may already have suggested the same thing.
+
+**\`sourceText\`** is optional. It is the document or account the suggestion came from, up to 200,000 characters, and the person can read it in the review.
+
+**What comes back.** \`suggestionId\`, \`journeyId\`, \`journeyName\`, \`status\` (always \`pending\`), \`lines\` (each command's line, as \`{ line, text }\`), \`ids\` (each placeholder and the id it got), \`lintAfter\` (the lint warnings the journey would have if every line were accepted) and \`reviewUrl\`. Tell the person how many lines you suggested, what is in them, and give them the review link.
+
+## 10. Draft command rules
+
+A draft command is a command with a few relaxations, so you don't have to make up ids or work out positions. Each rule below applies to the draft commands listed in section 11.
+
+**Placeholders.** A placeholder is \`$\` and a letter, then up to 63 letters, digits, \`_\` or \`-\`, such as \`"$assess"\` or \`"$call-family"\`. It stands for an id the server makes for you.
+
+- A placeholder is defined where it stands as the \`id\` of the thing a command creates, and used anywhere else an id goes.
+- Define each placeholder once, in an earlier command than the ones that use it. A command can't use the placeholder it defines.
+- A placeholder has a kind, from where it is defined: stage, lane, element, link, outcome, detailPage, hardLimit or purpose. Each field expects a kind: \`stageId\` a stage, \`laneId\` a lane, \`elementId\`, \`link.from\` and \`link.to\` an element, \`linkId\` a link, \`outcomeId\` an outcome, \`pageId\` a detail page, \`hardLimitId\` a hard limit, and \`hardLimit.appliesTo\` an element or a stage.
+- \`metricId\`, \`outcome.metricIds\` and \`childJourneyId\` take the ids of things that already exist. No command creates a metric or a journey, so a placeholder there is an error.
+- An existing thing is referred to by its real id from the tools.
+
+**Ids you can leave out.** The \`id\` of the thing a command creates can be a placeholder or left out: \`stage.id\`, \`lane.id\`, \`element.id\`, \`link.id\`, \`outcome.id\`, \`page.id\`, \`hardLimit.id\` and \`purpose.id\`. Left out, it gets a fresh id that no other command in the suggestion can refer to. Leave it out when nothing refers to it. \`purpose.id\` left out means the journey's existing purpose, or a new one when it has none.
+
+**Positions you can leave out:** \`stage.order\`, \`lane.order\`, \`element.slot\` and the \`slot\` of \`moveElement\`. They default to the end (section 4).
+
+**Freshness you can leave out:** \`element.freshness\` in \`addElement\`, \`page.freshness\` in \`addDetailPage\` and \`freshness\` in \`verifyElement\`. It becomes now, verified by you. Use \`verifyElement\` only when the text confirms that the step is still true.
+
+**Four defaults:** \`stage.intendedOutcome\` is \`""\`, \`outcome.metricIds\` is \`[]\`, \`page.audienceRoles\` is \`[]\` and \`page.refs\` is \`[]\` when left out.
+
+**Strict objects.** An unknown field is an error. Send a field only if the command's row in section 11 lists it.
+
+**Blueprint commands only.** Evidence and metric commands (\`addEvidence\`, \`removeEvidence\`, \`addMetric\`, \`removeMetric\`, \`setMetricSeries\`) and workspace commands (\`createService\`, \`createJourney\`) are refused with \`NOT_ALLOWED\`. To propose a new journey, use \`newJourney\`.
+
+## 11. All 30 commands
+
+Every command is an object with a \`type\`, which is the command's name, and the fields in its row. A field ending in \`?\` can be left out. A field with \`{ … }\` is an object with the fields shown. \`id?\` is the placeholder rule of section 10. \`freshness\` is \`{ verifiedAt, verifiedBy }\`, an ISO 8601 UTC time and who verified it. You almost always leave it out. \`agent\` is an agent binding (section 3), and \`refs\` is a list of \`{ label, url?, system? }\`.
+
+| Command | Fields | What it does |
+| --- | --- | --- |
+| \`addStage\` | \`stage: { id?, name, intendedOutcome?, order? }\` | Adds a stage. |
+| \`renameStage\` | \`stageId\`, \`name\` | Renames a stage. |
+| \`moveStage\` | \`stageId\`, \`toIndex\` | Moves a stage to another position. |
+| \`removeStage\` | \`stageId\`, \`cascade?\` | Removes a stage. \`cascade: true\` if it holds anything. |
+| \`addLane\` | \`lane: { id?, kind, name, order? }\` | Adds a lane of one of the six kinds. |
+| \`moveLane\` | \`laneId\`, \`toIndex\` | Moves a lane to another position. |
+| \`removeLane\` | \`laneId\`, \`cascade?\` | Removes a lane. \`cascade: true\` if it holds elements. |
+| \`addElement\` | \`element: { id?, stageId, laneId, slot?, type, title, description?, ownerRole?, freshness?, agent?, childJourneyId? }\` | Adds a step in the cell where a stage meets a lane. |
+| \`updateElement\` | \`elementId\`, \`patch: { type?, title?, description?, ownerRole? }\` | Changes those fields, at least one. \`null\` clears \`description\` or \`ownerRole\`. |
+| \`moveElement\` | \`elementId\`, \`stageId\`, \`laneId\`, \`slot?\` | Moves a step to another cell, or to another slot in its own. |
+| \`removeElement\` | \`elementId\` | Removes a step with its links and detail pages. |
+| \`linkElements\` | \`link: { id?, from, to, kind }\` | Links one step to another. |
+| \`unlinkElements\` | \`linkId\` | Removes a link. |
+| \`setIntendedOutcome\` | \`stageId\`, \`intendedOutcome\` | Sets a stage's intended outcome. \`""\` clears it. |
+| \`addOutcome\` | \`outcome: { id?, stageId, level, statement, metricIds? }\` | Adds an outcome to a stage. |
+| \`removeOutcome\` | \`outcomeId\` | Removes an outcome. |
+| \`attachMetric\` | \`outcomeId\`, \`metricId\`, \`index?\` | Measures an outcome with an existing metric. |
+| \`detachMetric\` | \`outcomeId\`, \`metricId\` | Stops measuring an outcome with a metric. |
+| \`verifyElement\` | \`elementId\`, \`freshness?: { verifiedAt, verifiedBy }\` | Marks a step as verified. |
+| \`bindAgent\` | \`elementId\`, \`binding: { agentName, authority, escalatesTo, accountableRole }\` | Sets or replaces a step's agent binding. |
+| \`unbindAgent\` | \`elementId\` | Removes a step's agent binding. |
+| \`setPurpose\` | \`purpose: { id?, identity, intent, operations }\` | Sets the journey's purpose. |
+| \`clearPurpose\` | none | Removes the purpose and all its hard limits. |
+| \`addHardLimit\` | \`hardLimit: { id?, text, appliesTo }\`, \`index?\` | Adds a hard limit. The journey needs a purpose. |
+| \`removeHardLimit\` | \`hardLimitId\` | Removes a hard limit. |
+| \`addDetailPage\` | \`page: { id?, elementId, kind, title, body, audienceRoles?, refs?, freshness? }\`, \`index?\` | Adds a detail page to a step. |
+| \`updateDetailPage\` | \`pageId\`, \`patch: { kind?, title?, body?, audienceRoles?, refs?, freshness? }\` | Changes those fields, at least one. |
+| \`removeDetailPage\` | \`pageId\` | Removes a detail page. |
+| \`attachChildJourney\` | \`elementId\`, \`childJourneyId\` | Makes another existing journey the step's child. |
+| \`detachChildJourney\` | \`elementId\` | Removes a step's child journey. |
+
+## 12. Worked example
+
+An invented example, to show the shape. Don't copy its content. This \`suggest_changes\` call proposes a new journey with two stages, three lanes, five elements, one handoff link and one outcome.
+
+\`\`\`json
+{
+  "newJourney": { "serviceId": "<the id of the service, from list_journeys>", "name": "Repeat prescription" },
+  "commands": [
+    { "type": "addStage", "stage": { "id": "$ask", "name": "Ask for the repeat", "intendedOutcome": "The person asks once and knows what happens next." } },
+    { "type": "addStage", "stage": { "id": "$receive", "name": "Get the medicines" } },
+    { "type": "addLane", "lane": { "id": "$person", "kind": "person", "name": "Person" } },
+    { "type": "addLane", "lane": { "id": "$front", "kind": "frontstage", "name": "Pharmacy counter" } },
+    { "type": "addLane", "lane": { "id": "$back", "kind": "backstage", "name": "Pharmacy team" } },
+    { "type": "addElement", "element": { "id": "$request", "stageId": "$ask", "laneId": "$person", "type": "action", "title": "Ask for a repeat", "ownerRole": "Patient" } },
+    { "type": "addElement", "element": { "id": "$take", "stageId": "$ask", "laneId": "$front", "type": "touchpoint", "title": "Take the request", "ownerRole": "Pharmacy assistant" } },
+    { "type": "addElement", "element": { "id": "$pass", "stageId": "$ask", "laneId": "$back", "type": "handoff", "title": "Pass the order to the dispenser", "ownerRole": "Pharmacist" } },
+    { "type": "addElement", "element": { "id": "$dispense", "stageId": "$receive", "laneId": "$back", "type": "action", "title": "Dispense the medicines", "ownerRole": "Dispenser" } },
+    { "type": "addElement", "element": { "id": "$collect", "stageId": "$receive", "laneId": "$person", "type": "action", "title": "Collect the medicines", "ownerRole": "Patient" } },
+    { "type": "linkElements", "link": { "from": "$pass", "to": "$dispense", "kind": "handoff" } },
+    { "type": "addOutcome", "outcome": { "stageId": "$receive", "level": "person", "statement": "The person has their medicines without chasing anyone." } }
+  ]
+}
+\`\`\`
+
+What to notice:
+
+- Stages and lanes come first, then the elements in them, then the link and the outcome. A command can only refer to what an earlier command has made.
+- Placeholders such as \`$ask\` and \`$person\` are defined once, in an \`id\`, and used afterwards. \`$request\`, \`$take\` and \`$collect\` are never used again, so their ids could have been left out.
+- The link and the outcome have no \`id\`, because nothing refers to them.
+- No \`order\` or \`slot\` is given, so everything lands in the order written. The first stage has an \`intendedOutcome\`, and the second leaves it out, so it is empty.
+- No \`freshness\` is given, so each element is marked verified now, by you.
+- \`serviceId\` is the id of the service the journey goes in, from \`list_journeys\`. Here it is a stand-in.
+
+## 13. Reading an error
+
+If anything is wrong, \`suggest_changes\` files nothing and answers with every problem it found, in plain words. Each problem is one line. It starts with \`Command N (type "label")\`: N counts from 1 in the order you sent the commands, \`type\` is the command's type, and \`label\` is its title or name when it has one (for an outcome or a hard limit, the first 40 characters of its statement or text). Then comes the field that is wrong, then what is wrong and what to do about it. Placeholders appear as you wrote them.
+
+Say you sent the example above with two slips: command 6 puts the first element in the stage \`"$arrive"\`, which no command defines, and command 11 links to \`"$receive"\`, which is a stage, not an element. You get this:
+
+\`\`\`
+The suggestion has 2 problems, so nothing was filed. Fix them and send it again.
+Command 6 (addElement "Ask for a repeat"), element.stageId: "$arrive" isn't defined by an earlier command. Define it first, for example in addStage as stage.id "$arrive", or use the id of an existing stage from get_blueprint_context.
+Command 11 (linkElements), link.to: "$receive" is a stage, but link.to needs an element.
+\`\`\`
+
+Fix all the problems in one go and send the whole suggestion again. Nothing was filed, so there is nothing to undo.
+
+The server checks in four passes: the list, each command's shape, the placeholders, then applying the commands in order. It stops at the first pass that finds a problem, so fixing these can show problems of a later pass. That is normal. Fix them and send it again.
+
+When a command fails because a thing it needs failed to be made, the message ends \`This is because command N failed.\` Fix command N first.
+
+When the problem comes from the model's own rules (section 8), the message is the model's own, such as that a lane is an agent lane and what that needs. Do what it says.
+
+If a tool says it can't reach journeymapper, the local server isn't running. Tell the person what the message says to do. Don't retry in a loop.
+`;

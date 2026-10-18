@@ -1,0 +1,12 @@
+Add the stage 'Ask for the repeat'
+Add the stage 'Get the medicines' after 'Ask for the repeat'
+Add the person lane 'Person'
+Add the frontstage lane 'Pharmacy counter' after 'Person'
+Add the backstage lane 'Pharmacy team' after 'Pharmacy counter'
+Add 'Ask for a repeat' in Person, Ask for the repeat
+Add the touchpoint 'Take the request' in Pharmacy counter, Ask for the repeat
+Add the handoff 'Pass the order to the dispenser' in Pharmacy team, Ask for the repeat
+Add 'Dispense the medicines' in Pharmacy team, Get the medicines
+Add 'Collect the medicines' in Person, Get the medicines
+Add a handoff from 'Pass the order to the dispenser' to 'Dispense the medicines'
+Add a person outcome to 'Get the medicines': 'The person has their medicines without chasing anyone.'

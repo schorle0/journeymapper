@@ -1,4 +1,5 @@
 import type { McpContext } from '../tools/index.js';
+import { modellingGuideResource } from './modelling-guide.js';
 
 // The resource registry (MCP-CONTRACT 7.7). Each resource lives in its own file in this folder
 // and is listed in `RESOURCES`; `createMcpServer` registers every entry, so adding a resource
@@ -19,4 +20,4 @@ export interface ResourceDefinition {
 }
 
 /** Every resource the MCP server offers, in the order `resources/list` shows them. */
-export const RESOURCES: readonly ResourceDefinition[] = Object.freeze([]);
+export const RESOURCES: readonly ResourceDefinition[] = Object.freeze([modellingGuideResource]);

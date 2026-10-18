@@ -2,6 +2,8 @@ import type { GetPromptResult } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 
 import type { McpContext } from '../tools/index.js';
+import { mapDocumentPrompt } from './map-document.js';
+import { structureAccountPrompt } from './structure-account.js';
 
 // The prompt registry (MCP-CONTRACT 7.6). Each prompt lives in its own file in this folder and
 // is listed in `PROMPTS`; `createMcpServer` registers every entry, so adding a prompt never
@@ -10,9 +12,10 @@ import type { McpContext } from '../tools/index.js';
 /**
  * One MCP prompt. `argsSchema` is a Zod object of string fields (MCP prompt arguments are
  * strings), each with a description; the SDK checks the arguments against it before `render`
- * runs. `render` returns the prompt's messages: for journeymapper, one user message whose
- * content embeds the modelling guide as a resource (`{ type: 'resource', resource: { uri,
- * mimeType, text } }`).
+ * runs. `render` returns the prompt's messages. An MCP prompt message holds one content block,
+ * so journeymapper's prompts return three user messages: the rules as text, the modelling guide
+ * as an embedded resource (`{ type: 'resource', resource: { uri, mimeType, text } }`), and the
+ * document or account as text in a fenced block.
  */
 export interface PromptDefinition<Args extends z.ZodObject = z.ZodObject> {
   name: string;
@@ -24,4 +27,7 @@ export interface PromptDefinition<Args extends z.ZodObject = z.ZodObject> {
 }
 
 /** Every prompt the MCP server offers, in the order `prompts/list` shows them. */
-export const PROMPTS: readonly PromptDefinition[] = Object.freeze([]);
+export const PROMPTS: readonly PromptDefinition[] = Object.freeze([
+  mapDocumentPrompt,
+  structureAccountPrompt,
+]);

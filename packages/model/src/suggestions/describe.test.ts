@@ -374,9 +374,12 @@ describe('updateElement', () => {
     expect(change({ type })).toBe(`Change 'Admission check': ${words}`);
   });
 
-  it('says whether the description is set or removed', () => {
+  it('says whether the description is set or removed, quoting the new text', () => {
     expect(change({ description: 'Check medicines.' })).toBe(
-      "Change 'Admission check': set the description",
+      "Change 'Admission check': set the description to 'Check medicines.'",
+    );
+    expect(change({ description: '  ' })).toBe(
+      "Change 'Admission check': set an empty description",
     );
     expect(change({ description: null })).toBe("Change 'Admission check': remove the description");
   });
