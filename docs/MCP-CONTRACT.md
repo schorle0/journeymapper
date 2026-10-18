@@ -407,7 +407,7 @@ The actor of everything a session files is `{ kind: 'assistant', client }`, with
 
 ### 7.5 Tools
 
-Every tool has a title, a description written for Claude, a Zod input schema with a description on every field, and `annotations` with `openWorldHint: false`; read tools add `readOnlyHint: true`. A result has `structuredContent` (the result object) and one text block: a short sentence, a blank line, then the result as JSON with two-space indents. An error has `isError: true` and one text block: the message, then each issue's message on its own line. A tool never throws to the SDK.
+Every tool has a title, a description written for Claude, a strict Zod input schema with a description on every field (the server advertises its JSON Schema and checks input itself, so a mismatch gets journeymapper's plain message, not the SDK's), and `annotations` with `openWorldHint: false`; read tools add `readOnlyHint: true`. A result has `structuredContent` (the result object) and one text block: a short sentence, a blank line, then the result as JSON with two-space indents. An error has `isError: true` and one text block: the message, then each issue's message on its own line. A tool never throws to the SDK.
 
 | Tool | Input | Result |
 | --- | --- | --- |
@@ -430,7 +430,7 @@ Every tool has a title, a description written for Claude, a Zod input schema wit
 | `map_document` | `document` (required), `journeyName?`, `journeyId?` | Map the document into a journey: a new one in the closest service (named `journeyName`, or a short name from the document), or into the journey `journeyId`. One `suggest_changes` call. |
 | `structure_account` | `account` (required), `role?`, `journeyId?` | Structure an account of how the work really goes into suggested changes to the journey it describes, with the account as `sourceText`. Version 1 files a suggestion on the draft; M3 moves this to `record_branch` and bumps the version (B42). |
 
-Each prompt returns one user message whose content is the rules as text, the modelling guide as an embedded resource (`{ type: 'resource', resource: { uri, mimeType, text } }`), and the document or account last, clearly fenced. The rules for both:
+Each prompt returns three user messages, because an MCP prompt message holds one content block: the rules as text; the modelling guide as an embedded resource (`{ type: 'resource', resource: { uri, mimeType, text } }`); and the document or account as text, clearly fenced. The rules for both:
 
 - Read what's there first: `list_journeys`, then `get_blueprint_context` at depth 2 for the journey you change.
 - Model only what the text says. Don't invent steps, roles, numbers or evidence; leave out what it doesn't say.
