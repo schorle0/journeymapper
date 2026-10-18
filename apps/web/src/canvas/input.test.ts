@@ -6,10 +6,12 @@ import {
   distance,
   DRAG_THRESHOLD,
   insideViewport,
+  intoViewOffset,
   KEY_ZOOM_IN,
   KEY_ZOOM_OUT,
   midpoint,
   movedPastThreshold,
+  rectInsideViewport,
   REVEAL_MARGIN,
   revealOffset,
   viewportPoint,
@@ -146,6 +148,47 @@ describe('revealOffset', () => {
 
   it('takes another margin', () => {
     expect(revealOffset({ x: -10, y: 0, width: 10, height: 10 }, PAGE, 0)).toStrictEqual({
+      x: 10,
+      y: 0,
+    });
+  });
+});
+
+describe('rectInsideViewport', () => {
+  it('is true only for a rect wholly inside, edges included', () => {
+    expect(rectInsideViewport({ x: 0, y: 0, width: 1000, height: 800 }, PAGE)).toBe(true);
+    expect(rectInsideViewport({ x: 10, y: 10, width: 100, height: 100 }, PAGE)).toBe(true);
+    expect(rectInsideViewport({ x: -1, y: 10, width: 100, height: 100 }, PAGE)).toBe(false);
+    expect(rectInsideViewport({ x: 901, y: 10, width: 100, height: 100 }, PAGE)).toBe(false);
+    expect(rectInsideViewport({ x: 10, y: 701, width: 100, height: 100 }, PAGE)).toBe(false);
+    expect(rectInsideViewport({ x: 10, y: -5, width: 100, height: 100 }, PAGE)).toBe(false);
+  });
+});
+
+describe('intoViewOffset', () => {
+  it('moves the least that leaves 24px on each side, from either side', () => {
+    expect(intoViewOffset({ x: -50, y: 900, width: 100, height: 50 }, PAGE)).toStrictEqual({
+      x: 74,
+      y: -174,
+    });
+    expect(intoViewOffset({ x: 1200, y: -10, width: 100, height: 50 }, PAGE)).toStrictEqual({
+      x: -324,
+      y: 34,
+    });
+    // Already inside the margin on an axis: no move on that axis.
+    expect(intoViewOffset({ x: 400, y: 900, width: 100, height: 50 }, PAGE).x).toBe(0);
+  });
+
+  it('centres a rect too big for the room on that axis', () => {
+    // 900 tall in a viewport of 800: its centre comes to the viewport's centre, wherever it was.
+    expect(intoViewOffset({ x: 100, y: 100, width: 100, height: 900 }, PAGE).y).toBe(-150);
+    expect(intoViewOffset({ x: 100, y: -500, width: 100, height: 900 }, PAGE).y).toBe(450);
+    // 980 wide fits the viewport but not the 952px between the margins: centred too.
+    expect(intoViewOffset({ x: 300, y: 100, width: 980, height: 100 }, PAGE).x).toBe(-290);
+  });
+
+  it('takes another margin', () => {
+    expect(intoViewOffset({ x: -10, y: 0, width: 10, height: 10 }, PAGE, 0)).toStrictEqual({
       x: 10,
       y: 0,
     });

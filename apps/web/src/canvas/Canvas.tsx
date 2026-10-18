@@ -44,7 +44,7 @@ import { AddInput } from './AddInput';
 import { entityDomId, sameEntity } from './dom-ids';
 import { dragFrame, dropCommand } from './drag';
 import { useLevelFade, usePrefersReducedMotion } from './fade';
-import { hitAt, keyZoomPoint, revealSelection } from './geometry';
+import { hitAt, keyZoomPoint, revealHovered, revealSelection } from './geometry';
 import {
   deeperZoomFactor,
   distance,
@@ -57,7 +57,11 @@ import {
 import { canvasKeyAction } from './keys';
 import { GridLevel, ServiceLevel } from './levels';
 import { classNames } from './levels/roving';
+import { NO_MARKS, sameIds } from './marks';
+import type { CanvasMarks } from './marks';
 import './Canvas.css';
+
+export type { CanvasMarks } from './marks';
 
 /** What `send` tells the canvas: success, or the server's message. */
 export type CanvasSendResult = { ok: true } | { ok: false; message: string };
@@ -77,10 +81,33 @@ export interface CanvasProps {
   onError: (message: string) => void;
   /** The level 3 element's history, loaded by the shell. */
   expandedHistory: ExpandedCardHistory;
+  /**
+   * Nothing on the canvas can be changed (MCP contract 8.4): no adding, deleting, dragging or
+   * Alt + arrow moves, and no editing at level 3, so `send`, `onRequestDelete` and
+   * `onRequestEdit` are never called. Selecting, zooming and panning still work. False by default.
+   */
+  readOnly?: boolean;
+  /**
+   * What a suggestion's preview adds, changes and touches on its hovered line (MCP contract 8.4).
+   * The canvas marks those items, and pans just enough to bring a hovered one on screen. None by
+   * default.
+   */
+  marks?: CanvasMarks;
 }
 
 /** What the canvas says when Enter is pressed on a blank new-element title (8.4). */
 const BLANK_TITLE = 'Give the element a title.';
+
+/** The canvas's description for keyboard and screen reader users (8.1). */
+const HELP = {
+  editable:
+    'Arrow keys move the selection. Enter zooms in and Escape zooms out; plus and minus zoom ' +
+    'too. Alt with an arrow key moves the selected element. N adds an element and Delete ' +
+    'deletes the selection.',
+  readOnly:
+    'Arrow keys move the selection. Enter zooms in and Escape zooms out; plus and minus zoom ' +
+    'too. The canvas is read-only, so nothing can be added, moved, edited or deleted here.',
+} as const;
 
 /** The fading layer's history when it shows another element than the one the shell loaded. */
 const NO_HISTORY: ExpandedCardHistory = Object.freeze({
@@ -229,6 +256,8 @@ interface LevelContentProps {
   dropLine: DropLine;
   draggingElementId: Id | null;
   idSuffix: string;
+  marks: CanvasMarks;
+  readOnly: boolean;
 }
 
 /**
@@ -246,6 +275,8 @@ const LevelContent = memo(function LevelContent({
   dropLine,
   draggingElementId,
   idSuffix,
+  marks,
+  readOnly,
 }: LevelContentProps) {
   const grid = layout.level === 0 ? null : layout.layout;
   const journey = layout.level === 0 ? undefined : state.journeys[layout.journeyId];
@@ -263,6 +294,7 @@ const LevelContent = memo(function LevelContent({
         serviceId={layout.serviceId}
         selection={selection}
         idSuffix={idSuffix}
+        marks={marks}
       />
     );
   }
@@ -295,6 +327,8 @@ const LevelContent = memo(function LevelContent({
       dropIndicator={dropLine}
       draggingElementId={draggingElementId}
       idSuffix={idSuffix}
+      marks={marks}
+      readOnly={readOnly}
     />
   );
 });
@@ -308,6 +342,10 @@ const LevelContent = memo(function LevelContent({
  * selection, drag and drop that only ever lands in a cell, and the inline input for a new
  * element. Every zoom, anchor and level decision is the view model's; the canvas feeds it input.
  * The shell owns the view and the workspace and passes them in.
+ *
+ * While a suggestion is previewed (MCP contract 8.4) the shell makes it read-only and passes the
+ * suggestion's marks: the canvas draws them on every level, and brings the first item of the
+ * hovered line on screen by panning, never by zooming.
  */
 export function Canvas({
   state,
@@ -319,6 +357,8 @@ export function Canvas({
   onRequestEdit,
   onError,
   expandedHistory,
+  readOnly = false,
+  marks = NO_MARKS,
 }: CanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const helpId = useId();
@@ -331,6 +371,17 @@ export function Canvas({
 
   const [drag, setDrag] = useState<DragState | null>(null);
   const [adding, setAdding] = useState<AddState | null>(null);
+
+  // Turning read-only ends a drag or a new-element input in progress, so neither comes back when
+  // the canvas can be changed again.
+  const [wasReadOnly, setWasReadOnly] = useState(readOnly);
+  if (wasReadOnly !== readOnly) {
+    setWasReadOnly(readOnly);
+    if (readOnly) {
+      setDrag(null);
+      setAdding(null);
+    }
+  }
 
   // The latest props and state, for listeners added once and for work that finishes later.
   const latest = useRef({ state, view, setView, adding });
@@ -355,6 +406,7 @@ export function Canvas({
   // A drag or an input from another level, journey or stage, or for a card that went away in a
   // live update, is over.
   const dragging =
+    !readOnly &&
     drag !== null &&
     grid !== null &&
     journeyId === drag.journeyId &&
@@ -362,6 +414,7 @@ export function Canvas({
       ? drag
       : null;
   const addTarget =
+    !readOnly &&
     adding !== null &&
     adding.level === view.level &&
     adding.journeyId === journeyId &&
@@ -469,6 +522,24 @@ export function Canvas({
     }
   });
 
+  // --- The hovered line comes into view (MCP contract 8.4) ---
+
+  const hovered = marks.hovered;
+  /** The hovered ids the canvas last brought into view, kept as a copy of the set. */
+  const seenHovered = useRef<ReadonlySet<Id>>(NO_MARKS.hovered);
+  useLayoutEffect(() => {
+    // Only a new set of ids pans: a set with the same ids, even a new object, leaves the camera
+    // where the person put it.
+    if (sameIds(seenHovered.current, hovered)) {
+      return;
+    }
+    const target: ReadonlySet<Id> = new Set(hovered);
+    seenHovered.current = target;
+    if (target.size > 0) {
+      setView((v) => revealHovered(v, state, target));
+    }
+  });
+
   // --- Work that finishes once a sent change has arrived ---
 
   useLayoutEffect(() => {
@@ -539,6 +610,7 @@ export function Canvas({
 
   /** Whether an element can still be dragged here: levels 1 and 2 show its card. */
   const draggable = (elementId: Id, dragJourneyId: Id): boolean =>
+    !readOnly &&
     grid !== null &&
     journeyId === dragJourneyId &&
     grid.cards.some((card) => card.elementId === elementId);
@@ -602,7 +674,12 @@ export function Canvas({
   };
 
   const openAdd = () => {
-    if ((view.level !== 1 && view.level !== 2) || journeyId === null || snapshot === undefined) {
+    if (
+      readOnly ||
+      (view.level !== 1 && view.level !== 2) ||
+      journeyId === null ||
+      snapshot === undefined
+    ) {
       return;
     }
     const target = insertionPoint(snapshot, view.selection);
@@ -716,7 +793,8 @@ export function Canvas({
     const native = inCardBody(event.target);
     let card: PressedCard | null = null;
     const hit = hitAt(layout, view.camera, point);
-    if (!native && grid !== null && view.level !== 3 && hit?.kind === 'element') {
+    // Read-only cards don't drag: a press on one pans or clicks, as at level 3.
+    if (!readOnly && !native && grid !== null && view.level !== 3 && hit?.kind === 'element') {
       const rect = gridEntityRect(grid, hit);
       if (rect !== null) {
         const world = screenToWorld(view.camera, point);
@@ -846,7 +924,8 @@ export function Canvas({
       return;
     }
     const point = pointOf(event);
-    if (view.level === 3) {
+    // Read-only, the expanded card doesn't edit: the double-click zooms, as anywhere else.
+    if (view.level === 3 && !readOnly) {
       const hit = hitAt(layout, view.camera, point);
       if (hit?.kind === 'element' && hit.elementId === view.focus.elementId) {
         onRequestEdit(hit.elementId);
@@ -898,6 +977,7 @@ export function Canvas({
       case 'move': {
         // One move at a time: the next is worked out from the state the last one leaves.
         if (
+          readOnly ||
           journeyId === null ||
           snapshot === undefined ||
           selection?.kind !== 'element' ||
@@ -919,6 +999,7 @@ export function Canvas({
       }
       case 'enter': {
         if (
+          !readOnly &&
           view.level === 3 &&
           selection?.kind === 'element' &&
           selection.elementId === view.focus.elementId
@@ -926,6 +1007,7 @@ export function Canvas({
           onRequestEdit(selection.elementId);
           return;
         }
+        // Read-only, Enter at level 3 is a zoom like any other, which changes nothing there.
         setView((v) => zoomInto(v, state));
         return;
       }
@@ -949,6 +1031,10 @@ export function Canvas({
         return;
       }
       case 'delete': {
+        // Read-only, the key is still the canvas's, so it does nothing else either.
+        if (readOnly) {
+          return;
+        }
         if (
           selection?.kind === 'element' ||
           selection?.kind === 'stage' ||
@@ -987,6 +1073,9 @@ export function Canvas({
       role="region"
       aria-label="Blueprint canvas"
       aria-describedby={layout === null ? undefined : helpId}
+      // A region can't carry aria-readonly, so the grid does (levels 1 to 3), and the description
+      // says it in words at every level.
+      data-readonly={readOnly ? 'true' : undefined}
       // Focusable by script and by clicking empty canvas, but not a tab stop of its own: the
       // roving tabindex puts exactly one item of the level in the tab order.
       tabIndex={-1}
@@ -1008,9 +1097,7 @@ export function Canvas({
       {layout !== null && (
         <>
           <p id={helpId} className="jm-visually-hidden">
-            Arrow keys move the selection. Enter zooms in and Escape zooms out; plus and minus zoom
-            too. Alt with an arrow key moves the selected element. N adds an element and Delete
-            deletes the selection.
+            {readOnly ? HELP.readOnly : HELP.editable}
           </p>
           {fromLayout !== null && transition !== null && (
             <div
@@ -1030,6 +1117,8 @@ export function Canvas({
                 dropLine={null}
                 draggingElementId={null}
                 idSuffix="-out"
+                marks={marks}
+                readOnly={readOnly}
               />
             </div>
           )}
@@ -1054,6 +1143,8 @@ export function Canvas({
               dropLine={dragging?.indicator ?? addLine}
               draggingElementId={dragging?.elementId ?? null}
               idSuffix=""
+              marks={marks}
+              readOnly={readOnly}
             />
             {addOpen !== null && addLine !== null && (
               <AddInput

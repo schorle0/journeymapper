@@ -1,0 +1,52 @@
+/* The tag on an item a suggestion adds or changes (MCP contract 8.4). It is placed absolutely in
+   the item's top right corner, so it takes no room in the item's flow and no box moves; the item's
+   title leaves room for it (each item's own stylesheet says how much). A tag too wide for its item
+   is clipped, like a title. Positioned after the item's text, it paints over it, never under. */
+.jm-review-tag {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  max-width: 100%;
+  padding: 0 var(--jm-space-1);
+  overflow: hidden;
+  border-bottom-left-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Added: white on the accent (6.4:1). */
+.jm-review-tag--added {
+  background: var(--jm-color-accent);
+  color: var(--jm-color-on-accent);
+}
+
+/* Changed: the accent on its soft tint (5.2:1), after an accent dot. */
+.jm-review-tag--changed {
+  background: var(--jm-color-accent-soft);
+  color: var(--jm-color-accent);
+}
+
+.jm-review-tag__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jm-color-accent);
+}
+
+.jm-review-tag__word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The word itself, "New" or "Changed", from the markup's `data-word` (see ReviewTag.tsx). */
+.jm-review-tag__word::after {
+  content: attr(data-word);
+}

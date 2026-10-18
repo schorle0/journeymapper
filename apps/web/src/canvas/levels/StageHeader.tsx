@@ -2,8 +2,12 @@ import type { Outcome, Stage } from '@journeymapper/model';
 import type { CSSProperties } from 'react';
 
 import { OUTCOME_LEVEL_LABELS } from '../../labels';
+import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
+import type { ReviewMark } from '../marks';
+import { ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
+import { reviewNameText } from './words';
 import './StageHeader.css';
 
 /** The most outcomes a header lists; the rest are counted in "+N more". */
@@ -19,12 +23,18 @@ export interface StageHeaderProps {
   gridRow: number;
   gridColumn: number;
   marks: ItemMarks;
+  /** How a suggestion's preview marks the stage (MCP contract 8.4); unmarked by default. */
+  review?: ReviewMark;
 }
 
 /**
  * The header over a stage's column. Level 1 shows the name (up to two lines). Levels 2 and 3 add
  * the intended outcome (up to three lines) and the first two outcomes with their level, and say
  * "+N more" for the rest. The header keeps its size and clips what does not fit.
+ *
+ * While a suggestion is previewed, its marks show as for a card: a 2px accent edge and a "New" tag,
+ * or a dot and a "Changed" tag, a thicker ring on the hovered line, and the words at the end of
+ * the name ("Access care, suggested").
  */
 export function StageHeader({
   level,
@@ -33,6 +43,7 @@ export function StageHeader({
   gridRow,
   gridColumn,
   marks,
+  review = NO_REVIEW_MARK,
 }: StageHeaderProps) {
   const style: CSSProperties = { gridRow, gridColumn };
   const intended = stage.intendedOutcome.trim();
@@ -41,6 +52,7 @@ export function StageHeader({
   return (
     <div
       {...marks.attributes}
+      {...reviewMarkAttributes(review)}
       className={classNames(
         'jm-stage-header',
         `jm-stage-header--level-${level}`,
@@ -48,7 +60,7 @@ export function StageHeader({
       )}
       style={style}
       role="columnheader"
-      aria-label={stage.name}
+      aria-label={stage.name + reviewNameText(review.mark)}
     >
       <span className="jm-stage-header__name jm-clamp-2">{stage.name}</span>
       {level !== 1 && (
@@ -76,6 +88,7 @@ export function StageHeader({
           )}
         </>
       )}
+      <ReviewTag mark={review.mark} />
     </div>
   );
 }

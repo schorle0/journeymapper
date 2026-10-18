@@ -20,3 +20,31 @@
   font-size: var(--jm-text-xs);
   color: var(--jm-color-text-muted);
 }
+
+/* A suggestion's marks (MCP contract 8.4), as for a stage header: shadows, so the box keeps the
+   layout's size and the selection's outline still shows. */
+.jm-lane-header[data-mark] {
+  position: relative;
+}
+
+.jm-lane-header[data-mark='added'] {
+  box-shadow: inset 0 0 0 2px var(--jm-color-accent);
+}
+
+.jm-lane-header[data-hovered] {
+  box-shadow: 0 0 0 4px var(--jm-color-accent);
+}
+
+.jm-lane-header[data-mark='added'][data-hovered] {
+  box-shadow:
+    inset 0 0 0 2px var(--jm-color-accent),
+    0 0 0 4px var(--jm-color-accent);
+}
+
+/* The header is narrow at level 1, so the tag goes in the bottom right corner instead, beside the
+   short kind, and the name keeps its width. */
+.jm-lane-header .jm-review-tag {
+  top: auto;
+  bottom: 0;
+  border-radius: var(--jm-radius-1) 0 0;
+}

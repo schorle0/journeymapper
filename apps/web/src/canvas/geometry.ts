@@ -4,11 +4,25 @@ import {
   hitTestService,
   serviceEntityRect,
 } from '@journeymapper/model';
-import type { LayoutEntity, Point, Rect, WorkspaceState } from '@journeymapper/model';
+import type {
+  GridLayout,
+  Id,
+  LayoutEntity,
+  Point,
+  Rect,
+  WorkspaceState,
+} from '@journeymapper/model';
 
 import { levelLayout, panBy, screenToWorld, worldRectToScreen } from '../view';
 import type { Camera, LevelLayout, ViewState } from '../view';
-import { centreOf, insideViewport, revealOffset, REVEAL_MARGIN } from './input';
+import {
+  centreOf,
+  insideViewport,
+  intoViewOffset,
+  rectInsideViewport,
+  revealOffset,
+  REVEAL_MARGIN,
+} from './input';
 
 // Where things are on screen, for the canvas's input (docs/APP-CONTRACT.md 8.1 and 8.6). Pure.
 // Hit testing works in world coordinates through the layout, never through DOM targets.
@@ -50,6 +64,67 @@ export function revealSelection(
     return view;
   }
   const offset = revealOffset(rect, view.viewport, margin);
+  return panBy(view, offset.x, offset.y);
+}
+
+/**
+ * The world box of the first hovered item a grid level draws (MCP contract 8.4): an element's
+ * card, else a stage's header, else a lane's header, taking the ids in the set's order within each
+ * kind. These are the boxes that carry the hover ring. `null` when the level draws none of them.
+ */
+export function hoveredBox(layout: GridLayout, hovered: ReadonlySet<Id>): Rect | null {
+  for (const id of hovered) {
+    const card = gridEntityRect(layout, { kind: 'element', elementId: id });
+    if (card !== null) {
+      return card;
+    }
+  }
+  for (const id of hovered) {
+    const column = layout.stages.find((stage) => stage.stageId === id);
+    if (column !== undefined) {
+      return column.header;
+    }
+  }
+  for (const id of hovered) {
+    const row = layout.lanes.find((lane) => lane.laneId === id);
+    if (row !== undefined) {
+      return row.header;
+    }
+  }
+  return null;
+}
+
+/**
+ * The view panned to bring the first hovered item on screen (MCP contract 8.4): when its box isn't
+ * wholly inside the viewport, by the least that leaves `margin` around it, or centred where it is
+ * too big for that. Only ever a pan: never a level or scale change. The same view at level 0,
+ * before the viewport is measured, when the level draws nothing hovered, or when it is already
+ * wholly on screen.
+ */
+export function revealHovered(
+  view: ViewState,
+  state: WorkspaceState,
+  hovered: ReadonlySet<Id>,
+  margin: number = REVEAL_MARGIN,
+): ViewState {
+  if (
+    view.level === 0 ||
+    hovered.size === 0 ||
+    view.viewport.width <= 0 ||
+    view.viewport.height <= 0
+  ) {
+    return view;
+  }
+  const layout = levelLayout(state, view.level, view.focus);
+  const box = layout === null || layout.level === 0 ? null : hoveredBox(layout.layout, hovered);
+  if (box === null) {
+    return view;
+  }
+  const rect = worldRectToScreen(view.camera, box);
+  if (rectInsideViewport(rect, view.viewport)) {
+    return view;
+  }
+  const offset = intoViewOffset(rect, view.viewport, margin);
   return panBy(view, offset.x, offset.y);
 }
 

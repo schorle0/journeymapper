@@ -11,6 +11,8 @@ import type {
 import type { CSSProperties, ReactNode } from 'react';
 
 import { stageOutcomes } from '../../details';
+import { NO_MARKS, reviewMarkOf } from '../marks';
+import type { CanvasMarks } from '../marks';
 import { Card } from './Card';
 import { Connectors } from './Connectors';
 import { LaneHeader } from './LaneHeader';
@@ -35,6 +37,13 @@ export interface GridLevelProps {
   draggingElementId?: Id | null;
   /** Appended to every DOM id, for the fading layer of a cross-fade. */
   idSuffix?: string;
+  /**
+   * A suggestion's preview marks (MCP contract 8.4), looked up by each card's element, each
+   * header's stage or lane, and each connector's link; none by default.
+   */
+  marks?: CanvasMarks;
+  /** Nothing in the grid can be changed: the grid says so with `aria-readonly`. */
+  readOnly?: boolean;
 }
 
 /** A key for a cell; the separator can't appear in an id. */
@@ -90,6 +99,9 @@ function linksToOtherStages(snapshot: JourneySnapshot): Map<Id, number> {
  * from its lane, stage and count would leave out the titles of the cards it holds, which WCAG 2.5.3
  * (Label in Name) asks a name to contain. The component only draws; the canvas handles every
  * event.
+ *
+ * While a suggestion is previewed, `marks` marks what it adds and changes, and what its hovered
+ * line touches, without moving any box.
  */
 export function GridLevel({
   level,
@@ -102,6 +114,8 @@ export function GridLevel({
   dropIndicator = null,
   draggingElementId = null,
   idSuffix = '',
+  marks: preview = NO_MARKS,
+  readOnly = false,
 }: GridLevelProps) {
   const { metrics, bounds } = layout;
   const tabStop = gridTabStop(layout, selection);
@@ -140,6 +154,7 @@ export function GridLevel({
         className="jm-grid"
         role="grid"
         aria-label={`${snapshot.journey.name} blueprint`}
+        aria-readonly={readOnly ? 'true' : undefined}
         style={gridStyle}
       >
         <div className="jm-grid__row" role="row">
@@ -168,6 +183,7 @@ export function GridLevel({
                   selection,
                   idSuffix,
                 )}
+                review={reviewMarkOf(preview, stage.id)}
               />
             );
           })}
@@ -191,6 +207,7 @@ export function GridLevel({
                   selection,
                   idSuffix,
                 )}
+                review={reviewMarkOf(preview, lane.id)}
               />
               {layout.stages.map((column) => {
                 const stage = snapshot.stages[column.stageId];
@@ -237,6 +254,7 @@ export function GridLevel({
                           dimmed={level === 3 && !box.expanded}
                           dragging={draggingElementId === element.id}
                           expandedBody={box.expanded ? expandedBody : undefined}
+                          review={reviewMarkOf(preview, element.id)}
                         />
                       );
                     })}
@@ -248,7 +266,7 @@ export function GridLevel({
         })}
       </div>
 
-      <Connectors connectors={connectors} bounds={bounds} idSuffix={idSuffix} />
+      <Connectors connectors={connectors} bounds={bounds} idSuffix={idSuffix} marks={preview} />
 
       {dropIndicator !== null && (
         <div

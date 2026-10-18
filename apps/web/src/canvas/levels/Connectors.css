@@ -26,3 +26,18 @@
   fill: var(--jm-color-connector);
   stroke: none;
 }
+
+/* A suggestion's marks (MCP contract 8.4): a link it adds is drawn in the accent, and a link on the
+   hovered line is thicker. The pattern still tells the kind. */
+.jm-connector[data-mark='added'] {
+  stroke: var(--jm-color-accent);
+}
+
+.jm-connector[data-hovered] {
+  stroke: var(--jm-color-accent);
+  stroke-width: 3px;
+}
+
+.jm-connector-arrow--accent path {
+  fill: var(--jm-color-accent);
+}

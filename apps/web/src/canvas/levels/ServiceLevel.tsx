@@ -12,6 +12,9 @@ import type { CSSProperties } from 'react';
 
 import { HealthBadge } from '../../details';
 import { entityDomId, sameEntity } from '../dom-ids';
+import { NO_MARKS, reviewMarkAttributes, reviewMarkOf } from '../marks';
+import type { CanvasMarks, ReviewMark } from '../marks';
+import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames, focusableMarks, serviceTabStop } from './roving';
 import { countText } from './words';
 import './Level.css';
@@ -24,6 +27,8 @@ export interface ServiceLevelProps {
   selection: LayoutEntity | null;
   /** Appended to every DOM id, for the fading layer of a cross-fade. */
   idSuffix?: string;
+  /** A suggestion's preview marks, looked up by each row's journey (MCP contract 8.4). */
+  marks?: CanvasMarks;
 }
 
 /** The inline box for `rect`, measured from the corner of `parent` (the root when it is left out). */
@@ -66,6 +71,7 @@ interface JourneyRowProps {
   tabStop: LayoutEntity | null;
   selection: LayoutEntity | null;
   idSuffix: string;
+  review: ReviewMark;
 }
 
 /**
@@ -74,8 +80,20 @@ interface JourneyRowProps {
  * the journey's name, its counts and the note about the journey it is a step of, so the name
  * holds all the text it shows (WCAG 2.5.3, Label in Name). The strip and the summary are plain
  * content beside it. When the journey is selected, the ring goes around the whole row.
+ *
+ * While a suggestion is previewed, the row carries its marks, as a card does: a 2px accent edge
+ * and a "New" tag for a new journey, a dot and a "Changed" tag for a changed one, a thicker ring
+ * on the hovered line, and the words at the end of the button's name.
  */
-function JourneyRow({ row, journey, parentName, tabStop, selection, idSuffix }: JourneyRowProps) {
+function JourneyRow({
+  row,
+  journey,
+  parentName,
+  tabStop,
+  selection,
+  idSuffix,
+  review,
+}: JourneyRowProps) {
   const { draft, records } = journey;
   const health = journeyHealth(draft, records);
   const stageCount = draft.journey.stageIds.length;
@@ -90,6 +108,7 @@ function JourneyRow({ row, journey, parentName, tabStop, selection, idSuffix }: 
   );
   return (
     <div
+      {...reviewMarkAttributes(review)}
       className={classNames('jm-service-row', marks.selected && 'jm-selected')}
       style={placed(row.row)}
       role="listitem"
@@ -114,6 +133,8 @@ function JourneyRow({ row, journey, parentName, tabStop, selection, idSuffix }: 
             {`Blueprints one step of ${parentName}`}
           </span>
         )}
+        <ReviewName mark={review.mark} />
+        <ReviewTag mark={review.mark} />
       </div>
       <div className="jm-service-strip" style={placed(row.strip, row.row)}>
         {row.segments.map((segment) => {
@@ -163,6 +184,7 @@ export function ServiceLevel({
   serviceId,
   selection,
   idSuffix = '',
+  marks = NO_MARKS,
 }: ServiceLevelProps) {
   const service = state.services[serviceId];
   const journeyIds = service?.journeyIds ?? [];
@@ -192,6 +214,7 @@ export function ServiceLevel({
               tabStop={tabStop}
               selection={selection}
               idSuffix={idSuffix}
+              review={reviewMarkOf(marks, row.journeyId)}
             />
           );
         })}

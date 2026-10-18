@@ -65,3 +65,34 @@
 .jm-stage-header__level::after {
   content: ':';
 }
+
+/* A suggestion's marks (MCP contract 8.4), as shadows so the box keeps the layout's size and the
+   selection's outline still shows. Added: a 2px accent edge inside the header. Hovered: a thicker
+   accent ring around it. The header holds the tag in its top right corner. */
+.jm-stage-header[data-mark] {
+  position: relative;
+}
+
+.jm-stage-header[data-mark='added'] {
+  box-shadow: inset 0 0 0 2px var(--jm-color-accent);
+}
+
+.jm-stage-header[data-hovered] {
+  box-shadow: 0 0 0 4px var(--jm-color-accent);
+}
+
+.jm-stage-header[data-mark='added'][data-hovered] {
+  box-shadow:
+    inset 0 0 0 2px var(--jm-color-accent),
+    0 0 0 4px var(--jm-color-accent);
+}
+
+/* The name leaves room for the tag, "New" (36px) or a dot and "Changed" (72px), less the
+   header's 12px padding. */
+.jm-stage-header[data-mark='added'] .jm-stage-header__name {
+  margin-right: calc(var(--jm-space-6) + var(--jm-space-1) - var(--jm-space-3));
+}
+
+.jm-stage-header[data-mark='changed'] .jm-stage-header__name {
+  margin-right: calc(2 * var(--jm-space-6) + var(--jm-space-2) - var(--jm-space-3));
+}

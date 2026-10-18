@@ -1111,3 +1111,229 @@ describe('GridLevel with a journey that has nothing in it', () => {
     expect(tabStops(container)).toStrictEqual([byEntity(lane)]);
   });
 });
+
+// --- A suggestion's preview (MCP contract 8.4) ------------------------------------------------
+
+describe('GridLevel marks', () => {
+  const firstCall = elementTitled('Take the first call');
+  const askForHelp = elementTitled('Ask for help');
+  const support = laneNamed('Support');
+  const frontstage = laneNamed('Frontstage');
+  // Two links that stay inside Access care, so every level from 1 to 3 draws them.
+  const [inStage, otherLink] = Object.values(draft.links).filter(
+    (link) =>
+      draft.elements[link.from]?.stageId === accessCare.id &&
+      draft.elements[link.to]?.stageId === accessCare.id,
+  );
+  if (inStage === undefined || otherLink === undefined) {
+    throw new Error('Expected two links inside Access care.');
+  }
+
+  const marks = {
+    added: new Set([firstCall.id, accessCare.id, support.id, inStage.id]),
+    changed: new Set([urgent.id, stale.id, frontstage.id, firstCall.id]),
+    hovered: new Set([urgent.id, askForHelp.id, accessCare.id, otherLink.id]),
+  };
+
+  const card = (item: Element, suffix = ''): HTMLElement =>
+    byEntity({ kind: 'element', elementId: item.id }, suffix);
+  const stageHeader = (): HTMLElement => byEntity({ kind: 'stage', stageId: accessCare.id });
+  const laneHeader = (lane: Lane): HTMLElement => byEntity({ kind: 'lane', laneId: lane.id });
+  const pathOf = (
+    container: HTMLElement,
+    props: GridLevelProps,
+    linkId: Id,
+  ): SVGElement | undefined =>
+    container.querySelectorAll<SVGElement>('path.jm-connector')[
+      props.connectors.findIndex((connector) => connector.linkId === linkId)
+    ];
+
+  it.each([1, 2, 3] as const)(
+    'marks the cards, headers and connectors the sets name at level %i',
+    (level) => {
+      const props = propsFor(level, { marks });
+      const { container } = render(<GridLevel {...props} />);
+
+      // Added, and added wins when an id is in both sets.
+      expect(card(firstCall)).toHaveAttribute('data-mark', 'added');
+      expect(card(firstCall)).not.toHaveAttribute('data-hovered');
+      expect(stageHeader()).toHaveAttribute('data-mark', 'added');
+      expect(stageHeader()).toHaveAttribute('data-hovered', 'true');
+      expect(laneHeader(support)).toHaveAttribute('data-mark', 'added');
+      // Changed, and hovered on its own or with a mark.
+      expect(card(urgent)).toHaveAttribute('data-mark', 'changed');
+      expect(card(urgent)).toHaveAttribute('data-hovered', 'true');
+      expect(card(stale)).toHaveAttribute('data-mark', 'changed');
+      expect(laneHeader(frontstage)).toHaveAttribute('data-mark', 'changed');
+      expect(card(askForHelp)).not.toHaveAttribute('data-mark');
+      expect(card(askForHelp)).toHaveAttribute('data-hovered', 'true');
+      // Nothing else is marked.
+      expect(card(draftSummary)).not.toHaveAttribute('data-mark');
+      expect(card(draftSummary)).not.toHaveAttribute('data-hovered');
+      expect(laneHeader(laneNamed('Person'))).not.toHaveAttribute('data-mark');
+      expect(container.querySelector('.jm-cell[data-mark], .jm-cell[data-hovered]')).toBeNull();
+
+      // Connectors, by link id: the added one and the hovered one take the accent arrowhead.
+      const added = pathOf(container, props, inStage.id);
+      expect(added).toHaveAttribute('data-mark', 'added');
+      expect(added).toHaveAttribute('marker-end', 'url(#jm-connector-arrow-accent)');
+      const hovered = pathOf(container, props, otherLink.id);
+      expect(hovered).toHaveAttribute('data-hovered', 'true');
+      expect(hovered).not.toHaveAttribute('data-mark');
+      expect(hovered).toHaveAttribute('marker-end', 'url(#jm-connector-arrow-accent)');
+      const plain = [...container.querySelectorAll('path.jm-connector')].filter(
+        (item) => item !== added && item !== hovered,
+      );
+      for (const item of plain) {
+        expect(item).not.toHaveAttribute('data-mark');
+        expect(item).not.toHaveAttribute('data-hovered');
+        expect(item).toHaveAttribute('marker-end', 'url(#jm-connector-arrow)');
+      }
+      const markers = container.querySelectorAll('defs > marker');
+      expect([...markers].map((marker) => marker.id)).toStrictEqual([
+        'jm-connector-arrow',
+        'jm-connector-arrow-accent',
+      ]);
+      expect(markers[1]).toHaveClass('jm-connector-arrow--accent');
+    },
+  );
+
+  it('marks the fading layer of a cross-fade too, under its own ids', () => {
+    const { container } = render(<GridLevel {...propsFor(1, { marks, idSuffix: '-out' })} />);
+    expect(card(firstCall, '-out')).toHaveAttribute('data-mark', 'added');
+    expect(card(urgent, '-out')).toHaveAttribute('data-hovered', 'true');
+    expect(container.querySelector('#jm-connector-arrow-accent-out')).not.toBeNull();
+  });
+
+  it('marks nothing by default, and keeps a single arrowhead', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+    expect(container.querySelector('[data-mark], [data-hovered]')).toBeNull();
+    expect(container.querySelector('.jm-review-tag')).toBeNull();
+    expect(container.querySelectorAll('defs > marker')).toHaveLength(1);
+  });
+
+  it('names a marked compact card with its mark after its type, title and freshness', () => {
+    render(<GridLevel {...propsFor(1, { marks })} />);
+
+    expect(card(firstCall)).toHaveAccessibleName('Touchpoint: Take the first call, suggested');
+    expect(card(urgent)).toHaveAccessibleName(
+      'Decision: Decide how urgent it is, changed by the suggestion',
+    );
+    expect(card(stale)).toHaveAccessibleName(
+      'Action: Book transport to the clinic, not verified for 90 days, changed by the suggestion',
+    );
+    // Hovered alone adds nothing to the name.
+    expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help');
+  });
+
+  it('ends a full card name with its mark, so the name still starts with its title', () => {
+    render(<GridLevel {...propsFor(2, { marks })} />);
+
+    expect(card(firstCall)).not.toHaveAttribute('aria-label');
+    expect(card(firstCall)).toHaveAccessibleName(
+      /^Take the first call.*Touchpoint.*Care navigator.*Verified 9 days ago by you, suggested$/,
+    );
+    expect(card(stale)).toHaveAccessibleName(
+      /^Book transport to the clinic.*Not verified for 90 days, changed by the suggestion$/,
+    );
+    expect(card(askForHelp)).toHaveAccessibleName(/2 links to other stages$/);
+    // The words are read, not shown.
+    expect(within(card(firstCall)).getByText(', suggested')).toHaveClass('jm-visually-hidden');
+  });
+
+  it('names the expanded card at level 3 with its mark', () => {
+    render(<GridLevel {...propsFor(3, { marks })} />);
+
+    expect(card(urgent)).toHaveAttribute('role', 'group');
+    expect(card(urgent)).toHaveAccessibleName(
+      'Decision: Decide how urgent it is, changed by the suggestion',
+    );
+    expect(card(urgent).querySelector(':scope > .jm-review-tag')).not.toBeNull();
+  });
+
+  it('names marked stage and lane headers with their mark', () => {
+    render(<GridLevel {...propsFor(1, { marks })} />);
+
+    expect(stageHeader()).toHaveAccessibleName('Access care, suggested');
+    expect(laneHeader(support)).toHaveAccessibleName('Support, suggested');
+    expect(laneHeader(frontstage)).toHaveAccessibleName('Frontstage, changed by the suggestion');
+    expect(laneHeader(laneNamed('Person'))).toHaveAccessibleName('Person');
+    expect(byEntity({ kind: 'stage', stageId: stageNamed('Stay well').id })).toHaveAccessibleName(
+      'Stay well',
+    );
+  });
+
+  it('shows a "New" or "Changed" tag, as decoration, inside each marked item only', () => {
+    const { container } = render(<GridLevel {...propsFor(1, { marks })} />);
+
+    const tagOf = (item: HTMLElement): HTMLElement | null =>
+      item.querySelector<HTMLElement>(':scope > .jm-review-tag');
+    // The stylesheet draws the word from data-word, so it is no text of the labelled card.
+    const wordOf = (tag: HTMLElement | null): string | null | undefined =>
+      tag?.querySelector('.jm-review-tag__word')?.getAttribute('data-word');
+    const added = tagOf(card(firstCall));
+    expect(added).toHaveClass('jm-review-tag--added');
+    expect(wordOf(added)).toBe('New');
+    expect(added).toHaveTextContent(/^$/);
+    expect(added).toHaveAttribute('aria-hidden', 'true');
+    expect(card(firstCall)).toHaveTextContent(/^Take the first call$/);
+    const changed = tagOf(card(urgent));
+    expect(changed).toHaveClass('jm-review-tag--changed');
+    expect(wordOf(changed)).toBe('Changed');
+    expect(changed?.querySelector('.jm-review-tag__dot')).not.toBeNull();
+    expect(changed).toHaveAttribute('aria-hidden', 'true');
+    expect(wordOf(tagOf(stageHeader()))).toBe('New');
+    expect(wordOf(tagOf(laneHeader(frontstage)))).toBe('Changed');
+    // Hovered alone shows the ring, not a tag.
+    expect(tagOf(card(askForHelp))).toBeNull();
+    // Exactly one tag in each item with a mark, and none anywhere else.
+    const markedItems = [...container.querySelectorAll('[data-entity][data-mark]')];
+    expect(markedItems).toHaveLength(6);
+    expect(container.querySelectorAll('.jm-review-tag')).toHaveLength(markedItems.length);
+    for (const item of markedItems) {
+      expect(item.querySelectorAll(':scope > .jm-review-tag')).toHaveLength(1);
+    }
+  });
+
+  it.each([1, 2, 3] as const)(
+    'keeps every box where the level %i layout puts it, marked or not',
+    (level) => {
+      const boxes = (container: HTMLElement): [string, string | null][] =>
+        [...container.querySelectorAll<HTMLElement>('.jm-level, .jm-grid, [data-entity]')].map(
+          (item) => [item.id || item.className, item.getAttribute('style')],
+        );
+      const plain = render(<GridLevel {...propsFor(level)} />);
+      const before = boxes(plain.container);
+      plain.unmount();
+      render(<GridLevel {...propsFor(level, { marks })} />);
+      const after = boxes(document.body);
+
+      expect(before.length).toBeGreaterThan(10);
+      expect(after).toStrictEqual(before);
+      // The marked card among them still has the layout's own box.
+      const { layout } = propsFor(level);
+      const box = layout.cards.find((item) => item.elementId === firstCall.id);
+      const cell = layout.cells.find(
+        (item) => item.stageId === box?.stageId && item.laneId === box.laneId,
+      );
+      if (box === undefined || cell === undefined) throw new Error('Expected the card box.');
+      expect(card(firstCall)).toHaveAttribute('data-mark', 'added');
+      expect(card(firstCall)).toHaveStyle({
+        left: `${box.rect.x - cell.rect.x}px`,
+        top: `${box.rect.y - cell.rect.y}px`,
+        width: `${box.rect.width}px`,
+        height: `${box.rect.height}px`,
+      });
+    },
+  );
+});
+
+describe('GridLevel read-only', () => {
+  it('says so on the grid with aria-readonly, and not by default', () => {
+    const { rerender } = render(<GridLevel {...propsFor(1, { readOnly: true })} />);
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-readonly', 'true');
+
+    rerender(<GridLevel {...propsFor(1)} />);
+    expect(screen.getByRole('grid')).not.toHaveAttribute('aria-readonly');
+  });
+});

@@ -4,9 +4,12 @@ import type { CSSProperties, ReactNode } from 'react';
 
 import { FreshnessBadge } from '../../details';
 import { AUTHORITY_LABELS, ELEMENT_TYPE_LABELS } from '../../labels';
+import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
+import type { ReviewMark } from '../marks';
+import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
-import { otherStageLinksText } from './words';
+import { otherStageLinksText, reviewNameText } from './words';
 import './Card.css';
 
 export interface CardProps {
@@ -25,6 +28,8 @@ export interface CardProps {
   dragging: boolean;
   /** Level 3: shown inside the expanded card's body. */
   expandedBody?: ReactNode;
+  /** How a suggestion's preview marks the element (MCP contract 8.4); unmarked by default. */
+  review?: ReviewMark;
 }
 
 /** "Care navigator", or "No owner" in muted text when the element has none. */
@@ -55,6 +60,10 @@ function TypeAndOwner({ element }: { element: Element }) {
  * freshness and the links to other stages. At level 3 the expanded card swaps those for a header
  * and a scrolling body.
  *
+ * While a suggestion is previewed, a card it adds gets a 2px accent edge and a "New" tag, a card
+ * it changes an accent dot and a "Changed" tag, and a card on the hovered line a thicker ring; the
+ * name ends with ", suggested" or ", changed by the suggestion". The box never changes.
+ *
  * The compact card is a button named by its type and title, so the type never rests on colour.
  * The full card is a button named by its content, in the order it reads: the title, the type and
  * owner, the agent, the freshness and the links note. A name set with `aria-label` has to contain
@@ -73,11 +82,13 @@ export function Card({
   dimmed,
   dragging,
   expandedBody,
+  review = NO_REVIEW_MARK,
 }: CardProps) {
   const stale = isStale(element.freshness, now);
   const name =
     `${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}` +
-    (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '');
+    (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '') +
+    reviewNameText(review.mark);
   const style: CSSProperties = {
     left: box.rect.x - cellOrigin.x,
     top: box.rect.y - cellOrigin.y,
@@ -94,7 +105,7 @@ export function Card({
     dragging && 'jm-card--dragging',
     marks.selected && 'jm-selected',
   );
-  const { attributes } = marks;
+  const attributes = { ...marks.attributes, ...reviewMarkAttributes(review) };
 
   if (box.expanded) {
     return (
@@ -113,6 +124,7 @@ export function Card({
         >
           {expandedBody}
         </div>
+        <ReviewTag mark={review.mark} />
       </div>
     );
   }
@@ -128,6 +140,7 @@ export function Card({
           <span className="jm-card__decision-mark" aria-hidden="true" />
         )}
         {stale && <span className="jm-card__stale-dot" aria-hidden="true" />}
+        <ReviewTag mark={review.mark} />
       </div>
     );
   }
@@ -145,6 +158,8 @@ export function Card({
       {otherStageLinks > 0 && (
         <span className="jm-card__links jm-clamp-1">{otherStageLinksText(otherStageLinks)}</span>
       )}
+      <ReviewName mark={review.mark} />
+      <ReviewTag mark={review.mark} />
     </div>
   );
 }

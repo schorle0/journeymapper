@@ -492,3 +492,105 @@ describe('ServiceLevel with little in the service', () => {
     expect(screen.getByRole('list', { name: 'Journeys' })).toBeInTheDocument();
   });
 });
+
+// --- A suggestion's preview (MCP contract 8.4) ------------------------------------------------
+
+describe('ServiceLevel marks', () => {
+  const marks = {
+    added: new Set([FRAILTY]),
+    changed: new Set([MEDICINES]),
+    hovered: new Set([MEDICINES]),
+  };
+
+  it('marks each journey row by its journey id', () => {
+    render(<ServiceLevel {...propsFor({ marks })} />);
+
+    expect(row(FRAILTY)).toHaveAttribute('data-mark', 'added');
+    expect(row(FRAILTY)).not.toHaveAttribute('data-hovered');
+    expect(row(MEDICINES)).toHaveAttribute('data-mark', 'changed');
+    expect(row(MEDICINES)).toHaveAttribute('data-hovered', 'true');
+    // The row carries the mark, where the selection's ring goes; the button keeps its own marks.
+    for (const journeyId of service.journeyIds) {
+      expect(button(journeyId)).not.toHaveAttribute('data-mark');
+      expect(button(journeyId)).not.toHaveAttribute('data-hovered');
+    }
+  });
+
+  it('lets added win over changed, and marks a hovered row with no mark', () => {
+    render(
+      <ServiceLevel
+        {...propsFor({
+          marks: {
+            added: new Set([MEDICINES]),
+            changed: new Set([MEDICINES, FRAILTY]),
+            hovered: new Set([FRAILTY]),
+          },
+        })}
+      />,
+    );
+    expect(row(MEDICINES)).toHaveAttribute('data-mark', 'added');
+    expect(row(FRAILTY)).toHaveAttribute('data-mark', 'changed');
+    expect(row(FRAILTY)).toHaveAttribute('data-hovered', 'true');
+  });
+
+  it('ends the button’s name with the mark, after all the text it shows', () => {
+    render(<ServiceLevel {...propsFor({ marks })} />);
+
+    expect(button(FRAILTY)).not.toHaveAttribute('aria-label');
+    expect(button(FRAILTY)).toHaveAccessibleName(
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements, suggested$`),
+    );
+    expect(button(MEDICINES)).toHaveAccessibleName(
+      new RegExp(
+        `^${literal(MEDICINES_NAME)}.*3 stages · 8 elements.*` +
+          `Blueprints one step of ${literal(FRAILTY_NAME)}, changed by the suggestion$`,
+      ),
+    );
+    expect(within(button(FRAILTY)).getByText(', suggested')).toHaveClass('jm-visually-hidden');
+  });
+
+  it('shows the tag, as decoration, in the button of the marked row', () => {
+    render(<ServiceLevel {...propsFor({ marks })} />);
+
+    const wordOf = (tag: Element | null): string | null | undefined =>
+      tag?.querySelector('.jm-review-tag__word')?.getAttribute('data-word');
+    const added = button(FRAILTY).querySelector(':scope > .jm-review-tag');
+    expect(wordOf(added)).toBe('New');
+    expect(added).toHaveAttribute('aria-hidden', 'true');
+    const changed = button(MEDICINES).querySelector(':scope > .jm-review-tag');
+    expect(wordOf(changed)).toBe('Changed');
+    expect(changed?.querySelector('.jm-review-tag__dot')).not.toBeNull();
+    expect(document.querySelectorAll('.jm-review-tag')).toHaveLength(2);
+  });
+
+  it('marks the fading layer of a cross-fade too', () => {
+    render(<ServiceLevel {...propsFor({ marks, idSuffix: '-out' })} />);
+    expect(row(FRAILTY, '-out')).toHaveAttribute('data-mark', 'added');
+    expect(row(MEDICINES, '-out')).toHaveAttribute('data-hovered', 'true');
+  });
+
+  it('marks nothing by default', () => {
+    const { container } = render(<ServiceLevel {...propsFor()} />);
+    expect(container.querySelector('[data-mark], [data-hovered], .jm-review-tag')).toBeNull();
+    expect(button(FRAILTY)).toHaveAccessibleName(
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements$`),
+    );
+  });
+
+  it('keeps every box where the layout puts it, marked or not', () => {
+    const boxes = (root: ParentNode): (string | null)[] =>
+      [
+        ...root.querySelectorAll<HTMLElement>(
+          '.jm-level, .jm-service-row, .jm-service-name, .jm-service-strip, ' +
+            '.jm-service-segment, .jm-service-summary',
+        ),
+      ].map((item) => item.getAttribute('style'));
+    const plain = render(<ServiceLevel {...propsFor()} />);
+    const before = boxes(plain.container);
+    plain.unmount();
+    const marked = render(<ServiceLevel {...propsFor({ marks })} />);
+
+    expect(before.length).toBeGreaterThan(10);
+    expect(boxes(marked.container)).toStrictEqual(before);
+  });
+});

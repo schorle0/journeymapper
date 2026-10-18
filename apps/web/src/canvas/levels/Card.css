@@ -151,3 +151,51 @@
   background: var(--jm-color-surface-muted);
   border-style: dashed;
 }
+
+/* A suggestion's marks (MCP contract 8.4). They are shadows inside and around the box, so the box
+   keeps the layout's size and the selection's outline still shows. Added: a 2px accent edge, the
+   border and a line inside it. Hovered: a thicker accent ring around the card. */
+.jm-card[data-mark='added'] {
+  border-color: var(--jm-color-accent);
+  box-shadow: inset 0 0 0 1px var(--jm-color-accent);
+}
+
+.jm-card[data-hovered] {
+  box-shadow: 0 0 0 4px var(--jm-color-accent);
+}
+
+.jm-card[data-mark='added'][data-hovered] {
+  box-shadow:
+    inset 0 0 0 1px var(--jm-color-accent),
+    0 0 0 4px var(--jm-color-accent);
+}
+
+/* The title leaves room for the tag in the top right corner, "New" (36px) or a dot and "Changed"
+   (72px), less the card's own padding there (at least 8px). */
+.jm-card[data-mark='added'] .jm-card__title {
+  margin-right: calc(var(--jm-space-6) + var(--jm-space-1) - var(--jm-space-2));
+}
+
+.jm-card[data-mark='changed'] .jm-card__title {
+  margin-right: calc(2 * var(--jm-space-6));
+}
+
+/* At level 1 the tag takes the top right corner, so the decision's diamond and the stale dot move
+   to the bottom right, inside the room the title already leaves. */
+.jm-card.jm-card--level-1[data-mark] {
+  padding-right: var(--jm-space-2);
+}
+
+.jm-card--level-1[data-mark] .jm-card__decision-mark {
+  top: auto;
+  bottom: 6px;
+}
+
+.jm-card--level-1[data-mark] .jm-card__stale-dot {
+  top: auto;
+  bottom: var(--jm-space-1);
+}
+
+.jm-card--level-1.jm-card--decision[data-mark] .jm-card__stale-dot {
+  bottom: 6px;
+}

@@ -125,3 +125,48 @@ export function revealOffset(
     y: axisOffset(rect.y, rect.height, margin, viewport.height - margin),
   };
 }
+
+/** Whether a screen rect lies wholly inside the viewport, edges included. */
+export function rectInsideViewport(
+  rect: Rect,
+  viewport: { width: number; height: number },
+): boolean {
+  return (
+    rect.x >= 0 &&
+    rect.y >= 0 &&
+    rect.x + rect.width <= viewport.width &&
+    rect.y + rect.height <= viewport.height
+  );
+}
+
+/**
+ * How far to move along one axis so that the span from `start` (of `size`) lies inside a viewport
+ * `length` long with `margin` to spare at each end: the least move that does it, or, for a span
+ * too big for that room, the move that centres it.
+ */
+function axisIntoView(start: number, size: number, length: number, margin: number): number {
+  if (size > length - 2 * margin) {
+    return length / 2 - (start + size / 2);
+  }
+  const end = start + size;
+  if (start < margin) {
+    return margin - start;
+  }
+  return end > length - margin ? length - margin - end : 0;
+}
+
+/**
+ * The pan, in screen pixels, that brings a screen rect into view for the hovered line of a
+ * suggestion (MCP contract 8.4): on each axis the least move that leaves `margin` on both sides,
+ * or a centring move where the rect is too big for that.
+ */
+export function intoViewOffset(
+  rect: Rect,
+  viewport: { width: number; height: number },
+  margin: number = REVEAL_MARGIN,
+): Point {
+  return {
+    x: axisIntoView(rect.x, rect.width, viewport.width, margin),
+    y: axisIntoView(rect.y, rect.height, viewport.height, margin),
+  };
+}

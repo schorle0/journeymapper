@@ -6,7 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { seedWorkspace } from '../test/seed-state';
 import { initialView, levelLayout, worldRectToScreen } from '../view';
 import type { Camera, ViewState } from '../view';
-import { entityRect, hitAt, keyZoomPoint, revealSelection, selectionScreenRect } from './geometry';
+import {
+  entityRect,
+  hitAt,
+  hoveredBox,
+  keyZoomPoint,
+  revealHovered,
+  revealSelection,
+  selectionScreenRect,
+} from './geometry';
 import { centreOf } from './input';
 
 // Where things are on screen (contract 8.1 and 8.6), on the frailty demo.
@@ -140,5 +148,111 @@ describe('keyZoomPoint', () => {
       camera: { ...view.camera, x: -5000 },
     };
     expect(keyZoomPoint(away, state)).toStrictEqual({ x: 500, y: 400 });
+  });
+});
+
+describe('hoveredBox', () => {
+  const stageNamed = (name: string) => {
+    const found = Object.values(draft.stages).find((item) => item.name === name);
+    if (found === undefined) throw new Error(`Expected the stage ${name}.`);
+    return found;
+  };
+  const laneNamed = (name: string) => {
+    const found = Object.values(draft.lanes).find((item) => item.name === name);
+    if (found === undefined) throw new Error(`Expected the lane ${name}.`);
+    return found;
+  };
+  const idOf = (entity: LayoutEntity): string =>
+    entity.kind === 'element' ? entity.elementId : '';
+
+  it('takes a card first, then a stage header, then a lane header', () => {
+    const { layout } = level1();
+    const card = elementTitled('Decide how urgent it is');
+    const stage = stageNamed('Return home');
+    const lane = laneNamed('Support');
+    const stageHeader = layout.stages.find((column) => column.stageId === stage.id)?.header;
+    const laneHeader = layout.lanes.find((row) => row.laneId === lane.id)?.header;
+
+    expect(hoveredBox(layout, new Set([lane.id, stage.id, idOf(card)]))).toStrictEqual(
+      gridEntityRect(layout, card),
+    );
+    expect(hoveredBox(layout, new Set([lane.id, stage.id]))).toStrictEqual(stageHeader);
+    expect(hoveredBox(layout, new Set([lane.id]))).toStrictEqual(laneHeader);
+  });
+
+  it('skips what the level does not draw, and gives null for nothing drawn', () => {
+    const view = initialView(
+      state,
+      { level: 2, serviceId: SERVICE, journeyId: FRAILTY, stageId: stageNamed('Access care').id },
+      VIEWPORT,
+    );
+    const layout = levelLayout(state, 2, view.focus);
+    if (layout === null || layout.level === 0) throw new Error('Expected a grid at level 2.');
+    // Level 2 draws Access care only: a card and a stage elsewhere have no box there.
+    const elsewhere = elementTitled('Keep up daily routines');
+    const lane = laneNamed('Person');
+    expect(
+      hoveredBox(layout.layout, new Set([idOf(elsewhere), stageNamed('Stay well').id, lane.id])),
+    ).toStrictEqual(layout.layout.lanes.find((row) => row.laneId === lane.id)?.header);
+    expect(hoveredBox(layout.layout, new Set([idOf(elsewhere), 'nothing']))).toBeNull();
+    expect(hoveredBox(layout.layout, new Set())).toBeNull();
+  });
+});
+
+describe('revealHovered', () => {
+  const card = elementTitled('Settle back at home');
+  const hovered = new Set([card.kind === 'element' ? card.elementId : '']);
+
+  it('leaves a hovered card that is wholly on screen alone', () => {
+    const { view } = level1();
+    expect(revealHovered(view, state, hovered)).toBe(view);
+  });
+
+  it('pans the least that brings an off-screen card in with 24px to spare, and only pans', () => {
+    const { view, layout } = level1();
+    const rect = gridEntityRect(layout, card);
+    if (rect === null) throw new Error('Expected the card.');
+    const screen = worldRectToScreen(view.camera, rect);
+    // The card's right edge 300px past the viewport's right edge.
+    const shifted: ViewState = {
+      ...view,
+      camera: { ...view.camera, x: view.camera.x + (VIEWPORT.width + 300 - screen.x) },
+    };
+    const revealed = revealHovered(shifted, state, hovered);
+    const after = worldRectToScreen(revealed.camera, rect);
+    expect(after.x + after.width).toBeCloseTo(VIEWPORT.width - 24, 6);
+    expect(revealed.camera.y).toBe(shifted.camera.y);
+    expect(revealed.camera.scale).toBe(shifted.camera.scale);
+    expect(revealed.level).toBe(shifted.level);
+    expect(revealed.focus).toBe(shifted.focus);
+    expect(revealed.selection).toBe(shifted.selection);
+    expect(revealed.transition).toBe(shifted.transition);
+  });
+
+  it('pans for a card only partly off screen', () => {
+    const { view, layout } = level1();
+    const rect = gridEntityRect(layout, card);
+    if (rect === null) throw new Error('Expected the card.');
+    const screen = worldRectToScreen(view.camera, rect);
+    // 10px of the card past the left edge.
+    const shifted: ViewState = {
+      ...view,
+      camera: { ...view.camera, x: view.camera.x - screen.x - 10 },
+    };
+    const revealed = revealHovered(shifted, state, hovered);
+    expect(worldRectToScreen(revealed.camera, rect).x).toBeCloseTo(24, 6);
+  });
+
+  it('does nothing at level 0, with nothing hovered, or before the viewport is measured', () => {
+    const { view: service } = level0();
+    const away: ViewState = { ...service, camera: { ...service.camera, x: -5000 } };
+    expect(revealHovered(away, state, new Set([FRAILTY]))).toBe(away);
+
+    const { view } = level1();
+    const off: ViewState = { ...view, camera: { ...view.camera, x: -5000 } };
+    expect(revealHovered(off, state, new Set())).toBe(off);
+    expect(revealHovered(off, state, new Set(['nothing']))).toBe(off);
+    const unmeasured: ViewState = { ...off, viewport: { width: 0, height: 0 } };
+    expect(revealHovered(unmeasured, state, hovered)).toBe(unmeasured);
   });
 });
