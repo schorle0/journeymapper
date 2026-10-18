@@ -1,9 +1,18 @@
 import { emptyWorkspace } from '@journeymapper/model';
-import type { AnyCommand, WorkspaceState } from '@journeymapper/model';
+import type { AnyCommand, Suggestion, WorkspaceState } from '@journeymapper/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FetchLike } from '../api/client';
-import type { ApiError, ApiResult, StateResponse, UndoState, WriteResponse } from '../api/types';
+import type {
+  AcceptResponse,
+  ApiError,
+  ApiResult,
+  RejectResponse,
+  StateResponse,
+  SuggestionsResponse,
+  UndoState,
+  WriteResponse,
+} from '../api/types';
 import { createWorkspaceStore } from './workspace';
 import type { ApiDeps } from './workspace';
 
@@ -43,6 +52,25 @@ function written(
   return { seq, journeyId, kind, events: [], undo };
 }
 
+function makeSuggestion(id: string, overrides: Partial<Suggestion> = {}): Suggestion {
+  return {
+    id,
+    journeyId: JOURNEY,
+    target: { kind: 'draft' },
+    commands: [{ type: 'renameStage', stageId: 'S1', name: 'Arrival' }],
+    summary: ["Rename the stage 'Access care' to 'Arrival'"],
+    source: { kind: 'assistant', client: 'claude-code' },
+    status: 'pending',
+    createdAt: '2026-10-17T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+/** The answer to `GET /api/suggestions?status=pending`, at `rev`. */
+function pendingAt(rev: number, suggestions: Suggestion[] = []): SuggestionsResponse {
+  return { rev, suggestions };
+}
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve: (value: T) => void = () => undefined;
   const promise = new Promise<T>((done) => {
@@ -65,6 +93,9 @@ function setup() {
   const postUndo = vi.fn<ApiDeps['postUndo']>();
   const postRedo = vi.fn<ApiDeps['postRedo']>();
   const fetchUndoState = vi.fn<ApiDeps['fetchUndoState']>().mockResolvedValue(ok(NOTHING));
+  const fetchSuggestions = vi.fn<ApiDeps['fetchSuggestions']>().mockResolvedValue(ok(pendingAt(0)));
+  const acceptSuggestion = vi.fn<ApiDeps['acceptSuggestion']>();
+  const rejectSuggestion = vi.fn<ApiDeps['rejectSuggestion']>();
   const subscribeLive = vi.fn<ApiDeps['subscribeLive']>((given) => {
     handlers = given;
     given.onStatus('connecting');
@@ -76,6 +107,9 @@ function setup() {
     postUndo,
     postRedo,
     fetchUndoState,
+    fetchSuggestions,
+    acceptSuggestion,
+    rejectSuggestion,
     subscribeLive,
   });
   /** What the live connection would deliver; fails if the store hasn't subscribed. */
@@ -92,6 +126,9 @@ function setup() {
     postUndo,
     postRedo,
     fetchUndoState,
+    fetchSuggestions,
+    acceptSuggestion,
+    rejectSuggestion,
     subscribeLive,
     unsubscribe,
     live,
@@ -106,6 +143,20 @@ async function readyAt(seq: number, state: WorkspaceState = emptyWorkspace()) {
   await settle();
   expect(harness.store.get().status).toBe('ready');
   harness.fetchState.mockClear();
+  harness.fetchSuggestions.mockClear();
+  return harness;
+}
+
+/** A store that has started and shown its first state and its first list, at `rev`. */
+async function readyWithSuggestions(rev: number, suggestions: Suggestion[] = []) {
+  const harness = setup();
+  harness.fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(rev, suggestions)));
+  harness.store.start();
+  await settle();
+  expect(harness.store.get().status).toBe('ready');
+  expect(harness.store.get().suggestions).toEqual({ status: 'ready', rev, pending: suggestions });
+  harness.fetchState.mockClear();
+  harness.fetchSuggestions.mockClear();
   return harness;
 }
 
@@ -125,9 +176,16 @@ describe('starting', () => {
       undo: {},
       lastError: null,
       pending: 0,
+      suggestions: { status: 'loading', rev: 0, pending: [] },
     });
     expect(fetchState).not.toHaveBeenCalled();
     expect(subscribeLive).not.toHaveBeenCalled();
+  });
+
+  it('fetches nothing about suggestions until start()', () => {
+    const { fetchSuggestions } = setup();
+
+    expect(fetchSuggestions).not.toHaveBeenCalled();
   });
 
   it('fetches the state and subscribes to the live connection', () => {
@@ -202,12 +260,13 @@ describe('starting', () => {
   });
 
   it('does nothing when started twice', () => {
-    const { store, fetchState, subscribeLive } = setup();
+    const { store, fetchState, fetchSuggestions, subscribeLive } = setup();
 
     store.start();
     store.start();
 
     expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
     expect(subscribeLive).toHaveBeenCalledTimes(1);
   });
 
@@ -725,6 +784,805 @@ describe('undo state', () => {
   });
 });
 
+describe('suggestions', () => {
+  const ONE = makeSuggestion('01ONE');
+  const TWO = makeSuggestion('01TWO', { createdAt: '2026-10-17T11:00:00.000Z' });
+
+  it('fetches the pending suggestions on start, and shows them once they arrive', async () => {
+    const { store, fetchSuggestions } = setup();
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(first.promise);
+
+    store.start();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenCalledWith({ status: 'pending' });
+    expect(store.get().suggestions).toEqual({ status: 'loading', rev: 0, pending: [] });
+    first.resolve(ok(pendingAt(3, [ONE, TWO])));
+    await settle();
+
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 3, pending: [ONE, TWO] });
+    expect(store.get().suggestions.pending[0]).toBe(ONE);
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('keeps the state and the list apart: neither waits for or changes the other', async () => {
+    const { store, fetchState, fetchSuggestions } = setup();
+    const state = deferred<ApiResult<StateResponse>>();
+    fetchState.mockReturnValueOnce(state.promise);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(1, [ONE])));
+
+    store.start();
+    await settle();
+    expect(store.get()).toMatchObject({ status: 'loading', seq: 0 });
+    expect(store.get().suggestions.status).toBe('ready');
+
+    state.resolve(ok(stateAt(8)));
+    await settle();
+    expect(store.get()).toMatchObject({ status: 'ready', seq: 8 });
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 1, pending: [ONE] });
+  });
+
+  it('becomes error when the first fetch fails, with the error in lastError', async () => {
+    const { store, fetchSuggestions } = setup();
+    const error = fail({ status: 0, code: 'NETWORK', message: "Can't reach the local server." });
+    fetchSuggestions.mockResolvedValueOnce(error);
+
+    store.start();
+    await settle();
+
+    expect(store.get().suggestions).toEqual({ status: 'error', rev: 0, pending: [] });
+    expect(store.get().lastError).toEqual(error.error);
+    // The state is fetched on its own: a failed list doesn't make it an error.
+    expect(store.get().status).toBe('ready');
+  });
+
+  it('recovers from error with the next successful fetch, and clears lastError', async () => {
+    const { store, fetchSuggestions } = setup();
+    fetchSuggestions.mockResolvedValueOnce(fail({ status: 500, code: 'INTERNAL' }));
+    store.start();
+    await settle();
+    expect(store.get().suggestions.status).toBe('error');
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(2, [ONE])));
+    await store.refreshSuggestions();
+
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 2, pending: [ONE] });
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('does not hide a failed state fetch behind a list that loaded', async () => {
+    const { store, fetchState, fetchSuggestions } = setup();
+    const error = fail({ status: 500, code: 'INTERNAL', message: 'Something broke.' });
+    fetchState.mockResolvedValueOnce(error);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(1, [ONE])));
+
+    store.start();
+    await settle();
+
+    expect(store.get()).toMatchObject({ status: 'error' });
+    expect(store.get().suggestions.status).toBe('ready');
+    expect(store.get().lastError).toEqual(error.error);
+    // Nor does a later good answer from the list take the state's error back.
+    await store.refreshSuggestions();
+    expect(store.get().lastError).toEqual(error.error);
+  });
+
+  it('does not hide a failed write behind a list that loads', async () => {
+    const { store, postCommands } = await readyWithSuggestions(1, [ONE]);
+    postCommands.mockResolvedValueOnce(fail({ code: 'NOT_FOUND', message: 'There is no stage.' }));
+    await store.send(JOURNEY, COMMANDS);
+
+    await store.refreshSuggestions();
+
+    expect(store.get().lastError?.code).toBe('NOT_FOUND');
+  });
+
+  it('stays error, as the same object, while the fetches keep failing', async () => {
+    const { store, fetchSuggestions } = setup();
+    fetchSuggestions.mockResolvedValue(fail({ status: 0, code: 'NETWORK' }));
+    store.start();
+    await settle();
+    const { suggestions } = store.get();
+
+    await store.refreshSuggestions();
+
+    expect(store.get().suggestions).toBe(suggestions);
+    expect(store.get().suggestions.status).toBe('error');
+  });
+
+  it('keeps ready and the list when a later fetch fails, and sets lastError', async () => {
+    const { store, fetchSuggestions } = await readyWithSuggestions(4, [ONE]);
+    const shown = store.get().suggestions;
+    const error = fail({ status: 500, code: 'INTERNAL', message: 'Something broke.' });
+    fetchSuggestions.mockResolvedValueOnce(error);
+
+    await store.refreshSuggestions();
+
+    expect(store.get().suggestions).toBe(shown);
+    expect(store.get().suggestions.status).toBe('ready');
+    expect(store.get().lastError).toEqual(error.error);
+  });
+
+  it('refetches on every hello, whether or not its seq matches the state’s', async () => {
+    const { fetchState, fetchSuggestions, live } = await readyWithSuggestions(4);
+
+    live().onHello(0);
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenLastCalledWith({ status: 'pending' });
+    // The state's seq is 0, the same as the hello's: only the suggestions are fetched again.
+    expect(fetchState).not.toHaveBeenCalled();
+
+    live().onHello(12);
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+  });
+
+  it('refetches on a suggestion event with a rev above the current one', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(4);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [ONE])));
+
+    live().onSuggestion({ rev: 5, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenCalledWith({ status: 'pending' });
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 5, pending: [ONE] });
+  });
+
+  it('does not refetch on a suggestion event with a rev equal to or below the current one', async () => {
+    const { fetchSuggestions, live } = await readyWithSuggestions(4, [ONE]);
+
+    live().onSuggestion({ rev: 4, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    live().onSuggestion({ rev: 2, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    live().onSuggestion({ rev: 0, id: ONE.id, journeyId: JOURNEY, status: 'rejected' });
+    await settle();
+
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch the state for a suggestion event', async () => {
+    const { fetchState, live } = await readyWithSuggestions(4);
+
+    live().onSuggestion({ rev: 5, id: 'S', journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('coalesces any number of triggers during one fetch into exactly one more', async () => {
+    const { store, fetchSuggestions, live } = setup();
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    const second = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    store.start();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    for (const rev of [1, 2, 3]) {
+      live().onSuggestion({ rev, id: `S${rev}`, journeyId: JOURNEY, status: 'pending' });
+    }
+    live().onHello(0);
+    void store.refreshSuggestions();
+    void store.refreshSuggestions();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+
+    first.resolve(ok(pendingAt(1, [ONE])));
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+
+    second.resolve(ok(pendingAt(3, [ONE, TWO])));
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 3, pending: [ONE, TWO] });
+  });
+
+  it('makes exactly one more fetch for three triggers, and nothing for none', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(0);
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    const second = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    void store.refreshSuggestions();
+    live().onSuggestion({ rev: 1, id: 'S1', journeyId: JOURNEY, status: 'pending' });
+    live().onSuggestion({ rev: 2, id: 'S2', journeyId: JOURNEY, status: 'pending' });
+    live().onSuggestion({ rev: 3, id: 'S3', journeyId: JOURNEY, status: 'pending' });
+    first.resolve(ok(pendingAt(1)));
+    await settle();
+    second.resolve(ok(pendingAt(3)));
+    await settle();
+
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(store.get().suggestions.rev).toBe(3);
+  });
+
+  it('starts another extra fetch for triggers that arrive during the extra one', async () => {
+    const { store, fetchSuggestions, live } = setup();
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    const second = deferred<ApiResult<SuggestionsResponse>>();
+    const third = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    store.start();
+    live().onSuggestion({ rev: 1, id: 'S1', journeyId: JOURNEY, status: 'pending' });
+
+    first.resolve(ok(pendingAt(1)));
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    live().onSuggestion({ rev: 2, id: 'S2', journeyId: JOURNEY, status: 'pending' });
+    live().onSuggestion({ rev: 3, id: 'S3', journeyId: JOURNEY, status: 'pending' });
+    second.resolve(ok(pendingAt(1)));
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(3);
+
+    third.resolve(ok(pendingAt(3)));
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(3);
+    expect(store.get().suggestions.rev).toBe(3);
+  });
+
+  it('resolves a refresh asked for during a fetch only after the extra fetch', async () => {
+    const { store, fetchSuggestions } = setup();
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    const second = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    store.start();
+    let done = false;
+    void store.refreshSuggestions().then(() => {
+      done = true;
+    });
+
+    first.resolve(ok(pendingAt(1)));
+    await settle();
+    expect(done).toBe(false);
+
+    second.resolve(ok(pendingAt(2)));
+    await settle();
+    expect(done).toBe(true);
+  });
+
+  it('fetches again for a trigger once the chain has finished', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(1);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(2)));
+    live().onSuggestion({ rev: 2, id: 'S2', journeyId: JOURNEY, status: 'pending' });
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+
+    live().onSuggestion({ rev: 3, id: 'S3', journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(store.get().suggestions.status).toBe('ready');
+  });
+
+  it('coalesces the list and the state apart: one of each for a burst of triggers', async () => {
+    const { store, fetchState, fetchSuggestions, live } = setup();
+    const stateFirst = deferred<ApiResult<StateResponse>>();
+    const listFirst = deferred<ApiResult<SuggestionsResponse>>();
+    fetchState.mockReturnValueOnce(stateFirst.promise);
+    fetchSuggestions.mockReturnValueOnce(listFirst.promise);
+    store.start();
+
+    live().onHello(9);
+    live().onChange({ seq: 1, journeyId: null, kind: 'do' });
+    live().onSuggestion({ rev: 1, id: 'S1', journeyId: JOURNEY, status: 'pending' });
+    stateFirst.resolve(ok(stateAt(1)));
+    listFirst.resolve(ok(pendingAt(1)));
+    await settle();
+
+    expect(fetchState).toHaveBeenCalledTimes(2);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a response whose rev is below the current one', async () => {
+    const { store, fetchSuggestions } = await readyWithSuggestions(7, [ONE]);
+    const view = store.get();
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [TWO])));
+
+    await store.refreshSuggestions();
+
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 7, pending: [ONE] });
+    expect(store.get()).toBe(view);
+  });
+
+  it('clears an old error when it drops an older response, as the state does', async () => {
+    const { store, fetchSuggestions } = await readyWithSuggestions(7, [ONE]);
+    fetchSuggestions.mockResolvedValueOnce(fail({ status: 500, code: 'INTERNAL' }));
+    await store.refreshSuggestions();
+    expect(store.get().lastError).not.toBeNull();
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [TWO])));
+
+    await store.refreshSuggestions();
+
+    expect(store.get().lastError).toBeNull();
+    expect(store.get().suggestions.rev).toBe(7);
+  });
+
+  it('takes a response with the same rev, and a newer one', async () => {
+    const { store, fetchSuggestions } = await readyWithSuggestions(7, [ONE]);
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(7, [TWO])));
+    await store.refreshSuggestions();
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 7, pending: [TWO] });
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(8, [])));
+    await store.refreshSuggestions();
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 8, pending: [] });
+  });
+
+  it('takes the server’s list after a hello even when its rev is lower, as its table may have been reset', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(7, [ONE]);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(2, [TWO])));
+
+    live().onHello(0);
+    await settle();
+
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 2, pending: [TWO] });
+    // Only that one response: a later one older than what is shown is dropped again.
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(1, [ONE])));
+    await store.refreshSuggestions();
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 2, pending: [TWO] });
+  });
+
+  it('lets a hello reset the rule only once, not for every response after it', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(7);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(3)));
+    live().onHello(0);
+    await settle();
+    expect(store.get().suggestions.rev).toBe(3);
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(2)));
+    live().onSuggestion({ rev: 9, id: 'S9', journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(store.get().suggestions.rev).toBe(3);
+  });
+
+  it('stays the same object when a refetch finds exactly what it already holds', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(4, [ONE, TWO]);
+    const view = store.get();
+    const calls: number[] = [];
+    store.subscribe(() => calls.push(1));
+    // New objects with the same content, as a second fetch over the wire would give.
+    fetchSuggestions.mockResolvedValue(
+      ok(pendingAt(4, [structuredClone(ONE), structuredClone(TWO)])),
+    );
+
+    await store.refreshSuggestions();
+    live().onHello(0);
+    await settle();
+
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(store.get()).toBe(view);
+    expect(store.get().suggestions.pending[0]).toBe(ONE);
+    expect(calls).toEqual([]);
+  });
+
+  it('is a new object when the list or its rev changes, and only then', async () => {
+    const { store, fetchSuggestions } = await readyWithSuggestions(4, [ONE]);
+    const before = store.get();
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [ONE])));
+    await store.refreshSuggestions();
+    const afterRev = store.get();
+    expect(afterRev).not.toBe(before);
+    expect(afterRev.suggestions.rev).toBe(5);
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [{ ...ONE, summary: ['Changed'] }])));
+    await store.refreshSuggestions();
+    expect(store.get()).not.toBe(afterRev);
+    expect(store.get().suggestions.pending[0]?.summary).toEqual(['Changed']);
+    expect(before.suggestions.pending[0]).toBe(ONE);
+  });
+
+  it('tells subscribers when the list changes', async () => {
+    const { store, fetchSuggestions, live } = await readyWithSuggestions(0);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(1, [ONE])));
+
+    live().onSuggestion({ rev: 1, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a response that arrives after the store was stopped', async () => {
+    const { store, fetchSuggestions } = setup();
+    const late = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(late.promise);
+    store.start();
+
+    store.stop();
+    const stoppedView = store.get();
+    late.resolve(ok(pendingAt(9, [ONE])));
+    await settle();
+
+    expect(store.get()).toBe(stoppedView);
+    expect(store.get().suggestions).toEqual({ status: 'loading', rev: 0, pending: [] });
+  });
+
+  it('ignores a failed response that arrives after the store was stopped', async () => {
+    const { store, fetchSuggestions } = setup();
+    const late = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(late.promise);
+    store.start();
+
+    store.stop();
+    late.resolve(fail({ status: 0, code: 'NETWORK' }));
+    await settle();
+
+    expect(store.get().suggestions.status).toBe('loading');
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('does not start the extra fetch it had queued when stopped', async () => {
+    const { store, fetchSuggestions, live } = setup();
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(first.promise);
+    store.start();
+    live().onSuggestion({ rev: 1, id: 'S1', journeyId: JOURNEY, status: 'pending' });
+
+    store.stop();
+    first.resolve(ok(pendingAt(1)));
+    await settle();
+
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches again after a stop and a start, and ignores the first start’s late response', async () => {
+    const { store, fetchSuggestions } = setup();
+    const first = deferred<ApiResult<SuggestionsResponse>>();
+    const second = deferred<ApiResult<SuggestionsResponse>>();
+    fetchSuggestions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    store.start();
+    store.stop();
+    store.start();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+
+    first.resolve(ok(pendingAt(3, [ONE])));
+    await settle();
+    expect(store.get().suggestions.status).toBe('loading');
+    second.resolve(ok(pendingAt(8, [TWO])));
+    await settle();
+
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 8, pending: [TWO] });
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('accepting and rejecting suggestions', () => {
+  const ONE = makeSuggestion('01ONE');
+  const TWO = makeSuggestion('01TWO');
+  const ACCEPTED: AcceptResponse = {
+    suggestion: { ...ONE, status: 'partly' },
+    writes: [written(6, JOURNEY, CAN_UNDO)],
+  };
+  const REJECTED: RejectResponse = { suggestion: { ...ONE, status: 'rejected' } };
+
+  it('counts an accept as pending while it is in flight', async () => {
+    const { store, acceptSuggestion } = await readyWithSuggestions(1, [ONE]);
+    const reply = deferred<ApiResult<AcceptResponse>>();
+    acceptSuggestion.mockReturnValueOnce(reply.promise);
+    const pendingCounts: number[] = [];
+    store.subscribe(() => pendingCounts.push(store.get().pending));
+
+    const accepting = store.acceptSuggestion(ONE.id, [0]);
+    expect(store.get().pending).toBe(1);
+    reply.resolve(ok(ACCEPTED));
+    await accepting;
+
+    expect(store.get().pending).toBe(0);
+    expect(pendingCounts[0]).toBe(1);
+    expect(pendingCounts.at(-1)).toBe(0);
+  });
+
+  it('counts a reject as pending while it is in flight', async () => {
+    const { store, rejectSuggestion } = await readyWithSuggestions(1, [ONE]);
+    const reply = deferred<ApiResult<RejectResponse>>();
+    rejectSuggestion.mockReturnValueOnce(reply.promise);
+
+    const rejecting = store.rejectSuggestion(ONE.id);
+    expect(store.get().pending).toBe(1);
+    reply.resolve(ok(REJECTED));
+    await rejecting;
+
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('counts overlapping writes, decisions and sends alike', async () => {
+    const { store, acceptSuggestion, rejectSuggestion, postCommands } = await readyWithSuggestions(
+      1,
+      [ONE, TWO],
+    );
+    const accepted = deferred<ApiResult<AcceptResponse>>();
+    const rejected = deferred<ApiResult<RejectResponse>>();
+    const sent = deferred<ApiResult<WriteResponse>>();
+    acceptSuggestion.mockReturnValueOnce(accepted.promise);
+    rejectSuggestion.mockReturnValueOnce(rejected.promise);
+    postCommands.mockReturnValueOnce(sent.promise);
+
+    const accepting = store.acceptSuggestion(ONE.id, [0]);
+    const rejecting = store.rejectSuggestion(TWO.id);
+    const sending = store.send(JOURNEY, COMMANDS);
+    expect(store.get().pending).toBe(3);
+    accepted.resolve(ok(ACCEPTED));
+    await accepting;
+    expect(store.get().pending).toBe(2);
+    rejected.resolve(ok({ suggestion: { ...TWO, status: 'rejected' } }));
+    await rejecting;
+    expect(store.get().pending).toBe(1);
+    sent.resolve(ok(written(7, JOURNEY, CAN_UNDO)));
+    await sending;
+
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('sends the id and the lines to the server and returns its result as it is', async () => {
+    const { store, acceptSuggestion, rejectSuggestion } = await readyWithSuggestions(1, [ONE]);
+    const accepted = ok(ACCEPTED);
+    const rejected = ok(REJECTED);
+    acceptSuggestion.mockResolvedValueOnce(accepted);
+    rejectSuggestion.mockResolvedValueOnce(rejected);
+
+    expect(await store.acceptSuggestion(ONE.id, [0, 2])).toBe(accepted);
+    expect(acceptSuggestion).toHaveBeenCalledTimes(1);
+    expect(acceptSuggestion).toHaveBeenCalledWith(ONE.id, [0, 2]);
+    expect(await store.rejectSuggestion(ONE.id)).toBe(rejected);
+    expect(rejectSuggestion).toHaveBeenCalledTimes(1);
+    expect(rejectSuggestion).toHaveBeenCalledWith(ONE.id);
+  });
+
+  it('refetches the state and the list after a success, and shows what they hold', async () => {
+    const { store, acceptSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      4,
+      [ONE, TWO],
+    );
+    const afterAccept = emptyWorkspace();
+    acceptSuggestion.mockResolvedValueOnce(ok(ACCEPTED));
+    fetchState.mockResolvedValueOnce(ok(stateAt(6, afterAccept)));
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [TWO])));
+
+    await store.acceptSuggestion(ONE.id, [0]);
+
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(store.get()).toMatchObject({ seq: 6, pending: 0, lastError: null });
+    expect(store.get().state).toBe(afterAccept);
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 5, pending: [TWO] });
+  });
+
+  it('refetches both after a reject too', async () => {
+    const { store, rejectSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      4,
+      [ONE, TWO],
+    );
+    rejectSuggestion.mockResolvedValueOnce(ok(REJECTED));
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(5, [TWO])));
+
+    await store.rejectSuggestion(ONE.id);
+
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 5, pending: [TWO] });
+  });
+
+  it('resolves only once both the state and the list have been fetched again', async () => {
+    const { store, acceptSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      1,
+      [ONE],
+    );
+    const stateRefetch = deferred<ApiResult<StateResponse>>();
+    const listRefetch = deferred<ApiResult<SuggestionsResponse>>();
+    acceptSuggestion.mockResolvedValueOnce(ok(ACCEPTED));
+    fetchState.mockReturnValueOnce(stateRefetch.promise);
+    fetchSuggestions.mockReturnValueOnce(listRefetch.promise);
+    let resolved = false;
+
+    const accepting = store.acceptSuggestion(ONE.id, [0]).then((result) => {
+      resolved = true;
+      return result;
+    });
+    await settle();
+    // The accept is done, and so is the pending count; the caller still waits for both fetches.
+    expect(store.get().pending).toBe(0);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(resolved).toBe(false);
+
+    stateRefetch.resolve(ok(stateAt(6)));
+    await settle();
+    expect(resolved).toBe(false);
+
+    listRefetch.resolve(ok(pendingAt(2)));
+    await accepting;
+    expect(resolved).toBe(true);
+    expect(store.get().seq).toBe(6);
+    expect(store.get().suggestions.rev).toBe(2);
+  });
+
+  it('does not resolve on the list alone either', async () => {
+    const { store, rejectSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      1,
+      [ONE],
+    );
+    const stateRefetch = deferred<ApiResult<StateResponse>>();
+    rejectSuggestion.mockResolvedValueOnce(ok(REJECTED));
+    fetchState.mockReturnValueOnce(stateRefetch.promise);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(2)));
+    let resolved = false;
+
+    const rejecting = store.rejectSuggestion(ONE.id).then((result) => {
+      resolved = true;
+      return result;
+    });
+    await settle();
+    expect(store.get().suggestions.rev).toBe(2);
+    expect(resolved).toBe(false);
+
+    stateRefetch.resolve(ok(stateAt(2)));
+    await rejecting;
+    expect(resolved).toBe(true);
+  });
+
+  it('waits for the extra fetches when events arrived during the ones it asked for', async () => {
+    const { store, acceptSuggestion, fetchState, fetchSuggestions, live } =
+      await readyWithSuggestions(1, [ONE]);
+    const firstList = deferred<ApiResult<SuggestionsResponse>>();
+    const secondList = deferred<ApiResult<SuggestionsResponse>>();
+    acceptSuggestion.mockResolvedValueOnce(ok(ACCEPTED));
+    fetchSuggestions.mockReturnValueOnce(firstList.promise).mockReturnValueOnce(secondList.promise);
+    fetchState.mockResolvedValue(ok(stateAt(6)));
+    let resolved = false;
+
+    const accepting = store.acceptSuggestion(ONE.id, [0]).then(() => {
+      resolved = true;
+    });
+    await settle();
+    live().onSuggestion({ rev: 2, id: ONE.id, journeyId: JOURNEY, status: 'partly' });
+    firstList.resolve(ok(pendingAt(2)));
+    await settle();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(resolved).toBe(false);
+
+    secondList.resolve(ok(pendingAt(2)));
+    await accepting;
+    expect(resolved).toBe(true);
+  });
+
+  it('clears lastError on success', async () => {
+    const { store, acceptSuggestion, rejectSuggestion } = await readyWithSuggestions(1, [ONE]);
+    acceptSuggestion.mockResolvedValueOnce(fail());
+    await store.acceptSuggestion(ONE.id, [0]);
+    expect(store.get().lastError).not.toBeNull();
+    acceptSuggestion.mockResolvedValueOnce(ok(ACCEPTED));
+
+    await store.acceptSuggestion(ONE.id, [0]);
+    expect(store.get().lastError).toBeNull();
+
+    rejectSuggestion.mockResolvedValueOnce(fail());
+    await store.rejectSuggestion(ONE.id);
+    expect(store.get().lastError).not.toBeNull();
+    rejectSuggestion.mockResolvedValueOnce(ok(REJECTED));
+
+    await store.rejectSuggestion(ONE.id);
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('sets lastError on a failed accept, returns the result and fetches nothing', async () => {
+    const { store, acceptSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      1,
+      [ONE],
+    );
+    const failure = fail({
+      status: 422,
+      code: 'INVALID_COMMAND',
+      message: "Line 2 ('Add a lane') can't be applied now. Untick it, or tick the lines it needs.",
+      index: 1,
+    });
+    acceptSuggestion.mockResolvedValueOnce(failure);
+    const shown = store.get().suggestions;
+
+    const result = await store.acceptSuggestion(ONE.id, [0, 1]);
+
+    expect(result).toBe(failure);
+    expect(store.get().lastError).toEqual(failure.error);
+    expect(store.get()).toMatchObject({ pending: 0, status: 'ready', seq: 0 });
+    expect(store.get().suggestions).toBe(shown);
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('sets lastError on a failed reject, such as a suggestion that is no longer pending', async () => {
+    const { store, rejectSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      1,
+      [ONE],
+    );
+    const failure = fail({
+      status: 409,
+      code: 'NOT_PENDING',
+      message: 'This suggestion was already accepted.',
+    });
+    rejectSuggestion.mockResolvedValueOnce(failure);
+
+    const result = await store.rejectSuggestion(ONE.id);
+
+    expect(result).toBe(failure);
+    expect(store.get().lastError).toEqual(failure.error);
+    expect(store.get().pending).toBe(0);
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('records a network failure the same way', async () => {
+    const { store, acceptSuggestion } = await readyWithSuggestions(1, [ONE]);
+    const failure = fail({ status: 0, code: 'NETWORK', message: "Can't reach the local server." });
+    acceptSuggestion.mockResolvedValueOnce(failure);
+
+    const result = await store.acceptSuggestion(ONE.id, [0]);
+
+    expect(result).toBe(failure);
+    expect(store.get().lastError?.code).toBe('NETWORK');
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('still returns the result when the fetches after a success fail', async () => {
+    const { store, acceptSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      1,
+      [ONE],
+    );
+    const accepted = ok(ACCEPTED);
+    acceptSuggestion.mockResolvedValueOnce(accepted);
+    fetchState.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+    fetchSuggestions.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+
+    const result = await store.acceptSuggestion(ONE.id, [0]);
+
+    expect(result).toBe(accepted);
+    expect(store.get().lastError?.code).toBe('NETWORK');
+    expect(store.get().suggestions.status).toBe('ready');
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('ignores a response that arrives after the store was stopped, but still returns it and settles pending', async () => {
+    const { store, acceptSuggestion, fetchState, fetchSuggestions } = await readyWithSuggestions(
+      1,
+      [ONE],
+    );
+    const reply = deferred<ApiResult<AcceptResponse>>();
+    acceptSuggestion.mockReturnValueOnce(reply.promise);
+    const accepting = store.acceptSuggestion(ONE.id, [0]);
+    expect(store.get().pending).toBe(1);
+
+    store.stop();
+    const response = ok(ACCEPTED);
+    reply.resolve(response);
+    const result = await accepting;
+
+    expect(result).toBe(response);
+    expect(store.get().pending).toBe(0);
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('ignores a failed decision that arrives after the store was stopped', async () => {
+    const { store, rejectSuggestion } = await readyWithSuggestions(1, [ONE]);
+    const reply = deferred<ApiResult<RejectResponse>>();
+    rejectSuggestion.mockReturnValueOnce(reply.promise);
+    const rejecting = store.rejectSuggestion(ONE.id);
+
+    store.stop();
+    reply.resolve(fail());
+    await rejecting;
+
+    expect(store.get().lastError).toBeNull();
+    expect(store.get().pending).toBe(0);
+  });
+});
+
 describe('the view', () => {
   it('is the same object until something changes', async () => {
     const { store, live } = await readyAt(5);
@@ -733,6 +1591,7 @@ describe('the view', () => {
     expect(store.get()).toBe(view);
     live().onHello(5);
     live().onChange({ seq: 5, journeyId: null, kind: 'do' });
+    live().onSuggestion({ rev: 0, id: 'S', journeyId: JOURNEY, status: 'pending' });
     live().onStatus('connecting');
     store.clearError();
     await settle();
@@ -930,16 +1789,18 @@ describe('stopping', () => {
   });
 
   it('ignores a live event after it', async () => {
-    const { store, fetchState, live } = await readyAt(5);
+    const { store, fetchState, fetchSuggestions, live } = await readyAt(5);
     const handlers = live();
 
     store.stop();
     handlers.onChange({ seq: 9, journeyId: null, kind: 'do' });
     handlers.onHello(9);
+    handlers.onSuggestion({ rev: 9, id: 'S', journeyId: JOURNEY, status: 'pending' });
     handlers.onStatus('open');
     await settle();
 
     expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
     expect(store.get().live).toBe('closed');
   });
 
@@ -976,8 +1837,9 @@ describe('the default dependencies', () => {
       'fetch',
       vi.fn<FetchLike>().mockImplementation((url) => {
         requests.push(url);
+        const body = url.startsWith('/api/suggestions') ? pendingAt(2) : stateAt(4);
         return Promise.resolve(
-          new Response(JSON.stringify(stateAt(4)), {
+          new Response(JSON.stringify(body), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           }),
@@ -1006,8 +1868,9 @@ describe('the default dependencies', () => {
     store.start();
     await settle();
 
-    expect(requests).toEqual(['/api/state']);
-    expect(store.get()).toMatchObject({ status: 'ready', seq: 4 });
+    expect(requests).toEqual(['/api/state', '/api/suggestions?status=pending']);
+    expect(store.get()).toMatchObject({ status: 'ready', seq: 4, lastError: null });
+    expect(store.get().suggestions).toEqual({ status: 'ready', rev: 2, pending: [] });
     expect(sources.map((source) => source.url)).toEqual(['/api/events']);
     store.stop();
     expect(sources[0]?.closed).toBe(true);

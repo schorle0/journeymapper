@@ -1,4 +1,4 @@
-/* The change history (contract 9.5 and 9.6). */
+/* The change history (contract 9.5 and 9.6; MCP contract 8.1 for the source line). */
 .jm-history {
   display: flex;
   flex-direction: column;
@@ -28,6 +28,7 @@
   font-size: var(--jm-text-md);
 }
 
+.jm-history__source,
 .jm-history__when,
 .jm-history__status {
   font-size: var(--jm-text-sm);

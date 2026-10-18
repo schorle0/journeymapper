@@ -12,6 +12,7 @@ import {
   elementEvidence,
   HISTORY_LABELS,
   historyLabel,
+  historySource,
   metricValueText,
   orderedSeries,
   sortEvidence,
@@ -365,5 +366,41 @@ describe('historyLabel', () => {
   it('reads nothing from the entry but its kind and commands', () => {
     const entry = makeEntry(1, ['verifyElement'], { actor: { kind: 'assistant', client: 'x' } });
     expect(historyLabel(entry)).toBe('Verified');
+  });
+});
+
+describe('historySource', () => {
+  const SOURCE = { kind: 'suggestion', suggestionId: 'suggestion-1' } as const;
+
+  it("says the change was from Claude's suggestion when the entry has that source", () => {
+    expect(historySource(makeEntry(1, ['addStage'], { source: SOURCE }))).toBe(
+      "From Claude's suggestion",
+    );
+  });
+
+  it('is null for an entry with no source', () => {
+    expect(historySource(makeEntry(1, ['addStage']))).toBeNull();
+    expect(historySource(makeEntry(2, ['addStage'], { source: undefined }))).toBeNull();
+  });
+
+  it('reads nothing from the entry but its source', () => {
+    // The person who accepted it is the actor, so who did it and what it did don't matter.
+    expect(historySource(makeEntry(1, [], { source: SOURCE }))).toBe("From Claude's suggestion");
+    expect(
+      historySource(
+        makeEntry(2, ['moveElement', 'linkElements'], { kind: 'undo', source: SOURCE }),
+      ),
+    ).toBe("From Claude's suggestion");
+    expect(
+      historySource(
+        makeEntry(3, ['addElement'], { actor: { kind: 'assistant', client: 'claude-code' } }),
+      ),
+    ).toBeNull();
+  });
+
+  it('leaves historyLabel alone', () => {
+    const entry = makeEntry(1, ['addStage', 'addLane'], { source: SOURCE });
+
+    expect(historyLabel(entry)).toBe('Added a stage and 1 more change');
   });
 });

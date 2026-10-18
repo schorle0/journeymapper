@@ -1,7 +1,7 @@
 import type { LogEntry } from '@journeymapper/model';
 
 import { formatDateTime, verifiedByText } from '../format';
-import { historyLabel } from './helpers';
+import { historyLabel, historySource } from './helpers';
 import './HistoryList.css';
 
 export interface HistoryListProps {
@@ -15,9 +15,9 @@ export interface HistoryListProps {
 }
 
 /**
- * The change history, in the order given (newest first): what happened, when and who did it.
- * While loading it says so, an error shows in an alert, and with nothing to show it says
- * "No history yet."
+ * The change history, in the order given (newest first): what happened, where it came from when
+ * it was a suggestion, when and who did it. While loading it says so, an error shows in an
+ * alert, and with nothing to show it says "No history yet."
  */
 export function HistoryList({
   entries,
@@ -40,15 +40,19 @@ export function HistoryList({
       )}
       {entries.length > 0 && (
         <ul className="jm-history__list">
-          {entries.map((entry) => (
-            <li key={entry.seq} className="jm-history__item">
-              <p className="jm-history__what">{historyLabel(entry)}</p>
-              <p className="jm-history__when">
-                <time dateTime={entry.at}>{formatDateTime(entry.at, timeZone)}</time> by{' '}
-                {verifiedByText(entry.actor)}
-              </p>
-            </li>
-          ))}
+          {entries.map((entry) => {
+            const source = historySource(entry);
+            return (
+              <li key={entry.seq} className="jm-history__item">
+                <p className="jm-history__what">{historyLabel(entry)}</p>
+                {source !== null && <p className="jm-history__source">{source}</p>}
+                <p className="jm-history__when">
+                  <time dateTime={entry.at}>{formatDateTime(entry.at, timeZone)}</time> by{' '}
+                  {verifiedByText(entry.actor)}
+                </p>
+              </li>
+            );
+          })}
         </ul>
       )}
       {entries.length === 0 && !loading && !hasError && (

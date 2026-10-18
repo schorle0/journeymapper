@@ -1,16 +1,19 @@
 import { emptyWorkspace } from '@journeymapper/model';
-import type { AnyCommand, LogEntry } from '@journeymapper/model';
+import type { AnyCommand, LogEntry, Suggestion } from '@journeymapper/model';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  acceptSuggestion,
   createClient,
   fetchHistory,
   fetchState,
+  fetchSuggestions,
   fetchUndoState,
   postCommands,
   postRedo,
   postUndo,
+  rejectSuggestion,
 } from './client';
 import type { FetchLike } from './client';
 import type { ApiResult } from './types';
@@ -43,6 +46,26 @@ const LOG_ENTRY: LogEntry = {
   commands: COMMANDS,
   inverse: [],
 };
+
+const SUGGESTION: Suggestion = {
+  id: '01SUGGESTION',
+  journeyId: JOURNEY,
+  target: { kind: 'draft' },
+  commands: [{ type: 'renameStage', stageId: 'S1', name: 'Arrival' }],
+  summary: ["Rename the stage 'Access care' to 'Arrival'"],
+  source: { kind: 'assistant', client: 'claude-code' },
+  status: 'pending',
+  createdAt: '2026-10-17T12:00:00.000Z',
+};
+const ISSUES = [
+  {
+    index: 3,
+    path: 'element.stageId',
+    code: 'UNKNOWN_PLACEHOLDER',
+    message: 'Command 4 (addElement "Call"), element.stageId: "$return" isn\u2019t defined.',
+  },
+  { index: null, path: '', code: 'EMPTY', message: 'The suggestion has no commands.' },
+];
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -201,6 +224,213 @@ describe('fetchHistory', () => {
   });
 });
 
+describe('fetchSuggestions', () => {
+  it('gets /api/suggestions with no query when it is given none', async () => {
+    const body = { rev: 4, suggestions: [SUGGESTION] };
+    const fake = answering(jsonResponse(body));
+
+    const result = await createClient(fake).fetchSuggestions();
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/suggestions');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(result).toEqual({ ok: true, value: body });
+  });
+
+  it('sends status and journeyId as query parameters, and only the ones it is given', async () => {
+    const both = answering(jsonResponse({ rev: 0, suggestions: [] }));
+    const statusOnly = answering(jsonResponse({ rev: 0, suggestions: [] }));
+    const journeyOnly = answering(jsonResponse({ rev: 0, suggestions: [] }));
+    const neither = answering(jsonResponse({ rev: 0, suggestions: [] }));
+
+    await createClient(both).fetchSuggestions({ status: 'pending', journeyId: JOURNEY });
+    await createClient(statusOnly).fetchSuggestions({ status: 'partly' });
+    await createClient(journeyOnly).fetchSuggestions({ journeyId: JOURNEY });
+    await createClient(neither).fetchSuggestions({});
+
+    expect(sentRequest(both).url).toBe(`/api/suggestions?status=pending&journeyId=${JOURNEY}`);
+    expect(sentRequest(statusOnly).url).toBe('/api/suggestions?status=partly');
+    expect(sentRequest(journeyOnly).url).toBe(`/api/suggestions?journeyId=${JOURNEY}`);
+    expect(sentRequest(neither).url).toBe('/api/suggestions');
+  });
+
+  it('encodes the journey id so it cannot add parameters', async () => {
+    const fake = answering(jsonResponse({ rev: 0, suggestions: [] }));
+
+    await createClient(fake).fetchSuggestions({ journeyId: 'a&status=rejected b#c' });
+
+    const query = new URL(sentRequest(fake).url, 'http://localhost').searchParams;
+    expect(query.get('journeyId')).toBe('a&status=rejected b#c');
+    expect(query.has('status')).toBe(false);
+  });
+
+  it('returns the rev and the suggestions in the server’s order', async () => {
+    const older = { ...SUGGESTION, id: '01OLDER', status: 'rejected' } as const;
+    const fake = answering(jsonResponse({ rev: 9, suggestions: [SUGGESTION, older] }));
+
+    const result = await createClient(fake).fetchSuggestions();
+
+    expect(result).toEqual({ ok: true, value: { rev: 9, suggestions: [SUGGESTION, older] } });
+  });
+
+  it('accepts an empty list', async () => {
+    const result = await createClient(
+      answering(jsonResponse({ rev: 0, suggestions: [] })),
+    ).fetchSuggestions({ status: 'pending' });
+
+    expect(result).toEqual({ ok: true, value: { rev: 0, suggestions: [] } });
+  });
+
+  it('is BAD_RESPONSE when the body is not a rev and a list of suggestions', async () => {
+    const wrong = [
+      {},
+      [],
+      null,
+      'ok',
+      [SUGGESTION],
+      { suggestions: [] },
+      { rev: '4', suggestions: [] },
+      { rev: 4 },
+      { rev: 4, suggestions: {} },
+      { rev: 4, suggestions: [{}] },
+      { rev: 4, suggestions: [SUGGESTION, null] },
+      { rev: 4, suggestions: [{ ...SUGGESTION, status: 'done' }] },
+      { rev: 4, suggestions: [{ ...SUGGESTION, id: 7 }] },
+      { rev: 4, suggestions: [{ ...SUGGESTION, journeyId: undefined }] },
+      { rev: 4, suggestions: [{ ...SUGGESTION, target: 'draft' }] },
+      { rev: 4, suggestions: [{ ...SUGGESTION, commands: {} }] },
+      { rev: 4, suggestions: [{ ...SUGGESTION, summary: 'one line' }] },
+    ];
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).fetchSuggestions()).toStrictEqual({
+        ok: false,
+        error: { status: 200, code: 'BAD_RESPONSE', message: BAD_RESPONSE_MESSAGE },
+      });
+    }
+  });
+});
+
+describe('acceptSuggestion', () => {
+  const ACCEPTED: Suggestion = { ...SUGGESTION, status: 'partly' };
+
+  it('posts { lines } as JSON to the suggestion’s accept route', async () => {
+    const body = { suggestion: ACCEPTED, writes: [WRITE_RESPONSE] };
+    const fake = answering(jsonResponse(body));
+
+    const result = await createClient(fake).acceptSuggestion('01SUGGESTION', [0, 2, 3]);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/suggestions/01SUGGESTION/accept');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual({ lines: [0, 2, 3] });
+    expect(result).toEqual({ ok: true, value: body });
+  });
+
+  it('returns every write, as a new journey’s accept makes two', async () => {
+    const body = {
+      suggestion: { ...ACCEPTED, status: 'accepted' },
+      writes: [
+        { ...WRITE_RESPONSE, seq: 7, journeyId: null, undo: null },
+        { ...WRITE_RESPONSE, seq: 8 },
+      ],
+    };
+
+    const result = await createClient(answering(jsonResponse(body))).acceptSuggestion('S', [0]);
+
+    expect(result).toEqual({ ok: true, value: body });
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse({ suggestion: ACCEPTED, writes: [] }));
+
+    await createClient(fake).acceptSuggestion('a/b c?d', [0]);
+
+    expect(sentRequest(fake).url).toBe('/api/suggestions/a%2Fb%20c%3Fd/accept');
+  });
+
+  it('sends the lines it is given, even none, and leaves it to the server to refuse', async () => {
+    const fake = answering(jsonResponse({ suggestion: ACCEPTED, writes: [] }));
+
+    await createClient(fake).acceptSuggestion('S', []);
+
+    expect(JSON.parse(sentRequest(fake).init.body as string)).toStrictEqual({ lines: [] });
+  });
+
+  it('is BAD_RESPONSE when the body is not a suggestion and its writes', async () => {
+    const wrong = [
+      {},
+      [],
+      null,
+      { suggestion: ACCEPTED },
+      { writes: [] },
+      { suggestion: {}, writes: [] },
+      { suggestion: { ...ACCEPTED, status: 'done' }, writes: [] },
+      { suggestion: ACCEPTED, writes: {} },
+      { suggestion: ACCEPTED, writes: [{}] },
+      { suggestion: ACCEPTED, writes: [WRITE_RESPONSE, { ...WRITE_RESPONSE, seq: '8' }] },
+      { suggestion: ACCEPTED, writes: [{ ...WRITE_RESPONSE, kind: 'redone' }] },
+      WRITE_RESPONSE,
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body))).acceptSuggestion('S', [0]),
+      ).toStrictEqual({
+        ok: false,
+        error: { status: 200, code: 'BAD_RESPONSE', message: BAD_RESPONSE_MESSAGE },
+      });
+    }
+  });
+});
+
+describe('rejectSuggestion', () => {
+  const REJECTED: Suggestion = { ...SUGGESTION, status: 'rejected' };
+
+  it('posts an empty JSON object to the suggestion’s reject route', async () => {
+    const body = { suggestion: REJECTED };
+    const fake = answering(jsonResponse(body));
+
+    const result = await createClient(fake).rejectSuggestion('01SUGGESTION');
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/suggestions/01SUGGESTION/reject');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual({});
+    expect(result).toEqual({ ok: true, value: body });
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse({ suggestion: REJECTED }));
+
+    await createClient(fake).rejectSuggestion('a/b c');
+
+    expect(sentRequest(fake).url).toBe('/api/suggestions/a%2Fb%20c/reject');
+  });
+
+  it('is BAD_RESPONSE when the body is not a suggestion', async () => {
+    const wrong = [
+      {},
+      [],
+      null,
+      'ok',
+      { suggestion: null },
+      { suggestion: {} },
+      { suggestion: { ...REJECTED, summary: undefined } },
+      REJECTED,
+    ];
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).rejectSuggestion('S')).toStrictEqual(
+        {
+          ok: false,
+          error: { status: 200, code: 'BAD_RESPONSE', message: BAD_RESPONSE_MESSAGE },
+        },
+      );
+    }
+  });
+});
+
 describe('a server error', () => {
   it('passes its status, code, message and index through in the server’s own words', async () => {
     const fake = answering(
@@ -245,6 +475,101 @@ describe('a server error', () => {
     });
   });
 
+  it('passes the index and the issues of a suggestion through as the server sent them', async () => {
+    const fake = answering(
+      jsonResponse(
+        {
+          error: {
+            code: 'INVALID_SUGGESTION',
+            message: 'The suggestion has 2 problems, so nothing was filed.',
+            index: 3,
+            issues: ISSUES,
+          },
+        },
+        422,
+      ),
+    );
+
+    const result = await createClient(fake).acceptSuggestion('S', [0]);
+
+    expect(result).toStrictEqual({
+      ok: false,
+      error: {
+        status: 422,
+        code: 'INVALID_SUGGESTION',
+        message: 'The suggestion has 2 problems, so nothing was filed.',
+        index: 3,
+        issues: ISSUES,
+      },
+    });
+  });
+
+  it('passes an empty issues list through too', async () => {
+    const fake = answering(
+      jsonResponse({ error: { code: 'INVALID_SUGGESTION', message: 'm', issues: [] } }, 422),
+    );
+
+    const result = await createClient(fake).rejectSuggestion('S');
+
+    expect(result).toStrictEqual({
+      ok: false,
+      error: { status: 422, code: 'INVALID_SUGGESTION', message: 'm', issues: [] },
+    });
+  });
+
+  it('keeps the error but leaves out issues that are not a list of issues', async () => {
+    const notIssues = [
+      'none',
+      {},
+      7,
+      null,
+      [null],
+      [{}],
+      [{ ...ISSUES[0], index: '3' }],
+      [{ ...ISSUES[0], path: undefined }],
+      [{ ...ISSUES[0], code: 4 }],
+      [{ ...ISSUES[0], message: null }],
+      // One bad entry spoils the list: a partial list would give the wrong count of problems.
+      [ISSUES[0], { index: 1 }],
+    ];
+    for (const issues of notIssues) {
+      const fake = answering(
+        jsonResponse({ error: { code: 'INVALID_SUGGESTION', message: 'm', issues } }, 422),
+      );
+
+      expect(await createClient(fake).fetchSuggestions()).toStrictEqual({
+        ok: false,
+        error: { status: 422, code: 'INVALID_SUGGESTION', message: 'm' },
+      });
+    }
+  });
+
+  it('passes a 409 NOT_PENDING and a 403 FORBIDDEN through from the suggestion calls', async () => {
+    const notPending = {
+      error: { code: 'NOT_PENDING', message: 'This suggestion was already accepted.' },
+    };
+    const forbidden = {
+      error: { code: 'FORBIDDEN', message: 'Suggestions are accepted or rejected in the app.' },
+    };
+
+    expect(
+      await createClient(answering(jsonResponse(notPending, 409))).acceptSuggestion('S', [0]),
+    ).toStrictEqual({
+      ok: false,
+      error: { status: 409, code: 'NOT_PENDING', message: 'This suggestion was already accepted.' },
+    });
+    expect(
+      await createClient(answering(jsonResponse(forbidden, 403))).rejectSuggestion('S'),
+    ).toStrictEqual({
+      ok: false,
+      error: {
+        status: 403,
+        code: 'FORBIDDEN',
+        message: 'Suggestions are accepted or rejected in the app.',
+      },
+    });
+  });
+
   it('is read the same way from every function', async () => {
     const error = { error: { code: 'NOT_FOUND', message: 'There is no such journey.' } };
     const expected = {
@@ -259,6 +584,9 @@ describe('a server error', () => {
     expect(await makeClient().postRedo(JOURNEY)).toStrictEqual(expected);
     expect(await makeClient().fetchUndoState(JOURNEY)).toStrictEqual(expected);
     expect(await makeClient().fetchHistory(JOURNEY)).toStrictEqual(expected);
+    expect(await makeClient().fetchSuggestions()).toStrictEqual(expected);
+    expect(await makeClient().acceptSuggestion('S', [0])).toStrictEqual(expected);
+    expect(await makeClient().rejectSuggestion('S')).toStrictEqual(expected);
   });
 });
 
@@ -279,6 +607,9 @@ describe('no response at all', () => {
     expect(await client.postRedo(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchUndoState(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchHistory(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchSuggestions({ status: 'pending' })).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.acceptSuggestion('S', [0, 1])).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.rejectSuggestion('S')).toStrictEqual(NETWORK_FAILURE);
   });
 
   it('is NETWORK when fetch throws before it returns a promise', async () => {
@@ -287,6 +618,19 @@ describe('no response at all', () => {
     });
 
     expect(await createClient(fake).fetchState()).toStrictEqual(NETWORK_FAILURE);
+  });
+
+  it('is NETWORK, keeping the status, when a proxy answers a 5xx that is not JSON to a suggestion call', async () => {
+    const page = '<html><body>Bad gateway</body></html>';
+    const unreachable = {
+      ok: false,
+      error: { status: 502, code: 'NETWORK', message: NETWORK_MESSAGE },
+    };
+    const makeClient = () => createClient(answering(new Response(page, { status: 502 })));
+
+    expect(await makeClient().fetchSuggestions()).toStrictEqual(unreachable);
+    expect(await makeClient().acceptSuggestion('S', [0])).toStrictEqual(unreachable);
+    expect(await makeClient().rejectSuggestion('S')).toStrictEqual(unreachable);
   });
 
   it('is NETWORK when the connection drops while the body is read', async () => {
@@ -452,6 +796,31 @@ describe('the default client', () => {
     ]);
   });
 
+  it('exports the three suggestion calls', async () => {
+    const calls: { url: string; method: string | undefined; body: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchLike>().mockImplementation((url, init) => {
+        calls.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+        });
+        return Promise.resolve(jsonResponse(null, 418));
+      }),
+    );
+
+    await fetchSuggestions({ status: 'pending' });
+    await acceptSuggestion('S1', [0, 1]);
+    await rejectSuggestion('S1');
+
+    expect(calls).toEqual([
+      { url: '/api/suggestions?status=pending', method: 'GET', body: undefined },
+      { url: '/api/suggestions/S1/accept', method: 'POST', body: { lines: [0, 1] } },
+      { url: '/api/suggestions/S1/reject', method: 'POST', body: {} },
+    ]);
+  });
+
   it('only ever asks for paths on its own origin', async () => {
     const urls: string[] = [];
     vi.stubGlobal(
@@ -472,6 +841,30 @@ describe('the default client', () => {
       expect(url.startsWith('/api/')).toBe(true);
       expect(new URL(url, 'http://app.test').origin).toBe('http://app.test');
     }
+  });
+
+  it('keeps the suggestion calls on its own origin whatever the id or query holds', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchLike>().mockImplementation((url) => {
+        urls.push(url);
+        return Promise.resolve(jsonResponse(null, 500));
+      }),
+    );
+
+    await fetchSuggestions({ journeyId: 'http://evil.example/x' });
+    await acceptSuggestion('//evil.example', [0]);
+    await rejectSuggestion('../../state');
+
+    expect(urls).toHaveLength(3);
+    for (const url of urls) {
+      expect(url.startsWith('/api/suggestions')).toBe(true);
+      expect(new URL(url, 'http://app.test').origin).toBe('http://app.test');
+    }
+    expect(new URL(urls[2] ?? '', 'http://app.test').pathname).toBe(
+      '/api/suggestions/..%2F..%2Fstate/reject',
+    );
   });
 });
 
@@ -520,6 +913,56 @@ describe('never throwing', () => {
               expect(result.error.status).toBe(status);
               expect(result.error.code).toBeTypeOf('string');
               expect(result.error.message).toBeTypeOf('string');
+            }
+          }
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+
+  it('gives a result from the suggestion calls for any status and any body', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom(...STATUSES),
+        fc.oneof(
+          fc.string(),
+          fc.json(),
+          fc
+            .record({ rev: fc.nat(), suggestions: fc.array(fc.jsonValue(), { maxLength: 3 }) })
+            .map((body) => JSON.stringify(body)),
+          fc
+            .record({
+              error: fc.record({
+                code: fc.string(),
+                message: fc.string(),
+                index: fc.option(fc.nat(), { nil: undefined }),
+                issues: fc.option(fc.array(fc.jsonValue(), { maxLength: 3 }), { nil: undefined }),
+              }),
+            })
+            .map((body) => JSON.stringify(body)),
+        ),
+        async (status, text) => {
+          const makeClient = () =>
+            createClient(() => Promise.resolve(new Response(text, { status })));
+          const results: ApiResult<unknown>[] = [
+            await makeClient().fetchSuggestions({ status: 'pending' }),
+            await makeClient().acceptSuggestion('S', [0, 2]),
+            await makeClient().rejectSuggestion('S'),
+          ];
+
+          for (const result of results) {
+            if (result.ok) {
+              expect(status).toBeLessThan(300);
+            } else {
+              expect(result.error.status).toBe(status);
+              expect(result.error.code).toBeTypeOf('string');
+              expect(result.error.message).toBeTypeOf('string');
+              for (const issue of result.error.issues ?? []) {
+                expect(issue.message).toBeTypeOf('string');
+                expect(issue.path).toBeTypeOf('string');
+                expect(issue.code).toBeTypeOf('string');
+              }
             }
           }
         },

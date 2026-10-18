@@ -1,8 +1,9 @@
 import { emptyWorkspace } from '@journeymapper/model';
+import type { Suggestion } from '@journeymapper/model';
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ApiResult, StateResponse } from '../api/types';
+import type { ApiResult, StateResponse, SuggestionsResponse } from '../api/types';
 import { useWorkspace } from './use-workspace';
 import { createWorkspaceStore } from './workspace';
 import type { ApiDeps, WorkspaceStore } from './workspace';
@@ -18,11 +19,28 @@ function settle(): Promise<void> {
   });
 }
 
-function makeStore(seq = 3, fetched: Promise<ApiResult<StateResponse>> | null = null) {
+const PENDING: Suggestion = {
+  id: '01SUGGESTION',
+  journeyId: '01JOURNEY',
+  target: { kind: 'draft' },
+  commands: [],
+  summary: [],
+  source: { kind: 'assistant', client: 'claude-code' },
+  status: 'pending',
+  createdAt: '2026-10-17T12:00:00.000Z',
+};
+
+function makeStore(
+  seq = 3,
+  fetched: Promise<ApiResult<StateResponse>> | null = null,
+  suggestions: SuggestionsResponse = { rev: 0, suggestions: [] },
+) {
   let handlers: LiveHandlers | null = null;
   const store = createWorkspaceStore({
     fetchState: () =>
       fetched ?? Promise.resolve({ ok: true, value: { seq, state: emptyWorkspace() } }),
+    // Without this the store would ask the real fetch for the list.
+    fetchSuggestions: () => Promise.resolve({ ok: true, value: suggestions }),
     subscribeLive: (given) => {
       handlers = given;
       given.onStatus('connecting');
@@ -71,6 +89,28 @@ describe('useWorkspace', () => {
       live().onStatus('open');
     });
     expect(screen.getByText('ready at 3, live open, 0 pending')).toBeInTheDocument();
+  });
+
+  it('shows the pending suggestions, and updates when they arrive', async () => {
+    const { store } = makeStore(3, null, { rev: 2, suggestions: [PENDING] });
+    function Pending({ target }: { target: WorkspaceStore }) {
+      const view = useWorkspace(target);
+      const { status, rev, pending } = view.suggestions;
+      return (
+        <p>
+          suggestions {status} at {rev}: {pending.map((suggestion) => suggestion.id).join(',')}
+        </p>
+      );
+    }
+    render(<Pending target={store} />);
+    expect(screen.getByText('suggestions loading at 0:')).toBeInTheDocument();
+
+    await act(async () => {
+      store.start();
+      await settle();
+    });
+
+    expect(screen.getByText('suggestions ready at 2: 01SUGGESTION')).toBeInTheDocument();
   });
 
   it('shows a failed first fetch', async () => {

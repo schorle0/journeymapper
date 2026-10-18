@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeLive } from './live';
 import type { LiveStatus } from './live';
-import type { ChangeEvent } from './types';
+import type { ChangeEvent, SuggestionEvent } from './types';
 
 // The browser's EventSource isn't in jsdom, so these tests drive a fake that keeps the
 // listeners it is given and lets a test fire events at them.
@@ -41,6 +41,7 @@ interface Setup {
   makeSource: (url: string) => EventSource;
   hellos: number[];
   changes: ChangeEvent[];
+  suggestions: SuggestionEvent[];
   statuses: LiveStatus[];
   unsubscribe: () => void;
 }
@@ -48,6 +49,7 @@ interface Setup {
 function setup(): Setup {
   const hellos: number[] = [];
   const changes: ChangeEvent[] = [];
+  const suggestions: SuggestionEvent[] = [];
   const statuses: LiveStatus[] = [];
   const made: FakeEventSource[] = [];
   const makeSource = (url: string): EventSource => {
@@ -59,6 +61,7 @@ function setup(): Setup {
     {
       onHello: (seq) => hellos.push(seq),
       onChange: (event) => changes.push(event),
+      onSuggestion: (event) => suggestions.push(event),
       onStatus: (status) => statuses.push(status),
     },
     makeSource,
@@ -67,7 +70,7 @@ function setup(): Setup {
   if (fake === undefined) {
     throw new Error('subscribeLive never made an EventSource.');
   }
-  return { fake, makeSource, hellos, changes, statuses, unsubscribe };
+  return { fake, makeSource, hellos, changes, suggestions, statuses, unsubscribe };
 }
 
 afterEach(() => {
@@ -82,7 +85,12 @@ describe('subscribeLive', () => {
     const statuses: LiveStatus[] = [];
 
     subscribeLive(
-      { onHello: vi.fn(), onChange: vi.fn(), onStatus: (s) => statuses.push(s) },
+      {
+        onHello: vi.fn(),
+        onChange: vi.fn(),
+        onSuggestion: vi.fn(),
+        onStatus: (s) => statuses.push(s),
+      },
       makeSource,
     );
 
@@ -101,7 +109,12 @@ describe('subscribeLive', () => {
     }
     vi.stubGlobal('EventSource', RecordingEventSource);
 
-    const unsubscribe = subscribeLive({ onHello: vi.fn(), onChange: vi.fn(), onStatus: vi.fn() });
+    const unsubscribe = subscribeLive({
+      onHello: vi.fn(),
+      onChange: vi.fn(),
+      onSuggestion: vi.fn(),
+      onStatus: vi.fn(),
+    });
 
     expect(made).toHaveLength(1);
     expect(made[0]?.url).toBe('/api/events');
@@ -177,6 +190,78 @@ describe('subscribeLive', () => {
     expect(changes).toEqual([{ seq: 4, journeyId: null, kind: 'do' }]);
   });
 
+  it('reports suggestion with its rev, id, journey and status', () => {
+    const { fake, hellos, changes, suggestions } = setup();
+
+    fake.emit('suggestion', '{"rev":4,"id":"01S1","journeyId":"01J","status":"pending"}');
+    fake.emit('suggestion', '{"rev":5,"id":"01S1","journeyId":"01J","status":"accepted"}');
+    fake.emit('suggestion', '{"rev":6,"id":"01S2","journeyId":"01K","status":"partly"}');
+    fake.emit('suggestion', '{"rev":7,"id":"01S3","journeyId":"01K","status":"rejected"}');
+
+    expect(suggestions).toEqual([
+      { rev: 4, id: '01S1', journeyId: '01J', status: 'pending' },
+      { rev: 5, id: '01S1', journeyId: '01J', status: 'accepted' },
+      { rev: 6, id: '01S2', journeyId: '01K', status: 'partly' },
+      { rev: 7, id: '01S3', journeyId: '01K', status: 'rejected' },
+    ]);
+    expect(hellos).toEqual([]);
+    expect(changes).toEqual([]);
+  });
+
+  it('passes on only the fields of a suggestion event, whatever else the data holds', () => {
+    const { fake, suggestions } = setup();
+
+    fake.emit(
+      'suggestion',
+      '{"rev":4,"id":"01S1","journeyId":"01J","status":"pending","suggestion":{"big":true}}',
+    );
+
+    expect(suggestions).toStrictEqual([
+      { rev: 4, id: '01S1', journeyId: '01J', status: 'pending' },
+    ]);
+  });
+
+  it('ignores suggestion events whose data is malformed', () => {
+    const { fake, hellos, changes, suggestions, statuses } = setup();
+
+    fake.emit('suggestion', 'not json');
+    fake.emit('suggestion', '');
+    fake.emit('suggestion', '{oops');
+    fake.emit('suggestion', '{}');
+    fake.emit('suggestion', 'null');
+    fake.emit('suggestion', '"suggestion"');
+    fake.emit('suggestion', '[4]');
+    fake.emit('suggestion', '{"id":"S","journeyId":"J","status":"pending"}');
+    fake.emit('suggestion', '{"rev":"4","id":"S","journeyId":"J","status":"pending"}');
+    fake.emit('suggestion', '{"rev":4,"journeyId":"J","status":"pending"}');
+    fake.emit('suggestion', '{"rev":4,"id":7,"journeyId":"J","status":"pending"}');
+    fake.emit('suggestion', '{"rev":4,"id":"S","status":"pending"}');
+    fake.emit('suggestion', '{"rev":4,"id":"S","journeyId":null,"status":"pending"}');
+    fake.emit('suggestion', '{"rev":4,"id":"S","journeyId":"J"}');
+    fake.emit('suggestion', '{"rev":4,"id":"S","journeyId":"J","status":"waiting"}');
+    fake.emit('suggestion', '{"rev":4,"id":"S","journeyId":"J","status":3}');
+    fake.emit('suggestion');
+
+    expect(suggestions).toEqual([]);
+    expect(hellos).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(statuses).toEqual(['connecting']);
+  });
+
+  it('carries on after a malformed suggestion event', () => {
+    const { fake, suggestions } = setup();
+
+    fake.emit('suggestion', 'not json');
+    fake.emit('suggestion', '{"rev":1,"id":"S","journeyId":"J","status":"pending"}');
+    fake.emit('suggestion', '{"rev":2,"id":"S","journeyId":"J"}');
+    fake.emit('suggestion', '{"rev":3,"id":"S","journeyId":"J","status":"rejected"}');
+
+    expect(suggestions).toEqual([
+      { rev: 1, id: 'S', journeyId: 'J', status: 'pending' },
+      { rev: 3, id: 'S', journeyId: 'J', status: 'rejected' },
+    ]);
+  });
+
   it('goes from connecting to open', () => {
     const { fake, statuses } = setup();
 
@@ -224,6 +309,17 @@ describe('subscribeLive', () => {
     expect(hellos).toEqual([1]);
     expect(changes).toEqual([]);
     expect(statuses).toEqual(['connecting']);
+  });
+
+  it('calls no suggestion handler after it is unsubscribed', () => {
+    const { fake, suggestions, unsubscribe } = setup();
+    fake.emit('suggestion', '{"rev":1,"id":"S","journeyId":"J","status":"pending"}');
+
+    unsubscribe();
+    fake.emit('suggestion', '{"rev":2,"id":"S","journeyId":"J","status":"accepted"}');
+
+    expect(fake.closeCalls).toBe(1);
+    expect(suggestions).toEqual([{ rev: 1, id: 'S', journeyId: 'J', status: 'pending' }]);
   });
 
   it('can be unsubscribed twice', () => {

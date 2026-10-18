@@ -75,6 +75,70 @@ describe('HistoryList', () => {
     expect(screen.getByText('Moved and 1 more change')).toBeInTheDocument();
   });
 
+  describe('the source line', () => {
+    const FROM_SUGGESTION = { kind: 'suggestion', suggestionId: 'suggestion-1' } as const;
+
+    it('shows "From Claude\'s suggestion" under the label of an entry that has a source', () => {
+      render(
+        <HistoryList
+          timeZone="UTC"
+          entries={[
+            makeEntry(1, ['addStage', 'addLane'], {
+              at: '2026-10-17T19:30:00.000Z',
+              source: FROM_SUGGESTION,
+            }),
+          ]}
+        />,
+      );
+
+      const source = screen.getByText("From Claude's suggestion");
+      expect(source).toHaveClass('jm-history__source');
+      expect(source.tagName).toBe('P');
+      // Its own line, between what happened and when.
+      expect(screen.getByRole('listitem').textContent).toBe(
+        "Added a stage and 1 more changeFrom Claude's suggestion17 Oct 2026, 19:30 by you",
+      );
+    });
+
+    it('shows the line only for the entries that have a source', () => {
+      const { container } = render(
+        <HistoryList
+          entries={[
+            makeEntry(3, ['updateElement']),
+            makeEntry(2, ['addStage'], { source: FROM_SUGGESTION }),
+            makeEntry(1, ['addElement'], { actor: { kind: 'assistant', client: 'claude-code' } }),
+          ]}
+        />,
+      );
+
+      const items = screen.getAllByRole('listitem');
+      expect(within(items[0] as HTMLElement).queryByText(/suggestion/)).not.toBeInTheDocument();
+      expect(within(items[1] as HTMLElement).getByText("From Claude's suggestion")).toBeVisible();
+      expect(within(items[2] as HTMLElement).queryByText(/suggestion/)).not.toBeInTheDocument();
+      expect(container.querySelectorAll('.jm-history__source')).toHaveLength(1);
+    });
+
+    it('shows no line, and no empty paragraph, when no entry has a source', () => {
+      const { container } = render(<HistoryList entries={[makeEntry(1, ['verifyElement'])]} />);
+
+      expect(container.querySelector('.jm-history__source')).toBeNull();
+      expect(screen.queryByText(/suggestion/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the label as it is, and the undo and redo prefixes', () => {
+      render(
+        <HistoryList
+          entries={[
+            makeEntry(2, ['moveElement'], { kind: 'undo', targetSeq: 1, source: FROM_SUGGESTION }),
+          ]}
+        />,
+      );
+
+      expect(screen.getByText('Undid: Moved')).toBeInTheDocument();
+      expect(screen.getByText("From Claude's suggestion")).toBeInTheDocument();
+    });
+  });
+
   it('says it is loading, with no list and no empty message', () => {
     render(<HistoryList entries={[]} loading />);
 

@@ -39,6 +39,11 @@ export function failure(message: string, code = 'INVALID_COMMAND'): ApiResult<Wr
   return { ok: false, error: { status: 422, code, message } };
 }
 
+/** A refusal of any request, with the server's message. */
+function refused<T>(message: string): ApiResult<T> {
+  return { ok: false, error: { status: 422, code: 'INVALID_COMMAND', message } };
+}
+
 /**
  * A fake store on a workspace view: ready with `state` unless `initial` says otherwise. `send`
  * applies commands with the model, as the server would, and refreshes the view before it
@@ -56,6 +61,7 @@ export function createFakeStore(
     undo: {},
     lastError: null,
     pending: 0,
+    suggestions: { status: 'ready', rev: 0, pending: [] },
     ...initial,
   };
   const listeners = new Set<() => void>();
@@ -148,6 +154,10 @@ export function createFakeStore(
       fake.calls.clearError += 1;
       set({ lastError: null });
     },
+    // Suggestions arrive with the shell's review mode (M2-16), which gives these real answers.
+    refreshSuggestions: () => Promise.resolve(),
+    acceptSuggestion: () => Promise.resolve(refused('This fake store accepts no suggestions.')),
+    rejectSuggestion: () => Promise.resolve(refused('This fake store rejects no suggestions.')),
   };
   return fake;
 }

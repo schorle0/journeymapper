@@ -1,8 +1,20 @@
-import type { AnyCommand, Id, LogEntry } from '@journeymapper/model';
+import type { AnyCommand, Id, LogEntry, Suggestion } from '@journeymapper/model';
 
-import type { ApiError, ApiResult, StateResponse, UndoState, WriteResponse } from './types';
+import type {
+  AcceptResponse,
+  ApiError,
+  ApiIssue,
+  ApiResult,
+  RejectResponse,
+  StateResponse,
+  SuggestionsQuery,
+  SuggestionsResponse,
+  UndoState,
+  WriteResponse,
+} from './types';
 
-// A typed client for the local server's HTTP API (contract 3.4 and 6.4). URLs are relative, so
+// A typed client for the local server's HTTP API (contract 3.4 and 6.4, and MCP contract 5 and
+// 8.1). URLs are relative, so
 // every call goes to the app's own origin and nowhere else. No function throws: a failed call
 // is an `ApiResult` with an `ApiError`, and a server's error keeps its own message because the
 // app shows it to the user as it is (8.7).
@@ -15,7 +27,7 @@ const BAD_RESPONSE_MESSAGE = "The local server sent a response the app can't rea
 /** What the client needs from `fetch`; tests pass a fake. */
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** The six calls of the API. */
+/** The nine calls of the API. */
 export interface ApiClient {
   fetchState: () => Promise<ApiResult<StateResponse>>;
   postCommands: (journeyId: Id | null, commands: AnyCommand[]) => Promise<ApiResult<WriteResponse>>;
@@ -23,6 +35,9 @@ export interface ApiClient {
   postRedo: (journeyId: Id) => Promise<ApiResult<WriteResponse>>;
   fetchUndoState: (journeyId: Id) => Promise<ApiResult<UndoState>>;
   fetchHistory: (journeyId: Id, elementId?: Id, limit?: number) => Promise<ApiResult<LogEntry[]>>;
+  fetchSuggestions: (query?: SuggestionsQuery) => Promise<ApiResult<SuggestionsResponse>>;
+  acceptSuggestion: (id: Id, lines: number[]) => Promise<ApiResult<AcceptResponse>>;
+  rejectSuggestion: (id: Id) => Promise<ApiResult<RejectResponse>>;
 }
 
 // --- Checking a response -----------------------------------------------------------------------
@@ -60,6 +75,42 @@ function isWriteResponse(body: unknown): body is WriteResponse {
   );
 }
 
+const SUGGESTION_STATUSES: readonly unknown[] = ['pending', 'accepted', 'partly', 'rejected'];
+
+function isSuggestion(value: unknown): value is Suggestion {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.journeyId === 'string' &&
+    SUGGESTION_STATUSES.includes(value.status) &&
+    isRecord(value.target) &&
+    Array.isArray(value.commands) &&
+    Array.isArray(value.summary)
+  );
+}
+
+function isSuggestionsResponse(body: unknown): body is SuggestionsResponse {
+  return (
+    isRecord(body) &&
+    typeof body.rev === 'number' &&
+    Array.isArray(body.suggestions) &&
+    body.suggestions.every(isSuggestion)
+  );
+}
+
+function isAcceptResponse(body: unknown): body is AcceptResponse {
+  return (
+    isRecord(body) &&
+    isSuggestion(body.suggestion) &&
+    Array.isArray(body.writes) &&
+    body.writes.every(isWriteResponse)
+  );
+}
+
+function isRejectResponse(body: unknown): body is RejectResponse {
+  return isRecord(body) && isSuggestion(body.suggestion);
+}
+
 interface HistoryBody {
   entries: LogEntry[];
 }
@@ -68,7 +119,33 @@ function isHistoryBody(body: unknown): body is HistoryBody {
   return isRecord(body) && Array.isArray(body.entries);
 }
 
-/** The server's `{ error: { code, message, index? } }`, as an `ApiError`, or undefined. */
+/**
+ * The server's `issues` list, or undefined when it isn't there. A list with any entry that isn't
+ * an issue is left out whole: a partial list would give the wrong count of problems.
+ */
+function readIssues(value: unknown): ApiIssue[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const issues: ApiIssue[] = [];
+  for (const item of value) {
+    if (
+      !isRecord(item) ||
+      !(typeof item.index === 'number' || item.index === null) ||
+      typeof item.path !== 'string' ||
+      typeof item.code !== 'string' ||
+      typeof item.message !== 'string'
+    ) {
+      return undefined;
+    }
+    issues.push({ index: item.index, path: item.path, code: item.code, message: item.message });
+  }
+  return issues;
+}
+
+/**
+ * The server's `{ error: { code, message, index?, issues? } }`, as an `ApiError`, or undefined.
+ */
 function readServerError(body: unknown, status: number): ApiError | undefined {
   if (!isRecord(body) || !isRecord(body.error)) {
     return undefined;
@@ -77,7 +154,15 @@ function readServerError(body: unknown, status: number): ApiError | undefined {
   if (typeof code !== 'string' || typeof message !== 'string') {
     return undefined;
   }
-  return typeof index === 'number' ? { status, code, message, index } : { status, code, message };
+  const error: ApiError = { status, code, message };
+  if (typeof index === 'number') {
+    error.index = index;
+  }
+  const issues = readIssues(body.error.issues);
+  if (issues !== undefined) {
+    error.issues = issues;
+  }
+  return error;
 }
 
 // --- One call ----------------------------------------------------------------------------------
@@ -133,13 +218,21 @@ function journeyPath(journeyId: Id, rest: string): string {
   return `/api/journeys/${encodeURIComponent(journeyId)}/${rest}`;
 }
 
+function suggestionPath(id: Id, rest: string): string {
+  return `/api/suggestions/${encodeURIComponent(id)}/${rest}`;
+}
+
 /**
  * A client that sends its requests with `fetchFn`, which defaults to the browser's `fetch`
  * (looked up on each call, so a replaced global is picked up).
  */
 export function createClient(fetchFn?: FetchLike): ApiClient {
   const doFetch: FetchLike = fetchFn ?? ((input, init) => globalThis.fetch(input, init));
-  const post = (path: string, body?: unknown): Promise<ApiResult<WriteResponse>> =>
+  const post = <T>(
+    path: string,
+    isValid: (body: unknown) => body is T,
+    body?: unknown,
+  ): Promise<ApiResult<T>> =>
     call(
       doFetch,
       path,
@@ -150,14 +243,15 @@ export function createClient(fetchFn?: FetchLike): ApiClient {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           },
-      isWriteResponse,
+      isValid,
     );
 
   return {
     fetchState: () => call(doFetch, '/api/state', { method: 'GET' }, isStateResponse),
-    postCommands: (journeyId, commands) => post('/api/commands', { journeyId, commands }),
-    postUndo: (journeyId) => post(journeyPath(journeyId, 'undo')),
-    postRedo: (journeyId) => post(journeyPath(journeyId, 'redo')),
+    postCommands: (journeyId, commands) =>
+      post('/api/commands', isWriteResponse, { journeyId, commands }),
+    postUndo: (journeyId) => post(journeyPath(journeyId, 'undo'), isWriteResponse),
+    postRedo: (journeyId) => post(journeyPath(journeyId, 'redo'), isWriteResponse),
     fetchUndoState: (journeyId) =>
       call(doFetch, journeyPath(journeyId, 'undo-state'), { method: 'GET' }, isUndoState),
     fetchHistory: async (journeyId, elementId, limit) => {
@@ -173,6 +267,21 @@ export function createClient(fetchFn?: FetchLike): ApiClient {
       const result = await call(doFetch, path, { method: 'GET' }, isHistoryBody);
       return result.ok ? { ok: true, value: result.value.entries } : result;
     },
+    fetchSuggestions: (query) => {
+      const params = new URLSearchParams();
+      if (query?.status !== undefined) {
+        params.set('status', query.status);
+      }
+      if (query?.journeyId !== undefined) {
+        params.set('journeyId', query.journeyId);
+      }
+      const queryText = params.toString();
+      const path = '/api/suggestions' + (queryText === '' ? '' : `?${queryText}`);
+      return call(doFetch, path, { method: 'GET' }, isSuggestionsResponse);
+    },
+    acceptSuggestion: (id, lines) =>
+      post(suggestionPath(id, 'accept'), isAcceptResponse, { lines }),
+    rejectSuggestion: (id) => post(suggestionPath(id, 'reject'), isRejectResponse, {}),
   };
 }
 
@@ -217,4 +326,27 @@ export function fetchHistory(
   limit?: number,
 ): Promise<ApiResult<LogEntry[]>> {
   return defaultClient.fetchHistory(journeyId, elementId, limit);
+}
+
+/**
+ * `GET /api/suggestions`: the suggestions, newest first, with the store's suggestions rev.
+ * `status` and `journeyId` narrow the list, and are sent only when given.
+ */
+export function fetchSuggestions(
+  query?: SuggestionsQuery,
+): Promise<ApiResult<SuggestionsResponse>> {
+  return defaultClient.fetchSuggestions(query);
+}
+
+/**
+ * `POST /api/suggestions/:id/accept`: applies the lines at these 0-based positions as one change
+ * from the person. Only the app may do this; the server refuses a request with no `Origin`.
+ */
+export function acceptSuggestion(id: Id, lines: number[]): Promise<ApiResult<AcceptResponse>> {
+  return defaultClient.acceptSuggestion(id, lines);
+}
+
+/** `POST /api/suggestions/:id/reject`: rejects a pending suggestion; nothing in it is applied. */
+export function rejectSuggestion(id: Id): Promise<ApiResult<RejectResponse>> {
+  return defaultClient.rejectSuggestion(id);
 }

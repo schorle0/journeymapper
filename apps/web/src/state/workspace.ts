@@ -1,21 +1,33 @@
-import type { AnyCommand, Id, WorkspaceState } from '@journeymapper/model';
+import type { AnyCommand, Id, Suggestion, WorkspaceState } from '@journeymapper/model';
 
 import {
+  acceptSuggestion,
   fetchHistory,
   fetchState,
+  fetchSuggestions,
   fetchUndoState,
   postCommands,
   postRedo,
   postUndo,
+  rejectSuggestion,
 } from '../api/client';
 import type { ApiClient } from '../api/client';
 import { subscribeLive } from '../api/live';
 import type { LiveStatus } from '../api/live';
-import type { ApiError, ApiResult, UndoState, WriteResponse } from '../api/types';
+import type {
+  AcceptResponse,
+  ApiError,
+  ApiResult,
+  RejectResponse,
+  SuggestionsResponse,
+  UndoState,
+  WriteResponse,
+} from '../api/types';
 
-// The workspace store (contract 6.4): the server's state, kept fresh. The server tells the app
-// that something changed and the app fetches the state again (B22), so there is no patching
-// and nothing to get out of step. The store is plain TypeScript; `useWorkspace` wires it to React.
+// The workspace store (contract 6.4, and MCP contract 8.1): the server's state and the pending
+// suggestions, kept fresh. The server tells the app that something changed and the app fetches
+// again (B22), so there is no patching and nothing to get out of step. The store is plain
+// TypeScript; `useWorkspace` wires it to React.
 
 /** Everything a component can read about the workspace. */
 export interface WorkspaceView {
@@ -27,8 +39,14 @@ export interface WorkspaceView {
   undo: Record<Id, UndoState>;
   /** The latest failed request; cleared by the next success. */
   lastError: ApiError | null;
-  /** Writes in flight. */
+  /** Writes in flight, including accepting and rejecting suggestions. */
   pending: number;
+  /** The suggestions waiting for a person, newest first, with the rev they were read at. */
+  suggestions: {
+    status: 'loading' | 'ready' | 'error';
+    rev: number;
+    pending: Suggestion[];
+  };
 }
 
 export interface WorkspaceStore {
@@ -38,10 +56,16 @@ export interface WorkspaceStore {
   start(): void;
   stop(): void;
   refresh(): Promise<void>;
+  /** Fetches the pending suggestions again; like `refresh`, asks made during a fetch coalesce. */
+  refreshSuggestions(): Promise<void>;
   send(journeyId: Id | null, commands: AnyCommand[]): Promise<ApiResult<WriteResponse>>;
   undo(journeyId: Id): Promise<ApiResult<WriteResponse>>;
   redo(journeyId: Id): Promise<ApiResult<WriteResponse>>;
   loadUndoState(journeyId: Id): Promise<void>;
+  /** Accepts the lines at these 0-based positions; resolves once the state and list are fresh. */
+  acceptSuggestion(id: Id, lines: number[]): Promise<ApiResult<AcceptResponse>>;
+  /** Rejects a suggestion; resolves once the state and list are fresh. */
+  rejectSuggestion(id: Id): Promise<ApiResult<RejectResponse>>;
   clearError(): void;
 }
 
@@ -57,11 +81,22 @@ const DEFAULT_DEPS: ApiDeps = {
   postRedo,
   fetchUndoState,
   fetchHistory,
+  fetchSuggestions,
+  acceptSuggestion,
+  rejectSuggestion,
   subscribeLive,
 };
 
 function sameUndoState(a: UndoState, b: UndoState): boolean {
   return a.canUndo === b.canUndo && a.canRedo === b.canRedo;
+}
+
+/** Whether two lists hold the same suggestions: the server's JSON, so equal text is equal. */
+function sameSuggestions(a: readonly Suggestion[], b: readonly Suggestion[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((item, index) => item === b[index] || JSON.stringify(item) === JSON.stringify(b[index]))
+  );
 }
 
 /**
@@ -80,6 +115,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     undo: {},
     lastError: null,
     pending: 0,
+    suggestions: { status: 'loading', rev: 0, pending: [] },
   };
   const listeners = new Set<() => void>();
 
@@ -89,12 +125,12 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
   let started = false;
   let unsubscribeLive: (() => void) | null = null;
 
-  // Refetching: `inFlight` is the one running chain of state fetches, and `again` records that
-  // something asked for a refresh while a fetch was in flight.
-  let inFlight: Promise<void> | null = null;
-  let again = false;
   /** Set by a hello whose seq is below ours: the server's log was reset, so take its next state. */
   let acceptAnySeq = false;
+  /** Set by every hello, which carries no rev: the server's may have been reset as well. */
+  let acceptAnyRev = false;
+  /** The error the last failed list fetch put in `lastError`, so a good answer can take it back. */
+  let suggestionsError: ApiError | null = null;
 
   // Journeys whose undo state is kept fresh: asked for, or already stored from a write.
   const tracked = new Set<Id>();
@@ -155,38 +191,110 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     });
   }
 
-  /** Whether a refresh was asked for during the last fetch; asking again starts afresh. */
-  function takeAgain(): boolean {
-    const wanted = again;
-    again = false;
-    return wanted;
+  /** The suggestions view after a response, keeping the old object when nothing in it differs. */
+  function nextSuggestions(value: SuggestionsResponse): WorkspaceView['suggestions'] {
+    const current = view.suggestions;
+    if (
+      current.status === 'ready' &&
+      current.rev === value.rev &&
+      sameSuggestions(current.pending, value.suggestions)
+    ) {
+      return current;
+    }
+    return { status: 'ready', rev: value.rev, pending: value.suggestions };
   }
 
-  async function runRefreshes(gen: number): Promise<void> {
-    try {
-      let more = true;
-      while (more) {
-        await fetchOnce(gen);
-        // A newer generation owns `again`, so leave it alone.
-        more = gen === generation && takeAgain();
+  /**
+   * A good answer clears the error its own failed fetch left, and no other: a list that loads
+   * must not hide that the state, or a write, just failed.
+   */
+  function clearOwnError(): Partial<WorkspaceView> {
+    const own = suggestionsError;
+    suggestionsError = null;
+    return own !== null && view.lastError === own ? { lastError: null } : {};
+  }
+
+  async function fetchSuggestionsOnce(gen: number): Promise<void> {
+    const result = await api.fetchSuggestions({ status: 'pending' });
+    if (gen !== generation) {
+      return;
+    }
+    if (!result.ok) {
+      // A failure after a success keeps the list on screen; before one, there is nothing to show.
+      const { suggestions } = view;
+      suggestionsError = result.error;
+      update({
+        suggestions:
+          suggestions.status === 'loading' ? { ...suggestions, status: 'error' } : suggestions,
+        lastError: result.error,
+      });
+      return;
+    }
+    // The server answered, but a response older than what is shown must not roll it back.
+    if (result.value.rev < view.suggestions.rev && !acceptAnyRev) {
+      update(clearOwnError());
+      return;
+    }
+    acceptAnyRev = false;
+    update({ suggestions: nextSuggestions(result.value), ...clearOwnError() });
+  }
+
+  /**
+   * One chain of refetches around `fetchOnce`. `inFlight` is the running chain, and `again`
+   * records that something asked for a refresh while a fetch was in flight. The state and the
+   * suggestions each have a chain, so they coalesce on their own.
+   */
+  function createRefreshChain(fetchOnce: (gen: number) => Promise<void>): {
+    refresh: () => Promise<void>;
+    reset: () => void;
+  } {
+    let inFlight: Promise<void> | null = null;
+    let again = false;
+
+    /** Whether a refresh was asked for during the last fetch; asking again starts afresh. */
+    function takeAgain(): boolean {
+      const wanted = again;
+      again = false;
+      return wanted;
+    }
+
+    async function runRefreshes(gen: number): Promise<void> {
+      try {
+        let more = true;
+        while (more) {
+          await fetchOnce(gen);
+          // A newer generation owns `again`, so leave it alone.
+          more = gen === generation && takeAgain();
+        }
+      } finally {
+        // Runs with no await since the loop test, so nothing can ask for a refresh in a gap.
+        if (gen === generation) {
+          inFlight = null;
+        }
       }
-    } finally {
-      // Runs with no await since the loop test, so nothing can ask for a refresh in a gap.
-      if (gen === generation) {
+    }
+
+    return {
+      refresh() {
+        if (inFlight !== null) {
+          // Any number of asks while a fetch is in flight make exactly one more fetch after it.
+          again = true;
+          return inFlight;
+        }
+        inFlight = runRefreshes(generation);
+        return inFlight;
+      },
+      reset() {
         inFlight = null;
-      }
-    }
+        again = false;
+      },
+    };
   }
 
-  function refresh(): Promise<void> {
-    if (inFlight !== null) {
-      // Any number of asks while a fetch is in flight make exactly one more fetch after it.
-      again = true;
-      return inFlight;
-    }
-    inFlight = runRefreshes(generation);
-    return inFlight;
-  }
+  const stateChain = createRefreshChain(fetchOnce);
+  const suggestionsChain = createRefreshChain(fetchSuggestionsOnce);
+  const refresh = stateChain.refresh;
+  const refreshSuggestions = suggestionsChain.refresh;
 
   async function loadUndoState(journeyId: Id): Promise<void> {
     const gen = generation;
@@ -233,6 +341,28 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     return result;
   }
 
+  /**
+   * Runs the decision on a suggestion: counts it as pending, and on success refetches the state
+   * (the accepted lines changed it) and the list (the suggestion left it) before it resolves.
+   */
+  async function decide<T>(request: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+    const gen = generation;
+    update({ pending: view.pending + 1 });
+    const result = await request();
+    // The pending count is bookkeeping, so it settles even if the store was stopped meanwhile.
+    if (gen !== generation) {
+      update({ pending: view.pending - 1 });
+      return result;
+    }
+    if (!result.ok) {
+      update({ pending: view.pending - 1, lastError: result.error });
+      return result;
+    }
+    update({ pending: view.pending - 1, lastError: null });
+    await Promise.all([refresh(), refreshSuggestions()]);
+    return result;
+  }
+
   function start(): void {
     if (started) {
       return;
@@ -241,7 +371,10 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     const gen = generation;
     unsubscribeLive = api.subscribeLive({
       onHello(seq) {
-        if (gen === generation && seq !== view.seq) {
+        if (gen !== generation) {
+          return;
+        }
+        if (seq !== view.seq) {
           // A lower seq means the server started again on another log, such as after
           // `pnpm seed --reset`; without this the stale-response rule would keep the old state.
           if (seq < view.seq) {
@@ -249,6 +382,10 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
           }
           void refresh();
         }
+        // A hello says nothing about the suggestions rev, so the list is always fetched again,
+        // and its answer is taken whatever its rev, in case the table was reset too.
+        acceptAnyRev = true;
+        void refreshSuggestions();
       },
       onChange(event) {
         if (gen !== generation) {
@@ -261,6 +398,11 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
           void loadUndoState(event.journeyId);
         }
       },
+      onSuggestion(event) {
+        if (gen === generation && event.rev > view.suggestions.rev) {
+          void refreshSuggestions();
+        }
+      },
       onStatus(live) {
         if (gen === generation) {
           update({ live });
@@ -268,13 +410,14 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
       },
     });
     void refresh();
+    void refreshSuggestions();
   }
 
   function stop(): void {
     generation += 1;
     started = false;
-    inFlight = null;
-    again = false;
+    stateChain.reset();
+    suggestionsChain.reset();
     if (unsubscribeLive !== null) {
       unsubscribeLive();
       unsubscribeLive = null;
@@ -297,10 +440,13 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     start,
     stop,
     refresh,
+    refreshSuggestions,
     send: (journeyId, commands) => write(() => api.postCommands(journeyId, commands)),
     undo: (journeyId) => write(() => api.postUndo(journeyId)),
     redo: (journeyId) => write(() => api.postRedo(journeyId)),
     loadUndoState,
+    acceptSuggestion: (id, lines) => decide(() => api.acceptSuggestion(id, lines)),
+    rejectSuggestion: (id) => decide(() => api.rejectSuggestion(id)),
     clearError: () => {
       update({ lastError: null });
     },

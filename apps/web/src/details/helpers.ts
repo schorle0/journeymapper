@@ -205,3 +205,12 @@ export function historyLabel(entry: LogEntry): string {
   const more = extra > 0 ? ` and ${extra} more ${extra === 1 ? 'change' : 'changes'}` : '';
   return `${KIND_PREFIXES[entry.kind]}${label}${more}`;
 }
+
+/**
+ * The line that says where a change came from, when it came from somewhere other than the
+ * person's own edit: "From Claude's suggestion" for an entry that applies an accepted suggestion
+ * (D25), else null.
+ */
+export function historySource(entry: LogEntry): string | null {
+  return entry.source?.kind === 'suggestion' ? "From Claude's suggestion" : null;
+}

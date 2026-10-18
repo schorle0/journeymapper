@@ -1,7 +1,8 @@
-import type { ChangeEvent } from './types';
+import type { ChangeEvent, SuggestionEvent } from './types';
 
-// The live connection (contract 3.5 and 6.4): one EventSource on /api/events. The events are
-// only a nudge (B22): `hello` and `change` carry a seq, never state, and the store refetches.
+// The live connection (contract 3.5 and 6.4, and MCP contract 5.3 and 8.1): one EventSource on
+// /api/events. The events are only a nudge (B22): `hello`, `change` and `suggestion` carry a seq
+// or a rev, never state, and the store refetches.
 // The browser reconnects by itself after a dropped connection.
 
 /** How far the connection has got. */
@@ -12,6 +13,8 @@ const EVENTS_URL = '/api/events';
 // The `readyState` of a closed EventSource. A named constant rather than `EventSource.CLOSED`:
 // the standard fixes the value, and the global doesn't exist where a test runs without one.
 const CLOSED = 2;
+
+const SUGGESTION_STATUSES: readonly unknown[] = ['pending', 'accepted', 'partly', 'rejected'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -45,6 +48,24 @@ function toChangeEvent(data: unknown): ChangeEvent | undefined {
   return { seq: data.seq, journeyId: data.journeyId, kind: data.kind };
 }
 
+function toSuggestionEvent(data: unknown): SuggestionEvent | undefined {
+  if (
+    !isRecord(data) ||
+    typeof data.rev !== 'number' ||
+    typeof data.id !== 'string' ||
+    typeof data.journeyId !== 'string' ||
+    !SUGGESTION_STATUSES.includes(data.status)
+  ) {
+    return undefined;
+  }
+  return {
+    rev: data.rev,
+    id: data.id,
+    journeyId: data.journeyId,
+    status: data.status as SuggestionEvent['status'],
+  };
+}
+
 /**
  * Opens the connection and reports what arrives. An event whose data is malformed is ignored.
  * `source` makes the EventSource (tests pass a fake). The returned function closes it, and no
@@ -54,6 +75,7 @@ export function subscribeLive(
   handlers: {
     onHello(seq: number): void;
     onChange(event: ChangeEvent): void;
+    onSuggestion(event: SuggestionEvent): void;
     onStatus(status: LiveStatus): void;
   },
   source: (url: string) => EventSource = (url) => new EventSource(url),
@@ -82,6 +104,13 @@ export function subscribeLive(
     const change = toChangeEvent(parseData(event));
     if (active && change !== undefined) {
       handlers.onChange(change);
+    }
+  });
+
+  eventSource.addEventListener('suggestion', (event) => {
+    const suggestion = toSuggestionEvent(parseData(event));
+    if (active && suggestion !== undefined) {
+      handlers.onSuggestion(suggestion);
     }
   });
 
