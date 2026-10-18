@@ -126,7 +126,11 @@ export interface Evidence {
 export interface Suggestion {
   id: Id;
   journeyId: Id;
-  target: { kind: 'draft' } | { kind: 'branch'; branchId: Id };
+  // D24: a new journey, created only when the suggestion is accepted.
+  target:
+    | { kind: 'draft' }
+    | { kind: 'newJourney'; serviceId: Id; name: string }
+    | { kind: 'branch'; branchId: Id };
   commands: Command[];
   summary: string[]; // one readable line per command
   source: Actor;
@@ -276,7 +280,9 @@ export type ErrorCode =
   | 'NOT_ATTACHED'
   | 'CHILD_JOURNEY_SELF'
   | 'CHILD_JOURNEY_CYCLE'
-  | 'INVARIANT_VIOLATION';
+  | 'INVARIANT_VIOLATION'
+  | 'INVALID_SUGGESTION'
+  | 'NOT_PENDING';
 export interface CommandError {
   code: ErrorCode;
   message: string;
@@ -337,4 +343,5 @@ export interface LogEntry {
   targetSeq: number | null; // undo: the entry it undoes; redo: the undo entry it reverses
   commands: AnyCommand[];
   inverse: AnyCommand[]; // what undoes this entry, in the order to apply it
+  source?: { kind: 'suggestion'; suggestionId: Id }; // D25: only on entries that apply an accepted suggestion
 }

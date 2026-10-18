@@ -7,6 +7,7 @@ import {
   IdSetSchema,
   IsoDateTimeSchema,
   JourneySnapshotSchema,
+  NonBlankSchema,
   NonNegativeIntSchema,
   PositiveIntSchema,
 } from './entities.js';
@@ -56,6 +57,8 @@ export const ErrorCodeSchema = z.enum([
   'CHILD_JOURNEY_SELF',
   'CHILD_JOURNEY_CYCLE',
   'INVARIANT_VIOLATION',
+  'INVALID_SUGGESTION',
+  'NOT_PENDING',
 ]);
 
 export const CommandErrorSchema = z.strictObject({
@@ -102,6 +105,8 @@ export const SuggestionSchema = z.strictObject({
   journeyId: IdSchema,
   target: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('draft') }),
+    // D24: a new journey, created only when the suggestion is accepted.
+    z.strictObject({ kind: z.literal('newJourney'), serviceId: IdSchema, name: NonBlankSchema }),
     z.strictObject({ kind: z.literal('branch'), branchId: IdSchema }),
   ]),
   commands: z.array(CommandSchema),

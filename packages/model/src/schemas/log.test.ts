@@ -166,3 +166,27 @@ describe('LogEntrySchema', () => {
     }
   });
 });
+
+describe('source of an applied suggestion (D25)', () => {
+  const source: NonNullable<LogEntry['source']> = { kind: 'suggestion', suggestionId: id(100) };
+
+  it('parses an entry that applies a suggestion and keeps it as given', () => {
+    const sourced: LogEntry = { ...entry, source };
+    expect(LogEntrySchema.parse(sourced)).toStrictEqual(sourced);
+  });
+
+  it('rejects a source of another kind', () => {
+    expectRejected({ ...entry, source: { ...source, kind: 'branch' } }, 'source.kind');
+  });
+
+  it('rejects an unknown key in source', () => {
+    expectRejected({ ...entry, source: { ...source, extra: 1 } }, 'source');
+  });
+
+  it('rejects a malformed suggestion id in source', () => {
+    expectRejected(
+      { ...entry, source: { ...source, suggestionId: id(100).toLowerCase() } },
+      'source.suggestionId',
+    );
+  });
+});

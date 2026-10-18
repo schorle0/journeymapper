@@ -275,7 +275,7 @@ describe('valid workflow types', () => {
   });
 
   it('lists every error code, lint rule and entity kind of the contract', () => {
-    expect(ErrorCodeSchema.options).toHaveLength(18);
+    expect(ErrorCodeSchema.options).toHaveLength(20);
     expect(LintRuleSchema.options).toHaveLength(7);
     expect(EntityKindSchema.options).toHaveLength(12);
   });
@@ -370,6 +370,39 @@ describe('discriminated unions', () => {
       ProposalSchema,
       { ...proposal, source: { kind: 'branches' } },
       'source.branchIds',
+    );
+  });
+});
+
+describe('suggestion targets (D24)', () => {
+  const newJourney = { kind: 'newJourney', serviceId: id(7), name: 'Hospital discharge' };
+
+  it('parses a new-journey target and keeps it as given', () => {
+    const value = { ...suggestion, target: newJourney };
+    expect(SuggestionSchema.parse(value)).toStrictEqual(value);
+  });
+
+  it('rejects a blank journey name', () => {
+    expectRejected(
+      SuggestionSchema,
+      { ...suggestion, target: { ...newJourney, name: '   ' } },
+      'target.name',
+    );
+  });
+
+  it('rejects a new-journey target without a service', () => {
+    expectRejected(
+      SuggestionSchema,
+      { ...suggestion, target: without(newJourney, 'serviceId') },
+      'target.serviceId',
+    );
+  });
+
+  it('rejects an unknown key on a new-journey target', () => {
+    expectRejected(
+      SuggestionSchema,
+      { ...suggestion, target: { ...newJourney, branchId: id(1) } },
+      'target',
     );
   });
 });
