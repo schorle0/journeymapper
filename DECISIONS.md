@@ -166,3 +166,53 @@ The grid makes routing simple instead: every column and row has a gutter beside 
 ### B34. Zod parses without compiled parsers in the browser
 
 18 Oct 2026. Zod 4 calls `Function('')` the first time it parses an object, to see whether it may compile faster parsers. The app's Content Security Policy has no `'unsafe-eval'` (B20), so the browser reported a violation on every page load; the end-to-end guards caught it. The web app's entry imports `@journeymapper/model/csp` before anything else, which sets Zod's `jitless` flag before the model builds its schemas (Zod probes while it builds each object schema, so calling it later is too late). The server and the tests keep the compiled parsers. The CSP stays as strict as it was.
+
+## M2 MCP and suggestions
+
+The contract for M2 is [docs/MCP-CONTRACT.md](docs/MCP-CONTRACT.md). D24 (a suggestion can propose a new journey) and D25 (accepted lines record their suggestion) are in [docs/PLANNING.md](docs/PLANNING.md#decisions).
+
+### B35. Suggestions live in their own table, outside the command log
+
+18 Oct 2026. A suggestion is something Claude asked for, not a change, so it isn't a log entry. The store keeps them in a `suggestions` table (schema version 2) with a rev that bumps on every write, and live updates announce them as `suggestion` events. Only accepting writes the log: one `do` entry from the person, so the log stays the history of what changed and replaying it still rebuilds the state.
+
+### B36. Claude writes draft commands, and the server resolves them
+
+18 Oct 2026. Commands carry ids and timestamps, and the commands in one suggestion refer to each other. Claude shouldn't invent ULIDs or clocks, so `suggest_changes` takes draft commands: the model's own commands, except that any id may be a placeholder such as `"$assess"`, a created entity's id may be left out, positions may be left out (the end of the list or cell), freshness may be left out (Claude, now), and four fields have defaults. The server turns them into real commands with fresh ids and returns the placeholder map. No stored type changes: a stored suggestion holds ordinary commands.
+
+Problems come back in four passes (the list, each command's shape, placeholders, applying in order), each pass reporting everything it finds, with placeholders named as Claude wrote them and a note when a command failed only because an earlier one did. So one answer is enough to fix everything of one kind.
+
+### B37. The server writes the summary lines
+
+18 Oct 2026. The spec gives every command "one readable line". If Claude wrote them, a line could say something the command doesn't do, and the person accepts what the line says. So the model's `describeCommands` writes each line from the command itself, naming things as they are at that point.
+
+### B38. Accepting some lines
+
+18 Oct 2026. Lines are applied in order on the current draft, through one preview function that the panel and the server share, so what the person sees is what they get. Positions clamp to the end when earlier lines are left out or the draft has moved on. Unticking a line unticks the lines that need what it creates; ticking one ticks what it needs. A ticked line that can't apply blocks the accept with its reason, rather than being dropped silently.
+
+### B39. Only the app accepts
+
+18 Oct 2026. Accepting and rejecting a suggestion need an `Origin` header from the app's own origins. A browser always sends one; the MCP server's client never does. It doesn't stop a determined local program, which could send any header, but it makes "a person accepts it in the app" a rule the server checks rather than a habit. Every other write keeps the M1 rules (B20, B21).
+
+### B40. The MCP server: SDK v2, stdio, loopback only
+
+18 Oct 2026. The spec says to port UXMap's MCP code if it works; Sebastian chose to build from scratch on the official SDK instead. `apps/mcp` uses the official TypeScript SDK's v2 packages: `@modelcontextprotocol/server` at runtime, `@modelcontextprotocol/client` in tests, both Apache-2.0, with `@modelcontextprotocol/core` and Zod underneath. The v1 package is MIT but pulls in Express, Hono and a JSON schema validator that a stdio server never uses. The process is thin: it holds no state, never opens the SQLite file, and asks the local server for everything through one API client that knows four requests. It talks only to a loopback address and refuses any other at start. It reads which app is talking from MCP's `clientInfo`: `claude-code`, or `claude-ai`, recorded as `claude-desktop`.
+
+### B41. The tools in M2
+
+18 Oct 2026. The milestone is "read and suggest tools", so M2 builds `list_journeys`, `get_blueprint_context`, `get_element_detail`, `lint_blueprint` and `suggest_changes`, plus one the spec doesn't list: `list_suggestions`, so Claude can see whether what it suggested was accepted before it suggests again. `get_blueprint_context` reads the draft at depths 0 to 4; the stage brief comes with M5 and released versions with M4. `add_evidence` writes records rather than suggesting, so it waits for M3 with the other tools that need branches, gaps, proposals and the board.
+
+### B42. `structure_account` files a suggestion until branches exist
+
+18 Oct 2026. The spec puts both prompts in M2, but accounts become draft branches, which arrive in M3. Version 1 of `structure_account` turns an account into a suggestion on the draft, with the account as its source text, which a person still reviews line by line. M3 moves it to `record_branch` and bumps its version.
+
+### B43. Prompts and the guide are versioned and hashed
+
+18 Oct 2026. The spec asks for the modelling rules to be versioned with fixtures and snapshot tests. Each prompt and the modelling guide has a version number, and a fixture records the hash of its text. A test fails when the text changes without a new version, so Claude Code and Claude Desktop always get rules that someone meant to change. Snapshot tests keep the rendered text, and sample documents with their draft commands are filed through `suggest_changes` in the contract tests, which also proves the guide's worked example is valid.
+
+### B44. The grid previews a suggestion, read only, with marks
+
+18 Oct 2026. Reviewing a suggestion draws the journey as it would be with the ticked lines, using the normal renderers, with added items outlined, changed ones marked and the hovered line's items ringed. The canvas is read only while it does. Removed items don't appear in the preview; their lines say what goes. The full diff overlay, with ghosts for removed and moved items and side by side, is M3's.
+
+### B45. Context for Claude is a projection in the model
+
+18 Oct 2026. `get_blueprint_context`, `get_element_detail` and `list_journeys` return projections of the workspace that live in `packages/model/src/context/`, next to lint and health, so they're pure and tested once. The MCP server only fetches the state and calls them. M5's stage brief builds on the same projection.

@@ -364,6 +364,7 @@ interface LogEntry {
   targetSeq: number | null;  // undo: the entry it undoes; redo: the undo entry it reverses
   commands: AnyCommand[];
   inverse: AnyCommand[];     // what undoes this entry, in the order to apply it
+  source?: { kind: 'suggestion'; suggestionId: Id }; // D25: only on entries that apply an accepted suggestion
 }
 ```
 
@@ -377,7 +378,8 @@ CREATE TABLE command_log (
   kind TEXT NOT NULL CHECK (kind IN ('do', 'undo', 'redo')),
   target_seq INTEGER,
   commands TEXT NOT NULL,        -- JSON
-  inverse TEXT NOT NULL          -- JSON
+  inverse TEXT NOT NULL,         -- JSON
+  source TEXT                    -- JSON or NULL (D25; added by schema version 2, docs/MCP-CONTRACT.md 4.1)
 );
 CREATE TABLE services (id TEXT PRIMARY KEY, data TEXT NOT NULL);                     -- JSON Service
 CREATE TABLE journeys (id TEXT PRIMARY KEY, draft TEXT NOT NULL, records TEXT NOT NULL); -- JSON

@@ -86,7 +86,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Fifteen decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Seventeen decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -107,6 +107,8 @@ Fifteen decisions are settled and eight are open. Settled decisions date from 16
 | D21 | Purpose and detail in the snapshot | Each journey's snapshot holds its purpose (with hard limits) and its detail pages. They change only through commands and decisions, and every version keeps them. `Service.purposeId` is dropped: each journey has its own purpose. Settled 17 Oct 2026 | Purpose changes go through decisions (the triple loop), detail is versioned like everything else, and exports from a released version need its hard limits |
 | D22 | Evidence and metrics are live records | Evidence and metric data sit beside each journey, not inside its versions. New evidence and CSV updates show at once everywhere, and Claude's `add_evidence` writes them directly. Outcomes point at metrics by id. Settled 17 Oct 2026 | Evidence is an observation, not a design choice: it shouldn't wait for a release, and Claude adding it must not change the draft |
 | D23 | Merging into main | Claude merges finished, verified work into local `main` without asking: at every milestone gate, and for self-contained changes once `pnpm check` is green. Fast-forward only, and only when the main folder is clean. Pushing to GitHub still waits for Sebastian. Settled 18 Oct 2026 | Sebastian shouldn't have to run merges by hand, and `main` should always hold the latest finished work |
+| D24 | Suggesting a new journey | A suggestion can propose a whole new journey: its target is `{ kind: 'newJourney', serviceId, name }`. The journey is created only when a person accepts the suggestion, so a rejected one leaves nothing behind. Additive: existing suggestions and data stay valid. Settled 18 Oct 2026 | "Map this document into a journey" usually means a new journey, and Claude may not create anything a person hasn't accepted (D7) |
+| D25 | Accepted lines record their suggestion | The log entry that applies a suggestion's accepted lines carries `source: { kind: 'suggestion', suggestionId }`, so history says where a change came from. Optional, so every existing log entry stays valid. Settled 18 Oct 2026 | The spec's "accepted lines apply as commands from you, with the suggestion as their source", and every change stays traceable |
 
 ### Open
 
@@ -640,3 +642,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 17 Oct 2026 | M1 Grid and zoom started: 16 tasks in 6 waves. Added `docs/APP-CONTRACT.md` (HTTP API, live updates, layout, zoom, interaction) and build choices B18 to B33. Connectors use our own gutter router instead of elkjs (B19), so the stack and licence notes no longer mention elkjs. |
 | 18 Oct 2026 | Settled D23 (merging into main): Claude merges finished, verified work into local `main` without asking; the Git rules in `CLAUDE.md` say how. M0 is in `main`. |
 | 18 Oct 2026 | M1 Grid and zoom passed its gate: 17 tasks, 2,624 unit and component tests and 25 end-to-end tests in Edge. Build choices B18 to B34 in `DECISIONS.md`; connectors use our own gutter router instead of elkjs (B19), and the app's CSP stays strict (B34). |
+| 18 Oct 2026 | M2 MCP and suggestions started: 19 tasks in 6 waves, contract in `docs/MCP-CONTRACT.md`, build choices B35 to B45. Settled D24 (a suggestion can propose a new journey, created only on accept) and D25 (the log entry that applies accepted lines records its suggestion). Sebastian chose to build the MCP server from scratch on the official SDK rather than port UXMap's. |

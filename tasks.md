@@ -1,4 +1,4 @@
-# Task ledger
+| IN-FLIGHT || IN-FLIGHT || IN-FLIGHT || IN-FLIGHT |# Task ledger
 
 The orchestrator's ledger for the MVP build (see [CLAUDE.md](CLAUDE.md)). Updated on every state change. After a compaction or a new session, re-read this file before doing anything else.
 
@@ -68,3 +68,33 @@ Contract for every M1 task: [docs/APP-CONTRACT.md](docs/APP-CONTRACT.md). Choice
 | M1-15 | M1 | End-to-end and gate tests with Playwright and axe | 5 | Opus | `apps/web/e2e/*`, `apps/web/playwright.config.ts`, `apps/web/package.json`, `apps/web/tsconfig*.json`, root `package.json`, `pnpm-lock.yaml` | PASS | 0 | 25 tests in 9 specs, green with the CSP guard strict: anchor <=0.0001 px per level change, DOM vs layout <=0.0001 px, live 47-75 ms, undo exact, axe zero violations. Found the CSP and label-in-name bugs (fixed in M1-17 and B34) |
 | M1-17 | M1 | Accessible names contain the visible text (axe label-content-name-mismatch, WCAG 2.5.3), found by M1-15 | 5 | Sonnet | `apps/web/src/canvas/levels/*`, name-based queries in `apps/web/src/canvas/*.test.tsx`, `apps/web/src/App.test.tsx`, `apps/web/src/shell/*.test.tsx`, `apps/web/e2e/*.spec.ts` | PASS | 0 | Cells unnamed under named headers, level 2-3 cards named by their content, level 0 name block is the button. axe: zero violations on all six views. Orchestrator re-did the CSP fix as the side-effect module @journeymapper/model/csp (Zod probes while building schemas) and made one keyboard assertion poll |
 | M1-16 | M1 | M1 gate run | 6 | Orch | none | PASS | 0 | 18 Oct: frozen install; pnpm check exit 0 (96 files, 2,624 tests); pnpm test:e2e 25/25 on two consecutive runs with the CSP guard strict; licences all on B31; no outbound calls in source; orchestrator walked the built app in the browser pane and fixed Enter on a journey row to open level 1 fitted |
+
+## M2 MCP and suggestions
+
+Gate (spec): from both Claude Code and Claude Desktop, "map this document into a journey" produces a valid suggestion; accepting some lines applies only those; invalid commands return errors Claude can fix. Plus the server rule that arrives here: nothing written through MCP changes the draft until a person accepts it in the app.
+
+Started 18 Oct 2026 on `claude/m2-mcp-suggestions-e64fca`, cut from local main at 83ff128. Baseline: typecheck, lint and format green; `pnpm test` 2,624 tests green apart from property-test timeouts while the machine was loaded (the three files pass alone, 12 tests in 46 s); `pnpm test:e2e` 25/25.
+
+Contract for every M2 task: [docs/MCP-CONTRACT.md](docs/MCP-CONTRACT.md), on top of the model and app contracts. Choices: B35 to B45 in [DECISIONS.md](DECISIONS.md); D24 (new-journey suggestions) and D25 (log source) settled by Sebastian on 18 Oct 2026, who also chose to build the MCP server from scratch rather than port UXMap's. `packages/model/src/index.ts` and the new `packages/model/src/suggestions/index.ts` and `context/index.ts` are the orchestrator's; exports are added at review.
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M2-01 | M2 | MCP contract, M2 build decisions, ledger | 1 | Orch | `docs/MCP-CONTRACT.md`, `DECISIONS.md`, `tasks.md` | PASS | 0 | B35 to B45; D24 and D25 settled by Sebastian; contract in docs/MCP-CONTRACT.md |
+| M2-02 | M2 | Draft commands and `resolveDraft`: placeholders, defaults, four-pass issues | 1 | Opus | `packages/model/src/suggestions/draft.ts`, `draft.test.ts`, `draft.property.test.ts` | IN-FLIGHT | 0 |  |
+| M2-03 | M2 | Summary lines: `describeCommands` | 1 | Sonnet | `packages/model/src/suggestions/describe.ts`, `describe.test.ts` | IN-FLIGHT | 0 |  |
+| M2-04 | M2 | Preview, clamping and line dependencies | 1 | Sonnet | `packages/model/src/suggestions/preview.ts`, `preview.test.ts`, `preview.property.test.ts` | IN-FLIGHT | 0 |  |
+| M2-05 | M2 | Context projection: `blueprintContext`, `elementDetail`, `journeyList` | 1 | Sonnet | `packages/model/src/context/context.ts`, `context.test.ts` | IN-FLIGHT | 0 |  |
+| M2-06 | M2 | MCP package scaffold: SDK, config, API client, client name, server factory, `lint_blueprint`, test harness, stdio entry | 1 | Opus | `apps/mcp/*` (scaffold, `src/index.ts`, `config.ts`, `api.ts`, `client-name.ts`, `server.ts`, `format.ts`, `testing.ts`, `tools/index.ts`, `tools/lint-blueprint.ts`, `prompts/index.ts`, `resources/index.ts`), `pnpm-lock.yaml` | IN-FLIGHT | 0 | Sebastian chose to build from scratch on SDK v2 |
+| M2-07 | M2 | D24 types and schemas; new error codes; `SuggestionIssue` | 1 | Haiku | `packages/model/src/types.ts`, `types.test.ts`, `schemas/workflow.ts`, `schemas/workflow.test.ts`, `schemas/log.ts`, `schemas/log.test.ts` | IN-FLIGHT | 0 | D24 and D25 settled 18 Oct |
+| M2-08 | M2 | Canvas read-only mode and marks | 1 | Opus | `apps/web/src/canvas/*` | IN-FLIGHT | 0 | |
+| M2-09 | M2 | Store: schema version 2, suggestion methods, accept transaction, log source | 2 | Opus | `apps/server/src/store/*` | QUEUED | 0 | Needs M2-04, M2-07 |
+| M2-10 | M2 | Web data layer for suggestions; history names the source | 2 | Sonnet | `apps/web/src/api/*`, `apps/web/src/state/*`, `apps/web/src/details/helpers.ts`, `HistoryList.tsx` and their tests | QUEUED | 0 | Needs M2-07 |
+| M2-11 | M2 | MCP read tools: `list_journeys`, `get_blueprint_context`, `get_element_detail` | 2 | Sonnet | `apps/mcp/src/tools/*` except `lint-blueprint.ts` and the suggestion tools | QUEUED | 0 | Needs M2-05, M2-06 |
+| M2-12 | M2 | MCP prompts, the modelling guide, versions, fixtures, snapshot and hash tests | 2 | Sonnet | `apps/mcp/src/prompts/*`, `resources/*`, `content/*`, `apps/mcp/fixtures/*` | QUEUED | 0 | Needs M2-02, M2-06 |
+| M2-13 | M2 | Review model and the Suggestions panel | 3 | Sonnet | `apps/web/src/suggestions/*` | QUEUED | 0 | Needs M2-04, M2-08, M2-10 |
+| M2-14 | M2 | HTTP suggestion routes, `suggestion` events, the Origin rule, the MCP-rule server tests | 3 | Opus | `apps/server/src/http/*` | QUEUED | 0 | Needs M2-02, M2-03, M2-09 |
+| M2-15 | M2 | MCP suggest tools: `suggest_changes`, `list_suggestions`; contract tests with fixtures and stdio | 4 | Opus | `apps/mcp/src/tools/suggest-changes.ts`, `list-suggestions.ts`, `tools/index.ts`, their tests, `apps/mcp/src/contract.test.ts` | QUEUED | 0 | Needs M2-14 |
+| M2-16 | M2 | Shell: Suggestions button, review mode, URL | 4 | Opus | `apps/web/src/shell/*`, `apps/web/src/view/url.ts`, `url.test.ts` | QUEUED | 0 | Needs M2-08, M2-10, M2-13 |
+| M2-17 | M2 | End-to-end: MCP over stdio, inbox, preview, partial accept, reject, axe, keyboard | 5 | Opus | `apps/web/e2e/*`, `apps/web/package.json`, `pnpm-lock.yaml` | QUEUED | 0 | |
+| M2-18 | M2 | Connection steps and the live gate check with Sebastian | 6 | Orch | `README.md` (Connect Claude section) | QUEUED | 0 | |
+| M2-19 | M2 | M2 gate run | 6 | Orch | none | QUEUED | 0 | |
