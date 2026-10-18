@@ -19,7 +19,28 @@ import { BlueprintStore, SCHEMA_VERSION } from './index.js';
 import type { StoreResult } from './index.js';
 
 // Unit tests for the SQLite store (contract section 10): writes, rejections, persistence,
-// schema versions, undo and redo stacks, and the workspace rules through the store.
+// schema versions and the migration from version 1 (MCP contract 4.1), undo and redo stacks,
+// and the workspace rules through the store. Suggestions are in suggestions.test.ts.
+
+/**
+ * Schema version 1 exactly as M1 created it, copied here rather than taken from schema.ts, so
+ * the migration test keeps testing the files M1 wrote even if the code changes.
+ */
+const VERSION_1_SCHEMA = `
+  CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE command_log (
+    seq INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    journey_id TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('do', 'undo', 'redo')),
+    target_seq INTEGER,
+    commands TEXT NOT NULL,
+    inverse TEXT NOT NULL
+  );
+  CREATE TABLE services (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE journeys (id TEXT PRIMARY KEY, draft TEXT NOT NULL, records TEXT NOT NULL);
+`;
 
 const A = fixedActor;
 const B: Actor = { kind: 'person', userId: fixtureId(900) };
@@ -467,7 +488,7 @@ describe('BlueprintStore: persistence', () => {
     expect(second.rebuild()).toStrictEqual(second.state());
   });
 
-  it('writes schema version 1 and opens a file at that version without changing it', () => {
+  it('writes schema version 2 and opens a file at that version without changing it', () => {
     const path = join(dir, 'blueprint.sqlite');
     const store = open(path);
     must(store.execute(null, [createService], A, time(0)));
@@ -476,13 +497,15 @@ describe('BlueprintStore: persistence', () => {
 
     const raw = new DatabaseSync(path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '1',
+      value: '2',
     });
     raw.close();
-    expect(SCHEMA_VERSION).toBe(1);
+    expect(SCHEMA_VERSION).toBe(2);
 
     const again = open(path);
     expect(again.listServices()).toHaveLength(1);
+    expect(again.listSuggestions()).toStrictEqual([]);
+    expect(again.suggestionsRev()).toBe(0);
     again.close();
     expect(readFileSync(path)).toStrictEqual(bytes);
   });
@@ -491,10 +514,119 @@ describe('BlueprintStore: persistence', () => {
     const path = join(dir, 'blueprint.sqlite');
     open(path).close();
     const raw = new DatabaseSync(path);
-    raw.exec("UPDATE meta SET value = '2' WHERE key = 'schema_version'");
+    raw.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
     raw.close();
     expect(() => BlueprintStore.open(path)).toThrow(Error);
-    expect(() => BlueprintStore.open(path)).toThrow(/schema version "2"/);
+    expect(() => BlueprintStore.open(path)).toThrow(
+      /schema version "3", but this version of journeymapper knows versions 1 to 2\./,
+    );
+  });
+
+  it('migrates a version 1 file in place, keeping its log and state exactly', () => {
+    // An M1 store's rows: written by this store, then copied into a file with exactly the
+    // version 1 schema, leaving out the column version 2 adds.
+    const m1Path = join(dir, 'm1.sqlite');
+    const source = open(join(dir, 'source.sqlite'));
+    must(
+      source.execute(
+        null,
+        [createService, createJourney(JOURNEY, 'Hospital discharge')],
+        A,
+        time(0),
+      ),
+    );
+    must(source.execute(JOURNEY, structureCommands, A, time(1)));
+    must(source.execute(JOURNEY, [addElement(fixtureId(70), 'Ring the bell')], A, time(2)));
+    must(source.execute(JOURNEY, [addElement(fixtureId(71), 'Wait')], B, time(3)));
+    must(source.undo(JOURNEY, A, time(4)));
+    const log = source.readLog();
+    const state = source.state();
+    source.close();
+
+    const m1 = new DatabaseSync(m1Path);
+    m1.exec(VERSION_1_SCHEMA);
+    m1.exec("INSERT INTO meta (key, value) VALUES ('schema_version', '1')");
+    m1.prepare('ATTACH DATABASE ? AS source').run(join(dir, 'source.sqlite'));
+    m1.exec(
+      'INSERT INTO command_log SELECT seq, at, actor, journey_id, kind, target_seq, commands, ' +
+        'inverse FROM source.command_log',
+    );
+    m1.exec('INSERT INTO services SELECT id, data FROM source.services');
+    m1.exec('INSERT INTO journeys SELECT id, draft, records FROM source.journeys');
+    m1.exec('DETACH DATABASE source');
+    const m1Rows = {
+      log: m1.prepare('SELECT * FROM command_log ORDER BY seq').all(),
+      services: m1.prepare('SELECT * FROM services ORDER BY id').all(),
+      journeys: m1.prepare('SELECT * FROM journeys ORDER BY id').all(),
+    };
+    m1.close();
+
+    const migrated = open(m1Path);
+    expect(migrated.readLog()).toStrictEqual(log);
+    expect(migrated.state()).toStrictEqual(state);
+    expect(migrated.rebuild()).toStrictEqual(migrated.state());
+    expect(migrated.readLog().some((entry) => Object.hasOwn(entry, 'source'))).toBe(false);
+    expect(migrated.canUndo(JOURNEY, A)).toBe(true);
+    expect(migrated.canRedo(JOURNEY, A)).toBe(true);
+    expect(migrated.suggestionsRev()).toBe(0);
+    migrated.close();
+
+    // Every M1 row is as it was, and every entry's new source is NULL.
+    const raw = new DatabaseSync(m1Path);
+    expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
+      value: '2',
+    });
+    // SQLite rows have no prototype; spreading them gives plain objects to compare.
+    expect(
+      raw
+        .prepare('SELECT * FROM command_log ORDER BY seq')
+        .all()
+        .map((row) => ({ ...row })),
+    ).toStrictEqual(m1Rows.log.map((row) => ({ ...row, source: null })));
+    expect(raw.prepare('SELECT * FROM services ORDER BY id').all()).toStrictEqual(m1Rows.services);
+    expect(raw.prepare('SELECT * FROM journeys ORDER BY id').all()).toStrictEqual(m1Rows.journeys);
+    expect(raw.prepare('SELECT COUNT(*) AS count FROM suggestions').get()).toEqual({ count: 0 });
+    raw.close();
+
+    // The migrated file takes new writes, with the next seq, and suggestions.
+    const reopened = open(m1Path);
+    const next = must(reopened.execute(JOURNEY, [addElement(fixtureId(72), 'Sit')], A, time(5)));
+    expect(next.entry.seq).toBe(log.length + 1);
+    expect(reopened.rebuild()).toStrictEqual(reopened.state());
+  });
+
+  it('migrates an empty file straight to version 2', () => {
+    const path = join(dir, 'blueprint.sqlite');
+    open(path).close();
+    const raw = new DatabaseSync(path);
+    const columns = raw
+      .prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
+      .all('command_log')
+      .map((row) => row.name);
+    expect(columns).toStrictEqual([
+      'seq',
+      'at',
+      'actor',
+      'journey_id',
+      'kind',
+      'target_seq',
+      'commands',
+      'inverse',
+      'source',
+    ]);
+    const suggestionColumns = raw
+      .prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
+      .all('suggestions')
+      .map((row) => row.name);
+    expect(suggestionColumns).toStrictEqual([
+      'id',
+      'journey_id',
+      'status',
+      'created_at',
+      'rev',
+      'data',
+    ]);
+    raw.close();
   });
 
   it('refuses a database that is not a journeymapper store', () => {

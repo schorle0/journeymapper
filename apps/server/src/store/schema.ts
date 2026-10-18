@@ -2,10 +2,11 @@ import type { DatabaseSync } from 'node:sqlite';
 
 // The store's tables (contract section 10) and the migrations that create them. A database
 // records its version in `meta.schema_version`. Opening a file at the current version changes
-// nothing; a version this code doesn't know stops the store from opening.
+// nothing; an older file migrates in place; a version this code doesn't know stops the store
+// from opening. Version 2 (MCP contract 4.1) adds the suggestions table and the log's `source`.
 
 /** The schema version this code reads and writes. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * `MIGRATIONS[v]` takes a database from version `v` to `v + 1`. Version 0 is an empty database.
@@ -27,6 +28,19 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE TABLE services (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE journeys (id TEXT PRIMARY KEY, draft TEXT NOT NULL, records TEXT NOT NULL);
+  `,
+  // Version 2 (MCP contract 4.1, B35, D25): suggestions in their own table, and the source of the
+  // log entries that apply one. Every M1 row stays as it was; existing entries get a NULL source.
+  `
+  ALTER TABLE command_log ADD COLUMN source TEXT;   -- JSON; NULL unless the entry applies a suggestion
+  CREATE TABLE suggestions (
+    id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'partly', 'rejected')),
+    created_at TEXT NOT NULL,
+    rev INTEGER NOT NULL UNIQUE,   -- 1, 2, 3, …: bumped on every write to this table
+    data TEXT NOT NULL             -- JSON Suggestion
+  );
   `,
 ];
 

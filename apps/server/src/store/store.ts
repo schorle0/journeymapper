@@ -7,13 +7,16 @@ import {
   ActorSchema,
   AnyCommandSchema,
   applyToWorkspace,
+  emptySnapshot,
   emptyWorkspace,
   IsoDateTimeSchema,
   JourneyRecordsSchema,
   JourneySnapshotSchema,
   LogEntrySchema,
+  previewSuggestion,
   replayLog,
   ServiceSchema,
+  SuggestionSchema,
   undoTargets,
 } from '@journeymapper/model';
 import type {
@@ -22,9 +25,11 @@ import type {
   CommandError,
   DomainEvent,
   Id,
+  JourneySnapshot,
   JourneyState,
   LogEntry,
   Service,
+  Suggestion,
   WorkspaceState,
 } from '@journeymapper/model';
 
@@ -34,10 +39,16 @@ import { migrate } from './schema.js';
 // and the current state. Every write is one transaction through the model's pure functions.
 // The state tables are loaded on open and mirrored in memory after each committed write;
 // replaying the log from nothing always gives the same state.
+//
+// From M2 (MCP contract section 4) it also keeps suggestions, in their own table outside the
+// log (B35). Filing one writes only that table. Accepting applies the ticked lines as one `do`
+// entry from the person, after a `createJourney` entry for a new journey, both recorded with
+// the suggestion as their source (D25).
 
 /**
  * A store call's result. A failure carries `index`, the 0-based position of the command that
  * failed, when the store knows it: from command validation and from `applyToWorkspace` (B30).
+ * For accepting a suggestion, it's the position of the line that can't be applied.
  */
 export type StoreResult<T> =
   { ok: true; value: T } | { ok: false; error: CommandError; index?: number };
@@ -47,6 +58,25 @@ type Failure = Extract<StoreResult<never>, { ok: false }>;
 export interface WriteResult {
   entry: LogEntry;
   events: DomainEvent[];
+}
+
+/** Which suggestions `listSuggestions` returns: those matching every field given. */
+export interface SuggestionFilter {
+  status?: Suggestion['status'];
+  journeyId?: Id;
+}
+
+/** A suggestion with the rev of its latest write, as `suggestionsSince` lists them. */
+export interface SuggestionAtRev {
+  rev: number;
+  suggestion: Suggestion;
+}
+
+/** What accepting a suggestion wrote: the suggestion with its new status, and each log entry. */
+export interface AcceptedSuggestion {
+  suggestion: Suggestion;
+  /** One per log entry written, in seq order: two for a new journey, else one. */
+  writes: WriteResult[];
 }
 
 type Row = Record<string, SQLOutputValue>;
@@ -59,18 +89,42 @@ interface PendingEntry {
   commands: AnyCommand[];
   actor: Actor;
   at: string;
+  /** Only for the entries that apply an accepted suggestion (D25). */
+  source?: LogEntry['source'];
 }
 
-/** A write that has been applied and written inside the open transaction, not yet committed. */
-interface StagedWrite {
-  result: WriteResult;
+/**
+ * What one transaction has applied and written so far, not yet committed. Each entry appended
+ * applies to the state the previous one left; the cache takes all of it on commit, or none.
+ */
+interface Staging {
+  /** The state after every entry appended so far in this transaction. */
   state: WorkspaceState;
+  /** The entries appended so far, in seq order, with their events. */
+  writes: WriteResult[];
+}
+
+/** Where accepting a suggestion starts from (contract 4.2, step 3). */
+interface AcceptBase {
+  draft: JourneySnapshot;
+  /** For a new journey: the workspace command that creates it, appended first. */
+  createJourney?: AnyCommand;
 }
 
 const MEMORY = ':memory:';
 
 /** How long a write waits for another connection's lock before it fails, in milliseconds. */
 const BUSY_TIMEOUT_MS = 5000;
+
+/** A new journey's gap threshold: the model's default for `createJourney` (contract 4.2). */
+const NEW_JOURNEY_GAP_THRESHOLD = 3;
+
+/** Why a suggestion that isn't pending can't be accepted or rejected again (contract 4.2). */
+const ALREADY_DECIDED: Record<Exclude<Suggestion['status'], 'pending'>, string> = {
+  accepted: 'This suggestion was already accepted.',
+  partly: 'This suggestion was already partly accepted.',
+  rejected: 'This suggestion was already rejected.',
+};
 
 /** A failed result, with the failing command's index when there is one. */
 function failure(code: CommandError['code'], message: string, index?: number): Failure {
@@ -170,6 +224,9 @@ function parseRow<T>(
 
 function entryFromRow(row: Row): LogEntry {
   const where = `The command log entry ${String(row.seq)}`;
+  // NULL for every entry that doesn't apply a suggestion: the entry then has no `source` key.
+  const source =
+    row.source === null || row.source === undefined ? {} : { source: json(row, 'source', where) };
   return parseRow(
     LogEntrySchema,
     {
@@ -181,6 +238,7 @@ function entryFromRow(row: Row): LogEntry {
       targetSeq: row.target_seq,
       commands: json(row, 'commands', where),
       inverse: json(row, 'inverse', where),
+      ...source,
     },
     where,
   );
@@ -207,6 +265,38 @@ function journeyFromRow(row: Row): JourneyState {
   return { draft, records };
 }
 
+function suggestionFromRow(row: Row): SuggestionAtRev {
+  const id = text(row, 'id', 'A suggestions row');
+  const where = `The suggestions row ${id}`;
+  const suggestion = parseRow(SuggestionSchema, json(row, 'data', where), where);
+  const { rev } = row;
+  if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
+    throw new Error(`${where} is corrupt: the column rev doesn't hold a whole number from 1.`);
+  }
+  // The columns the store filters and sorts on must say what the data says.
+  const columns: [string, string][] = [
+    ['id', suggestion.id],
+    ['journey_id', suggestion.journeyId],
+    ['status', suggestion.status],
+    ['created_at', suggestion.createdAt],
+  ];
+  for (const [column, value] of columns) {
+    if (row[column] !== value) {
+      throw new Error(`${where} is corrupt: the column ${column} doesn't match its data.`);
+    }
+  }
+  return { rev, suggestion };
+}
+
+/** Newest first: by `createdAt`, then by id, both descending (contract 4.2). */
+function newestFirst(left: Suggestion, right: Suggestion): number {
+  const byTime = Date.parse(right.createdAt) - Date.parse(left.createdAt);
+  if (byTime !== 0) {
+    return byTime;
+  }
+  return byId(right, left);
+}
+
 // --- The store ---------------------------------------------------------------------------------
 
 export class BlueprintStore {
@@ -223,6 +313,12 @@ export class BlueprintStore {
     upsertJourney: StatementSync;
     deleteService: StatementSync;
     deleteJourney: StatementSync;
+    suggestionsRev: StatementSync;
+    readSuggestion: StatementSync;
+    readSuggestions: StatementSync;
+    readSuggestionsSince: StatementSync;
+    insertSuggestion: StatementSync;
+    updateSuggestion: StatementSync;
   };
   #state: WorkspaceState;
   /**
@@ -240,8 +336,9 @@ export class BlueprintStore {
       dataVersion: db.prepare('PRAGMA data_version'),
       nextSeq: db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM command_log'),
       insertEntry: db.prepare(
-        'INSERT INTO command_log (seq, at, actor, journey_id, kind, target_seq, commands, inverse) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO command_log ' +
+          '(seq, at, actor, journey_id, kind, target_seq, commands, inverse, source) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       ),
       readLog: db.prepare('SELECT * FROM command_log WHERE seq >= ? ORDER BY seq'),
       readJourneyEntries: db.prepare(
@@ -259,6 +356,21 @@ export class BlueprintStore {
       ),
       deleteService: db.prepare('DELETE FROM services WHERE id = ?'),
       deleteJourney: db.prepare('DELETE FROM journeys WHERE id = ?'),
+      suggestionsRev: db.prepare('SELECT COALESCE(MAX(rev), 0) AS rev FROM suggestions'),
+      readSuggestion: db.prepare('SELECT * FROM suggestions WHERE id = ?'),
+      readSuggestions: db.prepare(
+        'SELECT * FROM suggestions ' +
+          'WHERE ($status IS NULL OR status = $status) ' +
+          'AND ($journeyId IS NULL OR journey_id = $journeyId)',
+      ),
+      readSuggestionsSince: db.prepare('SELECT * FROM suggestions WHERE rev > ? ORDER BY rev'),
+      insertSuggestion: db.prepare(
+        'INSERT INTO suggestions (id, journey_id, status, created_at, rev, data) ' +
+          'VALUES (?, ?, ?, ?, ?, ?)',
+      ),
+      updateSuggestion: db.prepare(
+        'UPDATE suggestions SET status = ?, rev = ?, data = ? WHERE id = ?',
+      ),
     };
     // Read the version before the data, so a commit in between only causes one more reload.
     this.#dataVersion = this.#readDataVersion();
@@ -307,7 +419,7 @@ export class BlueprintStore {
     actor: Actor,
     at: string,
   ): StoreResult<WriteResult> {
-    return this.#transaction(() => {
+    return this.#transaction((staging) => {
       const stamp = parseStamp(actor, at);
       if (!stamp.ok) {
         return stamp;
@@ -316,7 +428,7 @@ export class BlueprintStore {
       if (!parsed.ok) {
         return parsed;
       }
-      return this.#append({
+      return this.#append(staging, {
         journeyId,
         kind: 'do',
         targetSeq: null,
@@ -332,7 +444,7 @@ export class BlueprintStore {
    * nothing, when the inverse no longer applies.
    */
   undo(journeyId: Id, actor: Actor, at: string): StoreResult<WriteResult> {
-    return this.#transaction(() => {
+    return this.#transaction((staging) => {
       const stamp = parseStamp(actor, at);
       if (!stamp.ok) {
         return stamp;
@@ -341,7 +453,7 @@ export class BlueprintStore {
       if (target === undefined) {
         return failure('NOT_FOUND', 'There is nothing to undo.');
       }
-      return this.#append({
+      return this.#append(staging, {
         journeyId,
         kind: 'undo',
         targetSeq: target.seq,
@@ -353,7 +465,7 @@ export class BlueprintStore {
 
   /** Redoes the actor's latest undo in the journey, by appending a `redo` entry. */
   redo(journeyId: Id, actor: Actor, at: string): StoreResult<WriteResult> {
-    return this.#transaction(() => {
+    return this.#transaction((staging) => {
       const stamp = parseStamp(actor, at);
       if (!stamp.ok) {
         return stamp;
@@ -362,7 +474,7 @@ export class BlueprintStore {
       if (target === undefined) {
         return failure('NOT_FOUND', 'There is nothing to redo.');
       }
-      return this.#append({
+      return this.#append(staging, {
         journeyId,
         kind: 'redo',
         targetSeq: target.seq,
@@ -390,6 +502,183 @@ export class BlueprintStore {
       parsed.success &&
       undoTargets(this.#journeyLog(journeyId), journeyId, parsed.data).redo !== undefined
     );
+  }
+
+  // --- Suggestions (MCP contract 4.2) ----------------------------------------------------------
+
+  /**
+   * Files a pending suggestion with the next rev. Checks it with `SuggestionSchema`, that it's
+   * pending and that no suggestion has its id. Writes the suggestions table only: never the
+   * log, never the state.
+   */
+  fileSuggestion(suggestion: Suggestion): StoreResult<Suggestion> {
+    return this.#transaction(() => {
+      const parsed = SuggestionSchema.safeParse(suggestion);
+      if (!parsed.success) {
+        return failure(
+          'INVALID_SUGGESTION',
+          `The suggestion isn't valid. ${formatIssues(parsed.error.issues, '(suggestion)')}`,
+        );
+      }
+      const { id, status } = parsed.data;
+      if (status !== 'pending') {
+        return failure(
+          'NOT_PENDING',
+          `A suggestion is filed as pending, but this one's status is "${status}". ` +
+            'File it as pending.',
+        );
+      }
+      if (this.#sql.readSuggestion.get(id) !== undefined) {
+        return failure(
+          'DUPLICATE_ID',
+          `The id ${id} is already used by another suggestion. Give the suggestion a new id.`,
+        );
+      }
+      return { ok: true, value: this.#writeSuggestion(parsed.data, 'insert') };
+    });
+  }
+
+  /**
+   * Accepts the suggestion's lines at the 0-based positions in `lines`, as one change by
+   * `actor`, all or nothing (contract 4.2). The ticked lines apply in order to the journey's
+   * draft, or for a new journey to an empty one, through the same preview the app shows. A
+   * ticked line that can't apply blocks the accept with its reason and its position as `index`.
+   * Writes, for a new journey, a `createJourney` entry, then one `do` entry with the applied
+   * lines, both with the suggestion as their source; then the status, `accepted` when every line
+   * was ticked and `partly` otherwise, with the next rev.
+   */
+  acceptSuggestion(
+    id: Id,
+    lines: number[],
+    actor: Actor,
+    at: string,
+  ): StoreResult<AcceptedSuggestion> {
+    return this.#transaction((staging) => {
+      const stamp = parseStamp(actor, at);
+      if (!stamp.ok) {
+        return stamp;
+      }
+      const found = this.#pendingSuggestion(id);
+      if (!found.ok) {
+        return found;
+      }
+      const suggestion = found.value;
+      const selection = parseLines(lines, suggestion.commands.length);
+      if (!selection.ok) {
+        return selection;
+      }
+      const base = acceptBase(staging.state, suggestion);
+      if (!base.ok) {
+        return base;
+      }
+
+      const preview = previewSuggestion(
+        base.value.draft,
+        suggestion.commands,
+        selection.value,
+        stamp.value.actor,
+      );
+      const firstFailed = preview.failed[0];
+      if (firstFailed !== undefined) {
+        const error = preview.lines[firstFailed]?.error;
+        if (error === undefined) {
+          throw new Error(`The preview gave line ${firstFailed + 1} no reason for failing.`);
+        }
+        return lineFailure(suggestion, firstFailed, error);
+      }
+
+      const source = { kind: 'suggestion', suggestionId: suggestion.id } as const;
+      if (base.value.createJourney !== undefined) {
+        const created = this.#append(staging, {
+          journeyId: null,
+          kind: 'do',
+          targetSeq: null,
+          commands: [base.value.createJourney],
+          ...stamp.value,
+          source,
+        });
+        if (!created.ok) {
+          // No line is to blame: the new journey itself can't be created.
+          return { ok: false, error: created.error };
+        }
+      }
+      const applied = preview.lines.filter((line) => line.status === 'applied');
+      const written = this.#append(staging, {
+        journeyId: suggestion.journeyId,
+        kind: 'do',
+        targetSeq: null,
+        commands: applied.map((line) => line.command),
+        ...stamp.value,
+        source,
+      });
+      if (!written.ok) {
+        // A workspace rule the preview can't see, such as a child journey that doesn't exist:
+        // blame the line whose command failed.
+        const line = written.index === undefined ? undefined : applied[written.index]?.index;
+        return line === undefined
+          ? { ok: false, error: written.error }
+          : lineFailure(suggestion, line, written.error);
+      }
+
+      const everyLine = selection.value.every((ticked) => ticked);
+      const accepted = this.#writeSuggestion(
+        { ...suggestion, status: everyLine ? 'accepted' : 'partly' },
+        'update',
+      );
+      return { ok: true, value: { suggestion: accepted, writes: [...staging.writes] } };
+    });
+  }
+
+  /**
+   * Rejects a pending suggestion: sets its status to `rejected` with the next rev, and writes
+   * nothing else. `actor` and `at` are checked as for every write, though nothing records them.
+   */
+  rejectSuggestion(id: Id, actor: Actor, at: string): StoreResult<Suggestion> {
+    return this.#transaction(() => {
+      const stamp = parseStamp(actor, at);
+      if (!stamp.ok) {
+        return stamp;
+      }
+      const found = this.#pendingSuggestion(id);
+      if (!found.ok) {
+        return found;
+      }
+      return {
+        ok: true,
+        value: this.#writeSuggestion({ ...found.value, status: 'rejected' }, 'update'),
+      };
+    });
+  }
+
+  /**
+   * The suggestion with this id, or undefined. Suggestions are read from the table on every
+   * call, never cached, so another connection's writes show at once (B17).
+   */
+  getSuggestion(id: Id): Suggestion | undefined {
+    const row = this.#sql.readSuggestion.get(id);
+    return row === undefined ? undefined : suggestionFromRow(row).suggestion;
+  }
+
+  /** The suggestions matching `filter`, newest first: by `createdAt`, then id, both descending. */
+  listSuggestions(filter: SuggestionFilter = {}): Suggestion[] {
+    return this.#sql.readSuggestions
+      .all({ status: filter.status ?? null, journeyId: filter.journeyId ?? null })
+      .map((row) => suggestionFromRow(row).suggestion)
+      .sort(newestFirst);
+  }
+
+  /** The suggestions written after `rev`, each with its current rev, rev ascending (contract 5.3). */
+  suggestionsSince(rev: number): SuggestionAtRev[] {
+    return this.#sql.readSuggestionsSince.all(rev).map(suggestionFromRow);
+  }
+
+  /** The rev of the latest write to the suggestions table: 0 when there are none. */
+  suggestionsRev(): number {
+    const rev = this.#sql.suggestionsRev.get()?.rev;
+    if (typeof rev !== 'number') {
+      throw new Error('SQLite returned no rev for the suggestions.');
+    }
+    return rev;
   }
 
   // --- Reads -----------------------------------------------------------------------------------
@@ -472,29 +761,35 @@ export class BlueprintStore {
   }
 
   /**
-   * Runs `work` in one `BEGIN IMMEDIATE` transaction. Commits and updates the cache when it
-   * succeeds; rolls back when it returns an error or throws, so nothing is written.
+   * Runs `work` in one `BEGIN IMMEDIATE` transaction. `work` appends log entries through
+   * `#append` on the staging it's given, and may write the suggestions table. Commits and
+   * updates the cache with every staged entry when it succeeds; rolls back when it returns an
+   * error or throws, so nothing is written.
    */
-  #transaction(work: () => StoreResult<StagedWrite>): StoreResult<WriteResult> {
+  #transaction<T>(work: (staging: Staging) => StoreResult<T>): StoreResult<T> {
     this.#db.exec('BEGIN IMMEDIATE');
-    let staged: StoreResult<StagedWrite>;
+    let staging: Staging;
+    let result: StoreResult<T>;
     try {
       this.#reloadIfChangedElsewhere();
-      staged = work();
-      if (staged.ok) {
+      staging = { state: this.#state, writes: [] };
+      result = work(staging);
+      if (result.ok) {
         this.#db.exec('COMMIT');
       }
     } catch (error) {
       this.#rollback();
       throw error;
     }
-    if (!staged.ok) {
+    if (!result.ok) {
       this.#rollback();
-      return staged;
+      return result;
     }
-    this.#state = staged.value.state;
-    remember(this.#journeyLogs, staged.value.result.entry);
-    return { ok: true, value: staged.value.result };
+    this.#state = staging.state;
+    for (const write of staging.writes) {
+      remember(this.#journeyLogs, write.entry);
+    }
+    return result;
   }
 
   #rollback(): void {
@@ -506,16 +801,17 @@ export class BlueprintStore {
   }
 
   /**
-   * Applies a pending entry to the current state and, inside the open transaction, appends it
-   * to the log with the next seq and writes the state rows it changed. Every row is read back
-   * through its schema, so what's cached is exactly what a later open would load.
+   * Applies a pending entry to the staged state and, inside the open transaction, appends it to
+   * the log with the next seq and writes the state rows it changed. Every row is read back
+   * through its schema, so what's cached is exactly what a later open would load. On success
+   * the staging moves on to the new state and holds the entry; on failure it's unchanged.
    */
-  #append(pending: PendingEntry): StoreResult<StagedWrite> {
+  #append(staging: Staging, pending: PendingEntry): StoreResult<WriteResult> {
     // Apply the commands exactly as the log will hold them (JSON drops keys set to undefined),
     // so replaying the log can never give a different result. The model validates them again.
     const commandsJson = JSON.stringify(pending.commands);
     const commands = JSON.parse(commandsJson) as AnyCommand[];
-    const applied = applyToWorkspace(this.#state, pending.journeyId, commands, pending.actor);
+    const applied = applyToWorkspace(staging.state, pending.journeyId, commands, pending.actor);
     if (!applied.ok) {
       // For undo and redo, the index is the failing command's position in the inverse.
       return { ok: false, error: applied.error, index: applied.index };
@@ -534,6 +830,7 @@ export class BlueprintStore {
       target_seq: pending.targetSeq,
       commands: commandsJson,
       inverse: JSON.stringify(applied.inverse),
+      source: pending.source === undefined ? null : JSON.stringify(pending.source),
     };
     // Read back exactly as `readLog` will, and frozen, since undo keeps it.
     const entry = deepFreeze(entryFromRow(row));
@@ -546,10 +843,58 @@ export class BlueprintStore {
       row.target_seq,
       row.commands,
       row.inverse,
+      row.source,
     );
 
-    const state = this.#writeChangedRows(this.#state, applied.state);
-    return { ok: true, value: { result: { entry, events: applied.events }, state } };
+    staging.state = this.#writeChangedRows(staging.state, applied.state);
+    const write = { entry, events: applied.events };
+    staging.writes.push(write);
+    return { ok: true, value: write };
+  }
+
+  /** The pending suggestion with this id, or why there is none to decide on (contract 4.2). */
+  #pendingSuggestion(id: Id): StoreResult<Suggestion> {
+    const suggestion = this.getSuggestion(id);
+    if (suggestion === undefined) {
+      return failure(
+        'NOT_FOUND',
+        `There is no suggestion with the id ${id}. Check the id and try again.`,
+      );
+    }
+    if (suggestion.status !== 'pending') {
+      return failure('NOT_PENDING', ALREADY_DECIDED[suggestion.status]);
+    }
+    return { ok: true, value: suggestion };
+  }
+
+  /**
+   * Inside the open transaction, inserts a new suggestion or updates an existing one's status,
+   * with the next rev: one counter for the whole table. Returns it read back through the schema,
+   * exactly as `getSuggestion` will.
+   */
+  #writeSuggestion(suggestion: Suggestion, write: 'insert' | 'update'): Suggestion {
+    const row = {
+      id: suggestion.id,
+      journey_id: suggestion.journeyId,
+      status: suggestion.status,
+      created_at: suggestion.createdAt,
+      rev: this.suggestionsRev() + 1,
+      data: JSON.stringify(suggestion),
+    };
+    const written = suggestionFromRow(row).suggestion;
+    if (write === 'insert') {
+      this.#sql.insertSuggestion.run(
+        row.id,
+        row.journey_id,
+        row.status,
+        row.created_at,
+        row.rev,
+        row.data,
+      );
+    } else {
+      this.#sql.updateSuggestion.run(row.status, row.rev, row.data, row.id);
+    }
+    return written;
   }
 
   /**
@@ -636,4 +981,119 @@ function parseCommands(commands: readonly unknown[]): StoreResult<AnyCommand[]> 
     parsed.push(result.data);
   }
   return { ok: true, value: parsed };
+}
+
+// --- Accepting a suggestion --------------------------------------------------------------------
+
+/** A value from a request, for naming it in a message: numbers as they are, the rest as JSON. */
+function shown(value: unknown): string {
+  if (typeof value === 'number' || typeof value === 'bigint' || value === undefined) {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Checks the lines to accept (contract 4.2, step 2): integers, each a line of the suggestion,
+ * no repeats, at least one, in any order. Returns one tick per line.
+ */
+function parseLines(lines: unknown, count: number): StoreResult<boolean[]> {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    return failure(
+      'INVALID_COMMAND',
+      'Choose at least one line to accept. To turn the whole suggestion down, reject it instead.',
+    );
+  }
+  let range = `this suggestion's lines are 0 to ${count - 1}`;
+  if (count === 0) {
+    range = 'this suggestion has no lines';
+  } else if (count === 1) {
+    range = "this suggestion's only line is 0";
+  }
+  const ticked = Array.from({ length: count }, () => false);
+  for (const [position, line] of (lines as unknown[]).entries()) {
+    if (typeof line !== 'number' || !Number.isInteger(line) || line < 0 || line >= count) {
+      return failure(
+        'INVALID_COMMAND',
+        `lines[${position}] is ${shown(line)}, but ${range}. Send each line's 0-based position.`,
+      );
+    }
+    if (ticked[line] === true) {
+      return failure(
+        'INVALID_COMMAND',
+        `lines[${position}] repeats the line ${line}. List each line once.`,
+      );
+    }
+    ticked[line] = true;
+  }
+  return { ok: true, value: ticked };
+}
+
+/**
+ * Where accepting starts from (contract 4.2, step 3): the journey's current draft, or for a new
+ * journey an empty one, which its `createJourney` makes. A branch is M3's.
+ */
+function acceptBase(state: WorkspaceState, suggestion: Suggestion): StoreResult<AcceptBase> {
+  const { journeyId, target } = suggestion;
+  switch (target.kind) {
+    case 'draft': {
+      const journey = state.journeys[journeyId];
+      if (journey === undefined) {
+        return failure(
+          'NOT_FOUND',
+          `There is no journey with the id ${journeyId} any more, so this suggestion can't be ` +
+            'accepted. Reject it instead.',
+        );
+      }
+      return { ok: true, value: { draft: journey.draft } };
+    }
+    case 'newJourney': {
+      const { serviceId, name } = target;
+      if (state.services[serviceId] === undefined) {
+        return failure(
+          'NOT_FOUND',
+          `There is no service with the id ${serviceId} any more, so the new journey "${name}" ` +
+            "can't be created. Reject this suggestion instead.",
+        );
+      }
+      const existing = state.journeys[journeyId];
+      if (existing !== undefined) {
+        return failure(
+          'DUPLICATE_ID',
+          `The id ${journeyId} is already used by the journey "${existing.draft.journey.name}", ` +
+            `so the new journey "${name}" can't be created. Reject this suggestion instead.`,
+        );
+      }
+      const draft = emptySnapshot({
+        id: journeyId,
+        serviceId,
+        name,
+        stageIds: [],
+        laneIds: [],
+        gapThreshold: NEW_JOURNEY_GAP_THRESHOLD,
+      });
+      const createJourney: AnyCommand = {
+        type: 'createJourney',
+        journey: { id: journeyId, serviceId, name },
+      };
+      return { ok: true, value: { draft, createJourney } };
+    }
+    case 'branch':
+      return failure(
+        'INVALID_COMMAND',
+        "This suggestion is for a branch, and suggestions for branches can't be accepted yet. " +
+          'Reject it instead.',
+      );
+  }
+}
+
+/** A ticked line that can't apply: its error's code, the contract's message, and its position. */
+function lineFailure(suggestion: Suggestion, index: number, error: CommandError): Failure {
+  const summary = suggestion.summary[index] ?? suggestion.commands[index]?.type ?? '';
+  return failure(
+    error.code,
+    `Line ${index + 1} ('${summary}') can't be applied now: ${error.message} ` +
+      'Untick it, or tick the lines it needs.',
+    index,
+  );
 }
