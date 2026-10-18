@@ -1,0 +1,201 @@
+import { journeyHealth, stageHealth } from '@journeymapper/model';
+import type {
+  Id,
+  JourneyState,
+  LayoutEntity,
+  Rect,
+  ServiceLayout,
+  ServiceRow,
+  WorkspaceState,
+} from '@journeymapper/model';
+import type { CSSProperties } from 'react';
+
+import { HealthBadge } from '../../details';
+import { entityDomId, sameEntity } from '../dom-ids';
+import { classNames, focusableMarks, serviceTabStop } from './roving';
+import { countText } from './words';
+import './Level.css';
+import './ServiceLevel.css';
+
+export interface ServiceLevelProps {
+  layout: ServiceLayout;
+  state: WorkspaceState;
+  serviceId: Id;
+  selection: LayoutEntity | null;
+  /** Appended to every DOM id, for the fading layer of a cross-fade. */
+  idSuffix?: string;
+}
+
+/** The inline box for `rect`, measured from the corner of `parent` (the root when it is left out). */
+function placed(rect: Rect, parent?: Rect): CSSProperties {
+  return {
+    left: rect.x - (parent?.x ?? 0),
+    top: rect.y - (parent?.y ?? 0),
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+/**
+ * The journey this one is a step of: the first journey in the service, in its order, that has an
+ * element whose `childJourneyId` is this journey. Returns its name, or `null` for a top level
+ * journey.
+ */
+function parentJourneyName(
+  state: WorkspaceState,
+  journeyIds: readonly Id[],
+  journeyId: Id,
+): string | null {
+  for (const otherId of journeyIds) {
+    const other = state.journeys[otherId];
+    if (
+      otherId !== journeyId &&
+      other !== undefined &&
+      Object.values(other.draft.elements).some((element) => element.childJourneyId === journeyId)
+    ) {
+      return other.draft.journey.name;
+    }
+  }
+  return null;
+}
+
+interface JourneyRowProps {
+  row: ServiceRow;
+  journey: JourneyState;
+  parentName: string | null;
+  tabStop: LayoutEntity | null;
+  selection: LayoutEntity | null;
+  idSuffix: string;
+}
+
+/**
+ * One journey: a list item at the row's box, holding the name block, a strip with a segment per
+ * stage, and the summary. Only the name block takes focus. It is a button named by its content,
+ * the journey's name, its counts and the note about the journey it is a step of, so the name
+ * holds all the text it shows (WCAG 2.5.3, Label in Name). The strip and the summary are plain
+ * content beside it. When the journey is selected, the ring goes around the whole row.
+ */
+function JourneyRow({ row, journey, parentName, tabStop, selection, idSuffix }: JourneyRowProps) {
+  const { draft, records } = journey;
+  const health = journeyHealth(draft, records);
+  const stageCount = draft.journey.stageIds.length;
+  const elementCount = Object.keys(draft.elements).length;
+  const stages = countText(stageCount, 'stage');
+  const elements = countText(elementCount, 'element');
+  const marks = focusableMarks(
+    { kind: 'journey', journeyId: row.journeyId },
+    tabStop,
+    selection,
+    idSuffix,
+  );
+  return (
+    <div
+      className={classNames('jm-service-row', marks.selected && 'jm-selected')}
+      style={placed(row.row)}
+      role="listitem"
+    >
+      <div
+        {...marks.attributes}
+        className="jm-service-name"
+        style={placed(row.name, row.row)}
+        role="button"
+      >
+        <span
+          className={classNames(
+            'jm-service-name__title',
+            parentName === null ? 'jm-clamp-2' : 'jm-clamp-1',
+          )}
+        >
+          {draft.journey.name}
+        </span>
+        <span className="jm-service-name__counts jm-clamp-1">{`${stages} · ${elements}`}</span>
+        {parentName !== null && (
+          <span className="jm-service-name__note jm-clamp-1">
+            {`Blueprints one step of ${parentName}`}
+          </span>
+        )}
+      </div>
+      <div className="jm-service-strip" style={placed(row.strip, row.row)}>
+        {row.segments.map((segment) => {
+          const entity: LayoutEntity = {
+            kind: 'segment',
+            journeyId: row.journeyId,
+            stageId: segment.stageId,
+          };
+          const stage = draft.stages[segment.stageId];
+          return (
+            <div
+              key={segment.stageId}
+              id={entityDomId(entity) + idSuffix}
+              data-entity="segment"
+              className={classNames(
+                'jm-service-segment',
+                sameEntity(entity, selection) && 'jm-selected',
+              )}
+              style={placed(segment.rect, row.strip)}
+            >
+              <span className="jm-service-segment__name jm-clamp-2">{stage?.name ?? ''}</span>
+              <HealthBadge status={stageHealth(draft, records, segment.stageId).status} />
+            </div>
+          );
+        })}
+      </div>
+      <div className="jm-service-summary" style={placed(row.summary, row.row)}>
+        <HealthBadge status={health.status} />
+        {/* Gaps arrive in M3 and decisions in M4 (B32). */}
+        <span className="jm-service-summary__line">Gaps: none yet</span>
+        <span className="jm-service-summary__line">Decisions waiting: none</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Zoom level 0: one row for each journey of the service, drawn in world pixels at the layout's
+ * boxes (contract 4.4, 9.2). A row is a list item. Its name block is the button that takes focus
+ * and names the journey and its counts; the stage segments in its strip carry ids for the canvas
+ * to find but take no focus of their own. The component only draws; the canvas handles every
+ * event.
+ */
+export function ServiceLevel({
+  layout,
+  state,
+  serviceId,
+  selection,
+  idSuffix = '',
+}: ServiceLevelProps) {
+  const service = state.services[serviceId];
+  const journeyIds = service?.journeyIds ?? [];
+  const tabStop = serviceTabStop(layout, selection);
+  return (
+    <div
+      className="jm-level jm-level--0"
+      data-level={0}
+      style={{ width: layout.bounds.width, height: layout.bounds.height }}
+    >
+      <div
+        className="jm-service-list"
+        role="list"
+        aria-label={service === undefined ? 'Journeys' : `Journeys in ${service.name}`}
+      >
+        {layout.rows.map((row) => {
+          const journey = state.journeys[row.journeyId];
+          if (journey === undefined) {
+            return null;
+          }
+          return (
+            <JourneyRow
+              key={row.journeyId}
+              row={row}
+              journey={journey}
+              parentName={parentJourneyName(state, journeyIds, row.journeyId)}
+              tabStop={tabStop}
+              selection={selection}
+              idSuffix={idSuffix}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}

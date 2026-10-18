@@ -1,0 +1,67 @@
+/* The header over a stage's column (contract 9.3 to 9.5). Its size is the layout's; what does
+   not fit is clipped, never allowed to spill out of the box. */
+.jm-stage-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  background: var(--jm-color-surface-muted);
+  border-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-xs);
+}
+
+.jm-stage-header__name {
+  flex: none;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-stage-header--level-2 .jm-stage-header__name,
+.jm-stage-header--level-3 .jm-stage-header__name {
+  font-size: var(--jm-text-lg);
+}
+
+.jm-stage-header__intended {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+.jm-stage-header__label,
+.jm-stage-header__level {
+  font-weight: 600;
+  color: var(--jm-color-text-muted);
+}
+
+.jm-stage-header__intended .jm-clamp-3 {
+  font-size: var(--jm-text-sm);
+}
+
+.jm-stage-header__empty,
+.jm-stage-header__more {
+  color: var(--jm-color-text-muted);
+}
+
+/* Nothing shrinks: what does not fit runs past the header's edge and is clipped there, a whole
+   line at a time, rather than being squeezed into half lines. */
+.jm-stage-header__outcomes {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-stage-header__outcomes > li {
+  flex: none;
+}
+
+/* A colon between the level and its statement, so the two read apart. */
+.jm-stage-header__level::after {
+  content: ':';
+}

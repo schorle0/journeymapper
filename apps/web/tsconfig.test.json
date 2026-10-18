@@ -1,0 +1,10 @@
+{
+  // Tests and their helpers. Node's types too: the seed helper compiles the seed's source,
+  // which imports node:crypto, and tests run in Node under jsdom.
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src"],
+  "exclude": []
+}

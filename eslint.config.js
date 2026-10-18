@@ -1,5 +1,6 @@
 import eslint from '@eslint/js';
 import prettier from 'eslint-config-prettier/flat';
+import reactHooks from 'eslint-plugin-react-hooks';
 import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
@@ -10,6 +11,9 @@ export default defineConfig(
       '**/node_modules/**',
       'coverage/**',
       'data/**',
+      // Playwright's output: the HTML report bundles its own trace viewer.
+      '**/playwright-report/**',
+      '**/test-results/**',
       // Claude Code tooling, not product code. `.claude/worktrees/` holds whole checkouts.
       '.claude/**',
       'scripts/hooks/**',
@@ -31,6 +35,11 @@ export default defineConfig(
     rules: {
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
+  },
+  {
+    // The web app's React code also follows the rules of hooks.
+    files: ['apps/web/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended],
   },
   {
     // Plain JavaScript (this file) is in no TypeScript project, so skip type-aware rules.

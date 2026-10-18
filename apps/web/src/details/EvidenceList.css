@@ -1,0 +1,60 @@
+/* Evidence items (contract 9.5). The strength meter is decorative; its label carries the meaning. */
+.jm-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-evidence__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  padding-left: var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-border);
+}
+
+.jm-evidence__item > p {
+  margin: 0;
+}
+
+.jm-evidence__strength {
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-2);
+}
+
+.jm-evidence__strength-label {
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+.jm-evidence__summary {
+  font-size: var(--jm-text-md);
+}
+
+.jm-evidence__source,
+.jm-evidence__added {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-strength-meter {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.jm-strength-meter__step {
+  width: var(--jm-space-2);
+  height: var(--jm-space-1);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: 1px;
+  box-sizing: content-box;
+}
+
+.jm-strength-meter__step--filled {
+  background: var(--jm-color-text-muted);
+  border-color: var(--jm-color-text-muted);
+}

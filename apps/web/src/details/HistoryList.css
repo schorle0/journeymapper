@@ -1,0 +1,43 @@
+/* The change history (contract 9.5 and 9.6). */
+.jm-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-history p {
+  margin: 0;
+}
+
+.jm-history__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-history__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jm-history__what {
+  font-size: var(--jm-text-md);
+}
+
+.jm-history__when,
+.jm-history__status {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* The message itself says what went wrong; the colour and the border only back it up. */
+.jm-history__error {
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-off-target);
+}

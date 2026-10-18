@@ -1,0 +1,55 @@
+/* One metric at a glance (contract 9.5). The trend line is neutral: health is the badge's job. */
+.jm-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-metric p {
+  margin: 0;
+}
+
+.jm-metric__name {
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-metric__reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--jm-space-1) var(--jm-space-3);
+}
+
+.jm-metric__value {
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-metric__empty,
+.jm-metric__target,
+.jm-metric__synthetic {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-metric__trend {
+  color: var(--jm-color-text-muted);
+}
+
+.jm-metric__trend-line {
+  display: block;
+  max-width: 100%;
+}
+
+.jm-metric__trend-line polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.jm-metric__trend-line circle {
+  fill: currentColor;
+}

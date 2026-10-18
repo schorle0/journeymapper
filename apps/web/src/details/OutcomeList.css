@@ -1,0 +1,35 @@
+/* Outcomes and their metrics (contract 9.5 and 9.6). */
+.jm-outcomes,
+.jm-outcomes__metrics {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-outcomes {
+  gap: var(--jm-space-4);
+}
+
+.jm-outcomes__metrics {
+  gap: var(--jm-space-3);
+  margin-top: var(--jm-space-2);
+  padding-left: var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-border);
+}
+
+.jm-outcomes__item > p {
+  margin: 0;
+}
+
+.jm-outcomes__statement {
+  font-size: var(--jm-text-md);
+}
+
+/* The level sits on its own line above the statement, as a small label. */
+.jm-outcomes__level {
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+  color: var(--jm-color-text-muted);
+}

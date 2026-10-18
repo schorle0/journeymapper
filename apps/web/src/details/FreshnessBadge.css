@@ -1,0 +1,27 @@
+/* When something was verified, and a warning when it has gone too long (contract 6.2). The
+   warning colour has at least 4.5:1 against the surface and the muted surface. */
+.jm-freshness {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-1) var(--jm-space-2);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-freshness--stale {
+  color: var(--jm-color-warning);
+}
+
+.jm-freshness__warning {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  font-weight: 600;
+}
+
+.jm-freshness__icon {
+  flex: none;
+  width: var(--jm-text-md);
+  height: var(--jm-text-md);
+}

@@ -1,0 +1,28 @@
+/* The connector layer over a grid level (contract 4.6 and 9.3). It sits after the grid in the
+   DOM, so it paints on top, and it never takes a pointer event. */
+.jm-connectors {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.jm-connector {
+  fill: none;
+  stroke: var(--jm-color-connector);
+  stroke-width: 1.5px;
+}
+
+/* The kind is told by the line's pattern as well as the label in the side panel. */
+.jm-connector--handoff {
+  stroke-dasharray: 6 4;
+}
+
+.jm-connector--escalation {
+  stroke-dasharray: 2 3;
+}
+
+.jm-connector-arrow path {
+  fill: var(--jm-color-connector);
+  stroke: none;
+}

@@ -88,3 +88,81 @@ A merge conflict on a slot means the element at the target position in the curre
 ### B17. The store keeps SQLite's default journal and notices other writers
 
 17 Oct 2026. The spec's backup is "copy the SQLite file", so the store keeps SQLite's default rollback journal: with WAL, recent commits can sit in a separate `-wal` file that a copy would miss. Only the replay property test switches its temporary files to WAL, for speed. The store waits up to 5 seconds for a lock, and reloads its cached state when another connection has committed (for example `pnpm seed` while the server runs), so it never writes from stale state.
+
+## M1 Grid and zoom
+
+The contract for M1 is [docs/APP-CONTRACT.md](docs/APP-CONTRACT.md).
+
+### B18. The web app arrives, and layout lives in the model
+
+17 Oct 2026. M1 adds `apps/web` (React and Vite). Grid geometry, connector routing and hit testing are pure functions in `packages/model/src/layout/`, as the spec's repo layout puts "layout" in the model. They take the snapshot and fixed metrics and return boxes in pixels, so the web app, the export and the tests all use one layout. `packages/exports` still waits for M5.
+
+### B19. Connectors use our own router, not elkjs
+
+17 Oct 2026. The spec names elkjs for orthogonal routing. ELK's layered algorithm can't route edges between nodes whose positions are fixed: it always places the nodes itself. ELK's own answer to that, its libavoid module, is Java-only, ships separately and isn't in elkjs ([ELK blog, Nov 2022](https://eclipse.dev/elk/blog/posts/2022/22-11-17-libavoid.html)). Our positions must come from stage, lane and slot, so ELK would either move the cards or not route at all.
+
+The grid makes routing simple instead: every column and row has a gutter beside it that no card sits in. Connectors leave a card's side, run along the gutters with one track each, and enter the other card's side (contract 4.6). It's a small, deterministic, property-tested function that reruns after every change. Dropping elkjs also removes the only EPL-2.0 dependency the licence decision (D10) would have had to check. If the router ever falls short, a router for fixed nodes is a local swap behind `routeConnectors`.
+
+### B20. The local server is plain `node:http`, locked to loopback
+
+17 Oct 2026. No web framework: eight routes don't need one, and it keeps the dependency list empty. The server binds to `127.0.0.1` only and refuses requests whose `Host` isn't loopback (DNS rebinding) and writes whose `Origin` isn't the app or the Vite dev server (pages on other sites). It sends no CORS headers, needs JSON bodies, and serves the app with a Content Security Policy whose `connect-src 'self'` stops the page from calling out.
+
+### B21. The HTTP API acts as the local user
+
+17 Oct 2026. Requests carry no actor; the server writes every command as `LOCAL_USER` and stamps the time itself. So a command sent from outside (curl, a script) lands on the same undo stack as the user's own edits. In M2 the MCP server writes suggestions through its own endpoints, never through this one, so Claude never edits the draft directly.
+
+### B22. Live updates are a nudge, and the client refetches
+
+17 Oct 2026. Server-sent events carry only the new entry's seq, journey and kind. The web app refetches `/api/state` when it sees a newer seq, coalescing bursts into one extra fetch. The state is small and local, so this is simpler and harder to get wrong than patching. The server tails its own log: it announces new entries right after each write it makes, and every 250 ms it looks for entries another process wrote, such as `pnpm seed` while the app runs.
+
+### B23. Fixed card sizes per zoom level
+
+17 Oct 2026. Every card at a zoom level has the same size, so the layout is a pure function of stage order, lane order and slot, and the DOM can't drift from it. Text that doesn't fit is clipped with an ellipsis. The cells are a CSS grid whose track sizes come from the computed layout, as the spec asks, and the end-to-end tests check the DOM boxes against the layout to the pixel.
+
+### B24. Semantic zoom: one camera per level and an anchor rule
+
+17 Oct 2026. Each level has its own layout and a scale range. Zooming past the top of the range enters the next level for whatever is under the pointer; past the bottom, the level above. It moves one level at a time. The entity under the pointer, or its nearest ancestor that both levels show, keeps the pointer at the same relative place inside it, so what you zoomed into stays under the cursor (contract 7.3). Keyboard zooms keep the entity's centre still. The breadcrumb and links fit the level to the window instead. The URL holds the level and the focus as a query string.
+
+18 Oct 2026: keyboard zooms now land at the new level's fitted scale (the breadcrumb's), not at the scale that keeps the entity's width. Keeping the width made Enter on a card in the fitted overview open level 3 at its smallest scale, with text about 7 px high, and Enter then Esc twice left level 1 zoomed in at 1.74 instead of back at the overview. The centre still stays put; pointer zooms are unchanged.
+
+### B25. Enter zooms, then edits
+
+17 Oct 2026. The spec gives Enter two jobs: "Enter edits" in the working grid and "Enter zooms into the selection" in zoom. Enter zooms in, straight to level 3 for a card; at level 3, where the card is open, Enter edits. Esc zooms out. Alt + arrows move the selected element one slot or cell, which is the keyboard alternative to dragging that WCAG 2.2 asks for. N adds, Delete asks first, Ctrl + Z and Ctrl + Shift + Z undo and redo.
+
+### B26. A metric's threshold is its target
+
+17 Oct 2026. `{ op: '<', value: 3 }` means "below 3 is on target", which is how the seed's metrics read. A metric is on target, off target, or unknown (no threshold or no data), judged by its latest point. A stage takes the worst of its outcomes' metrics, and a journey the worst of its stages. Level 0 shows it now; the board page's traffic lights in M4 will use the same rule.
+
+### B27. Export happens in the browser
+
+17 Oct 2026. The SVG is built from the computed layout at level 1, as a self-contained file with the fonts inline. The PNG draws that SVG onto a canvas at twice the size. Nothing needs a server-side rasteriser, and the fonts come from the app's own files, so export makes no outbound call.
+
+### B28. Fonts are bundled
+
+17 Oct 2026. IBM Plex Sans and Mono come from `@fontsource` packages and are served with the app, never from a font CDN. The font files are under the SIL Open Font License 1.1, which is weak copyleft for the fonts themselves and lets them ship with any software.
+
+### B29. End-to-end tests run on the installed Edge
+
+17 Oct 2026. Playwright drives the Microsoft Edge that Windows already has (`channel: 'msedge'`), so no browser is downloaded and `playwright install` is never run. Each test starts its own server on a free port with an in-memory store and the seed, so tests never share state. They fail on a console error, a CSP violation or a request to any other host. `pnpm check` stays fast and browser-free; `pnpm test:e2e` builds and runs the browser tests, and every milestone gate runs both.
+
+### B30. Store errors say which command failed
+
+17 Oct 2026. Carried from M0. A failed write's result now has an optional `index`, the 0-based position of the command that failed, from validation or from `applyToWorkspace`. The HTTP API passes it on, so a client sending several commands knows which one to fix.
+
+### B31. Licences we accept without asking
+
+17 Oct 2026. Permissive: MIT, MIT-0, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, Zlib, Unlicense, CC0-1.0, CC-BY-4.0, BlueOak-1.0.0. Weak copyleft: MPL-2.0, EPL-2.0, LGPL-2.1, LGPL-3.0, OFL-1.1. Anything else goes to Sebastian first, as the spec says. Each task that installs packages lists the licences `pnpm licenses list` reports.
+
+17 Oct 2026: added MIT-0, which is MIT without the attribution clause, so more permissive than MIT. Every current jsdom release needs two `@csstools` packages under it, used only in tests.
+
+### B32. What the M1 grid leaves for later
+
+17 Oct 2026. The official line needs released versions (M4). The overlay toggles (branch overlay, evidence strength, freshness, investigations, agent authority) arrive with the branch overlay in M3, with investigations added in M4. M1 cards already show freshness at every level and agent authority at level 2. Level 0 shows gaps and decisions waiting as "none yet" until M3 and M4 bring them.
+
+### B33. Ports and the dev command
+
+17 Oct 2026. The server listens on `127.0.0.1:4280` (4317 would clash with OpenTelemetry) and Vite's dev server on `127.0.0.1:5173`, proxying `/api`. `pnpm dev` builds the model, seed and server, then runs the server and Vite together. `pnpm start` builds everything and runs the server alone, serving the built app. Both start Node with `--disable-warning=ExperimentalWarning`, which hides the `node:sqlite` warning carried from M0.
+
+### B34. Zod parses without compiled parsers in the browser
+
+18 Oct 2026. Zod 4 calls `Function('')` the first time it parses an object, to see whether it may compile faster parsers. The app's Content Security Policy has no `'unsafe-eval'` (B20), so the browser reported a violation on every page load; the end-to-end guards caught it. The web app's entry imports `@journeymapper/model/csp` before anything else, which sets Zod's `jitless` flag before the model builds its schemas (Zod probes while it builds each object schema, so calling it later is too late). The server and the tests keep the compiled parsers. The CSP stays as strict as it was.

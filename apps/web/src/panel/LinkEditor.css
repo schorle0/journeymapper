@@ -1,0 +1,56 @@
+/* An element's links and the form to add one (contract 9.6). */
+.jm-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-links__empty {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-links__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-links__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+  padding-left: var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-border);
+}
+
+.jm-links__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.jm-links__what {
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-links__where {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-links__item .jm-panel-button {
+  flex: none;
+}
+
+.jm-links__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}

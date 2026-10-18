@@ -1,0 +1,25 @@
+/* The top bar's buttons (contract 6.2): quiet, with at least 4.5:1 text contrast and 3:1 borders.
+   The base styles give them the focus ring. */
+.jm-tool-button {
+  flex: none;
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jm-tool-button:hover:not([aria-disabled='true']) {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-tool-button[aria-disabled='true'] {
+  border-color: var(--jm-color-border);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}

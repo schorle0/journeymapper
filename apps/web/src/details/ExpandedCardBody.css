@@ -1,0 +1,34 @@
+/* The body of the expanded card and the side panel's detail sections (contract 9.5 and 9.6). */
+.jm-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+}
+
+.jm-card-body__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-card-body__heading {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  color: var(--jm-color-text-muted);
+}
+
+.jm-card-body__description,
+.jm-card-body__empty {
+  margin: 0;
+  font-size: var(--jm-text-md);
+}
+
+/* The description is free text; keep the author's line breaks. */
+.jm-card-body__description {
+  white-space: pre-line;
+}
+
+.jm-card-body__empty {
+  color: var(--jm-color-text-muted);
+}

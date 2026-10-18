@@ -1,0 +1,27 @@
+/* The top bar (contract 9.1): the breadcrumb takes the room that's left, and the buttons keep
+   theirs. On a narrow window the buttons wrap below the breadcrumb rather than squeezing it. */
+.jm-topbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2) var(--jm-space-4);
+  min-height: 52px;
+  padding: var(--jm-space-2) var(--jm-space-4);
+  border-bottom: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+}
+
+.jm-topbar__actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-4);
+  margin-left: auto;
+}
+
+.jm-topbar__group {
+  display: flex;
+  gap: var(--jm-space-2);
+}

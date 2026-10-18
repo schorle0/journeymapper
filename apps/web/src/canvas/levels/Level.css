@@ -1,0 +1,36 @@
+/* What every zoom level shares (contract 4 and 6.2). A level is drawn in world pixels: every box
+   takes exactly the size its layout gives it, and text that does not fit is clipped with an
+   ellipsis. The canvas scales and moves the root from outside. */
+.jm-level {
+  position: relative;
+  color: var(--jm-color-text);
+  line-height: 1.25;
+}
+
+/* Text that stops after one, two or three lines and ends in an ellipsis. */
+.jm-clamp-1,
+.jm-clamp-2,
+.jm-clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.jm-clamp-1 {
+  -webkit-line-clamp: 1;
+}
+
+.jm-clamp-2 {
+  -webkit-line-clamp: 2;
+}
+
+.jm-clamp-3 {
+  -webkit-line-clamp: 3;
+}
+
+/* The selected item: the same 2px accent ring as the focus ring (contract 8.1). */
+.jm-selected {
+  outline: 2px solid var(--jm-color-accent);
+  outline-offset: 2px;
+}

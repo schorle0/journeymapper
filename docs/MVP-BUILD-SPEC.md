@@ -1,7 +1,7 @@
 # MVP build spec
 
 > **Status: early thinking, expected to change.**
-> Copied on 16 Oct 2026 from the "MVP build spec" tab of Sebastian's Claude Doc, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ). The text below was copied unchanged apart from this note and two internal links; later decisions are marked where they change it (D21 and D22 in the data model). This file is now the source of truth for the MVP build, and the Doc is no longer updated: change the spec here, in conversation (D18).
+> Copied on 16 Oct 2026 from the "MVP build spec" tab of Sebastian's Claude Doc, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ). The text below was copied unchanged apart from this note and two internal links; later decisions are marked where they change it (D21 and D22 in the data model, B19 for connector routing). This file is now the source of truth for the MVP build, and the Doc is no longer updated: change the spec here, in conversation (D18).
 >
 > Build it with the sebastians-orchestrator skill, following the working rules in [CLAUDE.md](../CLAUDE.md) (D19).
 >
@@ -64,7 +64,7 @@ TypeScript everywhere, in one pnpm monorepo, with the model as a pure package ev
 | --- | --- |
 | Language and runtime | TypeScript in strict mode, current Node LTS, pnpm workspaces |
 | Web app | React and Vite; plain CSS with design tokens |
-| Canvas | CSS grid in the DOM for cells; SVG layer for connectors; elkjs for orthogonal routing |
+| Canvas | CSS grid in the DOM for cells; SVG layer for connectors; orthogonal routing through the gutters by our own router (B19: elkjs can't route between fixed positions) |
 | Local server | One Node process: HTTP API for the web app, server-sent events so the grid updates live when Claude changes something |
 | Storage | One SQLite file holding the command log and current state |
 | Validation | Zod schemas shared by web, server and MCP |
@@ -247,7 +247,7 @@ The local server applies a validated command in one SQLite transaction, appends 
 
 **Undo:** every applied command records its inverse in the log. Undo and redo replay those inverses, scoped to the person's own commands.
 
-**Layout:** cell positions come from stage order, lane order and slot. elkjs routes connectors orthogonally and reruns after each change.
+**Layout:** cell positions come from stage order, lane order and slot. Connectors are routed orthogonally through the gutters between cells and rerun after each change. Changed on 17 Oct 2026 by B19 in [DECISIONS.md](../DECISIONS.md): the spec first named elkjs, which can't route edges between nodes at fixed positions. The layout and routing contract is in [APP-CONTRACT.md](APP-CONTRACT.md).
 
 ## Branches, diff and merge
 

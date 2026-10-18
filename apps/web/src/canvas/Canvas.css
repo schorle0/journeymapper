@@ -1,0 +1,147 @@
+/* The interactive canvas (contract 7.6 and 8). The viewport clips a world layer that the camera
+   moves with a transform; the levels inside draw in world pixels. */
+.jm-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  /* `clip` rather than `hidden`: a clipped box can't be scrolled, not even by focusing something
+     outside it, so the camera alone decides what shows. */
+  overflow: hidden;
+  overflow: clip;
+  /* Every touch gesture is the canvas's: one finger pans or drags, two pinch. */
+  touch-action: none;
+  background: var(--jm-color-bg);
+  /* Pressing and moving pans or drags; it never selects text, except in the card body below. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The viewport takes focus when empty canvas is clicked; its ring sits inside its edge. */
+.jm-canvas:focus-visible {
+  outline-offset: -2px;
+}
+
+.jm-canvas .jm-card__body {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* A level's world: the camera's transform maps world pixels to the screen. */
+.jm-canvas__layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+/* The cross-fade (7.6): the old level fades out under the new one as the new one fades in. */
+.jm-canvas__layer--leaving {
+  pointer-events: none;
+  animation: jm-canvas-fade-out var(--jm-fade) ease-in both;
+}
+
+.jm-canvas__layer--entering-odd {
+  animation: jm-canvas-fade-in-odd var(--jm-fade) ease-out both;
+}
+
+.jm-canvas__layer--entering-even {
+  animation: jm-canvas-fade-in-even var(--jm-fade) ease-out both;
+}
+
+@keyframes jm-canvas-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes jm-canvas-fade-in-odd {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes jm-canvas-fade-in-even {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* The canvas ends the transition at once with reduced motion; nothing animates meanwhile. */
+@media (prefers-reduced-motion: reduce) {
+  .jm-canvas__layer {
+    animation: none !important;
+  }
+}
+
+/* The card being dragged, under the pointer in screen space. It is drawn at the card's world
+   size and scaled by the camera, so it looks like the card it came from. */
+.jm-canvas__ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  padding: var(--jm-space-1) var(--jm-space-2) var(--jm-space-1) var(--jm-space-3);
+  transform-origin: 0 0;
+  background: var(--jm-color-surface);
+  border: 1px solid var(--jm-color-accent);
+  border-radius: var(--jm-radius-1);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-sm);
+  line-height: 1.25;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.jm-canvas__ghost-title {
+  font-weight: 600;
+}
+
+/* The new-element input (8.4), in world pixels at the insertion line, so it zooms with the grid. */
+.jm-canvas-add {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin-top: 2px;
+}
+
+.jm-canvas-add__input {
+  width: 100%;
+  height: 40px;
+  padding: 0 var(--jm-space-2);
+  background: var(--jm-color-surface);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-md);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.jm-canvas-add__input[aria-invalid='true'] {
+  border-color: var(--jm-color-off-target);
+}
+
+.jm-canvas-add__error {
+  margin: 0;
+  padding: var(--jm-space-1) var(--jm-space-2);
+  background: var(--jm-color-surface);
+  border-radius: var(--jm-radius-1);
+  color: var(--jm-color-off-target);
+  font-size: var(--jm-text-sm);
+}

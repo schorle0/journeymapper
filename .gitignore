@@ -5,3 +5,6 @@ data/
 *.tsbuildinfo
 .DS_Store
 *.log
+# Playwright's report and per-test results (traces, screenshots, downloads).
+playwright-report/
+test-results/

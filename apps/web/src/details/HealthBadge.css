@@ -1,0 +1,29 @@
+/* A health status: an icon and a word, coloured by status (contract 6.2). Every colour here has
+   at least 4.5:1 against the surface and the muted surface. */
+.jm-health {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--jm-color-unknown);
+}
+
+.jm-health--on-target {
+  color: var(--jm-color-on-target);
+}
+
+.jm-health--off-target {
+  color: var(--jm-color-off-target);
+}
+
+.jm-health--unknown {
+  color: var(--jm-color-unknown);
+}
+
+.jm-health__icon {
+  flex: none;
+  width: var(--jm-text-md);
+  height: var(--jm-text-md);
+}

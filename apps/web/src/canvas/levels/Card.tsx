@@ -1,0 +1,150 @@
+import { DEFAULT_NOT_VERIFIED_DAYS, isStale } from '@journeymapper/model';
+import type { CardBox, Element, Point } from '@journeymapper/model';
+import type { CSSProperties, ReactNode } from 'react';
+
+import { FreshnessBadge } from '../../details';
+import { AUTHORITY_LABELS, ELEMENT_TYPE_LABELS } from '../../labels';
+import { classNames } from './roving';
+import type { ItemMarks } from './roving';
+import { otherStageLinksText } from './words';
+import './Card.css';
+
+export interface CardProps {
+  /** Level 1 draws the compact card; levels 2 and 3 draw the full one. */
+  level: 1 | 2 | 3;
+  element: Element;
+  box: CardBox;
+  /** The top left corner of the card's cell: the card is placed relative to it. */
+  cellOrigin: Point;
+  now: string;
+  /** How many links join this element to elements in other stages (levels 2 and 3 say so). */
+  otherStageLinks: number;
+  marks: ItemMarks;
+  /** Level 3 dims the cards that are not expanded. */
+  dimmed: boolean;
+  dragging: boolean;
+  /** Level 3: shown inside the expanded card's body. */
+  expandedBody?: ReactNode;
+}
+
+/** "Care navigator", or "No owner" in muted text when the element has none. */
+function OwnerRole({ element }: { element: Element }) {
+  const owner = element.ownerRole?.trim() ?? '';
+  return owner === '' ? <span className="jm-card__muted">No owner</span> : <span>{owner}</span>;
+}
+
+/**
+ * The type label and the owner role on one line: "Touchpoint · Care navigator". The dot is
+ * decoration, so a screen reader skips it; the plain space after it is what keeps the two words
+ * of the card's name apart ("Touchpoint Care navigator"). It collapses into the dot's own spaces
+ * on screen.
+ */
+function TypeAndOwner({ element }: { element: Element }) {
+  return (
+    <span className="jm-card__meta jm-clamp-1">
+      <span>{ELEMENT_TYPE_LABELS[element.type]}</span>
+      <span aria-hidden="true"> · </span> <OwnerRole element={element} />
+    </span>
+  );
+}
+
+/**
+ * One element's card, placed inside its cell at the box the layout gives it, with exactly that
+ * width and height (B23). Level 1 shows the title with a bar for the type, a diamond for a
+ * decision and a dot when the element is stale. Levels 2 and 3 show the type, owner, agent,
+ * freshness and the links to other stages. At level 3 the expanded card swaps those for a header
+ * and a scrolling body.
+ *
+ * The compact card is a button named by its type and title, so the type never rests on colour.
+ * The full card is a button named by its content, in the order it reads: the title, the type and
+ * owner, the agent, the freshness and the links note. A name set with `aria-label` has to contain
+ * all the text the button shows (WCAG 2.5.3, Label in Name), and the text already says the type
+ * and the warning in words. The expanded card is a group instead: its body is a focusable region,
+ * and a button must not hold one. A group takes its name from its label, not its content.
+ */
+export function Card({
+  level,
+  element,
+  box,
+  cellOrigin,
+  now,
+  otherStageLinks,
+  marks,
+  dimmed,
+  dragging,
+  expandedBody,
+}: CardProps) {
+  const stale = isStale(element.freshness, now);
+  const name =
+    `${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}` +
+    (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '');
+  const style: CSSProperties = {
+    left: box.rect.x - cellOrigin.x,
+    top: box.rect.y - cellOrigin.y,
+    width: box.rect.width,
+    height: box.rect.height,
+  };
+  const className = classNames(
+    'jm-card',
+    `jm-card--level-${level}`,
+    element.type === 'decision' && 'jm-card--decision',
+    stale && 'jm-card--stale',
+    box.expanded && 'jm-card--expanded',
+    dimmed && 'jm-card--dimmed',
+    dragging && 'jm-card--dragging',
+    marks.selected && 'jm-selected',
+  );
+  const { attributes } = marks;
+
+  if (box.expanded) {
+    return (
+      <div {...attributes} className={className} style={style} role="group" aria-label={name}>
+        <div className="jm-card__header">
+          <span className="jm-card__title jm-clamp-2">{element.title}</span>
+          <TypeAndOwner element={element} />
+          <FreshnessBadge freshness={element.freshness} now={now} />
+        </div>
+        <div
+          className="jm-card__body"
+          role="region"
+          aria-label={`Details of ${element.title}`}
+          // A keyboard user can only scroll a region that takes focus.
+          tabIndex={0}
+        >
+          {expandedBody}
+        </div>
+      </div>
+    );
+  }
+
+  if (level === 1) {
+    return (
+      <div {...attributes} className={className} style={style} role="button" aria-label={name}>
+        <span className="jm-card__title jm-clamp-2">{element.title}</span>
+        {/* Decoration: the accessible name already says it is a decision, and that it is stale.
+            The diamond is the decision's mark beside the accent bar, so colour isn't the only
+            sign of it (contract 6.2). */}
+        {element.type === 'decision' && (
+          <span className="jm-card__decision-mark" aria-hidden="true" />
+        )}
+        {stale && <span className="jm-card__stale-dot" aria-hidden="true" />}
+      </div>
+    );
+  }
+
+  return (
+    <div {...attributes} className={className} style={style} role="button">
+      <span className="jm-card__title jm-clamp-2">{element.title}</span>
+      <TypeAndOwner element={element} />
+      {element.agent !== undefined && (
+        <span className="jm-card__agent jm-clamp-1">
+          {`Agent: ${element.agent.agentName} · ${AUTHORITY_LABELS[element.agent.authority]}`}
+        </span>
+      )}
+      <FreshnessBadge freshness={element.freshness} now={now} />
+      {otherStageLinks > 0 && (
+        <span className="jm-card__links jm-clamp-1">{otherStageLinksText(otherStageLinks)}</span>
+      )}
+    </div>
+  );
+}

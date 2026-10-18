@@ -35,7 +35,14 @@ import { migrate } from './schema.js';
 // The state tables are loaded on open and mirrored in memory after each committed write;
 // replaying the log from nothing always gives the same state.
 
-export type StoreResult<T> = { ok: true; value: T } | { ok: false; error: CommandError };
+/**
+ * A store call's result. A failure carries `index`, the 0-based position of the command that
+ * failed, when the store knows it: from command validation and from `applyToWorkspace` (B30).
+ */
+export type StoreResult<T> =
+  { ok: true; value: T } | { ok: false; error: CommandError; index?: number };
+
+type Failure = Extract<StoreResult<never>, { ok: false }>;
 
 export interface WriteResult {
   entry: LogEntry;
@@ -65,8 +72,10 @@ const MEMORY = ':memory:';
 /** How long a write waits for another connection's lock before it fails, in milliseconds. */
 const BUSY_TIMEOUT_MS = 5000;
 
-function failure(code: CommandError['code'], message: string): { ok: false; error: CommandError } {
-  return { ok: false, error: { code, message } };
+/** A failed result, with the failing command's index when there is one. */
+function failure(code: CommandError['code'], message: string, index?: number): Failure {
+  const error = { code, message };
+  return index === undefined ? { ok: false, error } : { ok: false, error, index };
 }
 
 /** Lists each Zod issue as `path: message`, separated by semicolons, like the model does. */
@@ -508,7 +517,8 @@ export class BlueprintStore {
     const commands = JSON.parse(commandsJson) as AnyCommand[];
     const applied = applyToWorkspace(this.#state, pending.journeyId, commands, pending.actor);
     if (!applied.ok) {
-      return { ok: false, error: applied.error };
+      // For undo and redo, the index is the failing command's position in the inverse.
+      return { ok: false, error: applied.error, index: applied.index };
     }
 
     const seq = this.#sql.nextSeq.get()?.seq;
@@ -620,6 +630,7 @@ function parseCommands(commands: readonly unknown[]): StoreResult<AnyCommand[]> 
         'INVALID_COMMAND',
         `Command ${index + 1} of ${commands.length}${name} isn't valid. ` +
           formatIssues(result.error.issues, '(command)'),
+        index,
       );
     }
     parsed.push(result.data);

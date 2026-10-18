@@ -8,6 +8,8 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "pnpm build && node --disable-warning=ExperimentalWarning apps/server/dist/main.js",
     "build": "pnpm -r build",
     "seed": "pnpm -r build && node apps/server/dist/seed/cli.js",
     "typecheck": "pnpm -r typecheck",
@@ -16,6 +18,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "pnpm build && pnpm --filter @journeymapper/web test:e2e",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
   },
   "devDependencies": {
@@ -23,6 +26,7 @@
     "@types/node": "^22.20.5",
     "eslint": "~10.12.0",
     "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "prettier": "^3.9.10",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.71.2",

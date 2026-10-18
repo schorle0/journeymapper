@@ -1,7 +1,7 @@
 # journeymapper planning: a tool for the AI-era service blueprint
 
 > **Status: early thinking, expected to change.**
-> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026; M1 is next. The repo stays private until the licence is settled.
+> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026 and M1 Grid and zoom on 18 Oct 2026; M2 is next. The repo stays private until the licence is settled.
 >
 > **Source of truth:** decisions are now made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is no longer updated (D18).
 >
@@ -16,6 +16,7 @@
 | `docs/PLANNING.md` (this file) | Vision, purpose and context, decisions, requirements, product concept, how to build it, roadmap, MVP summary, business model, risks, open questions |
 | [`docs/MVP-BUILD-SPEC.md`](MVP-BUILD-SPEC.md) | The MVP build spec for Claude Code: scope, stack, data model types, command API, branches, decisions, views, zoom, MCP tools, seed data, milestones M0 to M6, testing |
 | [`docs/MODEL-CONTRACT.md`](MODEL-CONTRACT.md) | The exact contract for the model package: command payloads and inverses, invariants, lint rules, diff, impact, the command log |
+| [`docs/APP-CONTRACT.md`](APP-CONTRACT.md) | The exact contract for the app from M1: the local HTTP API and live updates, layout and connector routing, the web app's modules, zoom and interaction |
 | [`DECISIONS.md`](../DECISIONS.md) | Build choices made where the spec is silent (B1, B2, …) |
 | [`tasks.md`](../tasks.md) | The orchestrator's task ledger: every task's milestone, wave, tier, files and state |
 | [`docs/research/landscape.md`](research/landscape.md) | The full market research: vendors scored against the requirements, vendor profiles and prices, adjacent categories |
@@ -346,7 +347,7 @@ This is the target architecture. The diagram's data plane names Electric next to
 | --- | --- | --- | --- |
 | Model and validation | TypeScript, Zod schema, command API, linter | Same: TypeScript in strict mode, Zod schemas shared by web, server and MCP; pnpm monorepo on current Node LTS | Own code |
 | Web app | Not named in the notes | React and Vite; plain CSS with design tokens | Both MIT |
-| Canvas | Own constrained grid: CSS grid in the DOM, SVG connectors, elkjs for routing | Same | elkjs is EPL-2.0; check it against the chosen licence |
+| Canvas | Own constrained grid: CSS grid in the DOM, SVG connectors, orthogonal routing | Same, with our own gutter router instead of elkjs (B19) | Own code; elkjs (EPL-2.0) is no longer used |
 | Collaboration | Yjs plus Hocuspocus, self-hosted | None: single user; server-sent events push changes to the grid | MIT; hosted PartyKit [shuts 23 Oct 2026][partykit]; Liveblocks' server is AGPL |
 | Data | Postgres | One SQLite file with the command log and current state | Permissive PostgreSQL licence; SQLite is public domain |
 | AI | Provider interface with bring-your-own-key, plus a local speech-to-text container | None in the app; Claude Code or Claude Desktop over MCP | Runs on the customer's own keys and models |
@@ -401,7 +402,7 @@ These are judgement estimates, not measurements. A two-week spike on the core gr
 **Building blocks:**
 
 - **CSS grid in the DOM** for the blueprint itself. Real elements give keyboard and screen-reader support almost for free, which matters for frontline use.
-- **elkjs** for layout and right-angle connector routing. It is EPL-2.0 licensed, so check it fits the licence choice.
+- **Right-angle connector routing** through the gutters between cells, in our own code. elkjs was the first idea, but it can't route edges between nodes at fixed positions, which a grid needs (B19 in [`DECISIONS.md`](../DECISIONS.md)).
 - **Yjs UndoManager** for undo and redo on the shared model.
 - **React Flow** only if its edge handling is worth it; it is MIT licensed.
 
@@ -525,7 +526,6 @@ Open decision D10.
 
 - **AGPL-3.0** stops someone running the code as a closed cloud service.
 - **Apache-2.0** spreads faster and is simpler for procurement, but is easier to copy.
-- Check elkjs (EPL-2.0) against whichever is chosen.
 - Settle it before the first public release. The repo stays private until then.
 
 ### Data protection
@@ -552,7 +552,7 @@ The biggest risk is the core assumption; the most likely risk is that someone wi
 | **Many branches create noise** | Cluster the differences, show counts and evidence strength, and set thresholds before a branch becomes a proposal |
 | **Merge rights are undefined.** Stickdorn warns that more opportunities than capacity breeds frustration ([SDN][stickdorn]) | Give each journey a coordinator and a diagonal-slice team that decides, as in Ben's Sussex model |
 | **Visibility alone does not change outcomes.** Bradford's command centre showed no consistent benefit to patient flow ([Mebrahtu][mebrahtu]) | Tie every view to a decision and a meeting that already exists |
-| **Licences can trap the product.** tldraw enforces a paid key ([tldraw][tldraw-licence]), Liveblocks' server is AGPL, and bpmn-js needs a visible watermark ([bpmn.io][bpmn]) | Own grid (D6); keep dependencies permissive or weak copyleft; check elkjs against D10 |
+| **Licences can trap the product.** tldraw enforces a paid key ([tldraw][tldraw-licence]), Liveblocks' server is AGPL, and bpmn-js needs a visible watermark ([bpmn.io][bpmn]) | Own grid (D6); keep dependencies permissive or weak copyleft (B31) |
 
 ## Open questions
 
@@ -636,3 +636,5 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 17 Oct 2026 | Settled D20 (progress tracking): added the roadmap tracker page, its update rules in `CLAUDE.md`, and a reminder hook in `scripts/hooks/` registered in `.claude/settings.json`. |
 | 17 Oct 2026 | M0 started. Settled D21 (purpose and detail pages in the journey snapshot) and D22 (evidence and metrics as live records). Added `docs/MODEL-CONTRACT.md` with the command, invariant, lint, diff and log contract, and `DECISIONS.md` for build choices. Updated the data model in the build spec to match. |
 | 17 Oct 2026 | M0 Foundations passed its gate: 14 tasks, 1,115 tests. Build choices B16 (test helpers subpath) and B17 (store journal and other writers) added to `DECISIONS.md`. |
+| 17 Oct 2026 | M1 Grid and zoom started: 16 tasks in 6 waves. Added `docs/APP-CONTRACT.md` (HTTP API, live updates, layout, zoom, interaction) and build choices B18 to B33. Connectors use our own gutter router instead of elkjs (B19), so the stack and licence notes no longer mention elkjs. |
+| 18 Oct 2026 | M1 Grid and zoom passed its gate: 17 tasks, 2,624 unit and component tests and 25 end-to-end tests in Edge. Build choices B18 to B34 in `DECISIONS.md`; connectors use our own gutter router instead of elkjs (B19), and the app's CSP stays strict (B34). |

@@ -1,0 +1,252 @@
+import { useEffect, useRef } from 'react';
+import type { SubmitEvent } from 'react';
+import type {
+  Element as BlueprintElement,
+  JourneyRecords,
+  JourneySnapshot,
+} from '@journeymapper/model';
+
+import {
+  elementEvidence,
+  EvidenceList,
+  FreshnessBadge,
+  HistoryList,
+  OutcomeList,
+  stageOutcomes,
+} from '../details';
+import type { ExpandedCardHistory } from '../details';
+import { updateElementCommand, verifyCommand } from '../editing/commands';
+import { ELEMENT_TYPE_LABELS } from '../labels';
+import {
+  Button,
+  FormError,
+  PanelSection,
+  PanelTitle,
+  SelectField,
+  TextAreaField,
+  TextField,
+} from './controls';
+import { LinkEditor } from './LinkEditor';
+import type { PanelActions } from './types';
+import { useEdits } from './use-edits';
+import { pendingText, useSubmit } from './use-submit';
+import { AGENT_TASK_HINT, BLANK_ELEMENT_TITLE, ELEMENT_TYPES, pick } from './words';
+
+export interface ElementPanelProps extends PanelActions {
+  element: BlueprintElement;
+  snapshot: JourneySnapshot;
+  records: JourneyRecords;
+  /** The element's history, loaded by the shell. */
+  history: ExpandedCardHistory;
+  /** Increases when the canvas asks to edit; the title field takes focus. */
+  editRequest: number;
+}
+
+/** The text fields of the element form. A type alias, so it counts as a record of strings. */
+type ElementFields = {
+  title: string;
+  type: BlueprintElement['type'];
+  description: string;
+  ownerRole: string;
+};
+
+function savedFields(element: BlueprintElement): ElementFields {
+  return {
+    title: element.title,
+    type: element.type,
+    description: element.description ?? '',
+    ownerRole: element.ownerRole ?? '',
+  };
+}
+
+/** What the server will store for the text a person typed: a title trimmed, blank text removed. */
+function storedFields(values: ElementFields): ElementFields {
+  return {
+    title: values.title.trim(),
+    type: values.type,
+    description: values.description.trim() === '' ? '' : values.description,
+    ownerRole: values.ownerRole.trim() === '' ? '' : values.ownerRole,
+  };
+}
+
+/**
+ * Edits an element and shows everything about it (contract 9.6): its fields, freshness, links,
+ * evidence, its stage's outcomes and its history. Mounted with a `key` of the element's id, so
+ * choosing another element starts a new draft.
+ */
+export function ElementPanel({
+  element,
+  snapshot,
+  records,
+  history,
+  editRequest,
+  send,
+  newId,
+  now,
+  actor,
+  onRequestDelete,
+}: ElementPanelProps) {
+  const edits = useEdits<ElementFields>(savedFields(element));
+  const { values } = edits;
+  const save = useSubmit(send);
+  const verification = useSubmit(send);
+  const titleField = useRef<HTMLInputElement>(null);
+
+  // Starts at the value the panel mounted with, so a panel that opens already past request 0
+  // doesn't grab focus.
+  const handledRequest = useRef(editRequest);
+  useEffect(() => {
+    if (editRequest > handledRequest.current) {
+      titleField.current?.focus();
+      titleField.current?.select();
+    }
+    handledRequest.current = editRequest;
+  }, [editRequest]);
+
+  // Nothing to send when no field differs, which also disables Save.
+  const command = updateElementCommand(element, values);
+  const canBindAgent = element.agent !== undefined;
+  const evidence = elementEvidence(records, element.id);
+  const outcomes = stageOutcomes(snapshot, element.stageId);
+
+  function change(field: keyof ElementFields, value: string): void {
+    edits.setField(field, value);
+    save.setError(null);
+  }
+
+  async function submit(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (values.title.trim() === '') {
+      save.setError(BLANK_ELEMENT_TITLE);
+      titleField.current?.focus();
+      return;
+    }
+    if (command === null) {
+      return;
+    }
+    if (await save.run([command])) {
+      edits.settle(values, storedFields(values));
+    }
+  }
+
+  return (
+    <>
+      <PanelTitle>{`Element: ${element.title}`}</PanelTitle>
+      <form
+        className="jm-panel__form"
+        aria-label="Edit element"
+        noValidate
+        onSubmit={(event) => {
+          void submit(event);
+        }}
+      >
+        <TextField
+          label="Title"
+          value={values.title}
+          onChange={(value) => {
+            change('title', value);
+          }}
+          required
+          invalid={save.error === BLANK_ELEMENT_TITLE}
+          inputRef={titleField}
+        />
+        <SelectField
+          label="Type"
+          value={values.type}
+          onChange={(value) => {
+            const type = pick(ELEMENT_TYPES, value);
+            if (type !== undefined) {
+              change('type', type);
+            }
+          }}
+          hint={canBindAgent ? undefined : AGENT_TASK_HINT}
+        >
+          {ELEMENT_TYPES.map((type) => (
+            <option key={type} value={type} disabled={type === 'agentTask' && !canBindAgent}>
+              {ELEMENT_TYPE_LABELS[type]}
+            </option>
+          ))}
+        </SelectField>
+        <TextAreaField
+          label="Description"
+          value={values.description}
+          onChange={(value) => {
+            change('description', value);
+          }}
+        />
+        <TextField
+          label="Owner role"
+          value={values.ownerRole}
+          onChange={(value) => {
+            change('ownerRole', value);
+          }}
+        />
+        <FormError message={save.error} />
+        <div className="jm-panel__actions">
+          <Button type="submit" variant="primary" disabled={save.pending || command === null}>
+            {pendingText(save, 'save', 'Save changes')}
+          </Button>
+          <Button
+            disabled={save.pending || !edits.hasEdits}
+            onClick={() => {
+              edits.reset();
+              save.setError(null);
+            }}
+          >
+            Reset
+          </Button>
+        </div>
+      </form>
+
+      <PanelSection title="Freshness">
+        <FreshnessBadge freshness={element.freshness} now={now} />
+        <div className="jm-panel__actions">
+          <Button
+            disabled={verification.pending}
+            onClick={() => {
+              void verification.run([verifyCommand(element.id, now, actor)]);
+            }}
+          >
+            {pendingText(verification, 'save', 'Mark as verified')}
+          </Button>
+        </div>
+        <FormError message={verification.error} />
+      </PanelSection>
+
+      <PanelSection title="Links">
+        <LinkEditor element={element} snapshot={snapshot} send={send} newId={newId} />
+      </PanelSection>
+
+      {evidence.length > 0 && (
+        <PanelSection title="Evidence">
+          <EvidenceList evidence={evidence} />
+        </PanelSection>
+      )}
+
+      {outcomes.length > 0 && (
+        <PanelSection title="Outcomes">
+          <OutcomeList outcomes={outcomes} metrics={records.metrics} />
+        </PanelSection>
+      )}
+
+      <PanelSection title="History">
+        <HistoryList
+          entries={history.entries ?? []}
+          loading={history.loading}
+          error={history.error}
+        />
+      </PanelSection>
+
+      <div className="jm-panel__actions">
+        <Button
+          variant="danger-outline"
+          onClick={() => {
+            onRequestDelete({ kind: 'element', elementId: element.id });
+          }}
+        >
+          Delete element
+        </Button>
+      </div>
+    </>
+  );
+}

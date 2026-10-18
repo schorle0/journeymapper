@@ -1,0 +1,1113 @@
+import { emptySnapshot, layoutGrid, LEVEL_METRICS, routeConnectors } from '@journeymapper/model';
+import type {
+  Element,
+  GridLayout,
+  Id,
+  JourneySnapshot,
+  Lane,
+  LayoutEntity,
+  Outcome,
+  Stage,
+} from '@journeymapper/model';
+import { seedId } from '@journeymapper/seed';
+import { render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
+
+import { stageOutcomes } from '../../details';
+import { SEED_NOW, seedWorkspace } from '../../test/seed-state';
+import { entityDomId } from '../dom-ids';
+import { GridLevel } from './GridLevel';
+import type { GridLevelProps } from './GridLevel';
+
+// The grid renderers on the frailty demo's main journey (contract 4.3, 6.3, 8.1, 9.3 to 9.5).
+// jsdom loads no CSS, so these tests read the inline boxes and the markup; the stylesheet is
+// checked in a real browser.
+
+const workspace = seedWorkspace();
+const frailty = workspace.journeys[seedId('journey.frailty')];
+if (frailty === undefined) {
+  throw new Error('Expected the seed workspace to hold the frailty journey.');
+}
+const { draft, records } = frailty;
+
+function stageNamed(name: string): Stage {
+  const stage = Object.values(draft.stages).find((item) => item.name === name);
+  if (stage === undefined)
+    throw new Error(`Expected the frailty journey to hold the stage ${name}.`);
+  return stage;
+}
+function laneNamed(name: string): Lane {
+  const lane = Object.values(draft.lanes).find((item) => item.name === name);
+  if (lane === undefined) throw new Error(`Expected the frailty journey to hold the lane ${name}.`);
+  return lane;
+}
+function elementTitled(title: string): Element {
+  const element = Object.values(draft.elements).find((item) => item.title === title);
+  if (element === undefined) throw new Error(`Expected the frailty journey to hold ${title}.`);
+  return element;
+}
+
+const accessCare = stageNamed('Access care');
+const urgent = elementTitled('Decide how urgent it is');
+const stale = elementTitled('Book transport to the clinic');
+const draftSummary = elementTitled('Draft the call summary');
+
+/** The layout of a level: level 3 expands the "Decide how urgent it is" card unless told not to. */
+function layoutFor(
+  level: 1 | 2 | 3,
+  snapshot: JourneySnapshot = draft,
+  expand: boolean = level === 3,
+): GridLayout {
+  return layoutGrid(snapshot, {
+    metrics: LEVEL_METRICS[level],
+    ...(level === 1 ? {} : { stageIds: [accessCare.id] }),
+    ...(expand ? { expandedElementId: urgent.id } : {}),
+  });
+}
+
+function propsFor(
+  level: 1 | 2 | 3,
+  overrides: Partial<GridLevelProps> = {},
+  snapshot: JourneySnapshot = draft,
+): GridLevelProps {
+  const layout = layoutFor(level, snapshot);
+  return {
+    level,
+    layout,
+    snapshot,
+    records,
+    connectors: routeConnectors(layout, Object.values(snapshot.links)),
+    selection: null,
+    now: SEED_NOW,
+    ...overrides,
+  };
+}
+
+function byId(id: string): HTMLElement {
+  const found = document.getElementById(id);
+  if (found === null) throw new Error(`Expected the page to hold an element with the id ${id}.`);
+  return found;
+}
+function byEntity(entity: LayoutEntity, suffix = ''): HTMLElement {
+  return byId(entityDomId(entity) + suffix);
+}
+function element(title: string): LayoutEntity {
+  return { kind: 'element', elementId: elementTitled(title).id };
+}
+
+/** A pattern that matches text holding the parts in this order, with anything between them. */
+function inOrder(...parts: string[]): RegExp {
+  const literal = (part: string): string => part.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(parts.map(literal).join('.*'));
+}
+
+/** Every item in the roving tabindex that sits in the tab order. */
+function tabStops(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('[data-entity][tabindex="0"]')];
+}
+
+/** The snapshot with some of one stage's fields replaced. */
+function withStage(snapshot: JourneySnapshot, stageId: Id, patch: Partial<Stage>): JourneySnapshot {
+  const existing = snapshot.stages[stageId];
+  if (existing === undefined) throw new Error('Expected the snapshot to hold the stage.');
+  return { ...snapshot, stages: { ...snapshot.stages, [stageId]: { ...existing, ...patch } } };
+}
+
+/** The snapshot with some of one element's fields replaced. */
+function withElement(
+  snapshot: JourneySnapshot,
+  elementId: Id,
+  patch: Partial<Element>,
+): JourneySnapshot {
+  const existing = snapshot.elements[elementId];
+  if (existing === undefined) throw new Error('Expected the snapshot to hold the element.');
+  return {
+    ...snapshot,
+    elements: { ...snapshot.elements, [elementId]: { ...existing, ...patch } },
+  };
+}
+
+let consoleError: MockInstance<typeof console.error>;
+beforeEach(() => {
+  consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  // React reports bad props, keys and nesting through console.error.
+  expect(consoleError).not.toHaveBeenCalled();
+  consoleError.mockRestore();
+});
+
+describe('GridLevel root and grid', () => {
+  it.each([1, 2, 3] as const)('is a level %i root the size of the layout bounds', (level) => {
+    const props = propsFor(level);
+    const { container } = render(<GridLevel {...props} />);
+
+    const root = container.firstElementChild;
+    expect(root).toHaveClass('jm-level', `jm-level--${level}`);
+    expect(root).toHaveAttribute('data-level', String(level));
+    expect(root).toHaveStyle({
+      width: `${props.layout.bounds.width}px`,
+      height: `${props.layout.bounds.height}px`,
+    });
+  });
+
+  it('writes the tracks of the level 1 layout', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const grid = screen.getByRole('grid');
+    // 160px lane headers and 5 stage columns of 200px; a header row of 64px, then the lane rows
+    // (the Frontstage and Backstage rows hold two cards, so they are taller).
+    expect(grid.style.gridTemplateColumns).toBe('160px repeat(5, 200px)');
+    expect(grid.style.gridTemplateRows).toBe('64px 64px 120px 120px 64px 64px 64px');
+    expect(grid).toHaveStyle({
+      columnGap: '24px',
+      rowGap: '24px',
+      paddingRight: '24px',
+      paddingBottom: '24px',
+    });
+  });
+
+  it.each([1, 2, 3] as const)(
+    'has tracks, gaps and padding that put every box where the level %i layout does',
+    (level) => {
+      const { layout } = propsFor(level);
+      render(<GridLevel {...propsFor(level)} />);
+      const grid = screen.getByRole('grid');
+
+      // Work out where CSS grid puts each track: a track starts after the tracks before it and
+      // one gap for each of them.
+      const tracks = (template: string): number[] =>
+        [...template.matchAll(/repeat\((\d+), (\d+)px\)|(\d+)px/g)].flatMap((match) =>
+          match[3] === undefined
+            ? Array.from({ length: Number(match[1]) }, () => Number(match[2]))
+            : [Number(match[3])],
+        );
+      const columns = tracks(grid.style.gridTemplateColumns);
+      const rows = tracks(grid.style.gridTemplateRows);
+      const gap = Number.parseFloat(grid.style.columnGap);
+      expect(Number.parseFloat(grid.style.rowGap)).toBe(gap);
+      const startOf = (sizes: number[], index: number): number =>
+        sizes.slice(0, index).reduce((sum, size) => sum + size, 0) + index * gap;
+
+      expect(columns).toHaveLength(1 + layout.stages.length);
+      expect(rows).toHaveLength(1 + layout.lanes.length);
+      // The container is exactly the bounds: the tracks, the gaps and the trailing gutter.
+      const width =
+        startOf(columns, columns.length) - gap + Number.parseFloat(grid.style.paddingRight);
+      const height = startOf(rows, rows.length) - gap + Number.parseFloat(grid.style.paddingBottom);
+      expect(width).toBe(layout.bounds.width);
+      expect(height).toBe(layout.bounds.height);
+      expect(grid).toHaveStyle({
+        width: `${layout.bounds.width}px`,
+        height: `${layout.bounds.height}px`,
+      });
+
+      const placement = (item: HTMLElement): { column: number; row: number } => ({
+        column: Number(item.style.gridColumnStart || item.style.gridColumn),
+        row: Number(item.style.gridRowStart || item.style.gridRow),
+      });
+      for (const column of layout.stages) {
+        const { column: c, row: r } = placement(
+          byEntity({ kind: 'stage', stageId: column.stageId }),
+        );
+        expect({ x: startOf(columns, c - 1), y: startOf(rows, r - 1) }).toStrictEqual({
+          x: column.header.x,
+          y: column.header.y,
+        });
+        expect(columns[c - 1]).toBe(column.header.width);
+        expect(rows[r - 1]).toBe(column.header.height);
+      }
+      for (const lane of layout.lanes) {
+        const { column: c, row: r } = placement(byEntity({ kind: 'lane', laneId: lane.laneId }));
+        expect({ x: startOf(columns, c - 1), y: startOf(rows, r - 1) }).toStrictEqual({
+          x: lane.header.x,
+          y: lane.header.y,
+        });
+        expect(columns[c - 1]).toBe(lane.header.width);
+        expect(rows[r - 1]).toBe(lane.header.height);
+      }
+      for (const cell of layout.cells) {
+        const { column: c, row: r } = placement(
+          byEntity({ kind: 'cell', stageId: cell.stageId, laneId: cell.laneId }),
+        );
+        expect({ x: startOf(columns, c - 1), y: startOf(rows, r - 1) }).toStrictEqual({
+          x: cell.rect.x,
+          y: cell.rect.y,
+        });
+        expect(columns[c - 1]).toBe(cell.rect.width);
+        expect(rows[r - 1]).toBe(cell.rect.height);
+      }
+    },
+  );
+
+  it('is an ARIA grid named for the journey, with a header row and a row for each lane', () => {
+    const { layout } = propsFor(1);
+    render(<GridLevel {...propsFor(1)} />);
+
+    const grid = screen.getByRole('grid', { name: 'Frailty pathway, end to end (demo) blueprint' });
+    const rows = within(grid).getAllByRole('row');
+    expect(rows).toHaveLength(1 + layout.lanes.length);
+
+    const headerRow = rows[0];
+    if (headerRow === undefined) throw new Error('Expected a header row.');
+    const headers = within(headerRow).getAllByRole('columnheader');
+    expect(headers).toHaveLength(1 + layout.stages.length);
+    expect(headers[0]).toHaveAccessibleName('Lanes');
+    expect(headers[0]).toBeEmptyDOMElement();
+    expect(headers.slice(1).map((header) => header.getAttribute('aria-label'))).toStrictEqual(
+      Object.values(draft.stages)
+        .toSorted((a, b) => a.order - b.order)
+        .map((stage) => stage.name),
+    );
+
+    for (const row of rows.slice(1)) {
+      expect(within(row).getAllByRole('rowheader')).toHaveLength(1);
+      expect(within(row).getAllByRole('gridcell')).toHaveLength(layout.stages.length);
+    }
+  });
+
+  it('draws the connectors after the grid, so they paint on top', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const grid = screen.getByRole('grid');
+    const layer = container.querySelector('svg');
+    expect(layer).not.toBeNull();
+    expect(grid.nextElementSibling).toBe(layer);
+  });
+});
+
+describe('GridLevel items', () => {
+  it.each([1, 2, 3] as const)(
+    'gives every stage header, lane header, cell and card its id and kind at level %i',
+    (level) => {
+      const props = propsFor(level);
+      const { layout } = props;
+      const { container } = render(<GridLevel {...props} />);
+
+      const expected: { entity: LayoutEntity; kind: string }[] = [
+        ...layout.stages.map((column) => ({
+          entity: { kind: 'stage', stageId: column.stageId } as const,
+          kind: 'stage',
+        })),
+        ...layout.lanes.map((row) => ({
+          entity: { kind: 'lane', laneId: row.laneId } as const,
+          kind: 'lane',
+        })),
+        ...layout.cells.map((cell) => ({
+          entity: { kind: 'cell', stageId: cell.stageId, laneId: cell.laneId } as const,
+          kind: 'cell',
+        })),
+        ...layout.cards.map((card) => ({
+          entity: { kind: 'element', elementId: card.elementId } as const,
+          kind: 'element',
+        })),
+      ];
+      for (const { entity, kind } of expected) {
+        const item = byEntity(entity);
+        expect(item).toHaveAttribute('data-entity', kind);
+        expect(item).toHaveAttribute('tabindex');
+      }
+      // Nothing else is marked as an item.
+      expect(container.querySelectorAll('[data-entity]')).toHaveLength(expected.length);
+    },
+  );
+
+  it('uses the contract’s DOM ids', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    expect(byEntity({ kind: 'stage', stageId: accessCare.id })).toHaveAttribute(
+      'id',
+      `jm-stage-${accessCare.id}`,
+    );
+    expect(byEntity(element('Decide how urgent it is'))).toHaveAttribute(
+      'id',
+      `jm-element-${urgent.id}`,
+    );
+  });
+
+  it('lays each card inside its cell at the layout’s box, relative to the cell', () => {
+    for (const level of [1, 2, 3] as const) {
+      const { layout } = propsFor(level);
+      const { unmount } = render(<GridLevel {...propsFor(level)} />);
+
+      expect(layout.cards.length).toBeGreaterThan(0);
+      for (const card of layout.cards) {
+        const cell = layout.cells.find(
+          (box) => box.stageId === card.stageId && box.laneId === card.laneId,
+        );
+        if (cell === undefined) throw new Error('Expected the card to have a cell.');
+        const item = byEntity({ kind: 'element', elementId: card.elementId });
+        expect(item.parentElement).toBe(
+          byEntity({ kind: 'cell', stageId: card.stageId, laneId: card.laneId }),
+        );
+        expect(item).toHaveStyle({
+          left: `${card.rect.x - cell.rect.x}px`,
+          top: `${card.rect.y - cell.rect.y}px`,
+          width: `${card.rect.width}px`,
+          height: `${card.rect.height}px`,
+        });
+      }
+      unmount();
+    }
+  });
+
+  it('makes the expanded card as tall as the level 3 layout says', () => {
+    render(<GridLevel {...propsFor(3)} />);
+    expect(byEntity(element('Decide how urgent it is'))).toHaveStyle({
+      width: '656px',
+      height: '560px',
+    });
+  });
+});
+
+describe('GridLevel roving tabindex', () => {
+  const frontstage = laneNamed('Frontstage');
+  const selections: { name: string; level: 1 | 2 | 3; selection: LayoutEntity }[] = [
+    { name: 'a card', level: 2, selection: { kind: 'element', elementId: draftSummary.id } },
+    {
+      name: 'a cell',
+      level: 2,
+      selection: { kind: 'cell', stageId: accessCare.id, laneId: frontstage.id },
+    },
+    { name: 'a stage header', level: 1, selection: { kind: 'stage', stageId: accessCare.id } },
+    { name: 'a lane header', level: 1, selection: { kind: 'lane', laneId: frontstage.id } },
+    { name: 'a card at level 1', level: 1, selection: element('Take the first call') },
+    { name: 'the expanded card', level: 3, selection: element('Decide how urgent it is') },
+  ];
+
+  it.each(selections)('puts $name in the tab order when it is selected', ({ level, selection }) => {
+    const { container } = render(<GridLevel {...propsFor(level, { selection })} />);
+
+    const stops = tabStops(container);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toBe(byEntity(selection));
+    expect(stops[0]).toHaveAttribute('aria-current', 'true');
+    expect(stops[0]).toHaveClass('jm-selected');
+    // The only item with aria-current, and the only one marked selected.
+    expect(container.querySelectorAll('[aria-current]')).toHaveLength(1);
+    expect(container.querySelectorAll('.jm-selected')).toHaveLength(1);
+    // Every other item is focusable by script only.
+    for (const item of container.querySelectorAll<HTMLElement>('[data-entity]')) {
+      expect(item).toHaveAttribute('tabindex', item === stops[0] ? '0' : '-1');
+    }
+  });
+
+  it('puts the first stage header in the tab order when nothing is selected', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const stops = tabStops(container);
+    expect(stops).toStrictEqual([byEntity({ kind: 'stage', stageId: stageNamed('Stay well').id })]);
+    expect(container.querySelector('[aria-current]')).toBeNull();
+    expect(container.querySelector('.jm-selected')).toBeNull();
+  });
+
+  it('falls back to the first stage header when the selection is not in this layout', () => {
+    const { container } = render(
+      <GridLevel
+        {...propsFor(2, {
+          // An element in another stage has no card at level 2.
+          selection: element('Keep up daily routines'),
+        })}
+      />,
+    );
+
+    expect(tabStops(container)).toStrictEqual([
+      byEntity({ kind: 'stage', stageId: accessCare.id }),
+    ]);
+    expect(container.querySelector('[aria-current]')).toBeNull();
+  });
+
+  it('falls back to the first stage header for entities the grid has no item for', () => {
+    const { container } = render(
+      <GridLevel
+        {...propsFor(1, { selection: { kind: 'journey', journeyId: draft.journey.id } })}
+      />,
+    );
+
+    expect(tabStops(container)).toHaveLength(1);
+    expect(container.querySelector('[aria-current]')).toBeNull();
+  });
+
+  it('moves the tab stop when the selection changes', () => {
+    const { container, rerender } = render(
+      <GridLevel {...propsFor(1, { selection: element('Take the first call') })} />,
+    );
+    expect(tabStops(container)).toStrictEqual([byEntity(element('Take the first call'))]);
+
+    rerender(<GridLevel {...propsFor(1, { selection: element('Ask for help') })} />);
+    expect(tabStops(container)).toStrictEqual([byEntity(element('Ask for help'))]);
+
+    rerender(<GridLevel {...propsFor(1, { selection: null })} />);
+    expect(tabStops(container)).toStrictEqual([
+      byEntity({ kind: 'stage', stageId: stageNamed('Stay well').id }),
+    ]);
+  });
+});
+
+describe('GridLevel stage and lane headers', () => {
+  it('shows only the name at level 1', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(header).toHaveAttribute('role', 'columnheader');
+    expect(header).toHaveAccessibleName('Access care');
+    expect(header).toHaveTextContent(/^Access care$/);
+  });
+
+  it('shows the intended outcome and the outcomes in id order at level 2', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(within(header).getByText('Access care')).toBeInTheDocument();
+    expect(within(header).getByText('Intended outcome')).toBeInTheDocument();
+    expect(within(header).getByText(accessCare.intendedOutcome)).toBeInTheDocument();
+
+    const outcomes = stageOutcomes(draft, accessCare.id);
+    expect(outcomes.map((outcome) => outcome.level)).toStrictEqual(['operations', 'business']);
+    const items = within(header).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent(`Operations ${outcomes[0]?.statement ?? ''}`);
+    expect(items[1]).toHaveTextContent(`Business ${outcomes[1]?.statement ?? ''}`);
+    expect(within(header).queryByText(/more$/)).not.toBeInTheDocument();
+  });
+
+  it('shows the same at level 3', () => {
+    render(<GridLevel {...propsFor(3)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(within(header).getByText('Intended outcome')).toBeInTheDocument();
+    expect(within(header).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('says there is no intended outcome yet, in place of the label, when it is blank', () => {
+    const snapshot = withStage(draft, accessCare.id, { intendedOutcome: '   ' });
+    render(<GridLevel {...propsFor(2, {}, snapshot)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(within(header).getByText('No intended outcome yet')).toBeInTheDocument();
+    expect(within(header).queryByText('Intended outcome')).not.toBeInTheDocument();
+  });
+
+  it('shows no outcome list for a stage without outcomes', () => {
+    const bare: JourneySnapshot = { ...draft, outcomes: {} };
+    render(<GridLevel {...propsFor(2, {}, bare)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(within(header).getByText('Intended outcome')).toBeInTheDocument();
+    expect(within(header).queryByRole('list')).not.toBeInTheDocument();
+  });
+
+  it('lists two outcomes and counts the rest as "+N more"', () => {
+    const extra = (id: string, level: Outcome['level']): Outcome => ({
+      id,
+      stageId: accessCare.id,
+      level,
+      statement: `Statement ${id}`,
+      metricIds: [],
+    });
+    const snapshot: JourneySnapshot = {
+      ...draft,
+      outcomes: {
+        ...draft.outcomes,
+        zz1: extra('zz1', 'person'),
+        zz2: extra('zz2', 'person'),
+        zz3: extra('zz3', 'business'),
+      },
+    };
+    render(<GridLevel {...propsFor(2, {}, snapshot)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    // The seed's two outcomes sort before the made-up ids, so they are the two shown.
+    expect(within(header).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(header).getByText('+3 more')).toBeInTheDocument();
+    expect(within(header).queryByText('Statement zz1')).not.toBeInTheDocument();
+  });
+
+  it('shows a lane’s name and, muted, its kind', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const header = byEntity({ kind: 'lane', laneId: laneNamed('AI agents').id });
+    expect(header).toHaveAttribute('role', 'rowheader');
+    expect(header).toHaveAccessibleName('AI agents');
+    expect(within(header).getByText('AI agents')).toBeInTheDocument();
+    expect(within(header).getByText('Agent')).toHaveClass('jm-lane-header__kind');
+  });
+});
+
+describe('GridLevel cells', () => {
+  // A cell's name would have to hold the titles of the cards inside it (WCAG 2.5.3, Label in
+  // Name), so a cell has none: the grid's row and column headers name its lane and stage.
+  const cellAt = (lane: string, stage: string): HTMLElement =>
+    byEntity({ kind: 'cell', stageId: stageNamed(stage).id, laneId: laneNamed(lane).id });
+
+  it.each([1, 2, 3] as const)('has no label of its own at level %i', (level) => {
+    const { container } = render(<GridLevel {...propsFor(level)} />);
+
+    const cells = container.querySelectorAll('[data-entity="cell"]');
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(cell).toHaveAttribute('role', 'gridcell');
+      expect(cell).not.toHaveAttribute('aria-label');
+      expect(cell).not.toHaveAttribute('aria-labelledby');
+    }
+  });
+
+  it('says "Empty" in visually hidden text when there is nothing in it', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const empty = cellAt('AI agents', 'Stay well');
+    expect(empty).toHaveTextContent(/^Empty$/);
+    expect(within(empty).getByText('Empty')).toHaveClass('jm-visually-hidden');
+  });
+
+  it('says "Empty" for every empty cell, and for no cell that holds a card', () => {
+    const { layout } = propsFor(1);
+    render(<GridLevel {...propsFor(1)} />);
+
+    const holding = new Set(layout.cards.map((card) => `${card.stageId}/${card.laneId}`));
+    expect(holding.size).toBeGreaterThan(0);
+    expect(holding.size).toBeLessThan(layout.cells.length);
+    for (const { stageId, laneId } of layout.cells) {
+      const cell = byEntity({ kind: 'cell', stageId, laneId });
+      if (holding.has(`${stageId}/${laneId}`)) {
+        expect(cell).not.toHaveTextContent('Empty');
+      } else {
+        expect(cell).toHaveTextContent(/^Empty$/);
+      }
+    }
+  });
+
+  it('shows the cards it holds and no "Empty" text', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const full = cellAt('Frontstage', 'Cared for');
+    expect(within(full).getAllByRole('button')).toHaveLength(2);
+    expect(within(full).queryByText('Empty')).not.toBeInTheDocument();
+  });
+
+  it('leaves its lane and stage to the row header and the column header', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const grid = screen.getByRole('grid');
+    const [headerRow] = within(grid).getAllByRole('row');
+    if (headerRow === undefined) throw new Error('Expected a header row.');
+    const columnHeaders = within(headerRow).getAllByRole('columnheader').slice(1);
+    for (const [lane, stage] of [
+      ['Frontstage', 'Cared for'],
+      ['Backstage', 'Access care'],
+      ['AI agents', 'Stay well'],
+    ] as const) {
+      const cell = cellAt(lane, stage);
+      const row = cell.parentElement;
+      if (row === null) throw new Error('Expected the cell to sit in a row.');
+      // The row holds the lane's header and the stage's cell, at the stage's column.
+      expect(row).toHaveAttribute('role', 'row');
+      expect(within(row).getByRole('rowheader')).toHaveAccessibleName(lane);
+      const column = within(row).getAllByRole('gridcell').indexOf(cell);
+      expect(columnHeaders[column]).toHaveAccessibleName(stage);
+    }
+  });
+});
+
+describe('GridLevel cards at level 1', () => {
+  it('names a card for its type and title', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    expect(screen.getByRole('button', { name: 'Decision: Decide how urgent it is' })).toBe(
+      byEntity(element('Decide how urgent it is')),
+    );
+    expect(byEntity(element('Take the first call'))).toHaveAccessibleName(
+      'Touchpoint: Take the first call',
+    );
+  });
+
+  it('keeps its label, which holds the only text it shows, the title', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const card = byEntity(element('Decide how urgent it is'));
+    expect(card).toHaveAttribute('aria-label', 'Decision: Decide how urgent it is');
+    expect(card).toHaveTextContent(/^Decide how urgent it is$/);
+  });
+
+  it('adds "not verified for 90 days" to the name of a stale card', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    expect(byEntity({ kind: 'element', elementId: stale.id })).toHaveAccessibleName(
+      'Action: Book transport to the clinic, not verified for 90 days',
+    );
+  });
+
+  it('shows the title, and a dot that is decoration for a stale card only', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const card = byEntity({ kind: 'element', elementId: stale.id });
+    expect(within(card).getByText('Book transport to the clinic')).toBeInTheDocument();
+    const dots = container.querySelectorAll('.jm-card__stale-dot');
+    expect(dots).toHaveLength(1);
+    expect(dots[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(card.contains(dots[0] ?? null)).toBe(true);
+    expect(card).toHaveClass('jm-card--stale');
+  });
+
+  it('marks decisions, and only decisions', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const decisions = Object.values(draft.elements).filter((item) => item.type === 'decision');
+    expect(decisions).toHaveLength(2);
+    expect(container.querySelectorAll('.jm-card--decision')).toHaveLength(decisions.length);
+    for (const decision of decisions) {
+      expect(byEntity({ kind: 'element', elementId: decision.id })).toHaveClass(
+        'jm-card--decision',
+      );
+    }
+  });
+
+  it('gives each decision a diamond that is decoration, so colour is not the only sign', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const decisions = Object.values(draft.elements).filter((item) => item.type === 'decision');
+    const marks = container.querySelectorAll('.jm-card__decision-mark');
+    expect(marks).toHaveLength(decisions.length);
+    for (const decision of decisions) {
+      const card = byEntity({ kind: 'element', elementId: decision.id });
+      const mark = card.querySelector('.jm-card__decision-mark');
+      expect(mark).not.toBeNull();
+      expect(mark).toHaveAttribute('aria-hidden', 'true');
+      expect(mark).toBeEmptyDOMElement();
+    }
+    // Other cards have none, and the name already says "Decision".
+    expect(byEntity(element('Take the first call')).querySelector('.jm-card__decision-mark')).toBe(
+      null,
+    );
+    expect(byEntity({ kind: 'element', elementId: urgent.id })).toHaveAccessibleName(
+      'Decision: Decide how urgent it is',
+    );
+  });
+
+  it('draws the diamond at level 1 only', () => {
+    const { container, rerender } = render(<GridLevel {...propsFor(2)} />);
+    expect(container.querySelector('.jm-card__decision-mark')).toBeNull();
+    rerender(<GridLevel {...propsFor(3)} />);
+    expect(container.querySelector('.jm-card__decision-mark')).toBeNull();
+  });
+
+  it('shows no type, owner or freshness text on the compact card', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const card = byEntity(element('Take the first call'));
+    expect(card).toHaveTextContent(/^Take the first call$/);
+  });
+});
+
+describe('GridLevel cards at levels 2 and 3', () => {
+  it('shows the type, owner, freshness and no agent for a plain card', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const card = byEntity(element('Take the first call'));
+    expect(within(card).getByText('Touchpoint')).toBeInTheDocument();
+    expect(within(card).getByText('Care navigator')).toBeInTheDocument();
+    expect(within(card).getByText('Verified 9 days ago by you')).toBeInTheDocument();
+    expect(card).not.toHaveTextContent('Agent:');
+    expect(card).not.toHaveTextContent('Not verified');
+  });
+
+  it('is named by its content, with no label of its own', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const card = byEntity(element('Take the first call'));
+    expect(card).toHaveAttribute('role', 'button');
+    // A label would have to hold every word the card shows (WCAG 2.5.3, Label in Name).
+    expect(card).not.toHaveAttribute('aria-label');
+    expect(card).not.toHaveAttribute('aria-labelledby');
+    expect(card).toHaveAccessibleName(
+      inOrder('Take the first call', 'Touchpoint', 'Care navigator', 'Verified 9 days ago by you'),
+    );
+    expect(screen.getByRole('button', { name: /^Take the first call/ })).toBe(card);
+  });
+
+  it('keeps the type and the owner apart in the name, though the dot between them is skipped', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    expect(byEntity(element('Take the first call'))).toHaveAccessibleName(
+      /Touchpoint Care navigator/,
+    );
+    expect(byEntity({ kind: 'element', elementId: draftSummary.id })).toHaveAccessibleName(
+      /Agent task Care navigator/,
+    );
+  });
+
+  it('puts the title first, then the type and owner, the agent, the freshness and the links', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const bound = byEntity({ kind: 'element', elementId: draftSummary.id });
+    expect(bound).toHaveAccessibleName(
+      inOrder(
+        'Draft the call summary',
+        'Agent task',
+        'Agent: Intake assistant · Assistive',
+        'Verified',
+      ),
+    );
+    const linked = byEntity(element('Ask for help'));
+    expect(linked).toHaveAccessibleName(
+      inOrder('Ask for help', 'Action', 'Older person', 'Verified', '2 links to other stages'),
+    );
+    expect(linked.firstElementChild).toHaveTextContent('Ask for help');
+  });
+
+  it('keeps the dot between the type and the owner out of the name', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const card = byEntity(element('Take the first call'));
+    const dot = card.querySelector('.jm-card__meta [aria-hidden="true"]');
+    expect(dot).toHaveTextContent('·');
+    expect(card).not.toHaveAccessibleName(/·/);
+  });
+
+  it('shows the agent and its authority for a bound card', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const card = byEntity({ kind: 'element', elementId: draftSummary.id });
+    expect(within(card).getByText('Agent task')).toBeInTheDocument();
+    expect(within(card).getByText('Agent: Intake assistant · Assistive')).toBeInTheDocument();
+  });
+
+  it('says "No owner", muted, when an element has none', () => {
+    const snapshot = withElement(draft, urgent.id, { ownerRole: undefined });
+    render(<GridLevel {...propsFor(2, {}, snapshot)} />);
+
+    const card = byEntity({ kind: 'element', elementId: urgent.id });
+    expect(within(card).getByText('No owner')).toHaveClass('jm-card__muted');
+    expect(within(card).queryByText('Duty nurse')).not.toBeInTheDocument();
+  });
+
+  it('says "No owner" for an owner role that is only spaces', () => {
+    const snapshot = withElement(draft, urgent.id, { ownerRole: '  ' });
+    render(<GridLevel {...propsFor(2, {}, snapshot)} />);
+    expect(
+      within(byEntity(element('Decide how urgent it is'))).getByText('No owner'),
+    ).toBeVisible();
+  });
+
+  it('warns in words and in the name when a card is stale', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    const card = byEntity({ kind: 'element', elementId: stale.id });
+    expect(card).not.toHaveAttribute('aria-label');
+    expect(card).toHaveAccessibleName(
+      inOrder(
+        'Book transport to the clinic',
+        'Verified 120 days ago by you',
+        'Not verified for 90 days',
+      ),
+    );
+    expect(within(card).getByText('Verified 120 days ago by you')).toBeInTheDocument();
+    expect(within(card).getByText('Not verified for 90 days')).toBeInTheDocument();
+  });
+
+  it('counts the links to elements in other stages, in or out', () => {
+    render(<GridLevel {...propsFor(2)} />);
+
+    // "Ask for help" has a link in from Stay well and one out to Cared for; its third link, to
+    // "Take the first call", stays in the stage.
+    expect(
+      within(byEntity(element('Ask for help'))).getByText('2 links to other stages'),
+    ).toBeInTheDocument();
+    // "Decide how urgent it is" links out to "Check medicines at home" in Cared for only.
+    expect(
+      within(byEntity(element('Decide how urgent it is'))).getByText('1 link to another stage'),
+    ).toBeInTheDocument();
+    // Every link of "Draft the call summary" stays inside Access care.
+    expect(byEntity({ kind: 'element', elementId: draftSummary.id })).not.toHaveTextContent(/link/);
+  });
+
+  it('shows the same card content at level 3 for the cards that are not expanded', () => {
+    render(<GridLevel {...propsFor(3)} />);
+
+    const card = byEntity(element('Ask for help'));
+    expect(card).toHaveAttribute('role', 'button');
+    expect(card).not.toHaveAttribute('aria-label');
+    expect(card).toHaveAccessibleName(
+      inOrder('Ask for help', 'Action', 'Older person', '2 links to other stages'),
+    );
+    expect(within(card).getByText('Action')).toBeInTheDocument();
+    expect(within(card).getByText('2 links to other stages')).toBeInTheDocument();
+  });
+
+  it('does not dim any card at level 2', () => {
+    const { container } = render(<GridLevel {...propsFor(2)} />);
+    expect(container.querySelector('.jm-card--dimmed')).toBeNull();
+  });
+});
+
+describe('GridLevel level 3', () => {
+  it('expands the focus element’s card with a header and a body region holding expandedBody', () => {
+    render(<GridLevel {...propsFor(3, { expandedBody: <p>Where the evidence goes</p> })} />);
+
+    const card = byEntity({ kind: 'element', elementId: urgent.id });
+    expect(card).toHaveClass('jm-card--expanded');
+    // A button must not hold the focusable region, so the expanded card is a group.
+    expect(card).toHaveAttribute('role', 'group');
+    // A group takes its name from its label, not from its content, so the label stays.
+    expect(card).toHaveAttribute('aria-label', 'Decision: Decide how urgent it is');
+    expect(card).toHaveAccessibleName('Decision: Decide how urgent it is');
+
+    const region = within(card).getByRole('region', { name: 'Details of Decide how urgent it is' });
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(region).toHaveClass('jm-card__body');
+    expect(within(region).getByText('Where the evidence goes')).toBeInTheDocument();
+
+    // The header: title, type, owner and freshness, outside the body.
+    const header = card.querySelector('.jm-card__header');
+    if (!(header instanceof HTMLElement)) throw new Error('Expected a header in the card.');
+    expect(region.contains(header)).toBe(false);
+    expect(within(header).getByText('Decide how urgent it is')).toBeInTheDocument();
+    expect(within(header).getByText('Decision')).toBeInTheDocument();
+    expect(within(header).getByText('Duty nurse')).toBeInTheDocument();
+    expect(within(header).getByText('Verified 28 days ago by you')).toBeInTheDocument();
+  });
+
+  it('draws expandedBody once, and only in the expanded card', () => {
+    render(<GridLevel {...propsFor(3, { expandedBody: <p>Body text</p> })} />);
+
+    expect(screen.getAllByText('Body text')).toHaveLength(1);
+    expect(screen.getAllByRole('region')).toHaveLength(1);
+  });
+
+  it('leaves the region empty without expandedBody', () => {
+    render(<GridLevel {...propsFor(3)} />);
+    expect(screen.getByRole('region')).toBeEmptyDOMElement();
+  });
+
+  it('dims every card but the expanded one', () => {
+    const { layout } = propsFor(3);
+    const { container } = render(<GridLevel {...propsFor(3)} />);
+
+    const dimmed = [...container.querySelectorAll<HTMLElement>('.jm-card--dimmed')];
+    expect(dimmed).toHaveLength(layout.cards.length - 1);
+    expect(byEntity({ kind: 'element', elementId: urgent.id })).not.toHaveClass('jm-card--dimmed');
+    for (const card of layout.cards) {
+      const item = byEntity({ kind: 'element', elementId: card.elementId });
+      expect(dimmed.includes(item)).toBe(card.elementId !== urgent.id);
+    }
+  });
+
+  it('draws expandedBody for no card when the layout expands none', () => {
+    const noneExpanded = layoutFor(3, draft, false);
+    const props = propsFor(3, {
+      layout: noneExpanded,
+      connectors: routeConnectors(noneExpanded, Object.values(draft.links)),
+      expandedBody: <p>Body text</p>,
+    });
+    render(<GridLevel {...props} />);
+
+    expect(screen.queryByText('Body text')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  });
+});
+
+describe('GridLevel connectors', () => {
+  it.each([1, 2, 3] as const)('draws one path for each connector at level %i', (level) => {
+    const props = propsFor(level);
+    const { container } = render(<GridLevel {...props} />);
+
+    const paths = [...container.querySelectorAll('path.jm-connector')];
+    expect(props.connectors.length).toBeGreaterThan(0);
+    expect(paths).toHaveLength(props.connectors.length);
+    props.connectors.forEach((connector, index) => {
+      const path = paths[index];
+      expect(path).toHaveClass('jm-connector', `jm-connector--${connector.kind}`);
+      expect(path).toHaveAttribute(
+        'd',
+        connector.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' '),
+      );
+      expect(path).toHaveAttribute('marker-end', 'url(#jm-connector-arrow)');
+    });
+  });
+
+  it('draws all three kinds the seed has', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    for (const kind of ['flow', 'handoff', 'escalation']) {
+      expect(container.querySelectorAll(`path.jm-connector--${kind}`).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('is hidden from assistive technology and has one arrowhead marker in defs', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const layer = container.querySelector('svg');
+    const { layout } = propsFor(1);
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(layer).toHaveAttribute('width', String(layout.bounds.width));
+    expect(layer).toHaveAttribute('height', String(layout.bounds.height));
+    expect(layer).toHaveAttribute('viewBox', `0 0 ${layout.bounds.width} ${layout.bounds.height}`);
+    expect(layer?.querySelectorAll('defs > marker')).toHaveLength(1);
+    expect(layer?.querySelector('marker')).toHaveAttribute('id', 'jm-connector-arrow');
+  });
+
+  it('draws an empty layer when there are no connectors', () => {
+    const { container } = render(<GridLevel {...propsFor(1, { connectors: [] })} />);
+    expect(container.querySelectorAll('path.jm-connector')).toHaveLength(0);
+    expect(container.querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('GridLevel drop indicator and dragging', () => {
+  it('draws a 2px accent line at (x, y - 1) when given a drop indicator', () => {
+    const { container } = render(
+      <GridLevel {...propsFor(2, { dropIndicator: { x: 112, y: 300, width: 376 } })} />,
+    );
+
+    const line = container.querySelector('.jm-drop-indicator');
+    expect(line).toHaveAttribute('aria-hidden', 'true');
+    expect(line).toHaveStyle({ left: '112px', top: '299px', width: '376px' });
+  });
+
+  it.each([undefined, null])('draws no line when the drop indicator is %s', (dropIndicator) => {
+    const { container } = render(<GridLevel {...propsFor(2, { dropIndicator })} />);
+    expect(container.querySelector('.jm-drop-indicator')).toBeNull();
+  });
+
+  it('marks the dragged card, and only that card', () => {
+    const { container } = render(
+      <GridLevel {...propsFor(2, { draggingElementId: draftSummary.id })} />,
+    );
+
+    const dragged = container.querySelectorAll('.jm-card--dragging');
+    expect(dragged).toHaveLength(1);
+    expect(dragged[0]).toBe(byEntity({ kind: 'element', elementId: draftSummary.id }));
+    // The text stays: only the border and background change.
+    expect(dragged[0]).toHaveTextContent('Draft the call summary');
+  });
+
+  it('marks no card when nothing is dragged', () => {
+    const { container } = render(<GridLevel {...propsFor(2, { draggingElementId: null })} />);
+    expect(container.querySelector('.jm-card--dragging')).toBeNull();
+  });
+});
+
+describe('GridLevel idSuffix', () => {
+  it.each([1, 2, 3] as const)(
+    'adds the suffix to every id at level %i, markers included',
+    (level) => {
+      const props = propsFor(level, { idSuffix: '-out' });
+      const { container } = render(<GridLevel {...props} />);
+
+      const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+      expect(ids.length).toBeGreaterThan(0);
+      for (const id of ids) {
+        expect(id.endsWith('-out')).toBe(true);
+      }
+      expect(ids).toContain('jm-connector-arrow-out');
+      expect(ids).toContain(`jm-stage-${accessCare.id}-out`);
+      expect(ids).toContain(`jm-element-${urgent.id}-out`);
+      for (const path of container.querySelectorAll('path.jm-connector')) {
+        expect(path).toHaveAttribute('marker-end', 'url(#jm-connector-arrow-out)');
+      }
+    },
+  );
+
+  it('keeps the two layers of a cross-fade apart', () => {
+    const { container } = render(
+      <>
+        <GridLevel {...propsFor(1)} />
+        <GridLevel {...propsFor(1, { idSuffix: '-out' })} />
+      </>,
+    );
+
+    const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('has no suffix by default', () => {
+    render(<GridLevel {...propsFor(1)} />);
+    expect(document.getElementById(`jm-stage-${accessCare.id}`)).not.toBeNull();
+    expect(document.getElementById('jm-connector-arrow')).not.toBeNull();
+  });
+});
+
+describe('GridLevel with a journey that has nothing in it', () => {
+  const nothing = emptySnapshot(draft.journey);
+  const stagesOnly: JourneySnapshot = {
+    ...draft,
+    journey: { ...draft.journey, laneIds: [] },
+    lanes: {},
+    elements: {},
+    links: {},
+  };
+  const lanesOnly: JourneySnapshot = {
+    ...draft,
+    journey: { ...draft.journey, stageIds: [] },
+    stages: {},
+    elements: {},
+    links: {},
+    outcomes: {},
+  };
+
+  function layoutOf(level: 1 | 2 | 3, snapshot: JourneySnapshot): GridLevelProps {
+    const layout = layoutGrid(snapshot, { metrics: LEVEL_METRICS[level] });
+    return {
+      level,
+      layout,
+      snapshot,
+      records,
+      connectors: routeConnectors(layout, Object.values(snapshot.links)),
+      selection: null,
+      now: SEED_NOW,
+    };
+  }
+
+  it.each([1, 2, 3] as const)(
+    'renders a journey with no stages and no lanes at level %i',
+    (level) => {
+      const props = layoutOf(level, nothing);
+      const { container } = render(<GridLevel {...props} />);
+
+      const metrics = LEVEL_METRICS[level];
+      const grid = screen.getByRole('grid');
+      // One lane header column and one header row, and no `repeat(0, …)`, which is not CSS.
+      expect(grid.style.gridTemplateColumns).toBe(`${metrics.laneHeaderWidth}px`);
+      expect(grid.style.gridTemplateRows).toBe(`${metrics.stageHeaderHeight}px`);
+      expect(screen.getByRole('columnheader', { name: 'Lanes' })).toBeInTheDocument();
+      expect(container.querySelectorAll('[data-entity]')).toHaveLength(0);
+      expect(tabStops(container)).toHaveLength(0);
+      expect(container.firstElementChild).toHaveStyle({
+        width: `${metrics.laneHeaderWidth + metrics.gutter}px`,
+        height: `${metrics.stageHeaderHeight + metrics.gutter}px`,
+      });
+    },
+  );
+
+  it('puts the first stage header in the tab order for stages and no lanes', () => {
+    const props = layoutOf(1, stagesOnly);
+    const { container } = render(<GridLevel {...props} />);
+
+    expect(screen.getByRole('grid').style.gridTemplateRows).toBe('64px');
+    expect(container.querySelectorAll('[data-entity="stage"]')).toHaveLength(5);
+    expect(container.querySelectorAll('[data-entity="cell"]')).toHaveLength(0);
+    expect(tabStops(container)).toStrictEqual([
+      byEntity({ kind: 'stage', stageId: stageNamed('Stay well').id }),
+    ]);
+  });
+
+  it('puts the first lane header in the tab order for lanes and no stages', () => {
+    const props = layoutOf(1, lanesOnly);
+    const { container } = render(<GridLevel {...props} />);
+
+    expect(container.querySelectorAll('[data-entity="stage"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-entity="lane"]')).toHaveLength(6);
+    expect(tabStops(container)).toStrictEqual([
+      byEntity({ kind: 'lane', laneId: laneNamed('Person').id }),
+    ]);
+  });
+
+  it('draws a selected lane header in a grid with no stages', () => {
+    const lane: LayoutEntity = { kind: 'lane', laneId: laneNamed('Data').id };
+    const props = { ...layoutOf(1, lanesOnly), selection: lane };
+    const { container } = render(<GridLevel {...props} />);
+
+    expect(tabStops(container)).toStrictEqual([byEntity(lane)]);
+  });
+});

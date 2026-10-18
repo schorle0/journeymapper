@@ -1,5 +1,5 @@
 // The model package's public API: types, Zod schemas, ids, the pure command functions,
-// invariants, lint, diff, diff to commands and impact.
+// invariants, lint, diff, diff to commands, impact, layout, health and freshness.
 export const MODEL_PACKAGE = '@journeymapper/model';
 
 export { apply, applyAll } from './apply/index.js';
@@ -7,11 +7,14 @@ export { applyRecord } from './apply/records.js';
 export type { ApplyRecordResult } from './apply/records.js';
 export * from './diff.js';
 export { diffToCommands } from './diff-to-commands.js';
+export * from './freshness.js';
+export * from './health.js';
 export * from './ids.js';
 export { computeImpact } from './impact.js';
 export type { ImpactInput, ImpactResult } from './impact.js';
 export { checkInvariants, INVARIANT_CODES } from './invariants.js';
 export type { InvariantCode } from './invariants.js';
+export * from './layout/index.js';
 export * from './lint.js';
 export * from './schemas/index.js';
 export { emptyRecords, emptySnapshot } from './snapshot.js';

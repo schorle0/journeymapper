@@ -1,0 +1,28 @@
+/* The grid of zoom levels 1 to 3 (contract 4.3 and B23). The tracks, gaps and padding are set
+   inline from the layout; this file holds the look. Row wrappers take no box of their own, so
+   every header and cell is placed by its explicit grid row and column. */
+.jm-grid {
+  display: grid;
+  box-sizing: border-box;
+}
+
+.jm-grid__row {
+  display: contents;
+}
+
+.jm-cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: var(--jm-color-surface-muted);
+  border-radius: var(--jm-radius-1);
+}
+
+/* Where a dragged card would land (contract 4.7 and 8.6). */
+.jm-drop-indicator {
+  position: absolute;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--jm-color-accent);
+  pointer-events: none;
+}

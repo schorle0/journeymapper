@@ -1,0 +1,64 @@
+/* The app's frame (contract 9.1): the top bar and the status area across the top, then the
+   canvas filling what is left beside the 360 px side panel. The page itself never scrolls: the
+   canvas moves its own camera and the panel scrolls inside itself. */
+.jm-app {
+  /* The containing block for absolutely placed text that is only there for screen readers,
+     wherever it sits in the panel, so it can't stretch the page. `clip` rather than `hidden`, so
+     nothing can scroll the frame itself either. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overflow: clip;
+  background: var(--jm-color-bg);
+}
+
+.jm-app__body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.jm-app__main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Loading, the server out of reach, or no service yet: one calm message under the app's name. */
+.jm-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--jm-space-3);
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: var(--jm-space-6) var(--jm-space-4);
+  text-align: center;
+}
+
+.jm-screen__name {
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 600;
+}
+
+.jm-screen__message {
+  max-width: 40em;
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-lg);
+}
+
+.jm-screen__command {
+  padding: 1px var(--jm-space-1);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text);
+  font-family: var(--jm-font-mono);
+  font-size: 0.95em;
+}

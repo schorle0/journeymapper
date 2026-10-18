@@ -1,0 +1,1322 @@
+import {
+  applyToWorkspace,
+  dropIndicator,
+  emptyWorkspace,
+  isId,
+  LOCAL_USER,
+  routeConnectors,
+} from '@journeymapper/model';
+import type { Command, Id, LayoutEntity, Point, Rect, WorkspaceState } from '@journeymapper/model';
+import { seedId } from '@journeymapper/seed';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
+
+import type { ExpandedCardHistory } from '../details';
+import { moveElementTo } from '../editing/commands';
+import { moveElementBy } from '../editing/moves';
+import { SEED_NOW, seedWorkspace } from '../test/seed-state';
+import {
+  endTransition,
+  initialView,
+  levelLayout,
+  panBy,
+  reconcile,
+  select,
+  setViewport,
+  worldRectToScreen,
+  zoomAt,
+  zoomInto,
+  zoomOut,
+} from '../view';
+import type { Level, ViewState } from '../view';
+import { Canvas } from './Canvas';
+import type { CanvasProps, CanvasSendResult } from './Canvas';
+import { entityDomId } from './dom-ids';
+import { entityRect } from './geometry';
+import { centreOf } from './input';
+import * as canvas from './index';
+
+// The interactive canvas on the frailty demo (contract 7, 8 and 11). jsdom does no layout, so
+// the viewport's box is mocked and every point is worked out from the computed layout; jsdom
+// also loads no CSS, so these tests read the markup, the inline transforms and the view.
+
+// The view model's functions, spied on so the tests can see what the canvas asks of them. They
+// still do the real work.
+vi.mock('../view', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../view')>();
+  return {
+    ...actual,
+    endTransition: vi.fn(actual.endTransition),
+    panBy: vi.fn(actual.panBy),
+    select: vi.fn(actual.select),
+    setViewport: vi.fn(actual.setViewport),
+    zoomAt: vi.fn(actual.zoomAt),
+    zoomInto: vi.fn(actual.zoomInto),
+    zoomOut: vi.fn(actual.zoomOut),
+  };
+});
+
+// --- The seed --------------------------------------------------------------------------------
+
+const workspace = seedWorkspace();
+const SERVICE = Object.keys(workspace.services)[0] ?? '';
+const FRAILTY = seedId('journey.frailty');
+const MEDICINES = seedId('journey.medicines');
+const frailty = workspace.journeys[FRAILTY];
+if (frailty === undefined) {
+  throw new Error('Expected the seed workspace to hold the frailty journey.');
+}
+const { draft } = frailty;
+const VIEWPORT = { width: 1000, height: 800 };
+const NO_HISTORY: ExpandedCardHistory = { entries: [], loading: false, error: null };
+
+function stageId(name: string): Id {
+  const found = Object.values(draft.stages).find((item) => item.name === name);
+  if (found === undefined) throw new Error(`Expected the stage ${name}.`);
+  return found.id;
+}
+function laneId(name: string): Id {
+  const found = Object.values(draft.lanes).find((item) => item.name === name);
+  if (found === undefined) throw new Error(`Expected the lane ${name}.`);
+  return found.id;
+}
+function elementId(title: string): Id {
+  const found = Object.values(draft.elements).find((item) => item.title === title);
+  if (found === undefined) throw new Error(`Expected the element ${title}.`);
+  return found.id;
+}
+function element(title: string): LayoutEntity {
+  return { kind: 'element', elementId: elementId(title) };
+}
+function stage(name: string): LayoutEntity {
+  return { kind: 'stage', stageId: stageId(name) };
+}
+function lane(name: string): LayoutEntity {
+  return { kind: 'lane', laneId: laneId(name) };
+}
+function cell(stageName: string, laneName: string): LayoutEntity {
+  return { kind: 'cell', stageId: stageId(stageName), laneId: laneId(laneName) };
+}
+
+const ACCESS_CARE = stageId('Access care');
+const firstCall = element('Take the first call');
+const urgent = element('Decide how urgent it is');
+const transport = element('Book transport to the clinic');
+const emptyCell = cell('Stay well', 'Support');
+
+/** The fitted view of a level of the frailty journey, as opening the app on its URL gives. */
+function viewAt(level: Level, selection: LayoutEntity | null = null): ViewState {
+  const view = initialView(
+    workspace,
+    {
+      level,
+      serviceId: SERVICE,
+      journeyId: FRAILTY,
+      stageId: ACCESS_CARE,
+      elementId: urgent.kind === 'element' ? urgent.elementId : '',
+    },
+    VIEWPORT,
+  );
+  return selection === null ? view : { ...view, selection };
+}
+
+// --- The harness: the shell's part, in miniature --------------------------------------------
+
+interface Live {
+  view: ViewState;
+  state: WorkspaceState;
+  setView: Dispatch<SetStateAction<ViewState>>;
+  /** A new workspace, reconciled into the view as the shell does. */
+  setState: (next: WorkspaceState) => void;
+}
+
+/** Answers a send; `apply` applies the commands to the harness's workspace, as the server would. */
+type SendImpl = (apply: () => CanvasSendResult) => Promise<CanvasSendResult>;
+
+interface Spies {
+  send: ReturnType<typeof vi.fn<CanvasProps['send']>>;
+  setView: ReturnType<typeof vi.fn<CanvasProps['setView']>>;
+  onRequestDelete: ReturnType<typeof vi.fn<CanvasProps['onRequestDelete']>>;
+  onRequestEdit: ReturnType<typeof vi.fn<CanvasProps['onRequestEdit']>>;
+  onError: ReturnType<typeof vi.fn<CanvasProps['onError']>>;
+}
+
+interface HarnessProps {
+  initialState: WorkspaceState;
+  initialView: ViewState;
+  sendImpl: SendImpl;
+  spies: Spies;
+  history: ExpandedCardHistory;
+  onLive: (live: Live) => void;
+}
+
+function Harness({
+  initialState,
+  initialView: first,
+  sendImpl,
+  spies,
+  history,
+  onLive,
+}: HarnessProps) {
+  const [state, setStateNow] = useState(initialState);
+  const [view, setView] = useState(first);
+  const latestState = useRef(initialState);
+  const setState = useCallback((next: WorkspaceState) => {
+    const previous = latestState.current;
+    latestState.current = next;
+    setStateNow(next);
+    setView((current) => reconcile(current, next, previous));
+  }, []);
+  useLayoutEffect(() => {
+    onLive({ view, state, setView, setState });
+  }, [onLive, view, state, setState]);
+  return (
+    <Canvas
+      state={state}
+      view={view}
+      setView={(update) => {
+        spies.setView(update);
+        setView(update);
+      }}
+      now={SEED_NOW}
+      send={(journeyId, commands) => {
+        void spies.send(journeyId, commands);
+        return sendImpl(() => {
+          const result = applyToWorkspace(latestState.current, journeyId, commands, LOCAL_USER);
+          if (!result.ok) {
+            return { ok: false, message: result.error.message };
+          }
+          setState(result.state);
+          return { ok: true };
+        });
+      }}
+      onRequestDelete={spies.onRequestDelete}
+      onRequestEdit={spies.onRequestEdit}
+      onError={spies.onError}
+      expandedHistory={history}
+    />
+  );
+}
+
+const applyNow: SendImpl = (apply) => Promise.resolve(apply());
+
+function setup(
+  view: ViewState,
+  options: { state?: WorkspaceState; sendImpl?: SendImpl; history?: ExpandedCardHistory } = {},
+) {
+  const spies: Spies = {
+    send: vi.fn<CanvasProps['send']>(),
+    setView: vi.fn<CanvasProps['setView']>(),
+    onRequestDelete: vi.fn<CanvasProps['onRequestDelete']>(),
+    onRequestEdit: vi.fn<CanvasProps['onRequestEdit']>(),
+    onError: vi.fn<CanvasProps['onError']>(),
+  };
+  let live: Live | undefined;
+  const result = render(
+    <Harness
+      initialState={options.state ?? workspace}
+      initialView={view}
+      sendImpl={options.sendImpl ?? applyNow}
+      spies={spies}
+      history={options.history ?? NO_HISTORY}
+      onLive={(next) => {
+        live = next;
+      }}
+    />,
+  );
+  const viewport = result.container.querySelector<HTMLElement>('.jm-canvas');
+  if (viewport === null) throw new Error('Expected the canvas viewport.');
+  const current = (): Live => {
+    if (live === undefined) throw new Error('Expected the harness to have rendered.');
+    return live;
+  };
+  return { ...result, spies, viewport, live: current, view: () => current().view };
+}
+
+// --- DOM and pointer helpers ----------------------------------------------------------------
+
+let viewportBox = { left: 0, top: 0, width: VIEWPORT.width, height: VIEWPORT.height };
+
+class FakeResizeObserver {
+  static latest: FakeResizeObserver | null = null;
+  readonly callback: ResizeObserverCallback;
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    FakeResizeObserver.latest = this;
+  }
+  observe(): void {
+    // Nothing to watch: tests call `resize`.
+  }
+  unobserve(): void {
+    // As above.
+  }
+  disconnect(): void {
+    // As above.
+  }
+  resize(): void {
+    this.callback([], this);
+  }
+}
+
+function byEntity(entity: LayoutEntity, suffix = ''): HTMLElement {
+  const found = document.getElementById(entityDomId(entity) + suffix);
+  if (found === null) throw new Error(`Expected the node ${entityDomId(entity)}${suffix}.`);
+  return found;
+}
+
+/** The world rect of an entity in the view's own level, on screen. */
+function screenRect(view: ViewState, entity: LayoutEntity, state = workspace): Rect {
+  const layout = levelLayout(state, view.level, view.focus);
+  const rect = layout === null ? null : entityRect(layout, entity);
+  if (rect === null) throw new Error(`Expected the level to show ${entityDomId(entity)}.`);
+  return worldRectToScreen(view.camera, rect);
+}
+function screenCentre(view: ViewState, entity: LayoutEntity, state = workspace): Point {
+  return centreOf(screenRect(view, entity, state));
+}
+
+/** A point over nothing at all: left of the grid's lane headers, above the service rows. */
+const NOWHERE: Point = { x: 2, y: 2 };
+
+type PointerKind = 'pointerDown' | 'pointerMove' | 'pointerUp';
+function pointer(
+  type: PointerKind,
+  target: Element,
+  point: Point,
+  init: { pointerId?: number; pointerType?: string } = {},
+): boolean {
+  return fireEvent[type](target, {
+    clientX: point.x + viewportBox.left,
+    clientY: point.y + viewportBox.top,
+    pointerId: init.pointerId ?? 1,
+    pointerType: init.pointerType ?? 'mouse',
+    button: 0,
+    buttons: type === 'pointerUp' ? 0 : 1,
+    isPrimary: (init.pointerId ?? 1) === 1,
+  });
+}
+/** Presses and releases at a point without moving: a click. */
+function click(target: Element, point: Point): void {
+  pointer('pointerDown', target, point);
+  pointer('pointerUp', target, point);
+}
+function doubleClick(target: Element, point: Point): boolean {
+  click(target, point);
+  click(target, point);
+  return fireEvent.doubleClick(target, {
+    clientX: point.x + viewportBox.left,
+    clientY: point.y + viewportBox.top,
+  });
+}
+
+/** Presses a key where focus is; false when the canvas cancelled it. */
+function press(
+  key: string,
+  modifiers: Partial<Record<'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey', boolean>> = {},
+): boolean {
+  const target = document.activeElement ?? document.body;
+  return fireEvent.keyDown(target, { key, ...modifiers });
+}
+function focusOn(node: HTMLElement): void {
+  act(() => {
+    node.focus();
+  });
+}
+
+/** Lets sends resolve and the work after them run. */
+async function flush(): Promise<void> {
+  await act(async () => {
+    for (let step = 0; step < 10; step += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+function stubReducedMotion(matches: boolean): void {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  );
+}
+
+let consoleError: MockInstance<typeof console.error>;
+beforeEach(() => {
+  viewportBox = { left: 0, top: 0, width: VIEWPORT.width, height: VIEWPORT.height };
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const box = this.classList.contains('jm-canvas')
+      ? viewportBox
+      : { left: 0, top: 0, width: 0, height: 0 };
+    return {
+      x: box.left,
+      y: box.top,
+      left: box.left,
+      top: box.top,
+      width: box.width,
+      height: box.height,
+      right: box.left + box.width,
+      bottom: box.top + box.height,
+      toJSON: () => box,
+    };
+  });
+  consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  // React reports bad props, keys, nesting and updates outside act through console.error.
+  expect(consoleError).not.toHaveBeenCalled();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+// --- The tests ------------------------------------------------------------------------------
+
+describe('the public API', () => {
+  it('exports the canvas and its DOM ids', () => {
+    expect(Object.keys(canvas).sort()).toStrictEqual(['Canvas', 'entityDomId', 'sameEntity']);
+  });
+
+  it('has the props of the brief', () => {
+    expectTypeOf<CanvasSendResult>().toEqualTypeOf<{ ok: true } | { ok: false; message: string }>();
+    expectTypeOf<CanvasProps>().toEqualTypeOf<{
+      state: WorkspaceState;
+      view: ViewState;
+      setView: (update: (view: ViewState) => ViewState) => void;
+      now: string;
+      send: (journeyId: Id, commands: Command[]) => Promise<CanvasSendResult>;
+      onRequestDelete: (entity: LayoutEntity) => void;
+      onRequestEdit: (elementId: Id) => void;
+      onError: (message: string) => void;
+      expandedHistory: ExpandedCardHistory;
+    }>();
+  });
+});
+
+describe('the viewport', () => {
+  it('is a labelled region outside the tab order that clips and owns touch', () => {
+    const { viewport } = setup(viewAt(1));
+    expect(viewport).toHaveAttribute('role', 'region');
+    expect(viewport).toHaveAccessibleName('Blueprint canvas');
+    expect(viewport).toHaveAttribute('tabindex', '-1');
+    expect(viewport).toHaveAccessibleDescription(/Arrow keys move the selection/);
+  });
+
+  it('measures itself on mount and on every resize', () => {
+    const h = setup({ ...viewAt(1), viewport: { width: 0, height: 0 } });
+    expect(setViewport).toHaveBeenCalled();
+    expect(h.view().viewport).toStrictEqual(VIEWPORT);
+
+    viewportBox = { ...viewportBox, width: 640, height: 480 };
+    act(() => {
+      FakeResizeObserver.latest?.resize();
+    });
+    expect(h.view().viewport).toStrictEqual({ width: 640, height: 480 });
+  });
+
+  it('draws nothing when there is nothing to show', () => {
+    const empty = emptyWorkspace();
+    const { viewport } = setup(initialView(empty, { level: 0 }, VIEWPORT), { state: empty });
+    expect(viewport).toBeEmptyDOMElement();
+  });
+});
+
+describe('the world layer', () => {
+  function transformOf(camera: { scale: number; x: number; y: number }): string {
+    return `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+  }
+
+  it('follows the camera, from the top left corner', () => {
+    const h = setup(viewAt(1));
+    const layer = h.container.querySelector<HTMLElement>('.jm-canvas__layer--current');
+    expect(layer?.style.transform).toBe(transformOf(h.view().camera));
+    expect(layer?.style.transformOrigin).toBe('0 0');
+
+    act(() => {
+      h.live().setView((v) => panBy(v, 40, -15));
+    });
+    expect(layer?.style.transform).toBe(transformOf(h.view().camera));
+    expect(h.view().camera.x).toBeCloseTo(viewAt(1).camera.x + 40, 9);
+  });
+
+  it('draws the service at level 0', () => {
+    const { container } = setup(viewAt(0));
+    const layer = container.querySelector('.jm-canvas__layer--current');
+    expect(layer?.querySelector('.jm-level--0')).not.toBeNull();
+    expect(byEntity({ kind: 'journey', journeyId: FRAILTY })).toHaveAttribute('role', 'button');
+    expect(byEntity({ kind: 'journey', journeyId: MEDICINES })).toBeInTheDocument();
+  });
+
+  it('draws the whole journey with its connectors at level 1', () => {
+    const { container } = setup(viewAt(1));
+    expect(container.querySelector('.jm-level--1')).not.toBeNull();
+    const layout = levelLayout(workspace, 1, viewAt(1).focus);
+    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    const expected = routeConnectors(layout.layout, Object.values(draft.links));
+    expect(expected.length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('.jm-connector')).toHaveLength(expected.length);
+    expect(container.querySelectorAll('[data-entity="element"]')).toHaveLength(27);
+  });
+
+  it('draws the focus stage at level 2', () => {
+    const { container } = setup(viewAt(2));
+    expect(container.querySelector('.jm-level--2')).not.toBeNull();
+    expect(container.querySelectorAll('[data-entity="stage"]')).toHaveLength(1);
+    expect(byEntity(stage('Access care'))).toBeInTheDocument();
+  });
+
+  it('draws the focus element expanded at level 3, with the history the shell loaded', () => {
+    const { container } = setup(viewAt(3), {
+      history: { entries: null, loading: true, error: null },
+    });
+    expect(container.querySelector('.jm-level--3')).not.toBeNull();
+    const card = byEntity(urgent);
+    expect(card).toHaveClass('jm-card--expanded');
+    expect(card).toHaveTextContent('Loading history…');
+  });
+});
+
+describe('the cross-fade', () => {
+  it('fades the old level out under the new one, then ends the transition', () => {
+    vi.useFakeTimers();
+    const h = setup(viewAt(1, stage('Access care')));
+    focusOn(byEntity(stage('Access care')));
+
+    press('Enter');
+
+    const view = h.view();
+    expect(view.level).toBe(2);
+    const transition = view.transition;
+    if (transition === null) throw new Error('Expected a transition.');
+    const leaving = h.container.querySelector<HTMLElement>('.jm-canvas__layer--leaving');
+    if (leaving === null) throw new Error('Expected the fading layer.');
+    expect(leaving).toHaveAttribute('inert');
+    expect(leaving).toHaveAttribute('aria-hidden', 'true');
+    expect(leaving.style.transform).toBe(
+      `translate(${transition.from.camera.x}px, ${transition.from.camera.y}px) scale(${transition.from.camera.scale})`,
+    );
+    // The old level's ids carry the suffix, so the new level's stay unique.
+    expect(leaving.querySelector('.jm-level--1')).not.toBeNull();
+    expect(leaving.querySelector(`#${entityDomId(stage('Stay well'))}-out`)).not.toBeNull();
+    expect(leaving.querySelector('[id]:not([id$="-out"])')).toBeNull();
+    const current = h.container.querySelector('.jm-canvas__layer--current');
+    expect(current).toHaveClass('jm-canvas__layer--entering-odd');
+    expect(current?.querySelector('.jm-level--2')).not.toBeNull();
+    expect(byEntity(stage('Access care')).closest('.jm-canvas__layer--current')).toBe(current);
+
+    act(() => {
+      vi.advanceTimersByTime(159);
+    });
+    expect(h.container.querySelector('.jm-canvas__layer--leaving')).not.toBeNull();
+    expect(endTransition).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(endTransition).toHaveBeenCalledWith(expect.anything(), transition.id);
+    expect(h.view().transition).toBeNull();
+    expect(h.container.querySelector('.jm-canvas__layer--leaving')).toBeNull();
+    expect(current).not.toHaveClass('jm-canvas__layer--entering-odd');
+  });
+
+  it('ends at once and animates nothing with reduced motion', () => {
+    stubReducedMotion(true);
+    const h = setup(viewAt(1, stage('Access care')));
+    focusOn(byEntity(stage('Access care')));
+
+    press('Enter');
+
+    expect(h.view().level).toBe(2);
+    expect(endTransition).toHaveBeenCalledTimes(1);
+    expect(h.view().transition).toBeNull();
+    expect(h.container.querySelector('.jm-canvas__layer--leaving')).toBeNull();
+    expect(h.container.querySelector('[class*="entering"]')).toBeNull();
+  });
+});
+
+describe('the wheel', () => {
+  it('zooms at the pointer with Ctrl, by exp(−deltaY × 0.002), and cancels the page zoom', () => {
+    const h = setup(viewAt(1));
+    const before = h.view();
+
+    const notCancelled = fireEvent.wheel(h.viewport, {
+      deltaY: 100,
+      ctrlKey: true,
+      clientX: 300,
+      clientY: 200,
+    });
+
+    expect(notCancelled).toBe(false);
+    expect(zoomAt).toHaveBeenCalledWith(before, workspace, Math.exp(-100 * 0.002), {
+      x: 300,
+      y: 200,
+    });
+    expect(h.view().camera.scale).toBeCloseTo(before.camera.scale * Math.exp(-0.2), 12);
+  });
+
+  it('zooms with Cmd too, measuring the pointer from the viewport corner', () => {
+    viewportBox = { ...viewportBox, left: 100, top: 50 };
+    const h = setup(viewAt(1));
+    const before = h.view();
+
+    fireEvent.wheel(h.viewport, { deltaY: -50, metaKey: true, clientX: 400, clientY: 250 });
+
+    expect(zoomAt).toHaveBeenCalledWith(before, workspace, Math.exp(50 * 0.002), {
+      x: 300,
+      y: 200,
+    });
+  });
+
+  it('pans without a modifier, and cancels the page scroll', () => {
+    const h = setup(viewAt(1));
+    const before = h.view().camera;
+
+    const notCancelled = fireEvent.wheel(h.viewport, { deltaX: 10, deltaY: 30 });
+
+    expect(notCancelled).toBe(false);
+    expect(zoomAt).not.toHaveBeenCalled();
+    expect(panBy).toHaveBeenCalledWith(expect.anything(), -10, -30);
+    expect(h.view().camera).toStrictEqual({ ...before, x: before.x - 10, y: before.y - 30 });
+  });
+
+  it('zooms from level 0 to level 3 over a segment, then a card', () => {
+    const h = setup(viewAt(0));
+    // Within a level the point stays over the same world point, so it stays over the entity.
+    const zoomIn = (point: Point) => {
+      const level = h.view().level;
+      for (let step = 0; step < 40 && h.view().level === level; step += 1) {
+        fireEvent.wheel(h.viewport, {
+          deltaY: -100,
+          ctrlKey: true,
+          clientX: point.x,
+          clientY: point.y,
+        });
+      }
+    };
+    const segment: LayoutEntity = { kind: 'segment', journeyId: FRAILTY, stageId: ACCESS_CARE };
+    zoomIn(screenCentre(h.view(), segment));
+    expect(h.view().level).toBe(1);
+    zoomIn(screenCentre(h.view(), urgent));
+    expect(h.view().level).toBe(2);
+    zoomIn(screenCentre(h.view(), urgent));
+    expect(h.view().level).toBe(3);
+    expect(h.view().focus.elementId).toBe(urgent.kind === 'element' ? urgent.elementId : '');
+  });
+});
+
+describe('clicking', () => {
+  it('selects what hit testing finds under the pointer, not the DOM target', () => {
+    const h = setup(viewAt(1));
+    // Dispatched on the viewport itself, so only the coordinates can say which card it is.
+    click(h.viewport, screenCentre(h.view(), firstCall));
+    expect(h.view().selection).toStrictEqual(firstCall);
+    expect(select).toHaveBeenCalledWith(expect.anything(), workspace, firstCall);
+    expect(document.activeElement).toBe(byEntity(firstCall));
+  });
+
+  it('selects a cell by its padding', () => {
+    const h = setup(viewAt(1));
+    const rect = screenRect(h.view(), cell('Access care', 'Frontstage'));
+    click(h.viewport, { x: rect.x + 2, y: rect.y + 2 });
+    expect(h.view().selection).toStrictEqual(cell('Access care', 'Frontstage'));
+  });
+
+  it('selects nothing on empty space, and keeps focus in the canvas', () => {
+    const h = setup(viewAt(1, firstCall));
+    click(h.viewport, NOWHERE);
+    expect(h.view().selection).toBeNull();
+    expect(document.activeElement).toBe(h.viewport);
+  });
+
+  it('selects the journey of a segment at level 0', () => {
+    const h = setup(viewAt(0));
+    const medicinesStage = Object.values(workspace.journeys[MEDICINES]?.draft.stages ?? {})[0];
+    if (medicinesStage === undefined) throw new Error('Expected a stage.');
+    const segment: LayoutEntity = {
+      kind: 'segment',
+      journeyId: MEDICINES,
+      stageId: medicinesStage.id,
+    };
+    click(h.viewport, screenCentre(h.view(), segment));
+    expect(h.view().selection).toStrictEqual({ kind: 'journey', journeyId: MEDICINES });
+    expect(document.activeElement).toBe(byEntity({ kind: 'journey', journeyId: MEDICINES }));
+  });
+
+  it('moves focus in from outside, because the change came from a click in the canvas', () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const h = setup(viewAt(1));
+    focusOn(outside);
+
+    click(h.viewport, screenCentre(h.view(), urgent));
+
+    expect(document.activeElement).toBe(byEntity(urgent));
+    outside.remove();
+  });
+
+  it('pans when a press on empty canvas moves, and then selects nothing', () => {
+    const h = setup(viewAt(1, firstCall));
+    const before = h.view().camera;
+    pointer('pointerDown', h.viewport, NOWHERE);
+    pointer('pointerMove', h.viewport, { x: NOWHERE.x + 2, y: NOWHERE.y + 1 });
+    expect(h.view().camera).toStrictEqual(before);
+    pointer('pointerMove', h.viewport, { x: NOWHERE.x + 10, y: NOWHERE.y + 5 });
+    expect(h.view().camera).toStrictEqual({ ...before, x: before.x + 10, y: before.y + 5 });
+    pointer('pointerMove', h.viewport, { x: NOWHERE.x + 30, y: NOWHERE.y + 5 });
+    pointer('pointerUp', h.viewport, { x: NOWHERE.x + 30, y: NOWHERE.y + 5 });
+    expect(h.view().camera).toStrictEqual({ ...before, x: before.x + 30, y: before.y + 5 });
+    expect(h.view().selection).toStrictEqual(firstCall);
+  });
+
+  it('pinches with two fingers: zooms around their midpoint by the ratio of their spread', () => {
+    const h = setup(viewAt(1));
+    const touch = { pointerType: 'touch' };
+    pointer('pointerDown', h.viewport, { x: 400, y: 400 }, { ...touch, pointerId: 1 });
+    pointer('pointerDown', h.viewport, { x: 500, y: 400 }, { ...touch, pointerId: 2 });
+    pointer('pointerMove', h.viewport, { x: 600, y: 400 }, { ...touch, pointerId: 2 });
+
+    expect(zoomAt).toHaveBeenCalledWith(expect.anything(), workspace, 2, { x: 500, y: 400 });
+    expect(h.view().camera.scale).toBeCloseTo(viewAt(1).camera.scale * 2, 9);
+
+    pointer('pointerUp', h.viewport, { x: 600, y: 400 }, { ...touch, pointerId: 2 });
+    pointer('pointerUp', h.viewport, { x: 400, y: 400 }, { ...touch, pointerId: 1 });
+    // No click: the pinch selected nothing.
+    expect(h.view().selection).toBeNull();
+  });
+});
+
+describe('double-clicking', () => {
+  it('zooms one level deeper at the pointer, just past the top scale', () => {
+    const h = setup(viewAt(1));
+    const point = screenCentre(h.view(), firstCall);
+
+    const notCancelled = doubleClick(h.viewport, point);
+
+    expect(notCancelled).toBe(true);
+    const scale = viewAt(1).camera.scale;
+    expect(zoomAt).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 1 }),
+      workspace,
+      (2 / scale) * 1.0001,
+      point,
+    );
+    expect(h.view().level).toBe(2);
+    expect(h.view().focus.stageId).toBe(ACCESS_CARE);
+  });
+
+  it('edits the expanded card at level 3', () => {
+    const h = setup(viewAt(3));
+    doubleClick(h.viewport, screenCentre(h.view(), urgent));
+    expect(h.spies.onRequestEdit).toHaveBeenCalledWith(
+      urgent.kind === 'element' ? urgent.elementId : '',
+    );
+    expect(zoomAt).not.toHaveBeenCalled();
+    expect(h.view().level).toBe(3);
+  });
+
+  it('only clamps elsewhere at level 3', () => {
+    const h = setup(viewAt(3));
+    doubleClick(h.viewport, NOWHERE);
+    expect(h.spies.onRequestEdit).not.toHaveBeenCalled();
+    expect(zoomAt).toHaveBeenCalled();
+    expect(h.view().level).toBe(3);
+  });
+
+  it('does nothing after a press that panned', () => {
+    const h = setup(viewAt(1));
+    pointer('pointerDown', h.viewport, NOWHERE);
+    pointer('pointerMove', h.viewport, { x: 40, y: 40 });
+    pointer('pointerUp', h.viewport, { x: 40, y: 40 });
+    fireEvent.doubleClick(h.viewport, { clientX: 40, clientY: 40 });
+    expect(zoomAt).not.toHaveBeenCalled();
+  });
+});
+
+describe('arrow keys', () => {
+  it('move between journeys at level 0, with focus', () => {
+    const h = setup(viewAt(0, { kind: 'journey', journeyId: FRAILTY }));
+    focusOn(byEntity({ kind: 'journey', journeyId: FRAILTY }));
+
+    expect(press('ArrowDown')).toBe(false);
+    expect(h.view().selection).toStrictEqual({ kind: 'journey', journeyId: MEDICINES });
+    expect(document.activeElement).toBe(byEntity({ kind: 'journey', journeyId: MEDICINES }));
+
+    // Left and right are no change, but still the canvas's keys.
+    expect(press('ArrowLeft')).toBe(false);
+    expect(h.view().selection).toStrictEqual({ kind: 'journey', journeyId: MEDICINES });
+  });
+
+  it('move the selection through the grid at level 1, with focus', () => {
+    const h = setup(viewAt(1, firstCall));
+    focusOn(byEntity(firstCall));
+
+    expect(press('ArrowDown')).toBe(false);
+    expect(h.view().selection).toStrictEqual(urgent);
+    expect(document.activeElement).toBe(byEntity(urgent));
+
+    press('ArrowUp');
+    press('ArrowUp');
+    expect(h.view().selection).toStrictEqual(element('Ask for help'));
+    press('ArrowUp');
+    expect(h.view().selection).toStrictEqual(stage('Access care'));
+    expect(document.activeElement).toBe(byEntity(stage('Access care')));
+  });
+
+  it('select the first stage header from the viewport with nothing selected', () => {
+    const h = setup(viewAt(1));
+    focusOn(h.viewport);
+    press('ArrowRight');
+    expect(h.view().selection).toStrictEqual(stage('Stay well'));
+    expect(document.activeElement).toBe(byEntity(stage('Stay well')));
+  });
+
+  it('change the focus stage at level 2', () => {
+    const h = setup(viewAt(2, firstCall));
+    focusOn(byEntity(firstCall));
+
+    press('ArrowRight');
+
+    expect(h.view().level).toBe(2);
+    expect(h.view().focus.stageId).toBe(stageId('Cared for'));
+    expect(h.view().selection).toStrictEqual(element('Check medicines at home'));
+    expect(document.activeElement).toBe(byEntity(element('Check medicines at home')));
+  });
+
+  it('change the expanded element at level 3', () => {
+    const h = setup(viewAt(3));
+    focusOn(byEntity(urgent));
+
+    press('ArrowDown');
+
+    expect(h.view().level).toBe(3);
+    expect(h.view().focus.elementId).toBe(transport.kind === 'element' ? transport.elementId : '');
+    expect(byEntity(transport)).toHaveClass('jm-card--expanded');
+    expect(document.activeElement).toBe(byEntity(transport));
+  });
+
+  it('pan the least that brings an off-screen selection back with a 24px margin', () => {
+    const view: ViewState = {
+      ...viewAt(1, element('Tell the team what matters')),
+      camera: { scale: 1, x: 0, y: 0 },
+    };
+    const h = setup(view);
+    focusOn(byEntity(element('Tell the team what matters')));
+    const target = element('Say when things get harder');
+    expect(screenRect(view, target).x + screenRect(view, target).width).toBeGreaterThan(976);
+
+    press('ArrowRight');
+
+    expect(h.view().selection).toStrictEqual(target);
+    const after = screenRect(h.view(), target);
+    expect(after.x + after.width).toBeCloseTo(VIEWPORT.width - 24, 9);
+    expect(h.view().camera.y).toBe(0);
+  });
+
+  it('are left alone with Ctrl, and inside the expanded card body', () => {
+    const h = setup(viewAt(3));
+    focusOn(byEntity(urgent));
+    expect(press('ArrowDown', { ctrlKey: true })).toBe(true);
+
+    const body = byEntity(urgent).querySelector<HTMLElement>('.jm-card__body');
+    if (body === null) throw new Error('Expected the card body.');
+    focusOn(body);
+    expect(press('ArrowDown')).toBe(true);
+    expect(h.view().selection).toStrictEqual(urgent);
+  });
+});
+
+describe('Alt + arrow keys', () => {
+  it('send the move of the selected element', async () => {
+    const h = setup(viewAt(1, firstCall));
+    focusOn(byEntity(firstCall));
+
+    expect(press('ArrowDown', { altKey: true })).toBe(false);
+
+    const id = firstCall.kind === 'element' ? firstCall.elementId : '';
+    expect(h.spies.send).toHaveBeenCalledWith(FRAILTY, [moveElementBy(draft, id, 'down')]);
+    await flush();
+    const moved = h.live().state.journeys[FRAILTY]?.draft.elements[id];
+    expect(moved?.laneId).toBe(laneId('Backstage'));
+    expect(h.view().selection).toStrictEqual(firstCall);
+    expect(document.activeElement).toBe(byEntity(firstCall));
+    expect(h.spies.onError).not.toHaveBeenCalled();
+  });
+
+  it('pass a rejection to onError', async () => {
+    const h = setup(viewAt(1, firstCall), {
+      sendImpl: () => Promise.resolve({ ok: false, message: 'That lane is for agents only.' }),
+    });
+    focusOn(byEntity(firstCall));
+
+    press('ArrowRight', { altKey: true });
+    await flush();
+
+    expect(h.spies.onError).toHaveBeenCalledWith('That lane is for agents only.');
+  });
+
+  it('send nothing at the edge or without an element, but still keep the key', () => {
+    const h = setup(viewAt(1, element('Ask for help')));
+    focusOn(byEntity(element('Ask for help')));
+    // The first lane: nowhere to go up.
+    expect(press('ArrowUp', { altKey: true })).toBe(false);
+    act(() => {
+      h.live().setView((v) => ({ ...v, selection: stage('Access care') }));
+    });
+    expect(press('ArrowDown', { altKey: true })).toBe(false);
+    expect(h.spies.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('Enter and Esc', () => {
+  it('Enter zooms into the selection at levels 0 to 2', () => {
+    const h = setup(viewAt(0, { kind: 'journey', journeyId: FRAILTY }));
+    focusOn(byEntity({ kind: 'journey', journeyId: FRAILTY }));
+
+    expect(press('Enter')).toBe(false);
+    expect(zoomInto).toHaveBeenCalled();
+    expect(h.view().level).toBe(1);
+
+    act(() => {
+      h.live().setView((v) => ({ ...v, selection: firstCall }));
+    });
+    press('Enter');
+    // A card goes straight to level 3.
+    expect(h.view().level).toBe(3);
+    expect(document.activeElement).toBe(byEntity(firstCall));
+  });
+
+  it('Enter edits at level 3 with the expanded element selected', () => {
+    const h = setup(viewAt(3));
+    focusOn(byEntity(urgent));
+    expect(press('Enter')).toBe(false);
+    expect(h.spies.onRequestEdit).toHaveBeenCalledWith(
+      urgent.kind === 'element' ? urgent.elementId : '',
+    );
+    expect(zoomInto).not.toHaveBeenCalled();
+  });
+
+  it('Esc zooms out one level, keeping focus on the selection', () => {
+    const h = setup(viewAt(3));
+    focusOn(byEntity(urgent));
+
+    expect(press('Escape')).toBe(false);
+    expect(zoomOut).toHaveBeenCalled();
+    expect(h.view().level).toBe(2);
+    expect(h.view().selection).toStrictEqual(urgent);
+    expect(document.activeElement).toBe(byEntity(urgent));
+
+    press('Escape');
+    expect(h.view().level).toBe(1);
+    press('Escape');
+    expect(h.view().level).toBe(0);
+    expect(document.activeElement).toBe(byEntity({ kind: 'journey', journeyId: FRAILTY }));
+    expect(press('Escape')).toBe(false);
+    expect(h.view().level).toBe(0);
+  });
+});
+
+describe('+ and -', () => {
+  it('zoom by 1.25 around the selection when it is on screen', () => {
+    const h = setup(viewAt(1, firstCall));
+    focusOn(byEntity(firstCall));
+    const before = h.view();
+
+    expect(press('+')).toBe(false);
+    expect(zoomAt).toHaveBeenCalledWith(before, workspace, 1.25, screenCentre(before, firstCall));
+
+    const next = h.view();
+    press('=');
+    expect(zoomAt).toHaveBeenLastCalledWith(next, workspace, 1.25, screenCentre(next, firstCall));
+  });
+
+  it('zoom by 0.8 around the viewport centre with nothing selected', () => {
+    const h = setup(viewAt(1));
+    focusOn(h.viewport);
+    const before = h.view();
+
+    expect(press('-')).toBe(false);
+    expect(zoomAt).toHaveBeenCalledWith(before, workspace, 0.8, { x: 500, y: 400 });
+  });
+});
+
+describe('Delete and Backspace', () => {
+  it.each([
+    ['an element', firstCall],
+    ['a stage', stage('Access care')],
+    ['a lane', lane('Support')],
+  ])('ask the shell to delete %s', (_, entity) => {
+    const h = setup(viewAt(1, entity));
+    focusOn(byEntity(entity));
+    expect(press('Delete')).toBe(false);
+    expect(h.spies.onRequestDelete).toHaveBeenCalledWith(entity);
+    expect(press('Backspace')).toBe(false);
+    expect(h.spies.onRequestDelete).toHaveBeenCalledTimes(2);
+  });
+
+  it('do nothing for a cell or a journey', () => {
+    const h = setup(viewAt(1, cell('Access care', 'Frontstage')));
+    focusOn(byEntity(cell('Access care', 'Frontstage')));
+    press('Delete');
+    expect(h.spies.onRequestDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe('keys that are not the canvas’s', () => {
+  it('leaves Ctrl + Z and Ctrl + Y to the shell', () => {
+    const h = setup(viewAt(1, firstCall));
+    focusOn(byEntity(firstCall));
+    h.spies.setView.mockClear();
+    expect(press('z', { ctrlKey: true })).toBe(true);
+    expect(press('y', { ctrlKey: true })).toBe(true);
+    expect(press('Z', { metaKey: true, shiftKey: true })).toBe(true);
+    expect(h.spies.setView).not.toHaveBeenCalled();
+    expect(h.spies.send).not.toHaveBeenCalled();
+    expect(h.view().selection).toStrictEqual(firstCall);
+  });
+});
+
+describe('adding with N', () => {
+  function openInput(selection: LayoutEntity = firstCall, level: 1 | 2 = 1) {
+    const h = setup(viewAt(level, selection));
+    focusOn(byEntity(selection));
+    expect(press('n')).toBe(false);
+    return { ...h, input: screen.getByLabelText('New element title') };
+  }
+
+  it('opens a labelled, focused input at the insertion point', () => {
+    const h = openInput();
+    expect(h.input).toHaveFocus();
+    const layout = levelLayout(workspace, 1, h.view().focus);
+    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    const line = dropIndicator(
+      layout.layout,
+      { stageId: ACCESS_CARE, laneId: laneId('Frontstage'), slot: 1 },
+      '',
+    );
+    const box = h.input.closest<HTMLElement>('.jm-canvas-add');
+    expect(box?.closest('.jm-canvas__layer--current')).not.toBeNull();
+    expect(box?.style.left).toBe(`${line?.x}px`);
+    expect(box?.style.top).toBe(`${line?.y}px`);
+    expect(box?.style.width).toBe(`${line?.width}px`);
+    // The insertion line shows too.
+    expect(h.container.querySelector('.jm-drop-indicator')).not.toBeNull();
+  });
+
+  it('keeps the input open with a message for a blank title', async () => {
+    const user = userEvent.setup();
+    const h = openInput();
+    await user.type(h.input, '   {Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent('Give the element a title.');
+    expect(h.input).toBeInTheDocument();
+    expect(h.input).toHaveAttribute('aria-invalid', 'true');
+    expect(h.input).toHaveAccessibleDescription('Give the element a title.');
+    expect(h.spies.send).not.toHaveBeenCalled();
+  });
+
+  it('sends the new element on Enter, then selects and focuses it', async () => {
+    const user = userEvent.setup();
+    const h = openInput();
+    await user.type(h.input, ' Call back the next day {Enter}');
+    await flush();
+
+    expect(h.spies.send).toHaveBeenCalledTimes(1);
+    const [journeyId, commands] = h.spies.send.mock.calls[0] ?? [];
+    expect(journeyId).toBe(FRAILTY);
+    const command = commands?.[0];
+    if (command?.type !== 'addElement') throw new Error('Expected an addElement command.');
+    expect(command.element).toMatchObject({
+      stageId: ACCESS_CARE,
+      laneId: laneId('Frontstage'),
+      slot: 1,
+      type: 'action',
+      title: 'Call back the next day',
+      freshness: { verifiedBy: LOCAL_USER },
+    });
+    expect(isId(command.element.id)).toBe(true);
+    expect(Number.isNaN(Date.parse(command.element.freshness.verifiedAt))).toBe(false);
+
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+    const added: LayoutEntity = { kind: 'element', elementId: command.element.id };
+    expect(h.view().selection).toStrictEqual(added);
+    expect(document.activeElement).toBe(byEntity(added));
+  });
+
+  it('adds at the end of a selected cell', async () => {
+    const user = userEvent.setup();
+    const h = openInput(emptyCell);
+    await user.type(h.input, 'Join a walking group{Enter}');
+    const command = h.spies.send.mock.calls[0]?.[1][0];
+    expect(command).toMatchObject({
+      type: 'addElement',
+      element: { stageId: stageId('Stay well'), laneId: laneId('Support'), slot: 0 },
+    });
+    await flush();
+  });
+
+  it('shows a rejection next to the input and keeps it open', async () => {
+    const user = userEvent.setup();
+    const h = setup(viewAt(2, firstCall), {
+      sendImpl: () => Promise.resolve({ ok: false, message: 'The server said no.' }),
+    });
+    focusOn(byEntity(firstCall));
+    press('n');
+    const input = screen.getByLabelText('New element title');
+    await user.type(input, 'Ring back{Enter}');
+    await flush();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The server said no.');
+    expect(input).toHaveValue('Ring back');
+    expect(input).toHaveFocus();
+    expect(h.spies.onError).not.toHaveBeenCalled();
+  });
+
+  it('closes on Esc with nothing sent, and focus back on the selection', async () => {
+    const user = userEvent.setup();
+    const h = openInput();
+    await user.type(h.input, 'Never mind{Escape}');
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+    expect(h.spies.send).not.toHaveBeenCalled();
+    expect(h.view().level).toBe(1);
+    expect(document.activeElement).toBe(byEntity(firstCall));
+  });
+
+  it('closes when focus leaves it', () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const h = openInput();
+    focusOn(outside);
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+    expect(h.spies.send).not.toHaveBeenCalled();
+    outside.remove();
+  });
+
+  it('keeps the canvas’s keys out of the input', async () => {
+    const user = userEvent.setup();
+    const h = openInput();
+    await user.type(h.input, 'a-b+c{ArrowLeft}');
+    expect(h.input).toHaveValue('a-b+c');
+    expect(zoomAt).not.toHaveBeenCalled();
+    expect(h.view().selection).toStrictEqual(firstCall);
+  });
+
+  it('is not there at levels 0 and 3, or without an insertion point', () => {
+    const h = setup(viewAt(3));
+    focusOn(byEntity(urgent));
+    expect(press('n')).toBe(true);
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+
+    act(() => {
+      h.live().setView((v) => ({ ...v, level: 1, selection: stage('Access care') }));
+    });
+    focusOn(byEntity(stage('Access care')));
+    press('n');
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+  });
+});
+
+describe('focus', () => {
+  it('stays outside when the selection changes from outside', () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const h = setup(viewAt(1, firstCall));
+    focusOn(outside);
+
+    act(() => {
+      h.live().setView((v) => select(v, workspace, urgent));
+    });
+
+    expect(h.view().selection).toStrictEqual(urgent);
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it('follows a selection changed from outside while the canvas has it', () => {
+    const h = setup(viewAt(1, firstCall));
+    focusOn(byEntity(firstCall));
+
+    act(() => {
+      h.live().setView((v) => select(v, workspace, urgent));
+    });
+
+    expect(document.activeElement).toBe(byEntity(urgent));
+  });
+
+  it('lands on what the selection becomes when a live update removes the focused card', () => {
+    const h = setup(viewAt(1, firstCall));
+    focusOn(byEntity(firstCall));
+    const id = firstCall.kind === 'element' ? firstCall.elementId : '';
+    const result = applyToWorkspace(
+      workspace,
+      FRAILTY,
+      [{ type: 'removeElement', elementId: id }],
+      LOCAL_USER,
+    );
+    if (!result.ok) throw new Error(result.error.message);
+
+    act(() => {
+      h.live().setState(result.state);
+    });
+
+    expect(h.view().selection).toStrictEqual(cell('Access care', 'Frontstage'));
+    expect(document.activeElement).toBe(byEntity(cell('Access care', 'Frontstage')));
+  });
+
+  it('puts exactly one item of the level in the tab order', () => {
+    const h = setup(viewAt(1, urgent));
+    const stops = h.container.querySelectorAll('.jm-canvas__layer--current [tabindex="0"]');
+    expect([...stops]).toStrictEqual([byEntity(urgent)]);
+  });
+});
+
+describe('dragging a card', () => {
+  const id = firstCall.kind === 'element' ? firstCall.elementId : '';
+
+  function startDrag(view: ViewState = viewAt(1)) {
+    const h = setup(view);
+    const from = screenCentre(view, firstCall);
+    pointer('pointerDown', h.viewport, from);
+    return { ...h, from };
+  }
+
+  it('is still a click before 4px of movement', () => {
+    const h = startDrag();
+    pointer('pointerMove', h.viewport, { x: h.from.x + 3, y: h.from.y });
+    expect(h.container.querySelector('.jm-canvas__ghost')).toBeNull();
+    pointer('pointerUp', h.viewport, { x: h.from.x + 3, y: h.from.y });
+    expect(h.view().selection).toStrictEqual(firstCall);
+    expect(h.spies.send).not.toHaveBeenCalled();
+  });
+
+  it('shows a ghost and the drop line, and sends the move to the cell it lands in', async () => {
+    const h = startDrag();
+    const to = screenCentre(h.view(), emptyCell);
+    pointer('pointerMove', h.viewport, { x: h.from.x + 6, y: h.from.y });
+    pointer('pointerMove', h.viewport, to);
+
+    const ghost = h.container.querySelector<HTMLElement>('.jm-canvas__ghost');
+    expect(ghost).toHaveAttribute('aria-hidden', 'true');
+    expect(ghost).toHaveTextContent('Take the first call');
+    expect(byEntity(firstCall)).toHaveClass('jm-card--dragging');
+    const line = h.container.querySelector<HTMLElement>(
+      '.jm-canvas__layer--current .jm-drop-indicator',
+    );
+    const layout = levelLayout(workspace, 1, h.view().focus);
+    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    const expectedLine = dropIndicator(
+      layout.layout,
+      { stageId: stageId('Stay well'), laneId: laneId('Support'), slot: 0 },
+      id,
+    );
+    expect(line?.style.left).toBe(`${expectedLine?.x}px`);
+    expect(line?.style.width).toBe(`${expectedLine?.width}px`);
+
+    pointer('pointerUp', h.viewport, to);
+
+    const target = { stageId: stageId('Stay well'), laneId: laneId('Support'), slot: 0 };
+    expect(h.spies.send).toHaveBeenCalledWith(FRAILTY, [moveElementTo(draft, id, target)]);
+    expect(h.container.querySelector('.jm-canvas__ghost')).toBeNull();
+    await flush();
+    expect(h.live().state.journeys[FRAILTY]?.draft.elements[id]?.stageId).toBe(
+      stageId('Stay well'),
+    );
+    expect(h.spies.onError).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when dropped outside every cell', () => {
+    const h = startDrag();
+    pointer('pointerMove', h.viewport, screenCentre(h.view(), emptyCell));
+    pointer('pointerMove', h.viewport, NOWHERE);
+    expect(h.container.querySelector('.jm-canvas__ghost')).not.toBeNull();
+    expect(h.container.querySelector('.jm-drop-indicator')).toBeNull();
+    pointer('pointerUp', h.viewport, NOWHERE);
+    expect(h.spies.send).not.toHaveBeenCalled();
+    expect(h.container.querySelector('.jm-canvas__ghost')).toBeNull();
+  });
+
+  it('sends nothing when dropped back where it was', () => {
+    const h = startDrag();
+    pointer('pointerMove', h.viewport, { x: h.from.x + 10, y: h.from.y });
+    pointer('pointerUp', h.viewport, { x: h.from.x + 10, y: h.from.y });
+    expect(h.spies.send).not.toHaveBeenCalled();
+  });
+
+  it('is cancelled by Esc, which then does nothing else', () => {
+    const h = startDrag();
+    const to = screenCentre(h.view(), emptyCell);
+    pointer('pointerMove', h.viewport, to);
+    expect(h.container.querySelector('.jm-canvas__ghost')).not.toBeNull();
+
+    expect(fireEvent.keyDown(h.viewport, { key: 'Escape' })).toBe(false);
+
+    expect(h.container.querySelector('.jm-canvas__ghost')).toBeNull();
+    pointer('pointerUp', h.viewport, to);
+    expect(h.spies.send).not.toHaveBeenCalled();
+    expect(h.view().level).toBe(1);
+    expect(zoomOut).not.toHaveBeenCalled();
+  });
+
+  it('is cancelled when the card goes away in a live update', () => {
+    const h = startDrag();
+    const to = screenCentre(h.view(), emptyCell);
+    pointer('pointerMove', h.viewport, to);
+    const result = applyToWorkspace(
+      workspace,
+      FRAILTY,
+      [{ type: 'removeElement', elementId: id }],
+      LOCAL_USER,
+    );
+    if (!result.ok) throw new Error(result.error.message);
+
+    act(() => {
+      h.live().setState(result.state);
+    });
+
+    expect(h.container.querySelector('.jm-canvas__ghost')).toBeNull();
+    pointer('pointerMove', h.viewport, { x: to.x + 5, y: to.y });
+    pointer('pointerUp', h.viewport, to);
+    expect(h.spies.send).not.toHaveBeenCalled();
+  });
+
+  it('passes a rejected drop to onError', async () => {
+    const h = setup(viewAt(1), {
+      sendImpl: () => Promise.resolve({ ok: false, message: 'Not there.' }),
+    });
+    const from = screenCentre(h.view(), firstCall);
+    const to = screenCentre(h.view(), emptyCell);
+    pointer('pointerDown', h.viewport, from);
+    pointer('pointerMove', h.viewport, to);
+    pointer('pointerUp', h.viewport, to);
+    await flush();
+    expect(h.spies.onError).toHaveBeenCalledWith('Not there.');
+  });
+
+  it('works at level 2, between the lanes of the stage', async () => {
+    const h = startDrag(viewAt(2));
+    const rect = screenRect(h.view(), transport);
+    // Below the middle of the Support cell's only card: slot 1.
+    const to = { x: rect.x + rect.width / 2, y: rect.y + rect.height - 2 };
+    pointer('pointerMove', h.viewport, to);
+    pointer('pointerUp', h.viewport, to);
+    const target = { stageId: ACCESS_CARE, laneId: laneId('Support'), slot: 1 };
+    expect(h.spies.send).toHaveBeenCalledWith(FRAILTY, [moveElementTo(draft, id, target)]);
+    await flush();
+  });
+
+  it('is not a drag at level 3, where a moving press pans', () => {
+    const view = viewAt(3);
+    const h = setup(view);
+    const from = screenCentre(view, firstCall);
+    pointer('pointerDown', h.viewport, from);
+    pointer('pointerMove', h.viewport, { x: from.x + 20, y: from.y });
+    expect(h.container.querySelector('.jm-canvas__ghost')).toBeNull();
+    expect(h.view().camera.x).toBeCloseTo(view.camera.x + 20, 9);
+    pointer('pointerUp', h.viewport, { x: from.x + 20, y: from.y });
+    expect(h.spies.send).not.toHaveBeenCalled();
+  });
+});

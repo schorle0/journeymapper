@@ -1,32 +1,10 @@
-// Placeholder entry point; later tasks replace it with the local HTTP server.
-import { realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-
-import { MODEL_PACKAGE } from '@journeymapper/model';
-import { SEED_PACKAGE } from '@journeymapper/seed';
-
+// The server package's public API: the local HTTP server (contract 3), the seed loader and the
+// SQLite store. `main.ts` is the command line that starts it.
 export const SERVER_PACKAGE = '@journeymapper/server';
 
-/** Names the workspace packages the server is built from. */
-export function describeWorkspace(): readonly string[] {
-  return [MODEL_PACKAGE, SEED_PACKAGE, SERVER_PACKAGE];
-}
-
-/** True when this file is the entry point Node was started with, not an import. */
-function isEntryPoint(): boolean {
-  const entry = process.argv[1];
-  if (entry === undefined) {
-    return false;
-  }
-  try {
-    return pathToFileURL(realpathSync(entry)).href === import.meta.url;
-  } catch {
-    return false;
-  }
-}
-
-if (isEntryPoint()) {
-  for (const name of describeWorkspace()) {
-    console.log(name);
-  }
-}
+export { startServer } from './http/server.js';
+export type { RunningServer, ServerOptions } from './http/server.js';
+export { loadSeed } from './seed/load.js';
+export type { LoadedSeed } from './seed/load.js';
+export { BlueprintStore } from './store/index.js';
+export type { StoreResult, WriteResult } from './store/index.js';

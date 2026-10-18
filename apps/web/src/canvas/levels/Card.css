@@ -1,0 +1,153 @@
+/* An element's card (contract 6.2, 9.3 to 9.5, B23). The size is the layout's and never changes:
+   the box is set inline, and anything that does not fit is clipped. A card is placed inside its
+   cell, which has no border, so `left` and `top` are measured from the cell's corner. */
+.jm-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--jm-color-surface);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-xs);
+}
+
+.jm-card__title {
+  font-weight: 600;
+}
+
+.jm-card__muted {
+  color: var(--jm-color-text-muted);
+}
+
+/* Level 1: the title, a bar down the left edge for the type, and a dot when stale. */
+.jm-card--level-1 {
+  justify-content: center;
+  padding: var(--jm-space-1) var(--jm-space-2) var(--jm-space-1) var(--jm-space-3);
+}
+
+.jm-card--level-1 .jm-card__title {
+  font-size: var(--jm-text-sm);
+}
+
+.jm-card--level-1::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--jm-color-border-strong);
+}
+
+/* The accent marks decisions (contract 6.2); the type is also in the accessible name and shows
+   in words from level 2. */
+.jm-card--level-1.jm-card--decision::before {
+  background: var(--jm-color-accent);
+}
+
+/* Room for the dot, so a long title never runs under it. */
+.jm-card--level-1.jm-card--stale {
+  padding-right: var(--jm-space-4);
+}
+
+.jm-card__stale-dot {
+  position: absolute;
+  top: var(--jm-space-1);
+  right: var(--jm-space-1);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jm-color-warning);
+}
+
+/* A decision's diamond in the top right corner: a shape as well as the accent bar, so colour
+   isn't the only sign (contract 6.2). Rotated, its 8px square spans about 11px. */
+.jm-card--level-1.jm-card--decision {
+  padding-right: var(--jm-space-4);
+}
+
+.jm-card__decision-mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  background: var(--jm-color-accent);
+  transform: rotate(45deg);
+}
+
+/* A stale decision shows both marks, the dot to the left of the diamond. */
+.jm-card--level-1.jm-card--decision.jm-card--stale {
+  padding-right: var(--jm-space-6);
+}
+
+.jm-card--decision .jm-card__stale-dot {
+  top: 6px;
+  right: 20px;
+}
+
+/* Levels 2 and 3: the full card, from the title down. The rows are tight on purpose: a title of
+   two lines, the type and owner, an agent, freshness on two lines and the links note just fit in
+   the 136px card. */
+.jm-card--level-2,
+.jm-card--level-3 {
+  padding: var(--jm-space-2) var(--jm-space-3);
+}
+
+.jm-card--level-2 .jm-card__title,
+.jm-card--level-3 .jm-card__title {
+  font-size: var(--jm-text-md);
+}
+
+.jm-card__meta,
+.jm-card__agent,
+.jm-card__links {
+  font-size: var(--jm-text-sm);
+}
+
+.jm-card__links {
+  color: var(--jm-color-text-muted);
+}
+
+/* The expanded card at level 3: a header, then a body that scrolls inside the card. */
+.jm-card--expanded {
+  padding: 0;
+}
+
+.jm-card__header {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: var(--jm-space-3) var(--jm-space-3) var(--jm-space-2);
+  border-bottom: 1px solid var(--jm-color-border);
+}
+
+.jm-card--expanded .jm-card__title {
+  font-size: var(--jm-text-lg);
+}
+
+.jm-card__body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--jm-space-3);
+}
+
+/* The focus ring goes inside the body, where the card's clipping cannot cut it off. */
+.jm-card__body:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Level 3 dims the cards that are not expanded. The background and border are muted; the text
+   keeps its colour, so it keeps its contrast. */
+.jm-card--dimmed {
+  background: var(--jm-color-bg);
+  border-color: var(--jm-color-border);
+}
+
+/* The card being dragged leaves a dashed, muted shape where it was. */
+.jm-card--dragging {
+  background: var(--jm-color-surface-muted);
+  border-style: dashed;
+}

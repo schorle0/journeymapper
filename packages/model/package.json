@@ -9,6 +9,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./csp": {
+      "@journeymapper/source": "./src/csp.ts",
+      "types": "./dist/csp.d.ts",
+      "default": "./dist/csp.js"
+    },
     "./testing": {
       "@journeymapper/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",

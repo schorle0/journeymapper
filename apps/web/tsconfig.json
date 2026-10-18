@@ -1,0 +1,11 @@
+{
+  // Four programs, so each file sees only the types it can use at run time. Editors and
+  // ESLint find a file's program through these references.
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.test.json" },
+    { "path": "./tsconfig.node.json" },
+    { "path": "./tsconfig.e2e.json" }
+  ]
+}

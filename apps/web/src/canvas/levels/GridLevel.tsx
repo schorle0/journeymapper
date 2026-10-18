@@ -1,0 +1,262 @@
+import type {
+  CardBox,
+  CellBox,
+  Connector,
+  GridLayout,
+  Id,
+  JourneyRecords,
+  JourneySnapshot,
+  LayoutEntity,
+} from '@journeymapper/model';
+import type { CSSProperties, ReactNode } from 'react';
+
+import { stageOutcomes } from '../../details';
+import { Card } from './Card';
+import { Connectors } from './Connectors';
+import { LaneHeader } from './LaneHeader';
+import { classNames, focusableMarks, gridTabStop } from './roving';
+import { StageHeader } from './StageHeader';
+import './Level.css';
+import './GridLevel.css';
+
+export interface GridLevelProps {
+  level: 1 | 2 | 3;
+  layout: GridLayout;
+  snapshot: JourneySnapshot;
+  /** The journey's records. Nothing drawn here reads them yet: health and metrics reach the card through `expandedBody`. */
+  records: JourneyRecords;
+  connectors: Connector[];
+  selection: LayoutEntity | null;
+  now: string;
+  /** Level 3: rendered inside the expanded card's body. */
+  expandedBody?: ReactNode;
+  /** Where a dragged card would land: a 2px line at (x, y - 1), `width` wide. */
+  dropIndicator?: { x: number; y: number; width: number } | null;
+  draggingElementId?: Id | null;
+  /** Appended to every DOM id, for the fading layer of a cross-fade. */
+  idSuffix?: string;
+}
+
+/** A key for a cell; the separator can't appear in an id. */
+function cellKey(stageId: Id, laneId: Id): string {
+  return `${stageId}\u0000${laneId}`;
+}
+
+/** The cards of each cell, keyed by `cellKey`, in the layout's slot order. */
+function cardsByCell(cards: readonly CardBox[]): Map<string, CardBox[]> {
+  const byCell = new Map<string, CardBox[]>();
+  for (const card of cards) {
+    const key = cellKey(card.stageId, card.laneId);
+    const inCell = byCell.get(key);
+    if (inCell === undefined) {
+      byCell.set(key, [card]);
+    } else {
+      inCell.push(card);
+    }
+  }
+  return byCell;
+}
+
+/** The layout's cells, keyed by `cellKey`. */
+function cellsByKey(cells: readonly CellBox[]): Map<string, CellBox> {
+  return new Map(cells.map((cell) => [cellKey(cell.stageId, cell.laneId), cell]));
+}
+
+/** For each element, how many links join it to an element in another stage, in or out. */
+function linksToOtherStages(snapshot: JourneySnapshot): Map<Id, number> {
+  const counts = new Map<Id, number>();
+  for (const link of Object.values(snapshot.links)) {
+    const from = snapshot.elements[link.from];
+    const to = snapshot.elements[link.to];
+    if (from === undefined || to === undefined || from.stageId === to.stageId) {
+      continue;
+    }
+    counts.set(from.id, (counts.get(from.id) ?? 0) + 1);
+    counts.set(to.id, (counts.get(to.id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The grid of zoom levels 1 to 3, drawn in world pixels (contract 4.3, 9.3 to 9.5). The cells are
+ * a CSS grid whose tracks come from the layout (B23): a lane header column and a column per
+ * visible stage, a stage header row and a row per lane, with the gutter as the gap and as the
+ * space after the last column and row. That puts every header and cell exactly where the layout
+ * does, and each card sits in its cell at the layout's own box. The connectors lie over it.
+ *
+ * It is an ARIA grid with a roving tabindex: one item is in the tab order, the selection. A cell
+ * has no accessible name of its own: a focused cell is announced through the row header (its
+ * lane) and the column header (its stage), and a cell with nothing in it says "Empty". Naming it
+ * from its lane, stage and count would leave out the titles of the cards it holds, which WCAG 2.5.3
+ * (Label in Name) asks a name to contain. The component only draws; the canvas handles every
+ * event.
+ */
+export function GridLevel({
+  level,
+  layout,
+  snapshot,
+  connectors,
+  selection,
+  now,
+  expandedBody,
+  dropIndicator = null,
+  draggingElementId = null,
+  idSuffix = '',
+}: GridLevelProps) {
+  const { metrics, bounds } = layout;
+  const tabStop = gridTabStop(layout, selection);
+  const cardsInCell = cardsByCell(layout.cards);
+  const cells = cellsByKey(layout.cells);
+  const otherStageLinks = level === 1 ? new Map<Id, number>() : linksToOtherStages(snapshot);
+
+  // The first track is the lane header column (or the stage header row); an empty journey has no
+  // stages or lanes to repeat, and `repeat(0, …)` is not valid CSS.
+  const columns = [`${metrics.laneHeaderWidth}px`];
+  if (layout.stages.length > 0) {
+    columns.push(`repeat(${layout.stages.length}, ${metrics.columnWidth}px)`);
+  }
+  const rows = [
+    `${metrics.stageHeaderHeight}px`,
+    ...layout.lanes.map((lane) => `${lane.header.height}px`),
+  ];
+  const gridStyle: CSSProperties = {
+    width: bounds.width,
+    height: bounds.height,
+    gridTemplateColumns: columns.join(' '),
+    gridTemplateRows: rows.join(' '),
+    columnGap: metrics.gutter,
+    rowGap: metrics.gutter,
+    paddingRight: metrics.gutter,
+    paddingBottom: metrics.gutter,
+  };
+
+  return (
+    <div
+      className={`jm-level jm-level--${level}`}
+      data-level={level}
+      style={{ width: bounds.width, height: bounds.height }}
+    >
+      <div
+        className="jm-grid"
+        role="grid"
+        aria-label={`${snapshot.journey.name} blueprint`}
+        style={gridStyle}
+      >
+        <div className="jm-grid__row" role="row">
+          <div
+            className="jm-grid__corner"
+            role="columnheader"
+            aria-label="Lanes"
+            style={{ gridRow: 1, gridColumn: 1 }}
+          />
+          {layout.stages.map((column) => {
+            const stage = snapshot.stages[column.stageId];
+            if (stage === undefined) {
+              return null;
+            }
+            return (
+              <StageHeader
+                key={stage.id}
+                level={level}
+                stage={stage}
+                outcomes={stageOutcomes(snapshot, stage.id)}
+                gridRow={1}
+                gridColumn={column.index + 2}
+                marks={focusableMarks(
+                  { kind: 'stage', stageId: stage.id },
+                  tabStop,
+                  selection,
+                  idSuffix,
+                )}
+              />
+            );
+          })}
+        </div>
+
+        {layout.lanes.map((laneRow) => {
+          const lane = snapshot.lanes[laneRow.laneId];
+          if (lane === undefined) {
+            return null;
+          }
+          const gridRow = laneRow.index + 2;
+          return (
+            <div key={lane.id} className="jm-grid__row" role="row">
+              <LaneHeader
+                lane={lane}
+                gridRow={gridRow}
+                gridColumn={1}
+                marks={focusableMarks(
+                  { kind: 'lane', laneId: lane.id },
+                  tabStop,
+                  selection,
+                  idSuffix,
+                )}
+              />
+              {layout.stages.map((column) => {
+                const stage = snapshot.stages[column.stageId];
+                const cell = cells.get(cellKey(column.stageId, lane.id));
+                if (stage === undefined || cell === undefined) {
+                  return null;
+                }
+                const boxes = cardsInCell.get(cellKey(stage.id, lane.id)) ?? [];
+                const marks = focusableMarks(
+                  { kind: 'cell', stageId: stage.id, laneId: lane.id },
+                  tabStop,
+                  selection,
+                  idSuffix,
+                );
+                return (
+                  <div
+                    key={stage.id}
+                    {...marks.attributes}
+                    className={classNames('jm-cell', marks.selected && 'jm-selected')}
+                    role="gridcell"
+                    style={{ gridRow, gridColumn: column.index + 2 }}
+                  >
+                    {boxes.length === 0 && <span className="jm-visually-hidden">Empty</span>}
+                    {boxes.map((box) => {
+                      const element = snapshot.elements[box.elementId];
+                      if (element === undefined) {
+                        return null;
+                      }
+                      return (
+                        <Card
+                          key={element.id}
+                          level={level}
+                          element={element}
+                          box={box}
+                          cellOrigin={cell.rect}
+                          now={now}
+                          otherStageLinks={otherStageLinks.get(element.id) ?? 0}
+                          marks={focusableMarks(
+                            { kind: 'element', elementId: element.id },
+                            tabStop,
+                            selection,
+                            idSuffix,
+                          )}
+                          dimmed={level === 3 && !box.expanded}
+                          dragging={draggingElementId === element.id}
+                          expandedBody={box.expanded ? expandedBody : undefined}
+                        />
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+
+      <Connectors connectors={connectors} bounds={bounds} idSuffix={idSuffix} />
+
+      {dropIndicator !== null && (
+        <div
+          className="jm-drop-indicator"
+          aria-hidden="true"
+          style={{ left: dropIndicator.x, top: dropIndicator.y - 1, width: dropIndicator.width }}
+        />
+      )}
+    </div>
+  );
+}

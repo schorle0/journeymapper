@@ -343,7 +343,69 @@ describe('BlueprintStore: rejected writes change nothing', () => {
           code: 'INVALID_COMMAND',
           message: 'Command 2 of 2 ("renameStage") isn\'t valid. name: must not be blank',
         },
+        index: 1,
       });
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe("BlueprintStore: the failing command's index (B30)", () => {
+  const rename = (stageId: Id, name: string): AnyCommand => ({
+    type: 'renameStage',
+    stageId,
+    name,
+  });
+
+  it('names a validation failure at position 2 of a 3-command write', () => {
+    const store = seeded();
+    try {
+      const result = store.execute(
+        JOURNEY,
+        [rename(arrive, 'Come in'), rename(assess, 'Look'), rename(arrive, '')],
+        A,
+        time(2),
+      );
+      expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_COMMAND' }, index: 2 });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('names an apply failure at position 1 of a 3-command write', () => {
+    const store = seeded();
+    try {
+      const result = store.execute(
+        JOURNEY,
+        [
+          rename(arrive, 'Come in'),
+          { type: 'removeElement', elementId: fixtureId(98) },
+          rename(assess, 'Look'),
+        ],
+        A,
+        time(2),
+      );
+      expect(result).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' }, index: 1 });
+      expect(store.getJourney(JOURNEY)?.draft.stages[arrive]?.name).not.toBe('Come in');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('leaves the index out when no single command failed', () => {
+    const store = seeded();
+    try {
+      const failures = [
+        store.execute(JOURNEY, [], A, time(2)),
+        store.execute(JOURNEY, [rename(arrive, 'X')], A, 'not a time'),
+        store.undo(JOURNEY, B, time(2)),
+        store.redo(JOURNEY, B, time(2)),
+      ];
+      for (const result of failures) {
+        expect(result.ok).toBe(false);
+        expect(Object.keys(result)).toStrictEqual(['ok', 'error']);
+      }
     } finally {
       store.close();
     }
@@ -663,7 +725,7 @@ describe('BlueprintStore: undo and redo', () => {
         throw new Error('Removing a removed element should fail.');
       }
       const result = store.undo(JOURNEY, A, time(4));
-      expect(result).toStrictEqual({ ok: false, error: expected.error });
+      expect(result).toStrictEqual({ ok: false, error: expected.error, index: expected.index });
       expect(codeOf(result)).toBe('NOT_FOUND');
       expect(store.readLog()).toStrictEqual(log);
       expect(store.state()).toStrictEqual(state);

@@ -1,0 +1,103 @@
+/* Zoom level 0: a row for each journey of the service (contract 4.4 and 9.2). Every box is
+   placed inline at the layout's rect. Nothing here has a border, so a child's `left` and `top`
+   are measured from its parent's corner without a shift; the row's ring is a pseudo-element. */
+.jm-service-list {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* The row is the list item, placed in the level. It holds the name block, which is the button that
+   takes focus, and the strip and summary beside it. */
+.jm-service-row {
+  position: absolute;
+  background: var(--jm-color-surface);
+  border-radius: var(--jm-radius-2);
+}
+
+/* Drawn last, so it lies over the segments and keeps the row's edge whole. */
+.jm-service-row::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--jm-color-border-strong);
+  pointer-events: none;
+}
+
+.jm-service-name,
+.jm-service-strip,
+.jm-service-summary {
+  position: absolute;
+}
+
+.jm-service-name,
+.jm-service-summary {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  font-size: var(--jm-text-xs);
+}
+
+/* The name block takes the focus, but the ring goes around the whole row, where the selection's
+   does. */
+.jm-service-name:focus-visible {
+  outline: none;
+}
+
+.jm-service-row:has(> .jm-service-name:focus-visible) {
+  outline: 2px solid var(--jm-color-focus);
+  outline-offset: 2px;
+}
+
+.jm-service-name__title {
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.jm-service-name__counts,
+.jm-service-name__note {
+  color: var(--jm-color-text-muted);
+}
+
+.jm-service-segment {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--jm-space-1);
+  overflow: hidden;
+  padding: var(--jm-space-1) var(--jm-space-2);
+  /* The page colour, not the muted surface: the "No data" grey has 4.87:1 on it but only 4.48:1
+     on the muted surface, just under the 4.5:1 that WCAG 2.2 AA asks for. */
+  background: var(--jm-color-bg);
+  box-shadow: inset -1px 0 0 var(--jm-color-surface);
+  font-size: var(--jm-text-xs);
+}
+
+.jm-service-segment__name {
+  font-weight: 600;
+}
+
+/* The row clips nothing, but the neighbouring segments would cover a ring drawn outside. */
+.jm-service-segment.jm-selected {
+  outline-offset: -2px;
+}
+
+.jm-service-summary {
+  gap: var(--jm-space-1);
+}
+
+.jm-service-summary__line {
+  color: var(--jm-color-text-muted);
+}

@@ -1,0 +1,96 @@
+/* Form controls, buttons and the error message for the side panel and the dialog (contract 6.2,
+   9.6). Text on every surface here has at least 4.5:1 contrast, and the borders of inputs have
+   at least 3:1. The base styles give everything focusable a visible ring. */
+.jm-panel-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-panel-field__label {
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+/* A required mark that only sighted users get: the input itself says "required". The second
+   declaration gives the mark an empty text alternative where that is supported. */
+.jm-panel-field--required .jm-panel-field__label::after {
+  content: ' *';
+  content: ' *' / '';
+}
+
+.jm-panel-field__control {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-2);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+}
+
+textarea.jm-panel-field__control {
+  line-height: 1.4;
+  resize: vertical;
+}
+
+/* The message carries the meaning; the thicker border only points at the field. */
+.jm-panel-field__control[aria-invalid='true'] {
+  border: 2px solid var(--jm-color-off-target);
+}
+
+.jm-panel-field__hint {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-panel-button {
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jm-panel-button:hover:not(:disabled, .jm-panel-button--primary, .jm-panel-button--danger) {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-panel-button--primary {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent);
+  color: var(--jm-color-on-accent);
+}
+
+/* Always labelled with what it deletes, so the colour is never the only signal. */
+.jm-panel-button--danger {
+  border-color: var(--jm-color-off-target);
+  background: var(--jm-color-off-target);
+  color: var(--jm-color-on-accent);
+}
+
+/* The quieter way to offer a delete in the panel, where the dialog asks before anything goes. */
+.jm-panel-button--danger-outline {
+  border-color: var(--jm-color-off-target);
+  color: var(--jm-color-off-target);
+}
+
+.jm-panel-button:disabled {
+  border-color: var(--jm-color-border);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+/* The message itself says what went wrong; the colour and the border only back it up. */
+.jm-panel-error {
+  margin: 0;
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-off-target);
+}

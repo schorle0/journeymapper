@@ -1,0 +1,73 @@
+/* The breadcrumb (contract 9.1): one line that gives way to the buttons beside it, each name
+   clipped with an ellipsis, the levels above before the current one. It only drops below the
+   buttons when the window is too narrow to give it a usable width. */
+.jm-breadcrumb {
+  flex: 1 1 0;
+  min-width: min(100%, 240px);
+}
+
+.jm-breadcrumb__list {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-breadcrumb__item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* The current level keeps its name whole while the levels above have room to give. */
+.jm-breadcrumb__item:last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+/* The separator is drawn, not read: its text alternative is empty where that is supported. */
+.jm-breadcrumb__item + .jm-breadcrumb__item::before {
+  content: '›';
+  content: '›' / '';
+  flex: none;
+  padding: 0 var(--jm-space-1);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-breadcrumb__button,
+.jm-breadcrumb__current {
+  min-width: 0;
+  max-width: 280px;
+  overflow: hidden;
+  padding: var(--jm-space-1) var(--jm-space-2);
+  border-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-md);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jm-breadcrumb__button {
+  border: 0;
+  background: none;
+  color: var(--jm-color-text);
+  text-decoration: underline;
+  text-decoration-color: var(--jm-color-border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.jm-breadcrumb__button:hover {
+  background: var(--jm-color-surface-muted);
+  text-decoration-color: currentColor;
+}
+
+.jm-breadcrumb__button {
+  max-width: 220px;
+}
+
+.jm-breadcrumb__current {
+  font-weight: 600;
+}
