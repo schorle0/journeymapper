@@ -1,5 +1,6 @@
 // The model package's public API: types, Zod schemas, ids, the pure command functions,
-// invariants, lint, diff, diff to commands, impact, layout, health and freshness.
+// invariants, lint, diff, diff to commands, impact, layout, health and freshness, and from M2
+// suggestions and the context Claude reads.
 export const MODEL_PACKAGE = '@journeymapper/model';
 
 export { apply, applyAll } from './apply/index.js';
@@ -18,6 +19,7 @@ export * from './layout/index.js';
 export * from './lint.js';
 export * from './schemas/index.js';
 export { emptyRecords, emptySnapshot } from './snapshot.js';
+export * from './suggestions/index.js';
 export type * from './types.js';
 export { applyToWorkspace, emptyWorkspace, replayLog, undoTargets } from './workspace.js';
 export type { ApplyToWorkspaceResult } from './workspace.js';
