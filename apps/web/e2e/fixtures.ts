@@ -2,11 +2,20 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AnyCommand, Id, JourneySnapshot, WorkspaceState } from '@journeymapper/model';
+import type {
+  AnyCommand,
+  Id,
+  JourneySnapshot,
+  Suggestion,
+  WorkspaceState,
+} from '@journeymapper/model';
 import type * as ServerModule from '@journeymapper/server';
 import type { LoadedSeed } from '@journeymapper/server';
 import { test as base, expect } from '@playwright/test';
 import type { BrowserContext, Page } from '@playwright/test';
+
+import { startMcp } from './mcp.js';
+import type { McpSession } from './mcp.js';
 
 // The fixtures every end-to-end test uses (docs/APP-CONTRACT.md 11, B29):
 //
@@ -16,6 +25,8 @@ import type { BrowserContext, Page } from '@playwright/test';
 //   error, a page error, a Content Security Policy violation, or a request to any origin but the
 //   test's own server; such a request is also stopped before it is sent.
 // - `page` and `baseURL`: Playwright's own, pointed at the test's server and watched by the guards.
+// - `mcp`: the built MCP server, started over stdio and pointed at the test's server, with a real
+//   MCP client connected (docs/MCP-CONTRACT.md 9). Each process is closed after the test.
 
 /** The seed's clock, as the web app's tests use it (`SEED_NOW` in src/test/seed-state.ts). */
 export const SEED_NOW = '2026-10-17T12:00:00.000Z';
@@ -47,6 +58,10 @@ export interface TestServer {
   waitForSeq(seq: number, timeoutMs?: number): Promise<void>;
   /** `POST /api/commands` with Node's `fetch`, as a script outside the app would send it. */
   post(journeyId: Id | null, commands: AnyCommand[]): Promise<{ status: number; body: unknown }>;
+  /** `GET /api/suggestions/:id` (MCP contract 5.1), from the test process. */
+  suggestion(id: Id): Promise<Suggestion>;
+  /** `GET /api/suggestions`, every status, newest first, with the table's rev. */
+  suggestions(): Promise<{ rev: number; suggestions: Suggestion[] }>;
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -90,6 +105,12 @@ function testServer(url: string, seed: LoadedSeed): TestServer {
         body: JSON.stringify({ journeyId: id, commands }),
       });
       return { status: response.status, body: await response.json() };
+    },
+    async suggestion(id) {
+      return (await getJson<{ suggestion: Suggestion }>(`${url}/api/suggestions/${id}`)).suggestion;
+    },
+    suggestions() {
+      return getJson<{ rev: number; suggestions: Suggestion[] }>(`${url}/api/suggestions`);
     },
   };
 }
@@ -252,9 +273,20 @@ interface Options {
   seedNow: string;
 }
 
+/** MCP sessions for one test, each its own MCP server process talking to the test's server. */
+export interface McpClients {
+  /**
+   * Starts the built MCP server over stdio with `--server` set to the test's server, and connects
+   * a client whose `clientInfo.name` is `clientName` (`claude-code` by default; Claude Desktop
+   * calls itself `claude-ai`). Resolves once the process has said which server it uses.
+   */
+  connect(clientName?: string): Promise<McpSession>;
+}
+
 interface Fixtures {
   server: TestServer;
   guards: Guards;
+  mcp: McpClients;
 }
 
 export const test = base.extend<Options & Fixtures>({
@@ -287,6 +319,22 @@ export const test = base.extend<Options & Fixtures>({
 
   baseURL: async ({ server }, provide) => {
     await provide(server.url);
+  },
+
+  mcp: async ({ server }, provide) => {
+    const sessions: McpSession[] = [];
+    await provide({
+      async connect(clientName = 'claude-code') {
+        const session = await startMcp(server.url, clientName);
+        sessions.push(session);
+        // Its one start line names the server it talks to: the test's own, on loopback.
+        await expect
+          .poll(() => session.stderr(), { message: 'the MCP server to say which server it uses' })
+          .toContain(`journeymapper MCP server, using ${server.url}\n`);
+        return session;
+      },
+    });
+    await Promise.all(sessions.map((session) => session.close()));
   },
 
   guards: async ({ context, server }, provide) => {
