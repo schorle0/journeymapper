@@ -1,4 +1,5 @@
-// `pnpm dev` (B33, docs/APP-CONTRACT.md 3.1 and 6.1): builds the model, the seed and the server,
+// `pnpm dev` (B33, docs/APP-CONTRACT.md 3.1 and 6.1): builds the model, the seed, the server and the
+// MCP server (so Claude Code and Claude Desktop can start apps/mcp/dist/index.js),
 // then runs the local server and Vite's dev server side by side, each line of their output
 // marked with its name. Arguments after `pnpm dev` go to the server, for example
 // `pnpm dev --db data/try.sqlite --seed`. When either stops, or on Ctrl+C, both stop.
@@ -64,9 +65,15 @@ function childEnv() {
   return env;
 }
 
-/** Builds the server and what it depends on. Resolves to the build's exit code. */
+/** Builds the server, the MCP server and what they depend on. Resolves to the build's exit code. */
 function build() {
-  const args = ['--filter', '@journeymapper/server...', 'build'];
+  const args = [
+    '--filter',
+    '@journeymapper/server...',
+    '--filter',
+    '@journeymapper/mcp...',
+    'build',
+  ];
   // Under `pnpm dev`, pnpm says where its own script is, so it can run without a shell.
   const pnpm = process.env.npm_execpath;
   const child =
