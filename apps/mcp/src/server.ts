@@ -116,7 +116,11 @@ export async function runTool(
   }
 }
 
-/** Registers one tool from the registry with the SDK server. */
+/**
+ * Registers one tool from the registry with the SDK server. `tools/list` shows the tool's
+ * `advertisedSchema` when it has one, else its `inputSchema`; calls are checked against
+ * `inputSchema` only, in `runTool`.
+ */
 export function registerToolDefinition(
   server: McpServer,
   tool: ToolDefinition,
@@ -128,7 +132,7 @@ export function registerToolDefinition(
     {
       title: tool.title,
       description: tool.description,
-      inputSchema: advertisedOnly(tool.inputSchema),
+      inputSchema: advertisedOnly(tool.advertisedSchema ?? tool.inputSchema),
       annotations: tool.annotations,
     },
     (input, request) => runTool(tool, input, contextFor(server, request, resolved)),

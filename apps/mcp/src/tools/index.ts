@@ -6,6 +6,8 @@ import { getBlueprintContextTool } from './get-blueprint-context.js';
 import { getElementDetailTool } from './get-element-detail.js';
 import { lintBlueprintTool } from './lint-blueprint.js';
 import { listJourneysTool } from './list-journeys.js';
+import { listSuggestionsTool } from './list-suggestions.js';
+import { suggestChangesTool } from './suggest-changes.js';
 
 // The tool registry (MCP-CONTRACT 7.5). Each tool lives in its own file in this folder and is
 // listed in `TOOLS`; `createMcpServer` registers every entry, so adding a tool never touches
@@ -23,8 +25,9 @@ export interface McpContext {
 
 /**
  * One MCP tool. `inputSchema` is a Zod object with a description on every field; the server
- * advertises it as the tool's JSON Schema and checks the input against it before `handler` runs,
- * answering a plain error when it doesn't match. `handler` returns `toolResult` or `toolError`
+ * advertises it as the tool's JSON Schema (or `advertisedSchema`, when the tool has one) and
+ * checks the input against it before `handler` runs, answering a plain error when it doesn't
+ * match. `handler` returns `toolResult` or `toolError`
  * (`../format.ts`); if it throws, the server answers a plain error instead.
  */
 export interface ToolDefinition<Input extends z.ZodObject = z.ZodObject> {
@@ -33,6 +36,11 @@ export interface ToolDefinition<Input extends z.ZodObject = z.ZodObject> {
   /** Written for Claude: what the tool does, when to call it and what it returns. */
   description: string;
   inputSchema: Input;
+  /**
+   * The schema `tools/list` shows Claude, when it's richer than what the tool checks itself; the
+   * input is still checked against `inputSchema` only. Left out, `inputSchema` is shown.
+   */
+  advertisedSchema?: z.ZodObject;
   /** Every journeymapper tool talks only to the local server. */
   annotations: ToolAnnotations & { openWorldHint: false };
   handler(input: z.output<Input>, ctx: McpContext): Promise<CallToolResult>;
@@ -43,5 +51,7 @@ export const TOOLS: readonly ToolDefinition[] = Object.freeze([
   listJourneysTool,
   getBlueprintContextTool,
   getElementDetailTool,
+  listSuggestionsTool,
+  suggestChangesTool,
   lintBlueprintTool,
 ]);

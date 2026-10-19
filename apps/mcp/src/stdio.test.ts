@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { lint } from '@journeymapper/model';
@@ -8,13 +11,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { LOOPBACK_ONLY_MESSAGE } from './config.js';
 import { MCP_SERVER_VERSION } from './server.js';
-import { startSeededServer } from './testing.js';
+import { readCommandsFixture, readFixture, snapshotStore, startSeededServer } from './testing.js';
 import type { SeededServer } from './testing.js';
 
 // The stdio entry (MCP-CONTRACT 7.1, 7.2), run as its own process the way Claude Code starts
-// it. Vitest can't build first, so the child runs the TypeScript source: Node 22 strips the
+// it. Vitest can't build first, so most tests run the TypeScript source: Node 22 strips the
 // types, the `@journeymapper/source` condition loads the model's source, and a small resolve
-// hook maps the source's `.js` imports to their `.ts` files, as TypeScript does.
+// hook maps the source's `.js` imports to their `.ts` files, as TypeScript does. The last test
+// runs the built `dist/index.js` with plain Node, exactly as Claude Desktop does (MCP-CONTRACT 9),
+// building the model and the MCP package first when their `dist` is missing or out of date.
 
 const ENTRY = fileURLToPath(new URL('./index.ts', import.meta.url));
 
@@ -254,4 +259,141 @@ describe('the stdio entry', () => {
     },
     30_000,
   );
+});
+
+// --- The built entry ---------------------------------------------------------------------------
+
+const MCP_DIR = fileURLToPath(new URL('..', import.meta.url));
+const MODEL_DIR = fileURLToPath(new URL('../../../packages/model', import.meta.url));
+const BUILT_ENTRY = join(MCP_DIR, 'dist', 'index.js');
+const TSC = createRequire(import.meta.url).resolve('typescript/bin/tsc');
+
+/**
+ * The newest modification time of the TypeScript a package builds from: everything under `src`
+ * but the tests and the MCP package's own `testing.ts`, which its build leaves out too.
+ */
+function newestSource(packageDir: string): number {
+  const walk = (dir: string): number =>
+    readdirSync(dir, { withFileTypes: true }).reduce((newest, entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        return Math.max(newest, walk(path));
+      }
+      const built =
+        entry.name.endsWith('.ts') &&
+        !entry.name.endsWith('.test.ts') &&
+        path !== join(MCP_DIR, 'src', 'testing.ts');
+      return built ? Math.max(newest, statSync(path).mtimeMs) : newest;
+    }, 0);
+  return walk(join(packageDir, 'src'));
+}
+
+/** Whether a package's `dist/index.js` is missing or older than any of its sources. */
+function isStale(packageDir: string): boolean {
+  const built = join(packageDir, 'dist', 'index.js');
+  return !existsSync(built) || statSync(built).mtimeMs < newestSource(packageDir);
+}
+
+/** Builds a package the way `pnpm build` does: `tsc -p tsconfig.build.json` in its folder. */
+function build(packageDir: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [TSC, '-p', 'tsconfig.build.json'], {
+      cwd: packageDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk;
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(`Building ${packageDir} failed with exit code ${String(code)}:\n${output}`),
+        );
+      }
+    });
+  });
+}
+
+describe('the built entry', () => {
+  let local: SeededServer;
+
+  beforeAll(async () => {
+    // Plain Node loads the model's `dist`, so the model is built first, then the MCP package,
+    // which reads the model's types. A build that is up to date is left alone.
+    const modelStale = isStale(MODEL_DIR);
+    if (modelStale) {
+      await build(MODEL_DIR);
+    }
+    if (modelStale || isStale(MCP_DIR)) {
+      await build(MCP_DIR);
+    }
+    expect(isStale(MODEL_DIR)).toBe(false);
+    expect(isStale(MCP_DIR)).toBe(false);
+    local = await startSeededServer({ now: new Date().toISOString() });
+  }, 300_000);
+
+  afterAll(async () => {
+    await local.close();
+  });
+
+  it('files the discharge fixture from Claude Desktop over stdio, recorded as claude-desktop', async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BUILT_ENTRY, '--server', local.url],
+      stderr: 'pipe',
+    });
+    let stderr = '';
+    transport.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    // Claude Desktop calls itself claude-ai.
+    const client = new Client({ name: 'claude-ai', version: '1.0.0' });
+    const before = snapshotStore(local.store);
+
+    try {
+      await client.connect(transport);
+      expect(client.getServerVersion()).toMatchObject({
+        name: 'journeymapper',
+        version: MCP_SERVER_VERSION,
+      });
+
+      const result = await client.callTool({
+        name: 'suggest_changes',
+        arguments: {
+          ...readCommandsFixture('discharge-commands.json'),
+          sourceText: readFixture('discharge-document.md'),
+        },
+      });
+
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      const structured = result.structuredContent as { suggestionId?: unknown } | undefined;
+      const pending = local.store.listSuggestions({ status: 'pending' });
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({
+        id: structured?.suggestionId,
+        status: 'pending',
+        target: { kind: 'newJourney', serviceId: local.seed.serviceId, name: 'Leaving hospital' },
+        source: { kind: 'assistant', client: 'claude-desktop' },
+      });
+      expect(result.structuredContent).toMatchObject({
+        status: 'pending',
+        journeyName: 'Leaving hospital',
+        reviewUrl: `${local.url}/?suggestion=${pending[0]?.id ?? ''}`,
+      });
+      // Filing wrote the suggestions table only.
+      expect(snapshotStore(local.store)).toStrictEqual(before);
+      await vi.waitFor(() => {
+        expect(stderr).toContain(`journeymapper MCP server, using ${local.url}${NEWLINE}`);
+      });
+    } finally {
+      await client.close();
+    }
+  }, 60_000);
 });

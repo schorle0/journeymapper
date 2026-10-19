@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import type { WorkspaceState } from '@journeymapper/model';
 import { BlueprintStore, loadSeed, startServer } from '@journeymapper/server';
 import type { LoadedSeed } from '@journeymapper/server';
@@ -134,4 +136,28 @@ export function snapshotStore(store: BlueprintStore): StoreSnapshot {
     lastSeq: store.readLog().at(-1)?.seq ?? 0,
     state: structuredClone(store.state()),
   };
+}
+
+/** A file from `apps/mcp/fixtures` (MCP-CONTRACT 7.8), as text. */
+export function readFixture(name: string): string {
+  return readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
+}
+
+/**
+ * A fixture of draft commands as Claude would pass it to `suggest_changes`: `journeyId` or
+ * `newJourney`, and `commands`. Only the shape is read here; the tool checks the rest.
+ */
+export function readCommandsFixture(name: string): Record<string, unknown> & {
+  commands: unknown[];
+} {
+  const parsed: unknown = JSON.parse(readFixture(name));
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('commands' in parsed) ||
+    !Array.isArray(parsed.commands)
+  ) {
+    throw new Error(`The fixture ${name} isn't a suggest_changes call with commands.`);
+  }
+  return parsed as Record<string, unknown> & { commands: unknown[] };
 }
