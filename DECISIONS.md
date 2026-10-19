@@ -181,6 +181,8 @@ The contract for M2 is [docs/MCP-CONTRACT.md](docs/MCP-CONTRACT.md). D24 (a sugg
 
 Problems come back in four passes (the list, each command's shape, placeholders, applying in order), each pass reporting everything it finds, with placeholders named as Claude wrote them and a note when a command failed only because an earlier one did. So one answer is enough to fix everything of one kind.
 
+19 Oct 2026: `suggest_changes` shows Claude the full draft-command schema, so it writes the right shape, but checks only the envelope itself (the target, the list's length, the source text) and leaves the commands to the server. A first version checked them in the MCP process too, so Claude got Zod's wording instead of the `Command N (type "label")` lines the modelling guide teaches.
+
 ### B37. The server writes the summary lines
 
 18 Oct 2026. The spec gives every command "one readable line". If Claude wrote them, a line could say something the command doesn't do, and the person accepts what the line says. So the model's `describeCommands` writes each line from the command itself, naming things as they are at that point.
