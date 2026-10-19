@@ -1,0 +1,28 @@
+/* The preview banner (MCP contract 8.5), across the top of the canvas area: the accent's soft
+   background and rule mark it as the suggestion's, and the words say so. Text on the soft accent
+   is well over 4.5:1. Nothing here moves. */
+.jm-review-banner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2) var(--jm-space-3);
+  padding: var(--jm-space-2) var(--jm-space-4);
+  border-bottom: 1px solid var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+  color: var(--jm-color-text);
+}
+
+.jm-review-banner__icon {
+  flex: none;
+  color: var(--jm-color-accent);
+}
+
+.jm-review-banner__text {
+  flex: 1 1 16em;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

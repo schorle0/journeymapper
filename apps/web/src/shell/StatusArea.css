@@ -1,5 +1,6 @@
 /* The status area (contract 8.7), between the top bar and the canvas. It takes no room while it
-   is empty; each message is marked by an icon and a red rule as well as its words. */
+   is empty; each message is marked by an icon and a rule as well as its words: red with an
+   exclamation mark for what went wrong, the accent with an "i" for a note. */
 .jm-status {
   display: flex;
   flex: none;
@@ -24,6 +25,14 @@
 .jm-status__icon {
   flex: none;
   color: var(--jm-color-off-target);
+}
+
+.jm-status__item--note {
+  border-left-color: var(--jm-color-accent);
+}
+
+.jm-status__item--note .jm-status__icon {
+  color: var(--jm-color-accent);
 }
 
 .jm-status__text {

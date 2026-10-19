@@ -178,10 +178,11 @@
 }
 
 /* The actions stay in view while a long list scrolls under them. The negative margins reach the
-   panel's edges, so nothing shows past the sides or underneath. */
+   panel's edges, so nothing shows past the sides or underneath, and sticking at minus the panel's
+   padding keeps it flush with the bottom edge: a sticky box stops at the padding edge otherwise. */
 .jm-suggestions__footer {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--jm-space-4));
   margin: 0 calc(-1 * var(--jm-space-4)) calc(-1 * var(--jm-space-4));
   padding: var(--jm-space-3) var(--jm-space-4) var(--jm-space-4);
   border-top: 1px solid var(--jm-color-border);

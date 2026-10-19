@@ -50,3 +50,47 @@ export function pageTitle(journeyName: string | null): string {
 
 /** What the side panel's send answers when it shows no journey to send to. */
 export const NO_JOURNEY_TEXT = 'Choose a journey first.';
+
+// --- Suggestions (MCP contract 8.5) ------------------------------------------------------------
+
+/** The top bar's button that opens and closes the Suggestions panel. */
+export const SUGGESTIONS_LABEL = 'Suggestions';
+
+/** "1 line", "7 lines". */
+function lines(count: number): string {
+  return `${count} ${count === 1 ? 'line' : 'lines'}`;
+}
+
+/** The Suggestions button's name: "Suggestions, 2 waiting", or just "Suggestions" at 0. */
+export function suggestionsButtonName(waiting: number): string {
+  return waiting > 0 ? `${SUGGESTIONS_LABEL}, ${waiting} waiting` : SUGGESTIONS_LABEL;
+}
+
+/** The banner above the canvas while a suggestion is previewed. */
+export const PREVIEW_BANNER_TEXT =
+  "Previewing Claude's suggestion. Nothing changes until you accept it.";
+
+/** The banner's button, which closes the preview and goes back to the inbox. */
+export const CLOSE_PREVIEW_LABEL = 'Close preview';
+
+/**
+ * After an accept: "Accepted 5 of 7 lines.", or "Accepted all 7 lines." when every line was
+ * ticked, and "Accepted 1 line." for a suggestion of one line.
+ */
+export function acceptedText(accepted: number, total: number): string {
+  if (total === 1 && accepted === 1) {
+    return 'Accepted 1 line.';
+  }
+  return accepted === total
+    ? `Accepted all ${lines(total)}.`
+    : `Accepted ${accepted} of ${lines(total)}.`;
+}
+
+/** After a reject. */
+export const REJECTED_TEXT = 'Rejected the suggestion.';
+
+/** When the suggestion being reviewed was accepted or rejected somewhere else, such as another tab. */
+export const HANDLED_ELSEWHERE_TEXT = 'This suggestion was handled elsewhere.';
+
+/** When a link opens a suggestion that is no longer waiting. */
+export const ALREADY_HANDLED_TEXT = 'That suggestion has already been handled.';

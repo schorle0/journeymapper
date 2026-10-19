@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { formatUrl, parseUrl } from './index';
 import type { Focus, Level, ViewState } from './index';
+import { formatReviewUrl, parseSuggestion } from './url';
 
 // The view in the URL (contract 7.5): keys in the contract's order, only those the level uses,
-// ULIDs only, and bad levels falling back to level 0.
+// ULIDs only, and bad levels falling back to level 0. While a review is open, `suggestion`
+// follows the level keys (MCP contract 8.5).
 
 const SERVICE = '01M3TC5H00F0Q4SNSVWKEDY76B';
 const JOURNEY = '01M3TC5H00GGTRT5TN1R9TZ3V5';
@@ -114,6 +116,75 @@ describe('parseUrl', () => {
       level: 1,
       serviceId: SERVICE,
       journeyId: JOURNEY,
+    });
+  });
+});
+
+describe('parseSuggestion', () => {
+  const SUGGESTION = '01M3TC5H00QWERTYZXCVBNMASD';
+
+  it('reads the suggestion key wherever it stands, with or without the leading "?"', () => {
+    expect(parseSuggestion(`?suggestion=${SUGGESTION}`)).toBe(SUGGESTION);
+    expect(parseSuggestion(`?level=1&${FULL}&suggestion=${SUGGESTION}`)).toBe(SUGGESTION);
+    expect(parseSuggestion(`suggestion=${SUGGESTION}&level=0`)).toBe(SUGGESTION);
+  });
+
+  it('is null without the key, or for a value that is not a ULID', () => {
+    for (const search of [
+      '',
+      '?',
+      `?level=1&${FULL}`,
+      '?suggestion=',
+      '?suggestion=abc',
+      `?suggestion=${SUGGESTION.toLowerCase()}`,
+      `?suggestion=${SUGGESTION.slice(1)}`,
+      `?suggestion=8${SUGGESTION.slice(1)}`,
+    ]) {
+      expect(parseSuggestion(search)).toBeNull();
+    }
+  });
+
+  it('takes the first value of a repeated key', () => {
+    expect(parseSuggestion(`?suggestion=${SUGGESTION}&suggestion=${SERVICE}`)).toBe(SUGGESTION);
+  });
+
+  it('leaves parseUrl alone: the key is not part of the level and focus', () => {
+    expect(parseUrl(`?level=1&${FULL}&suggestion=${SUGGESTION}`)).toStrictEqual(
+      parseUrl(`?level=1&${FULL}`),
+    );
+  });
+});
+
+describe('formatReviewUrl', () => {
+  const SUGGESTION = '01M3TC5H00QWERTYZXCVBNMASD';
+  const focus = { serviceId: SERVICE, journeyId: JOURNEY, stageId: STAGE, elementId: ELEMENT };
+
+  it('writes the suggestion after the level keys', () => {
+    expect(formatReviewUrl(viewOf(1, focus), SUGGESTION)).toBe(
+      `?level=1&service=${SERVICE}&journey=${JOURNEY}&suggestion=${SUGGESTION}`,
+    );
+    expect(formatReviewUrl(viewOf(3, focus), SUGGESTION)).toBe(
+      `?level=3&${FULL}&suggestion=${SUGGESTION}`,
+    );
+    expect(formatReviewUrl(viewOf(0, {}), SUGGESTION)).toBe(`?level=0&suggestion=${SUGGESTION}`);
+  });
+
+  it('is exactly formatUrl with no suggestion, or one that is not a ULID', () => {
+    for (const level of [0, 1, 2, 3] as const) {
+      const view = viewOf(level, focus);
+      expect(formatReviewUrl(view, null)).toBe(formatUrl(view));
+      expect(formatReviewUrl(view, 'not-an-id')).toBe(formatUrl(view));
+    }
+  });
+
+  it('round-trips through parseSuggestion and parseUrl', () => {
+    const url = formatReviewUrl(viewOf(2, focus), SUGGESTION);
+    expect(parseSuggestion(url)).toBe(SUGGESTION);
+    expect(parseUrl(url)).toStrictEqual({
+      level: 2,
+      serviceId: SERVICE,
+      journeyId: JOURNEY,
+      stageId: STAGE,
     });
   });
 });

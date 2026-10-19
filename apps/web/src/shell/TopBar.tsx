@@ -4,6 +4,8 @@ import { Breadcrumb } from './Breadcrumb';
 import type { Crumb } from './crumbs';
 import type { ExportFormat } from './export-journey';
 import { LiveStatus } from './LiveStatus';
+import { SuggestionsButton } from './SuggestionsButton';
+import type { SuggestionsButtonProps } from './SuggestionsButton';
 import { ToolButton } from './ToolButton';
 import { APP_NAME } from './words';
 import './TopBar.css';
@@ -20,13 +22,15 @@ export interface TopBarProps {
   /** While a file is being made; both export buttons wait. */
   exporting: boolean;
   onExport: (format: ExportFormat) => void;
+  /** The Suggestions button, at every level (MCP contract 8.5). */
+  suggestions: SuggestionsButtonProps;
   live: LiveConnection;
 }
 
 /**
- * The bar across the top (docs/APP-CONTRACT.md 9.1): the breadcrumb, Undo and Redo for the
- * journey in focus, the export buttons and the live status. The page's heading is here too,
- * for screen readers; the breadcrumb already says where you are.
+ * The bar across the top (docs/APP-CONTRACT.md 9.1, MCP contract 8.5): the breadcrumb, Undo and
+ * Redo for the journey in focus, the export buttons, the Suggestions button and the live status.
+ * The page's heading is here too, for screen readers; the breadcrumb already says where you are.
  */
 export function TopBar({
   crumbs,
@@ -38,6 +42,7 @@ export function TopBar({
   canExport,
   exporting,
   onExport,
+  suggestions,
   live,
 }: TopBarProps) {
   return (
@@ -77,6 +82,7 @@ export function TopBar({
             </ToolButton>
           </div>
         )}
+        <SuggestionsButton {...suggestions} />
         <LiveStatus live={live} />
       </div>
     </header>

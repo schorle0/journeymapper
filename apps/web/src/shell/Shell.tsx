@@ -10,21 +10,24 @@ import { loadFontCss } from '../export';
 import { ConfirmDialog, panelJourneyId, SidePanel } from '../panel';
 import type { PanelSendResult } from '../panel';
 import type { WorkspaceStore, WorkspaceView } from '../state/workspace';
+import { SuggestionInbox, SuggestionReview } from '../suggestions';
 import { formatUrl, goTo, select } from '../view';
 import type { Level } from '../view';
 import { Announcer } from './Announcer';
 import { focusCrumbs, focusJourneyName } from './crumbs';
 import { errorMessage, exportJourney } from './export-journey';
 import type { ExportFormat } from './export-journey';
+import { ReviewBanner } from './ReviewBanner';
 import { StatusArea } from './StatusArea';
 import type { StatusMessage } from './StatusArea';
 import { TopBar } from './TopBar';
 import { NO_HISTORY, useElementHistory } from './use-element-history';
 import { useNow } from './use-now';
+import { useReview } from './use-review';
+import type { Report } from './use-review';
 import { useUndoKeys } from './use-undo-keys';
-import { useUrlSync } from './use-url-sync';
-import { useView } from './use-view';
 import { APP_NAME, levelAnnouncement, NO_JOURNEY_TEXT, pageTitle } from './words';
+import './Shell.css';
 
 export interface ShellProps {
   store: WorkspaceStore;
@@ -40,6 +43,12 @@ interface DeleteRequest {
   entity: LayoutEntity;
   busy: boolean;
   error: string | null;
+}
+
+/** The status area's messages, and the id the next one gets. */
+interface Messages {
+  next: number;
+  list: readonly { id: number; text: string; tone: 'error' | 'note' }[];
 }
 
 /** What a write's result tells the canvas and the side panel: done, or the server's message. */
@@ -59,18 +68,45 @@ function focusSelection(area: HTMLElement | null, selection: LayoutEntity | null
 }
 
 /**
- * The working app once the workspace has loaded (docs/APP-CONTRACT.md 9.1): the top bar, the
- * status area, the canvas and the side panel, wired to the store, the view model, the URL, the
- * confirmation dialog, history and export. It decides nothing about zoom, selection or layout
- * itself: those come from the view model, the canvas and the panel.
+ * The working app once the workspace has loaded (docs/APP-CONTRACT.md 9.1, MCP contract 8.5):
+ * the top bar, the status area, the canvas and the side panel, wired to the store, the view
+ * model, the URL, the confirmation dialog, history and export; and the Suggestions panel, which
+ * stands in the side panel's place, with review mode, which previews a suggestion on the canvas.
+ * It decides nothing about zoom, selection or layout itself: those come from the view model, the
+ * canvas and the panel.
  */
 export function Shell({ store, workspace, state }: ShellProps) {
-  const { view, setView, start } = useView(state);
   const main = useRef<HTMLElement>(null);
   const now = useNow();
 
   /** The freshest state, for work that runs after a send has brought a newer one. */
   const currentState = useCallback(() => store.get().state ?? state, [store, state]);
+
+  // --- Messages for the status area (8.7) ---
+
+  // A plain state update, with no ref, so review mode can report while the shell renders.
+  const [messages, setMessages] = useState<Messages>({ next: 1, list: [] });
+  const report = useCallback<Report>((text, tone = 'error') => {
+    setMessages(({ next, list }) => ({
+      next: next + 1,
+      // The same message again moves to the end as a new item, so it is read out again.
+      list: [...list.filter((item) => item.text !== text), { id: next, text, tone }],
+    }));
+  }, []);
+  const dismiss = useCallback((id: number) => {
+    setMessages((before) => ({ ...before, list: before.list.filter((item) => item.id !== id) }));
+  }, []);
+
+  // --- The view, the URL, and suggestions under review (MCP contract 8.5) ---
+
+  const review = useReview({
+    store,
+    state,
+    suggestions: workspace.suggestions,
+    report,
+    main,
+  });
+  const { view, setView, start, shown, reviewing } = review;
 
   // The view is made once the canvas area has a size, before the first paint, so it opens fitted.
   useLayoutEffect(() => {
@@ -81,39 +117,25 @@ export function Shell({ store, workspace, state }: ShellProps) {
     }
   }, [view, start]);
 
-  useUrlSync(view, setView, currentState);
-
-  // --- Messages for the status area (8.7) ---
-
-  const [messages, setMessages] = useState<readonly { id: number; text: string }[]>([]);
-  const lastMessageId = useRef(0);
-  const report = useCallback((text: string) => {
-    lastMessageId.current += 1;
-    const id = lastMessageId.current;
-    // The same message again moves to the end as a new item, so it is read out again.
-    setMessages((list) => [...list.filter((item) => item.text !== text), { id, text }]);
-  }, []);
-  const dismiss = useCallback((id: number) => {
-    setMessages((list) => list.filter((item) => item.id !== id));
-  }, []);
-
   // --- The focus journey, undo and redo (8.1) ---
 
   const focusJourneyId = view !== null && view.level > 0 ? view.focus.journeyId : null;
+  // A preview has nothing to undo: what it shows isn't written yet.
+  const undoJourneyId = reviewing ? null : focusJourneyId;
   useEffect(() => {
-    if (focusJourneyId !== null) {
-      void store.loadUndoState(focusJourneyId);
+    if (undoJourneyId !== null) {
+      void store.loadUndoState(undoJourneyId);
     }
-  }, [store, focusJourneyId]);
-  const undoState = focusJourneyId === null ? undefined : workspace.undo[focusJourneyId];
+  }, [store, undoJourneyId]);
+  const undoState = undoJourneyId === null ? undefined : workspace.undo[undoJourneyId];
   const canUndo = undoState?.canUndo === true;
   const canRedo = undoState?.canRedo === true;
 
   const undoOrRedo = (kind: 'undo' | 'redo') => {
-    if (focusJourneyId === null || !(kind === 'undo' ? canUndo : canRedo)) {
+    if (undoJourneyId === null || !(kind === 'undo' ? canUndo : canRedo)) {
       return;
     }
-    const request = kind === 'undo' ? store.undo(focusJourneyId) : store.redo(focusJourneyId);
+    const request = kind === 'undo' ? store.undo(undoJourneyId) : store.redo(undoJourneyId);
     void request.then((result) => {
       // Redo can fail with its button enabled (8.7); the server's message says why.
       if (!result.ok) {
@@ -140,7 +162,7 @@ export function Shell({ store, workspace, state }: ShellProps) {
   const focusAfterSeq = useRef<number | null>(null);
 
   const requestDelete = (entity: LayoutEntity) => {
-    if (view === null) {
+    if (view === null || reviewing) {
       return;
     }
     const journeyId = panelJourneyId(view.selection, view.focus.journeyId);
@@ -185,7 +207,7 @@ export function Shell({ store, workspace, state }: ShellProps) {
   });
 
   useUndoKeys({
-    enabled: !dialogOpen,
+    enabled: !dialogOpen && !reviewing,
     onUndo: () => {
       undoOrRedo('undo');
     },
@@ -213,9 +235,10 @@ export function Shell({ store, workspace, state }: ShellProps) {
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
 
+  // Export saves what the canvas shows, so while reviewing it saves the preview.
   const runExport = (format: ExportFormat) => {
     const draft =
-      focusJourneyId === null ? undefined : currentState().journeys[focusJourneyId]?.draft;
+      focusJourneyId === null ? undefined : review.shownState().journeys[focusJourneyId]?.draft;
     if (draft === undefined || exportingNow.current) {
       return;
     }
@@ -263,12 +286,13 @@ export function Shell({ store, workspace, state }: ShellProps) {
   const expandedElementId = view?.level === 3 ? view.focus.elementId : null;
   // The first slot holds the level 3 element, else the selected one; the second only a selected
   // element that differs. So zooming into the selected card, or selecting around the open card,
-  // keeps each element in the slot it was in, and nothing is fetched twice.
+  // keeps each element in the slot it was in, and nothing is fetched twice. A preview has no
+  // history of its own, so nothing is fetched while reviewing.
   const firstId = expandedElementId ?? selectedElementId;
   const firstJourney = expandedElementId === null ? panelJourney : (view?.focus.journeyId ?? null);
   const secondId = selectedElementId === firstId ? null : selectedElementId;
-  const firstHistory = useElementHistory(firstJourney, firstId, workspace.seq);
-  const secondHistory = useElementHistory(panelJourney, secondId, workspace.seq);
+  const firstHistory = useElementHistory(reviewing ? null : firstJourney, firstId, workspace.seq);
+  const secondHistory = useElementHistory(reviewing ? null : panelJourney, secondId, workspace.seq);
   const expandedHistory = expandedElementId === null ? NO_HISTORY : firstHistory;
   const selectedHistory =
     selectedElementId === null
@@ -279,7 +303,7 @@ export function Shell({ store, workspace, state }: ShellProps) {
 
   // --- Words: the breadcrumb, the announcer and the page title ---
 
-  const crumbs = view === null ? [] : focusCrumbs(state, view);
+  const crumbs = view === null ? [] : focusCrumbs(shown, view);
   // The level and focus as one string: a new one is a level change worth announcing.
   const levelKey = view === null ? null : formatUrl(view);
   const [announced, setAnnounced] = useState<{ key: string | null; text: string }>({
@@ -296,7 +320,7 @@ export function Shell({ store, workspace, state }: ShellProps) {
     setAnnounced({ key: levelKey, text });
   }
 
-  const journeyName = view === null ? null : focusJourneyName(state, view);
+  const journeyName = view === null ? null : focusJourneyName(shown, view);
   useEffect(() => {
     document.title = pageTitle(journeyName);
   }, [journeyName]);
@@ -309,9 +333,10 @@ export function Shell({ store, workspace, state }: ShellProps) {
 
   // --- The status area's messages, with the store's error while the live stream is down ---
 
-  const statusMessages: StatusMessage[] = messages.map((item) => ({
+  const statusMessages: StatusMessage[] = messages.list.map((item) => ({
     key: `message-${item.id}`,
     text: item.text,
+    tone: item.tone,
     onDismiss: () => {
       dismiss(item.id);
     },
@@ -327,12 +352,13 @@ export function Shell({ store, workspace, state }: ShellProps) {
     });
   }
 
+  const { panel } = review;
   return (
     <div className="jm-app">
       <TopBar
         crumbs={crumbs}
         onGo={(level: Level) => {
-          setView((current) => goTo(current, currentState(), level, {}));
+          setView((current) => goTo(current, review.shownState(), level, {}));
         }}
         canUndo={canUndo}
         canRedo={canRedo}
@@ -345,14 +371,25 @@ export function Shell({ store, workspace, state }: ShellProps) {
         canExport={focusJourneyId !== null}
         exporting={exporting}
         onExport={runExport}
+        suggestions={{
+          waiting: review.waiting,
+          open: panel !== null,
+          panelId: review.panelId,
+          onToggle: review.toggle,
+          ref: review.button,
+        }}
         live={workspace.live}
       />
       <StatusArea messages={statusMessages} />
       <div className="jm-app__body">
-        <main ref={main} className="jm-app__main">
+        <main
+          ref={main}
+          className={reviewing ? 'jm-app__main jm-app__main--reviewing' : 'jm-app__main'}
+        >
+          {reviewing && <ReviewBanner onClose={review.closePreview} />}
           {view !== null && (
             <Canvas
-              state={state}
+              state={shown}
               view={view}
               setView={setView}
               now={now}
@@ -361,23 +398,37 @@ export function Shell({ store, workspace, state }: ShellProps) {
               onRequestEdit={requestEdit}
               onError={report}
               expandedHistory={expandedHistory}
+              readOnly={reviewing}
+              marks={review.marks}
             />
           )}
         </main>
-        {/* There from the first render, so the canvas area is measured beside it. */}
-        <SidePanel
-          state={state}
-          journeyId={view?.focus.journeyId ?? null}
-          selection={selection}
-          now={now}
-          history={selectedHistory}
-          send={panelSend}
-          onRequestDelete={requestDelete}
-          onSelect={onSelect}
-          editRequest={editRequest}
-          newId={newId}
-          actor={LOCAL_USER}
-        />
+        {/* There from the first render, so the canvas area is measured beside it. The
+            Suggestions panel takes its place, at the same width, while it is open. */}
+        {panel === null ? (
+          <SidePanel
+            state={state}
+            journeyId={view?.focus.journeyId ?? null}
+            selection={selection}
+            now={now}
+            history={selectedHistory}
+            send={panelSend}
+            onRequestDelete={requestDelete}
+            onSelect={onSelect}
+            editRequest={editRequest}
+            newId={newId}
+            actor={LOCAL_USER}
+          />
+        ) : (
+          <div id={review.panelId} className="jm-app__suggestions">
+            {panel.kind === 'inbox' ? (
+              <SuggestionInbox {...panel.props} />
+            ) : (
+              // A review of another suggestion starts afresh: no message or busy state carries over.
+              <SuggestionReview key={panel.props.suggestion.id} {...panel.props} />
+            )}
+          </div>
+        )}
       </div>
       <Announcer text={announced.text} />
       <ConfirmDialog

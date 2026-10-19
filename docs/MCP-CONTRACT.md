@@ -530,6 +530,8 @@ export interface CanvasMarks { added: ReadonlySet<Id>; changed: ReadonlySet<Id>;
 - **Review mode.** Opening a review keeps the view the person had and moves to the suggestion's journey at level 1, fitted. The canvas gets `display`, `readOnly` and `marks`; a banner above it says `Previewing Claude's suggestion. Nothing changes until you accept it.` with `Close preview`. Closing the review, or accepting or rejecting, goes back to the view the person had if it still exists, and reconciles otherwise. Undo and redo are disabled while reviewing.
 - **The URL** gains `suggestion=<id>`, after the level keys, while a review is open. Opening `/?suggestion=<id>` opens that review once the suggestions have loaded; a suggestion that isn't pending opens the inbox with `That suggestion has already been handled.` in the status area.
 - A suggestion that is resolved elsewhere while its review is open (another tab) closes the review with `This suggestion was handled elsewhere.`
+- The status area's messages about suggestions use a note tone (the accent rule and an "i"), because its red rule means an error (APP-CONTRACT 6.2). A one-line accept says `Accepted 1 line.`
+- While reviewing, the view runs against `display`, and no undo state or history is fetched, since the preview's ids may not exist on the server.
 
 ## 9. Testing and the gate
 

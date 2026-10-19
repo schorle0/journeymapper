@@ -1,0 +1,21 @@
+/* The shell while suggestions are open (MCP contract 8.5). The rest of the frame is App.css. */
+
+/* While a suggestion is previewed, the canvas area holds the banner and, under it, the canvas,
+   which takes the height that is left. */
+.jm-app__main--reviewing {
+  display: flex;
+  flex-direction: column;
+}
+
+.jm-app__main--reviewing > .jm-canvas {
+  flex: 1 1 auto;
+  height: auto;
+}
+
+/* The Suggestions panel's holder, in the side panel's place: the panel inside keeps the side
+   panel's 360 px and its full height, so the canvas area keeps its size. */
+.jm-app__suggestions {
+  display: flex;
+  flex: none;
+  min-height: 0;
+}

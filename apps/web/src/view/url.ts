@@ -6,7 +6,8 @@ import type { ViewState } from './view-state';
 
 // The view in the URL (docs/APP-CONTRACT.md section 7.5): the level and the focus as a query
 // string, for example "?level=2&service=…&journey=…&stage=…". Only the keys the level uses, and
-// only ids that are ULIDs, in both directions.
+// only ids that are ULIDs, in both directions. While a suggestion's review is open, `suggestion`
+// follows the level keys (MCP contract 8.5).
 
 /** The level and focus a URL names. Ids the level doesn't use are left out. */
 export interface UrlView {
@@ -70,4 +71,23 @@ export function formatUrl(view: ViewState): string {
     }
   }
   return `?${parts.join('&')}`;
+}
+
+/**
+ * The suggestion a query string opens for review, from its `suggestion` key: `null` when there
+ * is none, or when it isn't a ULID. The first value of a repeated key counts.
+ */
+export function parseSuggestion(search: string): Id | null {
+  const value = new URLSearchParams(search).get('suggestion');
+  return value !== null && isId(value) ? value : null;
+}
+
+/**
+ * The view's query string as `formatUrl` writes it, then `suggestion=<id>` while that
+ * suggestion's review is open. With no suggestion, or an id that isn't a ULID, it is exactly
+ * `formatUrl`'s.
+ */
+export function formatReviewUrl(view: ViewState, suggestionId: Id | null): string {
+  const url = formatUrl(view);
+  return suggestionId !== null && isId(suggestionId) ? `${url}&suggestion=${suggestionId}` : url;
 }

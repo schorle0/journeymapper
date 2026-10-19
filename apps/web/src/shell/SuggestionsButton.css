@@ -1,0 +1,32 @@
+/* The Suggestions button (MCP contract 8.5): a top bar button with the count waiting as a badge,
+   white on the accent (well over 4.5:1). While the panel is open it looks pressed, which
+   aria-expanded says in words. Nothing here moves. */
+.jm-suggestions-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--jm-space-2);
+}
+
+.jm-suggestions-button[aria-expanded='true'] {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-suggestions-button[aria-expanded='true']:hover {
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-suggestions-button__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--jm-space-1);
+  border-radius: 10px;
+  background: var(--jm-color-accent);
+  color: var(--jm-color-on-accent);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+  line-height: 1;
+}
