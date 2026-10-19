@@ -2,10 +2,10 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
 import type { BlueprintStore } from '../store/index.js';
+import type { ApiContext } from './api.js';
 import { ClientGoneError } from './body.js';
 import { HttpError, sendError } from './respond.js';
 import { handleApi } from './routes.js';
-import type { ApiContext } from './routes.js';
 import {
   allowedHosts,
   assertLoopbackHost,
@@ -49,11 +49,9 @@ export interface ServerTimings {
   pingMs: number;
 }
 
+/** The API's context, which holds the port and the extra origins, plus the web app's folder. */
 interface RequestContext extends ApiContext {
   webDir: string | null;
-  extraOrigins: readonly string[];
-  /** The port the server listens on, known once it listens. */
-  port: number;
 }
 
 /** Answers one request, or throws `HttpError` for what it turns down. */

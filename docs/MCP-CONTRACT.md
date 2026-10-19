@@ -334,7 +334,7 @@ The server works out the base (the journey's draft, or for a new journey an empt
 
 - A body that isn't that shape: `400 BAD_REQUEST`, saying what the shape is.
 - An unknown journey or service: `422 NOT_FOUND`. A new journey's name that is blank: `400`.
-- `resolveDraft` issues: `422 INVALID_SUGGESTION`, message `The suggestion has 3 problems, so nothing was filed. Fix them and send it again.` (`1 problem`), with `issues`.
+- `resolveDraft` issues: `422 INVALID_SUGGESTION`, message `The suggestion has 3 problems, so nothing was filed. Fix them and send it again.` (`The suggestion has 1 problem, so nothing was filed. Fix it and send it again.` for one), with `issues`.
 
 ### 5.3 Live updates
 

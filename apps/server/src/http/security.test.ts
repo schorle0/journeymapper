@@ -5,6 +5,7 @@ import {
   baseUrl,
   isAllowedHost,
   isAllowedOrigin,
+  isAppOrigin,
   LOOPBACK_HOSTS,
 } from './security.js';
 
@@ -83,5 +84,36 @@ describe('the Origin check', () => {
       expect(isAllowedOrigin(origin, 4280, extra), origin).toBe(false);
     }
     expect(isAllowedOrigin('http://localhost:5173', 4280, [])).toBe(false);
+  });
+});
+
+describe('the app Origin check, for accepting and rejecting suggestions', () => {
+  const extra = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+
+  it('allows the app itself and the extra origins', () => {
+    for (const origin of [
+      'http://127.0.0.1:4280',
+      'http://localhost:4280',
+      'http://[::1]:4280',
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+    ]) {
+      expect(isAppOrigin(origin, 4280, extra), origin).toBe(true);
+    }
+  });
+
+  it('refuses no Origin at all, and every other Origin', () => {
+    for (const origin of [
+      undefined,
+      '',
+      'null',
+      'https://evil.example',
+      'http://127.0.0.1:4281',
+      'https://127.0.0.1:4280',
+      'http://127.0.0.1:4280/',
+    ]) {
+      expect(isAppOrigin(origin, 4280, extra), String(origin)).toBe(false);
+    }
+    expect(isAppOrigin('http://localhost:5173', 4280, [])).toBe(false);
   });
 });

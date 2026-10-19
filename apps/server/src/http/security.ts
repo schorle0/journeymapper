@@ -2,7 +2,8 @@ import type { ServerResponse } from 'node:http';
 
 // The server's locks (contract 3.3, B20): it listens on loopback only, answers only requests
 // addressed to loopback (against DNS rebinding), and takes writes only from the app's own
-// origin or the Vite dev server. It never sends CORS headers.
+// origin or the Vite dev server. It never sends CORS headers. Accepting and rejecting a
+// suggestion go further: they need the app's Origin, not just no foreign one (B39).
 
 /** The hosts the server may listen on. */
 export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', '::1', 'localhost'];
@@ -55,6 +56,19 @@ export function isAllowedOrigin(
   extraOrigins: readonly string[],
 ): boolean {
   return origin === undefined || allowedOrigins(port, extraOrigins).includes(origin);
+}
+
+/**
+ * Whether a request comes from the app: it has an `Origin` header, and an allowed one. Accepting
+ * and rejecting a suggestion need it (MCP contract 5.4, B39). A browser always sends `Origin` on
+ * those requests; the MCP server's client never does.
+ */
+export function isAppOrigin(
+  origin: string | undefined,
+  port: number,
+  extraOrigins: readonly string[],
+): boolean {
+  return origin !== undefined && allowedOrigins(port, extraOrigins).includes(origin);
 }
 
 /** Sets the headers every response carries. */

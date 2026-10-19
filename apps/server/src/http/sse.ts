@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { Id, LogEntry } from '@journeymapper/model';
+import type { Id, LogEntry, Suggestion } from '@journeymapper/model';
 
 import type { BlueprintStore } from '../store/index.js';
 
@@ -8,6 +8,10 @@ import type { BlueprintStore } from '../store/index.js';
 // remembers the last seq it announced, and announces every newer entry right after each write
 // through the API and every `pollMs`, which picks up entries other processes wrote. Events
 // carry no state; the client refetches.
+//
+// From M2 (MCP contract 5.3) it tails the suggestions table the same way, by its rev: in every
+// sync, after the log's `change` events, one `suggestion` event per suggestion written since
+// the last rev it announced, in rev order.
 
 /** How often to look for log entries written elsewhere, in milliseconds. */
 export const DEFAULT_POLL_MS = 250;
@@ -23,6 +27,15 @@ export interface ChangeEvent {
   kind: LogEntry['kind'];
 }
 
+/** What a `suggestion` event says about one suggestion written: filed, accepted or rejected. */
+export interface SuggestionEvent {
+  /** The suggestions table's rev after this write. */
+  rev: number;
+  id: Id;
+  journeyId: Id;
+  status: Suggestion['status'];
+}
+
 /** One server-sent event, as written on the wire. */
 function frame(event: string, data: unknown, id?: number): string {
   const idLine = id === undefined ? '' : `id: ${id}\n`;
@@ -34,13 +47,18 @@ export class LiveUpdates {
   readonly #clients = new Set<ServerResponse>();
   readonly #timers: NodeJS.Timeout[];
   #lastSeq: number;
-  /** The last error a sync logged, so a lasting problem is logged once, not every poll. */
-  #lastError: string | undefined;
+  #lastRev: number;
+  /**
+   * The last error a sync logged for each thing it reads, so a lasting problem is logged once,
+   * not every poll.
+   */
+  readonly #lastErrors = new Map<string, string>();
   #closed = false;
 
   constructor(store: BlueprintStore, timings: { pollMs: number; pingMs: number }) {
     this.#store = store;
     this.#lastSeq = store.readLog().at(-1)?.seq ?? 0;
+    this.#lastRev = store.suggestionsRev();
     const poll = setInterval(() => {
       this.sync();
     }, timings.pollMs);
@@ -58,21 +76,27 @@ export class LiveUpdates {
     return this.#lastSeq;
   }
 
+  /** The suggestions rev last announced: 0 when no suggestion was ever written. */
+  get lastRev(): number {
+    return this.#lastRev;
+  }
+
   /** How many event streams are open. */
   get clientCount(): number {
     return this.#clients.size;
   }
 
   /**
-   * Reads the log after the last announced entry, announces each new entry in seq order, and
-   * returns the last seq. Never throws: a failed read is logged to stderr and tried again on
-   * the next sync.
+   * Reads the log after the last announced entry and announces each new entry in seq order,
+   * then reads the suggestions written after the last announced rev and announces each in rev
+   * order. Returns the last seq. Never throws: a failed read is logged to stderr and tried again
+   * on the next sync.
    */
   sync(): number {
     if (this.#closed) {
       return this.#lastSeq;
     }
-    try {
+    this.#attempt('the command log', () => {
       for (const entry of this.#store.readLog(this.#lastSeq + 1)) {
         if (entry.seq <= this.#lastSeq) {
           continue;
@@ -85,14 +109,23 @@ export class LiveUpdates {
         };
         this.#broadcast(frame('change', change, entry.seq));
       }
-      this.#lastError = undefined;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message !== this.#lastError) {
-        this.#lastError = message;
-        console.error(`Live updates couldn't read the command log: ${message}`);
+    });
+    this.#attempt('the suggestions', () => {
+      for (const { rev, suggestion } of this.#store.suggestionsSince(this.#lastRev)) {
+        if (rev <= this.#lastRev) {
+          continue;
+        }
+        this.#lastRev = rev;
+        const written: SuggestionEvent = {
+          rev,
+          id: suggestion.id,
+          journeyId: suggestion.journeyId,
+          status: suggestion.status,
+        };
+        // No `id:` line: a reconnecting browser's Last-Event-ID stays the log's seq.
+        this.#broadcast(frame('suggestion', written));
       }
-    }
+    });
     return this.#lastSeq;
   }
 
@@ -128,6 +161,20 @@ export class LiveUpdates {
       res.end();
     }
     this.#clients.clear();
+  }
+
+  /** Runs one read of a sync, logging a failure to stderr once until it next succeeds. */
+  #attempt(what: string, read: () => void): void {
+    try {
+      read();
+      this.#lastErrors.delete(what);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message !== this.#lastErrors.get(what)) {
+        this.#lastErrors.set(what, message);
+        console.error(`Live updates couldn't read ${what}: ${message}`);
+      }
+    }
   }
 
   #broadcast(chunk: string): void {

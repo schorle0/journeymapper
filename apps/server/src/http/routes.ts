@@ -1,36 +1,26 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { LOCAL_USER } from '@journeymapper/model';
-import type { AnyCommand, DomainEvent, Id, LogEntry, WorkspaceState } from '@journeymapper/model';
+import type { AnyCommand, Id, LogEntry, WorkspaceState } from '@journeymapper/model';
 
-import type { BlueprintStore, StoreResult, WriteResult } from '../store/index.js';
+import type { StoreResult, WriteResult } from '../store/index.js';
+import { param, undoStateOf, writeResponseOf } from './api.js';
+import type { ApiContext, ApiRequest, Handler } from './api.js';
 import { hasBody, readBodyText, readJsonBody, requireJsonContentType } from './body.js';
 import { HttpError, sendJson } from './respond.js';
-import type { LiveUpdates } from './sse.js';
+import { suggestionHandlers } from './suggestions.js';
 
 // The JSON API (contract 3.4). The server writes as the local user and stamps the time with
 // its own clock: requests carry no actor (B21). After every successful write it announces the
-// new log entry to the live streams before it answers (3.5).
+// new log entry to the live streams before it answers (3.5). The suggestion routes (MCP
+// contract 5.1) are in `suggestions.ts`.
+
+export type { ApiContext, UndoState, WriteResponse } from './api.js';
 
 export interface StateResponse {
   /** The last log seq, 0 when the log is empty. */
   seq: number;
   state: WorkspaceState;
-}
-
-export interface UndoState {
-  canUndo: boolean;
-  canRedo: boolean;
-}
-
-export interface WriteResponse {
-  /** The new entry's seq. */
-  seq: number;
-  journeyId: Id | null;
-  kind: LogEntry['kind'];
-  events: DomainEvent[];
-  /** For the journey after the write; null for workspace writes. */
-  undo: UndoState | null;
 }
 
 export interface HistoryResponse {
@@ -41,24 +31,6 @@ export interface HistoryResponse {
 export const DEFAULT_HISTORY_LIMIT = 50;
 export const MAX_HISTORY_LIMIT = 200;
 
-/** What the API handlers work with. */
-export interface ApiContext {
-  store: BlueprintStore;
-  live: LiveUpdates;
-  now: () => string;
-}
-
-interface ApiRequest {
-  context: ApiContext;
-  req: IncomingMessage;
-  res: ServerResponse;
-  /** The path parameters, decoded: only `journeyId` so far. */
-  params: Readonly<Record<string, string>>;
-  query: URLSearchParams;
-}
-
-type Handler = (request: ApiRequest) => void | Promise<void>;
-
 interface Route {
   /** The path's segments after `/api/`; a segment starting with `:` names a parameter. */
   segments: readonly string[];
@@ -67,22 +39,6 @@ interface Route {
 }
 
 // --- Handlers ----------------------------------------------------------------------------------
-
-function undoStateOf(store: BlueprintStore, journeyId: Id): UndoState {
-  return {
-    canUndo: store.canUndo(journeyId, LOCAL_USER),
-    canRedo: store.canRedo(journeyId, LOCAL_USER),
-  };
-}
-
-/** The path parameter `name`; the router only calls a handler when it matched. */
-function param(request: ApiRequest, name: string): string {
-  const value = request.params[name];
-  if (value === undefined) {
-    throw new Error(`The route has no parameter "${name}".`);
-  }
-  return value;
-}
 
 /**
  * Answers a store write: `422` with the model's code, message and index when it was rejected;
@@ -94,15 +50,7 @@ function answerWrite(request: ApiRequest, result: StoreResult<WriteResult>): voi
   }
   const { store, live } = request.context;
   live.sync();
-  const { entry, events } = result.value;
-  const body: WriteResponse = {
-    seq: entry.seq,
-    journeyId: entry.journeyId,
-    kind: entry.kind,
-    events,
-    undo: entry.journeyId === null ? null : undoStateOf(store, entry.journeyId),
-  };
-  sendJson(request.res, 200, body);
+  sendJson(request.res, 200, writeResponseOf(store, result.value));
 }
 
 /** Checks the body of `POST /api/commands` is `{ journeyId, commands }`, or throws `400`. */
@@ -240,6 +188,10 @@ const ROUTES: readonly Route[] = [
   { segments: ['journeys', ':journeyId', 'undo-state'], get: undoState },
   { segments: ['journeys', ':journeyId', 'history'], get: history },
   { segments: ['events'], get: events },
+  { segments: ['suggestions'], get: suggestionHandlers.list, post: suggestionHandlers.file },
+  { segments: ['suggestions', ':id'], get: suggestionHandlers.get },
+  { segments: ['suggestions', ':id', 'accept'], post: suggestionHandlers.accept },
+  { segments: ['suggestions', ':id', 'reject'], post: suggestionHandlers.reject },
 ];
 
 // --- Routing -----------------------------------------------------------------------------------
