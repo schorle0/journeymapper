@@ -1,0 +1,448 @@
+/* The board page (DECISION-CONTRACT 6.8): one journey on one page for leaders. On screen a calm
+   single column that works from 375 px to a desktop, two columns from 720 px; on paper one A4 page
+   (B65). Calm greys with the one accent; the traffic lights are a colour, an icon and a word. */
+
+.jm-board {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--jm-color-bg);
+  color: var(--jm-color-text);
+  /* Long words, such as a pasted link in a hypothesis, wrap rather than widen the page. */
+  overflow-wrap: anywhere;
+}
+
+/* Programmatic focus lands on the summary's heading after it is removed: a ring for keyboard
+   users (from the base styles), none after a tap. */
+.jm-board [tabindex='-1']:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* --- Top bar: the way back and the journey select (screen only) ------------------------------ */
+
+.jm-board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-1) var(--jm-space-4);
+  padding: var(--jm-space-1) var(--jm-space-4);
+  border-bottom: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+}
+
+.jm-board-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--jm-space-1);
+  color: var(--jm-color-accent);
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.jm-board-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.jm-board-pick__label {
+  flex: none;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+.jm-board-pick__select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+}
+
+/* --- The page ---------------------------------------------------------------------------------- */
+
+.jm-board-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--jm-space-4) var(--jm-space-4) var(--jm-space-6);
+}
+
+.jm-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--jm-space-1) var(--jm-space-4);
+}
+
+.jm-board-head__title {
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+/* "Board" names the page; the journey's name is the heading's main word. */
+.jm-board-head__page {
+  color: var(--jm-color-text-muted);
+  font-weight: 400;
+}
+
+.jm-board-head__date,
+.jm-board-head__version {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+.jm-board-head__version {
+  flex: 1 0 100%;
+}
+
+.jm-board-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--jm-space-4);
+}
+
+/* Two columns on a wide screen, and always on paper, where the page is about 700 px wide. */
+@media (min-width: 720px), print {
+  .jm-board-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Gaps and investigations on one side, the decisions on the other: each side stacks its own
+   sections, so a short one doesn't leave a hole under it. */
+.jm-board-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  min-width: 0;
+}
+
+.jm-board-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  min-width: 0;
+  padding: var(--jm-space-3) var(--jm-space-4);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+  break-inside: avoid;
+}
+
+.jm-board-section--wide {
+  grid-column: 1 / -1;
+}
+
+.jm-board-section__heading {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.jm-board-none,
+.jm-board-more {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+.jm-board-note {
+  margin: 0;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border-left: 3px solid var(--jm-color-accent);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-lg);
+  line-height: 1.5;
+}
+
+/* The words carry the error; the rule only points at it. */
+.jm-board-note--error {
+  border-left-color: var(--jm-color-off-target);
+}
+
+/* --- The summary --------------------------------------------------------------------------------- */
+
+.jm-board-summary {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.jm-board-summary__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2) var(--jm-space-4);
+}
+
+.jm-board-summary__by {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+.jm-board-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-4);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jm-board-button:hover:not(:disabled) {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-board-button:disabled {
+  border-color: var(--jm-color-border);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+/* --- Lists: metrics, gaps, investigations, decisions ----------------------------------------- */
+
+.jm-board-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-board-list > li + li {
+  padding-top: var(--jm-space-3);
+  border-top: 1px solid var(--jm-color-border);
+}
+
+/* A metric: its name and traffic light on one line, what it reads and aims at under them. */
+.jm-board-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px var(--jm-space-3);
+}
+
+.jm-board-metric__name {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+/* Its value, target and "Synthetic demo data", in one line under the name. */
+.jm-board-metric__reading {
+  grid-column: 1 / -1;
+  font-size: var(--jm-text-md);
+}
+
+.jm-board-metric__value {
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+/* A gap, an investigation, a proposal or a decision: the title is the link into the grid. */
+.jm-board-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* The title, with a gap's tags beside it when there is room. */
+.jm-board-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--jm-space-2);
+}
+
+.jm-board-item__title {
+  color: var(--jm-color-accent);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A hypothesis is a sentence or three, not a name. */
+.jm-board-item__title--text {
+  font-weight: 400;
+}
+
+/* Under the title: the small facts in a line, set apart by dots that are drawn, not read out. */
+.jm-board-meta {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+}
+
+/* A state in a word, such as "In a proposal" or "Open": the frame only sets it apart. */
+.jm-board-tag {
+  display: inline-block;
+  padding: 0 var(--jm-space-1);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text);
+  font-weight: 600;
+}
+
+.jm-board-overdue {
+  color: var(--jm-color-warning);
+  font-weight: 600;
+}
+
+/* --- The confirmation dialog, while the board is open ---------------------------------------- */
+
+/* The dialog is drawn into the page's body, outside the board, so these reach it through :has().
+   Its buttons are 44 px tall here like the rest of the page. */
+body:has(.jm-board) .jm-dialog .jm-panel-button {
+  min-height: 44px;
+  font-size: var(--jm-text-md);
+}
+
+/* --- Print: one A4 page (B65) ------------------------------------------------------------------ */
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@media print {
+  body:has(.jm-board) {
+    background: var(--jm-color-surface);
+  }
+
+  /* The traffic lights keep their colour and icon, whatever the print dialog's setting for
+     background graphics. */
+  .jm-board {
+    min-height: 0;
+    background: var(--jm-color-surface);
+    font-size: var(--jm-text-xs);
+    line-height: 1.25;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* The controls are for the screen: the way back, the journey select, removing the summary,
+     and an open confirmation. */
+  .jm-board-bar,
+  .jm-board-button,
+  .jm-board-error,
+  body:has(.jm-board) .jm-dialog-backdrop {
+    display: none;
+  }
+
+  /* Links print as plain text in the text colour. */
+  .jm-board a {
+    color: var(--jm-color-text);
+    text-decoration: none;
+  }
+
+  .jm-board-main {
+    gap: var(--jm-space-2);
+    max-width: none;
+    padding: 0;
+  }
+
+  .jm-board-head {
+    gap: 0 var(--jm-space-4);
+  }
+
+  .jm-board-head__date,
+  .jm-board-head__version {
+    font-size: var(--jm-text-xs);
+  }
+
+  .jm-board-grid,
+  .jm-board-column {
+    gap: var(--jm-space-2);
+  }
+
+  .jm-board-section {
+    gap: var(--jm-space-1);
+    padding: var(--jm-space-1) var(--jm-space-2) var(--jm-space-2);
+    border-radius: var(--jm-radius-1);
+  }
+
+  .jm-board-section__heading {
+    font-size: var(--jm-text-md);
+  }
+
+  .jm-board-summary {
+    font-size: var(--jm-text-xs);
+    line-height: 1.35;
+  }
+
+  .jm-board-list {
+    gap: 2px;
+  }
+
+  .jm-board-list > li + li {
+    padding-top: 2px;
+  }
+
+  .jm-board-none,
+  .jm-board-more,
+  .jm-board-summary__by,
+  .jm-board-meta {
+    font-size: var(--jm-text-xs);
+  }
+
+  .jm-board-metric__name,
+  .jm-board-item__title {
+    font-size: var(--jm-text-xs);
+  }
+
+  .jm-board-metric__value {
+    font-size: var(--jm-text-sm);
+  }
+
+  .jm-board .jm-health {
+    font-size: var(--jm-text-xs);
+  }
+
+  /* A tag, such as a long label, keeps to one line. */
+  .jm-board-tag {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+
+  /* A title or a hypothesis keeps to two lines, so five of each still fit the page. */
+  .jm-board-item__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+}

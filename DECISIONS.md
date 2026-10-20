@@ -306,7 +306,7 @@ The contract is [docs/DECISION-CONTRACT.md](docs/DECISION-CONTRACT.md). Product 
 
 ### B65. The board is its own page and prints on A4
 
-20 Oct 2026. `/board` is a page of its own, like My step (B52), because leaders meet it on its own and print it. Its print styles fit one A4 page, and the end-to-end tests count the pages of Chromium's PDF.
+20 Oct 2026. `/board` is a page of its own, like My step (B52), because leaders meet it on its own and print it. Its print styles fit one A4 page, and the end-to-end tests count the pages of Chromium's PDF. The page fits one A4 page with five of everything and a summary of the 150 words the prompt asks for (checked in Chromium). Two cases beyond that can spill onto a second page: a summary near its 4,000-character limit, and every top gap both labelled and in a proposal. Neither is clamped, because a printed board shouldn't silently drop text.
 
 ### B66. Decisions, versions and investigations share one panel
 
