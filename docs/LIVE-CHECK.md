@@ -5,7 +5,9 @@ Two milestone gates need a real conversation with Claude, which no automated tes
 - **M2:** from both Claude Code and Claude Desktop, "map this document into a journey" produces a valid suggestion. Deferred by D26.
 - **M3:** an account typed in My step becomes a draft branch through Claude.
 
-Everything else in both gates is proven by the end-to-end tests, which drive the real MCP server without a model. This page runs both checks in one sitting. It takes about 20 minutes.
+Everything else in both gates is proven by the end-to-end tests, which drive the real MCP server without a model. This page runs both checks in one sitting, with M4's steps after them. It takes about 30 minutes.
+
+- **M4** (optional for its gate, which the end-to-end tests prove through the real MCP server): Claude turns a ready gap into a proposal that you merge, writes the board summary and labels the gaps.
 
 ## 1. Start journeymapper
 
@@ -17,7 +19,7 @@ pnpm seed --reset
 pnpm start
 ```
 
-- `pnpm seed --reset` **deletes** `data/blueprint.sqlite` and loads the demo again: version 1 of each journey, three shared branches and one pending account. If you have data you want to keep, skip it. The app then asks you to release version 1 in My step before anyone can branch.
+- `pnpm seed --reset` **deletes** `data/blueprint.sqlite` and loads the demo again: version 1 of the frailty journey (and version 2 of the medicines journey, from a past decision), three shared branches, one pending account, Claude's open proposal and an open investigation. If you have data you want to keep, skip it. The app then asks you to release version 1 in My step before anyone can branch.
 - `pnpm start` builds everything and serves the app and the API together at http://127.0.0.1:4280. Use it instead of `pnpm dev` for this check, so the links Claude gives you open the right page.
 
 ## 2. Connect Claude
@@ -63,11 +65,23 @@ Do this in either app; doing it in both is better.
 7. **Save privately**, then **Share**. On the grid (http://127.0.0.1:4280), **Branches**, then **Gaps**: your change appears, counted with the others.
 8. Also try telling Claude an account directly in the chat, with no My step: "Here's how discharge really works for me as a ward nurse: …". Claude records it as a new draft branch; open its link.
 
-## 5. What to tell Claude afterwards
+## 5. M4: a gap becomes a proposal, then a decision
+
+Do this in either app after section 4, so the gaps include your shared branch.
+
+1. On the grid, open **Branches**, then **Gaps**. "Call the pharmacy about medicines" says **Ready for a proposal**: three branches say it.
+2. In Claude, say: **Turn the gap about calling the pharmacy into a proposal.** You can also pick the `draft_proposal` prompt with the frailty journey's id. Claude calls `list_gaps` and `list_branches`, reads the official version, and calls `propose_change` once (or again after fixing errors). It gives you a review link and must not decide anything itself.
+3. Open the link, or **Decisions**. The proposal is first in **Waiting**, from 3 branches. The grid shows version 2 as it would be with it. Read **Why**, **Evidence**, the accounts behind it and **What it changes**. There should be no conflicts.
+4. Choose **Merge into version 2**, write why, keep the suggested loop (double) and **Merge and release version 2**. The grid says **Released version 2.**
+5. **Decisions**, **Versions**: version 2 says **Merged: <title>**. **Show changes** marks the new step. Open the decision from there: it shows your reason and links back to version 2.
+6. In Claude, say: **Write the board summary for the frailty pathway.** (`write_board_summary`.) Then open http://127.0.0.1:4280/board: the summary shows as Claude's, with the metrics, gaps, decisions and investigation. Print it from the browser (Ctrl+P): one A4 page.
+7. Optional: **Group the new gaps** (`group_gaps`). The Gaps tab shows the labels as groups.
+
+## 6. What to tell Claude afterwards
 
 For each app and each check:
 
-- Did the suggestion or branch appear? With which source name, and how many lines or changes?
+- Did the suggestion, branch or proposal appear? With which source name, and how many lines or changes?
 - Did Claude get errors back from `suggest_changes` or `record_branch` first, and did it fix them? How many tries?
 - Did accepting some lines apply only those? Did the branch preview show what you said?
 - Anything that looked wrong or confusing, in the chat or the app.

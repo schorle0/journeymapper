@@ -4,7 +4,7 @@ Early stage. Scope, decisions and roadmap: [docs/PLANNING.md](docs/PLANNING.md).
 
 ## Connect Claude
 
-Claude works on the blueprint through journeymapper's MCP server, a small program that Claude Code or Claude Desktop starts for you. Everything Claude writes arrives as a suggestion in the app's Suggestions panel, or as a draft branch in My step, and nothing changes until you accept, save or share it there. The MCP server only talks to journeymapper on this computer (`127.0.0.1`), so it sends nothing anywhere else.
+Claude works on the blueprint through journeymapper's MCP server, a small program that Claude Code or Claude Desktop starts for you. Everything Claude writes arrives as a suggestion in the app's Suggestions panel, a draft branch in My step, or a proposal in the Decisions panel, and nothing changes until you accept, save, share or decide it there. Claude writes three things directly, each marked as its own: evidence, labels on gaps, and the board summary. The MCP server only talks to journeymapper on this computer (`127.0.0.1`), so it sends nothing anywhere else.
 
 1. Build everything and start journeymapper:
 
@@ -45,4 +45,8 @@ Claude works on the blueprint through journeymapper's MCP server, a small progra
 
 4. To say how the work really goes, open **My step** (`/my-step`), pick a journey and your stage or role, and save your account. Then ask Claude to "Structure my pending accounts", or use the `structure_account` prompt. Claude records each account as a draft branch of the official version and gives you a link back to My step, where you preview the differences, save the branch privately and share it when you're ready. Claude can record a branch but never save or share it.
 
-For a full check of both in Claude Code and Claude Desktop, follow [docs/LIVE-CHECK.md](docs/LIVE-CHECK.md).
+5. When enough people say the same thing, a gap is ready for a proposal (**Branches**, then **Gaps**). Ask Claude to "Turn this gap into a proposal", or use the `draft_proposal` prompt. Claude files an open proposal; it never decides. Open **Decisions** in the app, read the proposal with its evidence, the accounts behind it and what it changes, then merge it into a new version, decline it, or open an investigation. A merge releases the next version, and **Versions** compares any two.
+
+6. Ask Claude to "Write the board summary" (`write_board_summary`) or "Group the new gaps" (`group_gaps`). The summary shows on the board page (`/board`), marked as Claude's, and the page prints on one A4 page.
+
+For a full check in Claude Code and Claude Desktop, follow [docs/LIVE-CHECK.md](docs/LIVE-CHECK.md).

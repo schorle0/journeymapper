@@ -691,7 +691,7 @@ A top bar with the breadcrumb (Service › Journey › Stage › Element, each a
 
 ### 9.2 Level 0: service
 
-One row per journey of the focus service: the journey's name and its counts ("5 stages · 27 elements"), a strip of its stages with each stage's health (an icon and a word as well as colour), and a summary with the journey's health, "Gaps: none yet" and "Decisions waiting: none" (gaps arrive in M3, decisions in M4). A journey that is the child of another journey's element says so ("Blueprints one step of Frailty pathway (demo)").
+One row per journey of the focus service: the journey's name and its counts ("5 stages · 27 elements"), a strip of its stages with each stage's health (an icon and a word as well as colour), and a summary with the journey's health, "Gaps: none yet" and "Decisions waiting: none" (gaps arrive in M3, decisions in M4). From M4 they show the counts: "Gaps: 3" and "Decisions waiting: 1", or "none" (DECISION-CONTRACT 6.6). A journey that is the child of another journey's element says so ("Blueprints one step of Frailty pathway (demo)").
 
 ### 9.3 Level 1: journey
 

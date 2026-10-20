@@ -356,7 +356,7 @@ data: {"rev":4,"id":"01J…","journeyId":"01J…","status":"pending"}
 
 The spec's rule, from this milestone on: **a command that arrives through MCP never changes the draft or the official version directly; it becomes a suggestion that a person accepts in the app.** It holds by construction, and tests prove each part:
 
-1. **The MCP server can't ask for anything else.** Its API client (7.3) knew exactly four requests in M2 (M3 adds three for branches; see [BRANCH-CONTRACT.md section 5](BRANCH-CONTRACT.md#5-mcp)): `GET /api/health`, `GET /api/state`, `GET /api/suggestions` and `POST /api/suggestions`. A test lists them; nothing in `apps/mcp/src` outside `api.ts` calls `fetch`.
+1. **The MCP server can't ask for anything else.** Its API client (7.3) knew exactly four requests in M2 (M3 adds three for branches, see [BRANCH-CONTRACT.md section 5](BRANCH-CONTRACT.md#5-mcp); M4 adds eight for the decision flow, see [DECISION-CONTRACT.md section 5.1](DECISION-CONTRACT.md#51-the-mcp-rule-from-m4)): `GET /api/health`, `GET /api/state`, `GET /api/suggestions` and `POST /api/suggestions`. A test lists them; nothing in `apps/mcp/src` outside `api.ts` calls `fetch`.
 2. **Filing changes nothing but the suggestions table.** Server tests file valid, invalid and randomly generated suggestions and check that the state and the log are exactly as before, every time.
 3. **Only the app accepts** (5.4). A test shows accept and reject without an Origin are refused and write nothing.
 4. **Every MCP tool leaves the blueprint alone.** The contract tests check, after every tool call, that the log's last seq and the state are unchanged.
@@ -378,7 +378,7 @@ claude mcp add journeymapper -- node <repo>/apps/mcp/dist/index.js
 - It holds no state of its own and never touches the SQLite file: every tool asks the local server.
 - It ends when stdin closes, and on SIGINT and SIGTERM.
 - It doesn't start the local server. If the server isn't running, each tool says so (7.3).
-- Server info: name `journeymapper`, version from `MCP_SERVER_VERSION` (`0.2.0` for M2, `0.3.0` from M3, whose instructions also mention branches), and these instructions: `journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.`
+- Server info: name `journeymapper`, version from `MCP_SERVER_VERSION` (`0.2.0` for M2, `0.3.0` from M3, whose instructions also mention branches, `0.4.0` from M4, whose instructions also say a person decides on proposals), and these instructions: `journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.`
 
 ### 7.2 Configuration
 
