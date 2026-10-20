@@ -109,7 +109,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
 
   // --- Messages for the status area (8.7) ---
 
-  // A plain state update, with no ref, so review mode can report while the shell renders.
+  // A plain state update, with no ref, so the hooks below can report from effects and answers.
   const [messages, setMessages] = useState<Messages>({ next: 1, list: [] });
   const report = useCallback<Report>((text, tone = 'error') => {
     setMessages(({ next, list }) => ({

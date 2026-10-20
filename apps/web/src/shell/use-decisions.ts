@@ -10,7 +10,15 @@ import type {
   Version,
   WorkspaceState,
 } from '@journeymapper/model';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import { branchMarks, officialMarks, overlayMarks, withDraft } from '../branches/index.js';
@@ -524,7 +532,7 @@ export interface DecisionsOptions {
   branches: WorkspaceView['branches'];
   view: ViewState | null;
   setView: SetView;
-  /** Adds a message to the status area; a plain state update, so it may run while rendering. */
+  /** Adds a message to the status area. */
   report: Report;
   /** The canvas area, measured to fit a mode once the banner is in place. */
   main: RefObject<HTMLElement | null>;
@@ -745,119 +753,128 @@ export function useDecisions(modes: DecisionModes, options: DecisionsOptions): D
     open({ kind: 'compare', fromId, to, shown: 'overlay' });
   };
 
-  // --- Changes that follow from the flow, made while rendering ---
+  // --- Changes that follow from the flow, once a render is committed ---
 
-  // A link to a mode opens it once the flow is there to find it in.
-  if (panel.linked !== null && view !== null && flow.status === 'ready') {
-    const { mode: wanted, url } = panel.linked;
-    const unlinked: DecisionsState = { ...panel, linked: null };
-    let next: { panel: DecisionsState; view: ViewState } | null = null;
-    let message: string | null = null;
-    let fallback: DecisionsTab | null = null;
-    if (wanted.kind === 'proposal') {
-      const found = flow.proposals.find((item) => item.id === wanted.proposalId);
-      const last = found === undefined ? undefined : lastDecisionOf(found.id, flow.decisions);
-      if (found === undefined) {
-        message = PROPOSAL_MISSING_TEXT;
-        fallback = 'waiting';
-      } else if (found.status === 'decided') {
-        // A decided proposal opens its last decision instead.
-        message = PROPOSAL_DECIDED_TEXT;
-        if (last === undefined) {
-          fallback = 'decided';
+  // These run in a layout effect, before the page is painted, and never while rendering (M4-21):
+  // a view change made while rendering can be lost, as `useReview` explains, while the panel keeps
+  // its own, and a link's mode would open over a grid left where it was. Each check clears what
+  // triggers it, so it runs once.
+  const followFlow = useEffectEvent(() => {
+    // A link to a mode opens it once the flow is there to find it in.
+    if (panel.linked !== null && view !== null && flow.status === 'ready') {
+      const { mode: wanted, url } = panel.linked;
+      const unlinked: DecisionsState = { ...panel, linked: null };
+      let next: { panel: DecisionsState; view: ViewState } | null = null;
+      let message: string | null = null;
+      let fallback: DecisionsTab | null = null;
+      if (wanted.kind === 'proposal') {
+        const found = flow.proposals.find((item) => item.id === wanted.proposalId);
+        const last = found === undefined ? undefined : lastDecisionOf(found.id, flow.decisions);
+        if (found === undefined) {
+          message = PROPOSAL_MISSING_TEXT;
+          fallback = 'waiting';
+        } else if (found.status === 'decided') {
+          // A decided proposal opens its last decision instead.
+          message = PROPOSAL_DECIDED_TEXT;
+          if (last === undefined) {
+            fallback = 'decided';
+          } else {
+            next = opening(
+              unlinked,
+              { kind: 'decision', decisionId: last.id, shown: wanted.shown },
+              view,
+              { kind: 'url', url },
+            );
+          }
         } else {
-          next = opening(
-            unlinked,
-            { kind: 'decision', decisionId: last.id, shown: wanted.shown },
-            view,
-            { kind: 'url', url },
-          );
+          next = opening(unlinked, wanted, view, { kind: 'url', url });
+        }
+      } else if (wanted.kind === 'decision') {
+        if (flow.decisions.some((item) => item.id === wanted.decisionId)) {
+          next = opening(unlinked, wanted, view, { kind: 'url', url });
+        } else {
+          message = DECISION_MISSING_TEXT;
+          fallback = 'decided';
         }
       } else {
         next = opening(unlinked, wanted, view, { kind: 'url', url });
+        if (next === null) {
+          message = COMPARE_MISSING_TEXT;
+          fallback = 'versions';
+        }
       }
-    } else if (wanted.kind === 'decision') {
-      if (flow.decisions.some((item) => item.id === wanted.decisionId)) {
-        next = opening(unlinked, wanted, view, { kind: 'url', url });
+      if (next !== null) {
+        setPanel(next.panel);
+        setView(() => next.view);
       } else {
-        message = DECISION_MISSING_TEXT;
-        fallback = 'decided';
+        setPanel(
+          fallback === null
+            ? unlinked
+            : { ...unlinked, open: true, tab: fallback, focus: focusOn(unlinked, 'panel') },
+        );
       }
-    } else {
-      next = opening(unlinked, wanted, view, { kind: 'url', url });
-      if (next === null) {
-        message = COMPARE_MISSING_TEXT;
-        fallback = 'versions';
+      if (message !== null) {
+        report(message, 'note');
       }
     }
-    if (next !== null) {
-      setPanel(next.panel);
-      setView(() => next.view);
-    } else {
-      setPanel(
-        fallback === null
-          ? unlinked
-          : { ...unlinked, open: true, tab: fallback, focus: focusOn(unlinked, 'panel') },
-      );
-    }
-    if (message !== null) {
-      report(message, 'note');
-    }
-  }
 
-  // The mode on the grid can't be shown any more: its proposal was decided elsewhere, or what it
-  // shows has gone. While this tab decides, the proposal is held as it was (`deciding`), so its
-  // own decision is never taken for one made elsewhere.
-  if (mode !== null && built !== null) {
-    const { remembered } = mode;
-    if (built.kind === 'proposal' && flow.status === 'ready') {
-      const proposal = built.proposal;
-      const last =
-        proposal?.status === 'decided' ? lastDecisionOf(proposal.id, flow.decisions) : undefined;
-      if (proposal === undefined) {
-        setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
-        setView((current) => restoreView(remembered, current, state));
-        report(PROPOSAL_MISSING_TEXT, 'note');
-      } else if (proposal.status === 'decided') {
-        if (last === undefined) {
+    // The mode on the grid can't be shown any more: its proposal was decided elsewhere, or what it
+    // shows has gone. While this tab decides, the proposal is held as it was (`deciding`), so its
+    // own decision is never taken for one made elsewhere.
+    if (mode !== null && built !== null) {
+      const { remembered } = mode;
+      if (built.kind === 'proposal' && flow.status === 'ready') {
+        const proposal = built.proposal;
+        const last =
+          proposal?.status === 'decided' ? lastDecisionOf(proposal.id, flow.decisions) : undefined;
+        if (proposal === undefined) {
           setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
           setView((current) => restoreView(remembered, current, state));
-        } else {
-          // Its decision takes its place in the panel, and a merge's compare on the grid.
-          const moved = buildMode(
-            state,
-            flow,
-            { kind: 'decision', decisionId: last.id, shown: mode.shown },
-            now,
-          );
-          const at = view;
-          setPanel({
-            ...panel,
-            mode: { kind: 'decision', decisionId: last.id, shown: mode.shown, remembered },
-            focus: focusOn(panel, 'panel', true),
-            fitted: null,
-          });
-          if (at !== null && moved.display !== null) {
-            const target = journeyView(at, moved.display.overlayState, moved.display.journeyId);
-            setView(() => target);
+          report(PROPOSAL_MISSING_TEXT, 'note');
+        } else if (proposal.status === 'decided') {
+          if (last === undefined) {
+            setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
+            setView((current) => restoreView(remembered, current, state));
+          } else {
+            // Its decision takes its place in the panel, and a merge's compare on the grid.
+            const moved = buildMode(
+              state,
+              flow,
+              { kind: 'decision', decisionId: last.id, shown: mode.shown },
+              now,
+            );
+            const at = view;
+            setPanel({
+              ...panel,
+              mode: { kind: 'decision', decisionId: last.id, shown: mode.shown, remembered },
+              focus: focusOn(panel, 'panel', true),
+              fitted: null,
+            });
+            if (at !== null && moved.display !== null) {
+              const target = journeyView(at, moved.display.overlayState, moved.display.journeyId);
+              setView(() => target);
+            }
           }
+          report(DECIDED_ELSEWHERE_TEXT, 'note');
         }
-        report(DECIDED_ELSEWHERE_TEXT, 'note');
+      } else if (
+        built.kind === 'decision' &&
+        flow.status === 'ready' &&
+        (built.decision === undefined || built.proposal === undefined)
+      ) {
+        setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
+        setView((current) => restoreView(remembered, current, state));
+        report(DECISION_MISSING_TEXT, 'note');
+      } else if (built.kind === 'compare' && built.display === null) {
+        setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
+        setView((current) => restoreView(remembered, current, state));
+        report(COMPARE_MISSING_TEXT, 'note');
       }
-    } else if (
-      built.kind === 'decision' &&
-      flow.status === 'ready' &&
-      (built.decision === undefined || built.proposal === undefined)
-    ) {
-      setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
-      setView((current) => restoreView(remembered, current, state));
-      report(DECISION_MISSING_TEXT, 'note');
-    } else if (built.kind === 'compare' && built.display === null) {
-      setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
-      setView((current) => restoreView(remembered, current, state));
-      report(COMPARE_MISSING_TEXT, 'note');
     }
-  }
+  });
+  useLayoutEffect(() => {
+    followFlow();
+  });
 
   // --- Closing ---
 

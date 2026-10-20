@@ -5,7 +5,6 @@ import { branchesButton, branchesPanel, expectNoViolations } from './branches.js
 import {
   compareBannerText,
   decideForm,
-  decisionModePath,
   decisionView,
   officialLine,
   openDecisionsTab,
@@ -25,7 +24,7 @@ import type { McpClients, TestServer } from './fixtures.js';
 // it has settled. The proposal is the pharmacy fixture filed through the real MCP server from the
 // three branches, so its view has every section, the accounts included.
 
-/** Files the pharmacy proposal through MCP and opens it from a link to proposal mode. */
+/** Files the pharmacy proposal through MCP and opens it from Claude's link, with `extra` keys. */
 async function openPharmacyProposal(
   page: Page,
   server: TestServer,
@@ -33,9 +32,7 @@ async function openPharmacyProposal(
   extra = '',
 ): Promise<string> {
   const { proposed } = await proposePharmacy(await mcp.connect(), server.journeyId);
-  await page.goto(
-    decisionModePath(server, server.journeyId, `proposal=${proposed.proposalId}${extra}`),
-  );
+  await page.goto(`${proposed.reviewUrl}${extra}`);
   await expect(page.locator('.jm-live--open')).toBeVisible();
   await expect(page.getByText(proposalBannerText(2), { exact: true })).toBeVisible();
   return proposed.proposalId;
@@ -133,11 +130,7 @@ test.describe('Accessibility of decisions on the grid', () => {
     await expectNoViolations(page, 'compare mode, version 1 with version 2');
 
     // The decision that released version 2, from its link.
-    await openApp(
-      page,
-      decisionModePath(server, journeyId, `decision=${server.seed.flow.decisionId}`),
-      1,
-    );
+    await openApp(page, `/?decision=${server.seed.flow.decisionId}`, 1);
     const decided = decisionView(page);
     await expect(
       decided.getByRole('heading', { level: 2, name: 'Merged into version 2' }),

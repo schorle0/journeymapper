@@ -97,6 +97,26 @@ async function flush(): Promise<void> {
   });
 }
 
+/**
+ * Makes a change to the store just as the canvas measures itself again at the same size: the race
+ * M4-21 fixed. React sees that measuring wouldn't change the view and keeps the update queued at
+ * the resize's priority without rendering it, so the store's update, at a higher one, renders
+ * past it, and the view is worked out again from before that render once React takes it. A
+ * change to the view made while rendering was lost there.
+ */
+async function pastHeldBackUpdate(change: () => void): Promise<void> {
+  // React only holds an update back once nothing of the shell's is left to render, so the canvas
+  // measures once to settle it, then again as the store's update comes.
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+    change();
+  });
+  await flush();
+}
+
 /** The suggestions view with these waiting. */
 function waiting(pending: Suggestion[], rev = 1): WorkspaceView['suggestions'] {
   return { status: 'ready', rev, pending };
@@ -717,6 +737,22 @@ describe('Shell: a suggestion handled elsewhere', () => {
     expect(within(inbox()).getByRole('heading', { level: 2 })).not.toHaveFocus();
   });
 
+  it('goes back to the view the person had when the list arrives past a held-back view update', async () => {
+    const start = urlAt(1, { journey: MEDICINES });
+    const { store, user } = await renderApp({ url: start, pending: [draft, fresh] });
+    await openReview(user, /Frailty pathway/);
+    expect(window.location.search).toBe(urlAt(1, { suggestion: draft.id }));
+
+    await pastHeldBackUpdate(() => {
+      store.set({ suggestions: waiting([fresh], 5) });
+    });
+
+    expect(inbox()).toBeInTheDocument();
+    expect(statusArea()).toHaveTextContent('This suggestion was handled elsewhere.');
+    expect(window.location.search).toBe(start);
+    expect(breadcrumbCurrent()).toBe(draftOf(workspace, MEDICINES).journey.name);
+  });
+
   it('isn’t said for a suggestion this tab accepted or rejected', async () => {
     const { user } = await renderApp({ pending: [draft, fresh] });
     await openReview(user, /Frailty pathway/);
@@ -782,6 +818,23 @@ describe('Shell: the suggestion in the URL', () => {
     expect(within(reviewPanel()).getByRole('heading', { level: 2 })).toHaveFocus();
     expect(suggestionsButton()).toHaveAttribute('aria-expanded', 'true');
     expect(window.location.search).toBe(urlAt(1, { suggestion: draft.id }));
+    expect(canvas()).toHaveAttribute('data-readonly', 'true');
+  });
+
+  it('opens a bare link’s review at its journey when the list arrives past a held-back view update', async () => {
+    const { store } = await renderApp({
+      url: `?suggestion=${draft.id}`,
+      view: { suggestions: { status: 'loading', rev: 0, pending: [] } },
+    });
+    expect(breadcrumbCurrent()).toBe(workspace.services[SERVICE]?.name);
+
+    await pastHeldBackUpdate(() => {
+      store.set({ suggestions: waiting([draft, fresh]) });
+    });
+
+    expect(window.location.search).toBe(urlAt(1, { suggestion: draft.id }));
+    expect(breadcrumbCurrent()).toBe(frailty.journey.name);
+    expect(reviewPanel()).toBeInTheDocument();
     expect(canvas()).toHaveAttribute('data-readonly', 'true');
   });
 

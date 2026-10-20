@@ -227,6 +227,26 @@ async function flush(): Promise<void> {
   });
 }
 
+/**
+ * Makes a change to the store just as the canvas measures itself again at the same size: the race
+ * M4-21 fixed. React sees that measuring wouldn't change the view and keeps the update queued at
+ * the resize's priority without rendering it, so the store's update, at a higher one, renders
+ * past it, and the view is worked out again from before that render once React takes it. A
+ * change to the view made while rendering was lost there.
+ */
+async function pastHeldBackUpdate(change: () => void): Promise<void> {
+  // React only holds an update back once nothing of the shell's is left to render, so the canvas
+  // measures once to settle it, then again as the store's update comes.
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+    change();
+  });
+  await flush();
+}
+
 async function renderApp(
   options: {
     url?: string;
@@ -909,6 +929,54 @@ describe('Shell: proposal mode', () => {
     expect(window.location.search).toBe(urlAt(1, { decision: declined.id }));
     expect(notes()).toStrictEqual(['This proposal was decided elsewhere.']);
   });
+
+  it('closes back to the view the person had when the proposal leaves the flow past a held-back view update', async () => {
+    const start = urlAt(2, { journey: MEDICINES, stage: medicines.journey.stageIds[0] });
+    const { store, user } = await renderApp({ url: start });
+    await openFromWaiting(user);
+    expect(window.location.search).toBe(urlAt(1, { proposal: openProposal.id }));
+
+    // Gone from the flow, as when the server's store no longer holds it.
+    await pastHeldBackUpdate(() => {
+      store.set({ flow: { ...SEED_FLOW, rev: 9, proposals: [pastProposal] } });
+    });
+
+    expect(notes()).toStrictEqual(["That proposal doesn't exist."]);
+    expect(window.location.search).toBe(start);
+    expect(canvas()).not.toHaveAttribute('data-readonly');
+  });
+
+  it('moves to a merge’s compare when the proposal is decided elsewhere past a held-back view update', async () => {
+    const { store, user } = await renderApp({ url: urlAt(0) });
+    await openFromWaiting(user);
+    // The person moves within the proposal, to its journey's first stage.
+    act(() => {
+      document.getElementById(entityDomId({ kind: 'stage', stageId: ACCESS_CARE }))?.focus();
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' });
+    expect(window.location.search).toBe(
+      urlAt(2, { stage: frailty.journey.stageIds[0], proposal: openProposal.id }),
+    );
+
+    // Another tab merges it: the store's flow and state move on without this tab deciding.
+    await pastHeldBackUpdate(() => {
+      void store.decideProposal(openProposal.id, {
+        outcome: 'merge',
+        rationale: 'Agreed with the duty nurses.',
+        loop: 'single',
+      });
+    });
+
+    const merge = store.get().flow.decisions.find((item) => item.proposalId === openProposal.id);
+    expect(within(decisionView()).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Merged into version 2',
+    );
+    expect(screen.getByText('Comparing version 1 with version 2.')).toBeVisible();
+    expect(window.location.search).toBe(urlAt(1, { decision: merge?.id }));
+    expect(breadcrumbCurrent()).toBe(frailty.journey.name);
+    expect(notes()).toStrictEqual(['This proposal was decided elsewhere.']);
+  });
 });
 
 describe('Shell: proposals in the URL', () => {
@@ -931,6 +999,43 @@ describe('Shell: proposals in the URL', () => {
     expect(proposalView()).toBeInTheDocument();
     expect(screen.getByText('Showing version 2 as it would be with this proposal.')).toBeVisible();
   });
+
+  it.each([
+    [
+      'proposal',
+      `?proposal=${openProposal.id}`,
+      FRAILTY,
+      urlAt(1, { proposal: openProposal.id }),
+      'Showing version 2 as it would be with this proposal.',
+    ],
+    [
+      'decision',
+      `?decision=${pastDecision.id}`,
+      MEDICINES,
+      urlAt(1, { journey: MEDICINES, decision: pastDecision.id }),
+      'Comparing version 1 with version 2.',
+    ],
+  ])(
+    'opens a bare %s link at its journey when the flow arrives past a held-back view update',
+    async (_kind, link, journeyId, opened, bannerText) => {
+      window.history.replaceState(null, '', `/${link}`);
+      const store = createFakeStore(workspace, {
+        branches: { status: 'ready', rev: 1, list: seeded },
+        flow: { ...SEED_FLOW, status: 'loading', proposals: [], decisions: [] },
+      });
+      render(<App store={store} now={() => NOW} />);
+      await flush();
+      expect(breadcrumbCurrent()).toBe(workspace.services[SERVICE]?.name);
+
+      await pastHeldBackUpdate(() => {
+        store.set({ flow: SEED_FLOW });
+      });
+
+      expect(window.location.search).toBe(opened);
+      expect(breadcrumbCurrent()).toBe(draftOf(workspace, journeyId).journey.name);
+      expect(screen.getByText(bannerText)).toBeVisible();
+    },
+  );
 
   it('opens at the level and focus the link names, and side by side', async () => {
     const url = urlAt(2, { proposal: openProposal.id, compare: 'side' });

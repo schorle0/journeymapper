@@ -309,16 +309,6 @@ export const LOOP_OPTIONS = {
   triple: 'Triple loop: changes the purpose',
 } as const;
 
-/**
- * The grid at a journey's level 1 with a decision mode's keys after it (`proposal=<id>`,
- * `decision=<id>`), as the app writes its own links and as `branchPath` opens a branch. A bare
- * link (`/?proposal=<id>`, Claude's review link) is left out on purpose: opened bare, the grid
- * sometimes stays at level 0 under the mode's banner, an app bug reported with M4-18.
- */
-export function decisionModePath(server: TestServer, journeyId: Id, keys: string): string {
-  return `/?level=1&service=${server.serviceId}&journey=${journeyId}&${keys}`;
-}
-
 /** The proposal mode's banner words for the next version. */
 export function proposalBannerText(nextVersion: number): string {
   return `Showing version ${nextVersion} as it would be with this proposal.`;

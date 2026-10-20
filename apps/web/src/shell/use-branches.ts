@@ -1,5 +1,13 @@
 import type { Branch, Command, GapExtras, GapView, Id, WorkspaceState } from '@journeymapper/model';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import {
@@ -249,7 +257,7 @@ export interface BranchesOptions {
   branches: WorkspaceView['branches'];
   view: ViewState | null;
   setView: SetView;
-  /** Adds a message to the status area; a plain state update, so it may run while rendering. */
+  /** Adds a message to the status area. */
   report: Report;
   /** The canvas area, measured to fit a branch once the banner is in place. */
   main: RefObject<HTMLElement | null>;
@@ -449,49 +457,58 @@ export function useBranches(modes: BranchModes, options: BranchesOptions): Branc
     }
   };
 
-  // --- Changes that follow from the branch list, made while rendering ---
+  // --- Changes that follow from the branch list, once a render is committed ---
 
-  // A link to a branch shows it once the list is there to find it in.
-  if (panel.linked !== null && view !== null && branches.status === 'ready') {
-    const { branch: wanted, url } = panel.linked;
-    const found = branches.list.find((item) => item.id === wanted.branchId);
-    if (found === undefined) {
-      setPanel({ ...panel, linked: null });
-      report(NOT_AVAILABLE_TEXT, 'note');
-    } else {
-      let want = wanted.mode;
-      if (want === 'adjust' && !canAdjust(found)) {
-        want = 'overlay';
-        report(ADJUST_FALLBACK_TEXT, 'note');
-      }
-      const next = opening(panel, found, want, view, { kind: 'url', url });
-      if (next === null) {
+  // These run in a layout effect, before the page is painted, and never while rendering (M4-21):
+  // a view change made while rendering can be lost, as `useReview` explains, while the panel keeps
+  // its own, and a link's branch would show over a grid left where it was. Each check clears
+  // what triggers it, so it runs once.
+  const followList = useEffectEvent(() => {
+    // A link to a branch shows it once the list is there to find it in.
+    if (panel.linked !== null && view !== null && branches.status === 'ready') {
+      const { branch: wanted, url } = panel.linked;
+      const found = branches.list.find((item) => item.id === wanted.branchId);
+      if (found === undefined) {
         setPanel({ ...panel, linked: null });
+        report(NOT_AVAILABLE_TEXT, 'note');
       } else {
-        setPanel(next.panel);
-        setView(() => next.view);
+        let want = wanted.mode;
+        if (want === 'adjust' && !canAdjust(found)) {
+          want = 'overlay';
+          report(ADJUST_FALLBACK_TEXT, 'note');
+        }
+        const next = opening(panel, found, want, view, { kind: 'url', url });
+        if (next === null) {
+          setPanel({ ...panel, linked: null });
+        } else {
+          setPanel(next.panel);
+          setView(() => next.view);
+        }
       }
     }
-  }
 
-  // The branch on the grid left the list, was shared from elsewhere while being adjusted, or
-  // can't be drawn any more.
-  if (mode !== null && branches.status === 'ready') {
-    let message: { text: string; tone: 'error' | 'note' } | null = null;
-    if (branch === undefined) {
-      message = { text: DISCARDED_ELSEWHERE_TEXT, tone: 'note' };
-    } else if (mode.kind === 'adjust' && !canAdjust(branch) && mode.acting !== 'share') {
-      message = { text: SHARED_ELSEWHERE_TEXT, tone: 'note' };
-    } else if (built?.ok === false) {
-      message = { text: built.message, tone: 'error' };
+    // The branch on the grid left the list, was shared from elsewhere while being adjusted, or
+    // can't be drawn any more.
+    if (mode !== null && branches.status === 'ready') {
+      let message: { text: string; tone: 'error' | 'note' } | null = null;
+      if (branch === undefined) {
+        message = { text: DISCARDED_ELSEWHERE_TEXT, tone: 'note' };
+      } else if (mode.kind === 'adjust' && !canAdjust(branch) && mode.acting !== 'share') {
+        message = { text: SHARED_ELSEWHERE_TEXT, tone: 'note' };
+      } else if (built?.ok === false) {
+        message = { text: built.message, tone: 'error' };
+      }
+      if (message !== null) {
+        const { remembered } = mode;
+        setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
+        setView((current) => restoreView(remembered, current, state));
+        report(message.text, message.tone);
+      }
     }
-    if (message !== null) {
-      const { remembered } = mode;
-      setPanel(closed(panel, mode, focusOn(panel, 'panel', true)));
-      setView((current) => restoreView(remembered, current, state));
-      report(message.text, message.tone);
-    }
-  }
+  });
+  useLayoutEffect(() => {
+    followList();
+  });
 
   // --- Closing ---
 

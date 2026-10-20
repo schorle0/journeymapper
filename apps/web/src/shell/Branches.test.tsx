@@ -141,6 +141,26 @@ async function flush(): Promise<void> {
   });
 }
 
+/**
+ * Makes a change to the store just as the canvas measures itself again at the same size: the race
+ * M4-21 fixed. React sees that measuring wouldn't change the view and keeps the update queued at
+ * the resize's priority without rendering it, so the store's update, at a higher one, renders
+ * past it, and the view is worked out again from before that render once React takes it. A
+ * change to the view made while rendering was lost there.
+ */
+async function pastHeldBackUpdate(change: () => void): Promise<void> {
+  // React only holds an update back once nothing of the shell's is left to render, so the canvas
+  // measures once to settle it, then again as the store's update comes.
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+    change();
+  });
+  await flush();
+}
+
 function listOf(list: Branch[], rev = 1): WorkspaceView['branches'] {
   return { status: 'ready', rev, list };
 }
@@ -559,6 +579,22 @@ describe('Shell: the overlay', () => {
     expect(statusArea().querySelector('.jm-status__item--note')).not.toBeNull();
     expect(window.location.search).toBe(start);
     expect(canvas()).not.toHaveAttribute('data-readonly');
+  });
+
+  it('goes back to the view from before when the list arrives past a held-back view update', async () => {
+    const draft = ownDraft();
+    const start = urlAt(1, { journey: MEDICINES });
+    const { store, user } = await renderApp({ url: start, branches: [draft, ...seeded] });
+    await openOverlay(user, 'Duty nurse');
+    expect(window.location.search).toBe(urlAt(1, { branch: draft.id }));
+
+    await pastHeldBackUpdate(() => {
+      store.set({ branches: listOf(seeded, 5) });
+    });
+
+    expect(statusArea()).toHaveTextContent('This branch was discarded elsewhere.');
+    expect(window.location.search).toBe(start);
+    expect(breadcrumbCurrent()).toBe(draftOf(workspace, MEDICINES).journey.name);
   });
 
   it('closes a review’s preview when a branch opens, and a branch when Suggestions opens', async () => {
@@ -1102,6 +1138,22 @@ describe('Shell: branches in the URL', () => {
     );
     expect(cardOf(TRANSPORT)).toHaveAttribute('data-mark', 'removed');
     expect(branchesButton()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('opens a bare link’s overlay at its journey when the list arrives past a held-back view update', async () => {
+    const { store } = await renderApp({
+      url: `?branch=${gp.id}`,
+      view: { branches: { status: 'loading', rev: 0, list: [] } },
+    });
+    expect(breadcrumbCurrent()).toBe(workspace.services[SERVICE]?.name);
+
+    await pastHeldBackUpdate(() => {
+      store.set({ branches: listOf(seeded) });
+    });
+
+    expect(window.location.search).toBe(urlAt(1, { branch: gp.id }));
+    expect(breadcrumbCurrent()).toBe(frailty.journey.name);
+    expect(screen.getByText("Showing GP's branch over version 1.")).toHaveFocus();
   });
 
   it('opens side by side from `compare=side`', async () => {

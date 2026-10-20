@@ -22,7 +22,6 @@ import {
   compareBannerText,
   dayText,
   decideForm,
-  decisionModePath,
   decisionsButton,
   decisionsOn,
   decisionsPanel,
@@ -185,8 +184,9 @@ test.describe('Deciding in the app', () => {
     const filed = await getProposal(server, proposed.proposalId);
     expect(filed.commands).toHaveLength(4);
 
-    // A link to proposal mode opens it.
-    await page.goto(decisionModePath(server, server.journeyId, `proposal=${proposed.proposalId}`));
+    // Claude's link opens proposal mode.
+    expect(proposed.reviewUrl).toBe(`${server.url}/?proposal=${proposed.proposalId}`);
+    await page.goto(proposed.reviewUrl);
     await expect(page.locator('.jm-live--open')).toBeVisible();
     const view = proposalView(page);
     await expect(

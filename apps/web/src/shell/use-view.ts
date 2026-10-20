@@ -30,7 +30,9 @@ export function useView(state: WorkspaceState): ViewHandle {
   const [tracked, setTracked] = useState<Tracked>({ state, view: null });
 
   // A new state is reconciled during render, React's way of adjusting state to a new prop:
-  // React draws again at once with the result and never shows the stale pairing.
+  // React draws again at once with the result and never shows the stale pairing. This is the one
+  // change to the view made while rendering, and it is safe: if React works the view out again
+  // from before this render without it (M4-21, in useReview), the next render reconciles again.
   let current = tracked;
   if (tracked.state !== state) {
     current = {

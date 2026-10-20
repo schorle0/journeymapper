@@ -1,5 +1,13 @@
 import type { Id, Suggestion, WorkspaceState } from '@journeymapper/model';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { RefObject } from 'react';
 
 import type { CanvasMarks } from '../canvas';
@@ -76,7 +84,7 @@ export interface ReviewOptions {
   /** The workspace as the server holds it. */
   state: WorkspaceState;
   suggestions: WorkspaceView['suggestions'];
-  /** Adds a message to the status area; a plain state update, so it may run while rendering. */
+  /** Adds a message to the status area. */
   report: Report;
   /** The canvas area, measured to fit the preview once the banner is in place. */
   main: RefObject<HTMLElement | null>;
@@ -268,33 +276,48 @@ export function useReview({
     latest.current = { view, panel };
   });
 
-  // --- Changes that follow from the suggestions list, made while rendering ---
+  // --- Changes that follow from the suggestions list, once a render is committed ---
 
-  // A link to a suggestion opens its review once the list is there to find it in.
-  if (panel.linked !== null && view !== null && suggestions.status === 'ready') {
-    const found = suggestions.pending.find((item) => item.id === panel.linked);
-    if (found === undefined) {
-      setPanel({ ...panel, open: true, linked: null });
-      report(ALREADY_HANDLED_TEXT, 'note');
-    } else {
-      const next = opening(panel, found, view, state);
-      setPanel(next.panel);
-      setView(() => next.view);
+  // These are made in a layout effect, before the page is painted, and never while rendering
+  // (M4-21). React can render a store update past an earlier update to the view that it held
+  // back: the canvas measuring itself again at the same size, which React queues at the resize's
+  // priority without a render, since it changes nothing. A change made while rendering then
+  // reaches the view in that render alone; when React takes the held-back update, it works the
+  // view out again from before that render, without the change. The panel had nothing held back
+  // and kept its own, so a link's review opened over a grid left where it was. Made from an
+  // effect, each change is an update of its own, which React keeps when it works the view out
+  // again. Each check clears what triggers it, so it runs once.
+  const followList = useEffectEvent(() => {
+    // A link to a suggestion opens its review once the list is there to find it in.
+    if (panel.linked !== null && view !== null && suggestions.status === 'ready') {
+      const found = suggestions.pending.find((item) => item.id === panel.linked);
+      if (found === undefined) {
+        setPanel({ ...panel, open: true, linked: null });
+        report(ALREADY_HANDLED_TEXT, 'note');
+      } else {
+        const next = opening(panel, found, view, state);
+        setPanel(next.panel);
+        setView(() => next.view);
+      }
     }
-  }
 
-  // The suggestion under review left the list, and not because this tab decided on it.
-  if (
-    open !== null &&
-    open.frozen === null &&
-    suggestions.status === 'ready' &&
-    !suggestions.pending.some((item) => item.id === open.suggestion.id)
-  ) {
-    const { remembered } = open;
-    setPanel({ ...panel, review: null, focus: focusOn(panel, 'inbox'), fitted: null });
-    setView((current) => restoreView(remembered, current, state));
-    report(HANDLED_ELSEWHERE_TEXT, 'note');
-  }
+    // The suggestion under review left the list, and not because this tab decided on it.
+    if (
+      open !== null &&
+      open.frozen === null &&
+      suggestions.status === 'ready' &&
+      !suggestions.pending.some((item) => item.id === open.suggestion.id)
+    ) {
+      const { remembered } = open;
+      setPanel({ ...panel, review: null, focus: focusOn(panel, 'inbox'), fitted: null });
+      setView((current) => restoreView(remembered, current, state));
+      report(HANDLED_ELSEWHERE_TEXT, 'note');
+    }
+  });
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- while rendering, it can be lost
+    followList();
+  });
 
   // --- What the person does ---
 
