@@ -11,16 +11,27 @@ import type { GetPromptResult } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { draftProposalPrompt } from '../prompts/draft-proposal.js';
+import { groupGapsPrompt } from '../prompts/group-gaps.js';
 import { mapDocumentPrompt } from '../prompts/map-document.js';
 import { structureAccountPrompt } from '../prompts/structure-account.js';
+import { writeBoardSummaryPrompt } from '../prompts/write-board-summary.js';
 import { MODELLING_GUIDE } from './guide.js';
-import { BRANCH_RULES, fenced, promptMessages, SHARED_RULES } from './rules.js';
+import {
+  BOARD_SUMMARY_RULES,
+  BRANCH_RULES,
+  fenced,
+  GROUP_GAPS_RULES,
+  PROPOSAL_RULES,
+  promptMessages,
+  SHARED_RULES,
+} from './rules.js';
 import { CONTENT_VERSIONS } from './versions.js';
 import type { ContentName } from './versions.js';
 import { fakeApi, SEED_NOW } from '../testing.js';
 
 // The hashes and snapshots of the texts that travel with the server (MCP-CONTRACT 7.8, B43): the
-// guide and the two prompts as rendered for the fixture arguments. A prompt's hash covers the
+// guide and the five prompts as rendered for the fixture arguments. A prompt's hash covers the
 // text the prompt owns, its instructions and the line or fence after the guide, and not the guide
 // it embeds: the guide has its own version and hash, so a new guide version doesn't change the
 // version of a prompt whose own text is the same. A text that changes without a new version
@@ -35,8 +46,11 @@ function readFixture(name: string): string {
 
 const ctx = { api: fakeApi(), now: () => SEED_NOW, client: () => 'claude-code' };
 
-/** The seed's main journey, which some renderings of `structure_account` name. */
+/** The seed's main journey, which some renderings of the prompts name. */
 const JOURNEY_ID = '01M3TC5H00GGTRT5TN1R9TZ3V5';
+
+/** A gap of that journey, as `draft_proposal` is given one. Any 26 characters will do. */
+const GAP_ID = '01M3TC5H00GAPXPHARMACYCALL';
 
 /**
  * The ways `structure_account` is rendered for the hashes. Together they print every clause of
@@ -82,6 +96,31 @@ async function renderMapDocument(): Promise<GetPromptResult> {
 }
 
 /**
+ * The ways `draft_proposal` is rendered for the hashes and the snapshots: with a gap, which names
+ * it, and without one, which takes the gaps that are ready.
+ */
+type DraftProposalMode = 'gap' | 'ready';
+
+const DRAFT_PROPOSAL_MODES: readonly DraftProposalMode[] = ['gap', 'ready'];
+
+async function renderDraftProposal(mode: DraftProposalMode): Promise<GetPromptResult> {
+  return await draftProposalPrompt.render(
+    mode === 'gap' ? { journeyId: JOURNEY_ID, gapId: GAP_ID } : { journeyId: JOURNEY_ID },
+    ctx,
+  );
+}
+
+/** `group_gaps` rendered for its one argument. */
+async function renderGroupGaps(): Promise<GetPromptResult> {
+  return await groupGapsPrompt.render({ journeyId: JOURNEY_ID }, ctx);
+}
+
+/** `write_board_summary` rendered for its one argument. */
+async function renderWriteBoardSummary(): Promise<GetPromptResult> {
+  return await writeBoardSummaryPrompt.render({ journeyId: JOURNEY_ID }, ctx);
+}
+
+/**
  * The text a prompt owns: the text messages of a rendered prompt, joined with a blank line. The
  * embedded guide is left out, because it has its own version and hash.
  */
@@ -100,8 +139,9 @@ function ownText(result: GetPromptResult): string {
 }
 
 /**
- * The current text of each versioned text: the guide, `map_document` rendered for its fixture, or
- * `structure_account` rendered in each of its modes, because each mode has its own instructions.
+ * The current text of each versioned text: the guide, `map_document` rendered for its fixture,
+ * `structure_account` and `draft_proposal` rendered in each of their modes, because each mode has
+ * its own instructions, and `group_gaps` and `write_board_summary`, which have one.
  */
 async function currentText(name: ContentName): Promise<string> {
   switch (name) {
@@ -115,6 +155,16 @@ async function currentText(name: ContentName): Promise<string> {
       );
       return texts.join('\n\n');
     }
+    case 'draft_proposal': {
+      const texts = await Promise.all(
+        DRAFT_PROPOSAL_MODES.map(async (mode) => ownText(await renderDraftProposal(mode))),
+      );
+      return texts.join('\n\n');
+    }
+    case 'group_gaps':
+      return ownText(await renderGroupGaps());
+    case 'write_board_summary':
+      return ownText(await renderWriteBoardSummary());
   }
 }
 
@@ -127,6 +177,9 @@ const RecordedSchema = z.strictObject({
 const RecordedHashesSchema = z.strictObject({
   map_document: RecordedSchema,
   structure_account: RecordedSchema,
+  draft_proposal: RecordedSchema,
+  group_gaps: RecordedSchema,
+  write_board_summary: RecordedSchema,
   'guide/modelling': RecordedSchema,
 });
 type Recorded = z.infer<typeof RecordedSchema>;
@@ -242,6 +295,21 @@ describe('content hashes', () => {
     expect(new Set(texts).size).toBe(STRUCTURE_ACCOUNT_MODES.length);
     expect(await currentText('structure_account')).toBe(texts.join('\n\n'));
   });
+
+  it('hashes draft_proposal with and without a gap, so neither wording can change without a new version', async () => {
+    const texts = await Promise.all(
+      DRAFT_PROPOSAL_MODES.map(async (mode) => ownText(await renderDraftProposal(mode))),
+    );
+    expect(new Set(texts).size).toBe(DRAFT_PROPOSAL_MODES.length);
+    expect(texts[0]).toContain(`the gap has the id "${GAP_ID}"`);
+    expect(texts[1]).toContain('Turn the gaps that are ready into one proposal.');
+    expect(await currentText('draft_proposal')).toBe(texts.join('\n\n'));
+  });
+
+  it('hashes group_gaps and write_board_summary as they render for their one argument', async () => {
+    expect(await currentText('group_gaps')).toBe(ownText(await renderGroupGaps()));
+    expect(await currentText('write_board_summary')).toBe(ownText(await renderWriteBoardSummary()));
+  });
 });
 
 // --- Snapshots ---------------------------------------------------------------------------------
@@ -299,6 +367,30 @@ describe('snapshots', () => {
     const result = await renderStructureAccount('pending-journey');
     await expect(describeMessages(result)).toMatchFileSnapshot(
       './__snapshots__/structure_account-journey.md',
+    );
+  });
+
+  it('keeps draft_proposal as rendered for a journey and a gap', async () => {
+    const result = await renderDraftProposal('gap');
+    await expect(describeMessages(result)).toMatchFileSnapshot('./__snapshots__/draft_proposal.md');
+  });
+
+  it('keeps draft_proposal as rendered for a journey alone, which takes the gaps that are ready', async () => {
+    const result = await renderDraftProposal('ready');
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/draft_proposal-ready.md',
+    );
+  });
+
+  it('keeps group_gaps as rendered for a journey', async () => {
+    const result = await renderGroupGaps();
+    await expect(describeMessages(result)).toMatchFileSnapshot('./__snapshots__/group_gaps.md');
+  });
+
+  it('keeps write_board_summary as rendered for a journey', async () => {
+    const result = await renderWriteBoardSummary();
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/write_board_summary.md',
     );
   });
 });
@@ -378,6 +470,72 @@ describe('promptMessages', () => {
       expect(rule).not.toContain('suggest_changes');
     }
   });
+
+  it('states the rules of draft_proposal: the branches and the official version, only what they agree on, one propose_change call', () => {
+    expect(PROPOSAL_RULES).toHaveLength(9);
+    const [guideRule, branches, official, commands, words, source, evidence, oneCall, tellPerson] =
+      PROPOSAL_RULES;
+    expect(guideRule).toContain('Read the modelling guide');
+    expect(guideRule).toContain('"Proposals and decisions"');
+    expect(branches).toContain('what each account says and the changes it makes');
+    expect(branches).toContain(
+      '`list_gaps` gives the ids of the branches; pass them to `list_branches`',
+    );
+    expect(official).toContain('`get_blueprint_context`');
+    expect(official).toContain('`version` "official"');
+    expect(official).toContain('`depth` 2');
+    expect(official).toContain('not its draft');
+    expect(commands).toContain('change only what the branches agree on, and nothing more');
+    expect(commands).toContain('placeholders');
+    expect(words).toContain('at most 120 characters');
+    expect(words).toContain('cite the roles');
+    expect(words).toContain("Never use a person's name");
+    expect(source).toContain('`{ "kind": "branches", "branchIds": [...] }`');
+    expect(evidence).toContain('real source');
+    expect(evidence).toContain('`add_evidence`');
+    expect(evidence).toContain('Never invent evidence, a source or a number');
+    expect(oneCall).toContain('one `propose_change` call');
+    expect(oneCall).toContain('fix every one and send the whole proposal again');
+    expect(oneCall).toContain('Nothing was filed');
+    expect(tellPerson).toContain('they decide on it in the app, at the review link');
+    expect(tellPerson).toContain('You cannot merge, decline or investigate a proposal');
+    for (const rule of PROPOSAL_RULES) {
+      expect(rule).not.toContain('suggest_changes');
+      expect(rule).not.toContain('record_branch');
+    }
+  });
+
+  it('states the rules of group_gaps: one short label for each gap, one label_gaps call', () => {
+    expect(GROUP_GAPS_RULES).toHaveLength(6);
+    const [guideRule, label, same, every, oneCall, tellPerson] = GROUP_GAPS_RULES;
+    expect(guideRule).toContain('"Gaps and labels"');
+    expect(label).toContain('at most 60 characters');
+    expect(label).toContain('no roles and no names');
+    expect(same).toContain('the same label');
+    expect(every).toContain('`id` exactly as `list_gaps` gives it');
+    expect(oneCall).toContain('one `label_gaps` call');
+    expect(oneCall).toContain('`{ gapId, label }`');
+    expect(tellPerson).toContain('Then tell the person the groups');
+  });
+
+  it('states the rules of write_board_summary: at most 150 words, only the data, synthetic called synthetic, one set_board_narrative call', () => {
+    expect(BOARD_SUMMARY_RULES).toHaveLength(8);
+    const [guideRule, words, plain, figures, synthetic, facts, oneCall, tellPerson] =
+      BOARD_SUMMARY_RULES;
+    expect(guideRule).toContain('"The board"');
+    expect(words).toContain('at most 150 words');
+    expect(words).toContain('for leaders');
+    for (const part of ['metrics', 'biggest gaps', 'decisions are waiting', 'investigations']) {
+      expect(words, part).toContain(part);
+    }
+    expect(plain).toContain('plain words');
+    expect(figures).toContain('Use only figures that are in the data');
+    expect(figures).toContain('Never invent or work out a number');
+    expect(synthetic).toContain('Call synthetic data synthetic');
+    expect(facts).toContain('Do not present a recommendation as a fact');
+    expect(oneCall).toContain('one `set_board_narrative` call');
+    expect(tellPerson).toContain('on the board page');
+  });
 });
 
 // --- The guide ---------------------------------------------------------------------------------
@@ -404,6 +562,13 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
     'branches (what one is, how record_branch differs from suggest_changes, a worked call)',
     '## Branches',
   ],
+  [
+    'proposals and decisions (sources, the official version, conflicts, who decides, a worked call)',
+    '## Proposals and decisions',
+  ],
+  ["evidence (the five strengths, Claude's limit)", '## Evidence'],
+  ['gaps and labels', '## Gaps and labels'],
+  ['the board', '## The board'],
 ];
 
 interface JsonObjectSchema {
@@ -446,9 +611,9 @@ function commandRows(): Map<string, string> {
 
 describe('the modelling guide', () => {
   it('has the version in its heading', () => {
-    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v2)\n')).toBe(true);
+    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v3)\n')).toBe(true);
     expect(`Modelling guide (v${CONTENT_VERSIONS['guide/modelling']})`).toBe(
-      'Modelling guide (v2)',
+      'Modelling guide (v3)',
     );
   });
 
@@ -466,9 +631,46 @@ describe('the modelling guide', () => {
       'suggest_changes',
       'list_pending_accounts',
       'record_branch',
+      'list_gaps',
+      'propose_change',
+      'list_open_decisions',
+      'get_decision',
+      'label_gaps',
+      'add_evidence',
+      'get_board_data',
+      'set_board_narrative',
     ]) {
       expect(MODELLING_GUIDE).toContain(`\`${tool}\``);
     }
+  });
+
+  it('lists every tool once in "The tools", one line each, before the first numbered section', () => {
+    const start = MODELLING_GUIDE.indexOf('\n## The tools\n');
+    const end = MODELLING_GUIDE.indexOf('\n## 1. What a journey is here\n');
+    const tools = MODELLING_GUIDE.slice(start, end);
+    const listed = [...tools.matchAll(/^- `([a-z_]+)`: /gmu)].map((match) => match[1]);
+    expect(listed).toStrictEqual([
+      'list_journeys',
+      'get_blueprint_context',
+      'get_element_detail',
+      'lint_blueprint',
+      'list_suggestions',
+      'suggest_changes',
+      'list_pending_accounts',
+      'record_branch',
+      'list_gaps',
+      'list_branches',
+      'propose_change',
+      'list_open_decisions',
+      'get_decision',
+      'label_gaps',
+      'add_evidence',
+      'get_board_data',
+      'set_board_narrative',
+    ]);
+    expect(tools).toContain(
+      '`add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours.',
+    );
   });
 
   it('names the six lane kinds and the six element types', () => {
@@ -519,11 +721,19 @@ describe('the modelling guide', () => {
 
   describe('the Branches section', () => {
     const start = MODELLING_GUIDE.indexOf('\n## Branches\n');
-    const branches = MODELLING_GUIDE.slice(start);
+    const end = MODELLING_GUIDE.indexOf('\n## Proposals and decisions\n');
+    const branches = MODELLING_GUIDE.slice(start, end);
 
-    it('is the last section of the guide, after the numbered ones', () => {
+    it('follows the numbered sections and comes before the sections of M4', () => {
       expect(start).toBeGreaterThan(MODELLING_GUIDE.indexOf('\n## 13. Reading an error\n'));
+      expect(end).toBeGreaterThan(start);
       expect(branches.match(/^## /gmu)).toStrictEqual(['## ']);
+    });
+
+    it('says that a decision on a proposal sets the later statuses', () => {
+      expect(branches).toContain(
+        '`proposed`, `merged` and `declined`: later states, set by a proposal and the decision on it',
+      );
     });
 
     it('says what a branch is: a base version plus commands, private until the author shares it', () => {
@@ -567,6 +777,158 @@ describe('the modelling guide', () => {
       ]) {
         expect(branches, phrase).toContain(phrase);
       }
+    });
+  });
+
+  /** The text of one M4 section, from its heading to the next heading, or the end of the guide. */
+  function section(heading: string): string {
+    const start = MODELLING_GUIDE.indexOf(`\n${heading}\n`);
+    expect(start, heading).toBeGreaterThan(-1);
+    const next = MODELLING_GUIDE.indexOf('\n## ', start + 1);
+    return MODELLING_GUIDE.slice(start, next === -1 ? undefined : next);
+  }
+
+  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches', () => {
+    const headings = [...MODELLING_GUIDE.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
+    expect(headings.slice(-5)).toStrictEqual([
+      'Branches',
+      'Proposals and decisions',
+      'Evidence',
+      'Gaps and labels',
+      'The board',
+    ]);
+  });
+
+  describe('the Proposals and decisions section', () => {
+    const proposals = section('## Proposals and decisions');
+
+    it('says what a proposal is made of, and that filing one changes nothing else', () => {
+      expect(proposals).toContain('a title (at most 120 characters)');
+      expect(proposals).toContain('a rationale');
+      expect(proposals).toContain('evidence ids');
+      expect(proposals).toContain('a source and commands (1 to 500)');
+      expect(proposals).toContain(
+        'Filing one changes nothing else: the draft and every version stay as they are, and the branches behind it become `proposed`.',
+      );
+    });
+
+    it("gives the three sources, and says that Claude cannot file a person's", () => {
+      expect(proposals).toContain('`{ "kind": "branches", "branchIds": [...] }`');
+      expect(proposals).toContain('`{ "kind": "assistant" }`');
+      expect(proposals).toContain('A person releasing their own draft changes.');
+      expect(proposals).toContain("You can't file one.");
+      expect(proposals).toContain('`WRONG_STATUS`');
+    });
+
+    it('says the commands are against the official version and replayed on the draft at a merge', () => {
+      expect(proposals).toContain("written against the journey's official version");
+      expect(proposals).toContain('`get_blueprint_context` with `version: "official"`');
+      expect(proposals).toContain('`NO_VERSION`');
+      expect(proposals).toContain('replays your commands on the draft as it is then');
+      expect(proposals).toContain('releases the draft as the next version');
+    });
+
+    it('says what a conflict is, and that a person resolves it', () => {
+      expect(proposals).toContain('its target is gone');
+      expect(proposals).toContain('its slot is now taken');
+      expect(proposals).toContain("A proposal with a conflict can't be merged");
+      expect(proposals).toContain("You can't resolve one.");
+    });
+
+    it('says that only a person decides, in the app, with a loop level, and that a merge releases a version', () => {
+      expect(proposals).toContain('Only a person decides, in the app.');
+      expect(proposals).toContain('merge the proposal, decline it or investigate first');
+      for (const loop of ['single', 'double', 'triple']) {
+        expect(proposals, loop).toContain(`${loop} (`);
+      }
+      expect(proposals).toContain('releases it as the next version, linked to the decision');
+      expect(proposals).toContain('You never decide');
+    });
+
+    it('says what comes back and how errors read', () => {
+      for (const field of ['proposalId', 'baseVersion', 'lines', 'ids', 'impact', 'reviewUrl']) {
+        expect(proposals, field).toContain(`\`${field}\``);
+      }
+      expect(proposals).toContain('`checksAfter`');
+      expect(proposals).toContain(
+        'The proposal has N problems, so nothing was filed. Fix them and send it again.',
+      );
+      expect(proposals).toContain('`INVALID_PROPOSAL`');
+    });
+  });
+
+  describe('the Evidence section', () => {
+    const evidence = section('## Evidence');
+
+    it('gives the five strengths in order, one line each', () => {
+      const strengths = [...evidence.matchAll(/^- `([a-z]+)`: /gmu)].map((match) => match[1]);
+      expect(strengths).toStrictEqual([
+        'assumption',
+        'anecdote',
+        'qualitative',
+        'quantitative',
+        'tested',
+      ]);
+    });
+
+    it('limits Claude to quantitative, to a real source and to what the person gave it', () => {
+      expect(evidence).toContain('You add evidence with `add_evidence`, up to `quantitative`.');
+      expect(evidence).toContain('Never add `tested`');
+      expect(evidence).toContain(
+        'an element, a stage, a gap, a proposal, a decision or an investigation',
+      );
+      expect(evidence).toContain('only when the person has given you a real source');
+      expect(evidence).toContain('Never invent a number, a finding or a source');
+      expect(evidence).toContain('`evidenceIds`');
+    });
+  });
+
+  describe('the Gaps and labels section', () => {
+    const gaps = section('## Gaps and labels');
+
+    it('says what a gap is, the four kinds and the threshold', () => {
+      expect(gaps).toContain(
+        'A gap is a place where shared branches say the work differs from the official version, grouped by element.',
+      );
+      for (const kind of ['missing', 'moved', 'differs', 'extra']) {
+        expect(gaps, kind).toContain(`- \`${kind}\`: `);
+      }
+      expect(gaps).toContain('`reachedThreshold`');
+      expect(gaps).toContain('three unless the journey says otherwise');
+    });
+
+    it('says how label_gaps gives related gaps one short label', () => {
+      expect(gaps).toContain('`label_gaps`');
+      expect(gaps).toContain('at most 60 characters');
+      expect(gaps).toContain('with no roles and no names');
+      expect(gaps).toContain('1 to 100 `{ gapId, label }`');
+      expect(gaps).toContain('gaps with the same label show as a group');
+    });
+  });
+
+  describe('the board section', () => {
+    const board = section('## The board');
+
+    it('says what the page shows and how the summary is written and replaced', () => {
+      for (const part of [
+        'up to three metrics for the people served and up to three for the business',
+        'the top five gaps, the open investigations, the decisions waiting and the last five decisions',
+        '`get_board_data`',
+        '`boardUrl`',
+        '`set_board_narrative`',
+        '`text` is 1 to 4,000 characters',
+        'at most 150 words',
+        'a new one replaces the old',
+      ]) {
+        expect(board, part).toContain(part);
+      }
+    });
+
+    it('says what to write: plain words for leaders, only the data, synthetic called synthetic', () => {
+      expect(board).toContain("for leaders who haven't read the blueprint");
+      expect(board).toContain('Use plain words.');
+      expect(board).toContain('Use only figures that are in `get_board_data`');
+      expect(board).toContain('call it synthetic wherever you use it');
     });
   });
 });

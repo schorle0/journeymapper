@@ -1,6 +1,6 @@
-# Modelling guide (v2)
+# Modelling guide (v3)
 
-Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. Everything you write becomes a suggestion or a branch that a person reviews in the app, so write for someone who will approve or reject it line by line.
+Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. What you write becomes a suggestion, a branch or a proposal that a person reviews in the app, so write for someone who will approve, reject or decide on it line by line. Three things you write directly, each marked as yours: evidence, gap labels and the board summary (see Evidence, Gaps and labels and The board).
 
 ## The tools
 
@@ -12,8 +12,17 @@ Read this before you write anything to journeymapper. It says how a service is m
 - `suggest_changes`: files your draft commands as one suggestion.
 - `list_pending_accounts`: the accounts that people saved in My step and that wait for a branch.
 - `record_branch`: records your draft commands as a branch of a journey's official version.
+- `list_gaps`: the gaps in a journey's official version, where shared branches say the work differs (see Gaps and labels).
+- `list_branches`: the shared branches of a journey, or the ones you name, each with its author's role, its account and its changes.
+- `propose_change`: files your draft commands, written against the official version, as an open proposal for a person to decide on (see Proposals and decisions).
+- `list_open_decisions`: the open proposals, most branches behind them first, and the open investigations.
+- `get_decision`: one proposal or decision: its lines, its conflicts, the checks after it and what was decided.
+- `label_gaps`: gives gaps short labels, so related gaps show as a group.
+- `add_evidence`: adds a piece of evidence, at most `quantitative`, marked as yours (see Evidence).
+- `get_board_data`: what a journey's board page shows: its metrics, top gaps, open investigations, decisions waiting and last decisions.
+- `set_board_narrative`: writes the summary at the top of a journey's board page.
 
-Every tool except `suggest_changes` and `record_branch` only reads. Use ids exactly as the tools give them. Never make one up.
+`suggest_changes`, `record_branch` and `propose_change` file work that a person reviews and decides on. `add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours. Every other tool only reads. Use ids exactly as the tools give them. Never make one up.
 
 ## 1. What a journey is here
 
@@ -266,7 +275,7 @@ A branch is private to its author until they share it. A shared branch shows the
 - `draft`: you have recorded its commands. The author reviews it in My step.
 - `private`: the author saved it. Only the author can see it.
 - `shared`: the author shared it. Other people can see it, with the author's role only.
-- `proposed`, `merged` and `declined`: later states, set by a decision about a shared branch.
+- `proposed`, `merged` and `declined`: later states, set by a proposal and the decision on it (see Proposals and decisions).
 
 You record a branch while it is `pending` or `draft`. A branch in any other status answers `WRONG_STATUS`. You can't save, share or discard a branch, or change its status. The author does that in the app, in My step.
 
@@ -312,3 +321,93 @@ What to notice:
 - There is no `journeyId`, `authorRole` or `account`, because the account is already saved with its `branchId`. For an account told in the chat, send those three instead of `branchId`.
 - No `slot` is given, so each new step goes at the end of its cell. The step that was a handoff keeps its type. Only its title and owner role change.
 - Each owner role is the author's role, because the account says the author does those steps.
+
+## Proposals and decisions
+
+A proposal asks for a change to a journey's official version. It is made of a title (at most 120 characters), a rationale (why the change is wanted), evidence ids if there are any, a source and commands (1 to 500). It stays open until a person decides on it. Filing one changes nothing else: the draft and every version stay as they are, and the branches behind it become `proposed`.
+
+**Which tool.** Use `suggest_changes` to change the draft, which a person accepts line by line. Use `record_branch` to record how someone says the work really goes. Use `propose_change` to ask for a change to the official version, which a person decides on and which releases the next version when it is merged.
+
+**The source.** A proposal comes from one of three places, and `source` says which:
+
+- `{ "kind": "branches", "branchIds": [...] }`: it answers shared branches, usually the ones behind a gap from `list_gaps`. Each branch must be shared, still on the official version and in no other proposal. Otherwise `propose_change` answers `WRONG_STATUS`.
+- `{ "kind": "assistant" }`: you propose it on your own, for a reason you give in the rationale. It is the default when you leave `source` out.
+- A person releasing their own draft changes. A coordinator files it in the app, and it carries no commands of its own. You can't file one.
+
+**What the commands are written against.** They are draft commands under the rules of section 10, but written against the journey's official version, as a branch's are. Read it first with `get_blueprint_context` with `version: "official"`, and take the id of everything that already exists from that call. `NO_VERSION` means the journey has no official version yet. The draft may have moved on since. When a person merges the proposal, the server replays your commands on the draft as it is then, and releases the draft as the next version. Whatever else the draft holds that the official version doesn't goes out with it, and the review shows that.
+
+So write only what your source supports. When the source is some branches, that is what all of them agree on. Where they agree on a step but differ on a detail, such as its title or who does it, use the wording that fits most of them and say in the rationale where they differ. A person can remove lines, and a line that others need goes with them, so make each command one change that can be judged on its own.
+
+**Conflicts.** A line conflicts when it can't be replayed on the draft as it is now. Either its target is gone (the draft no longer has the step or stage the line changes), or its slot is now taken (the draft has put something else where the line puts a step). The review shows each conflict with its line. A proposal with a conflict can't be merged until a person resolves it in the app, by removing the line or by changing the draft. You can't resolve one.
+
+**Who decides.** Only a person decides, in the app. They merge the proposal, decline it or investigate first, they say why, and they choose a loop level: single (tactics within the current design), double (changes the design itself) or triple (changes the purpose). The app suggests one. A merge replays the lines on the draft and releases it as the next version, linked to the decision. A decline closes the proposal. An investigation leaves it open until it is decided again. You never decide: you can't merge, decline or investigate, and you can't edit a proposal or remove its lines. Say what you proposed and give the review link. To see what became of a proposal and why, use `list_open_decisions` for the open ones and `get_decision` for one proposal or decision.
+
+**What comes back.** `propose_change` returns `proposalId`, `journeyId`, `journeyName`, `status` (always `open`), `baseVersion` (`{ id, number }`), `lines` (each command's line, as `{ line, text }`), `ids` (each placeholder and the id it got), `impact` and `reviewUrl`. `impact` counts and names what the proposal touches: stages, elements, roles, agents and outcomes, the conflicts with their line numbers, and `checksAfter`, the number of lint warnings after it. Errors come back as in section 13, under the sentence `The proposal has N problems, so nothing was filed. Fix them and send it again.` (the code is `INVALID_PROPOSAL`). Tell the person what you proposed, line by line in plain words, and give them the review link.
+
+**Worked example.** An invented example that follows the demo journey "Frailty pathway, end to end (demo)", which has an official version. `list_gaps` shows one gap that has reached the threshold: an extra step in Return home that three shared branches add. The community nurse, the home care worker and the GP each add a call to the pharmacy there. The nurse rings about the new medicines, the care worker when the medicines in the house don't match the list, and the GP before signing any change. All three put it after the other backstage steps, leading into "Start the home care visits".
+
+Don't copy its content. This `propose_change` call proposes the one step that the three agree on.
+
+```json
+{
+  "journeyId": "<the id of the journey, from list_journeys>",
+  "title": "Call the pharmacy when the medicines at home don't match the list",
+  "rationale": "Three shared branches say the same thing: when the medicines in a person's home don't match the list they came home with, someone rings the pharmacy before the home care visits start. The community nurse, the home care worker and the GP each say they make that call themselves, and each adds it as a step in Return home. This proposal adds the step once, in the backstage lane, and links it into 'Start the home care visits'. The accounts differ on who rings, because each role says it does. The proposal names the community nurse as the owner role, since that account describes the call as a regular part of the first weeks at home. The branches also change other steps, but fewer of them agree on those, so nothing else is in this proposal.",
+  "source": {
+    "kind": "branches",
+    "branchIds": ["<the community nurse's branch id>", "<the home care worker's branch id>", "<the GP's branch id>"]
+  },
+  "commands": [
+    { "type": "addElement", "element": { "id": "$call-pharmacy", "stageId": "<id of the stage 'Return home'>", "laneId": "<id of the lane 'Backstage'>", "type": "action", "title": "Call the pharmacy about medicines", "description": "When the medicines in the person's home don't match the list, someone rings the pharmacy to check, before the home care visits start.", "ownerRole": "Community nurse" } },
+    { "type": "linkElements", "link": { "from": "$call-pharmacy", "to": "<id of the element 'Start the home care visits'>", "kind": "flow" } }
+  ]
+}
+```
+
+What to notice:
+
+- The branch ids come from `list_gaps`: they are the gap's `branchIds`. All three are named, because all three say it. One gap makes one proposal.
+- Only what all three agree on is written: one new step and the link out of it. The branches also move, remove and change other steps, and those belong to other gaps with fewer branches behind them, so no line touches them.
+- The rationale cites the roles and what their accounts say, in your own words, never a name. It also says where the accounts differ, which is who makes the call, and which role the proposal chose.
+- The ids in angle brackets are stand-ins for ids of things that exist in the official version. In a real call they come from `get_blueprint_context` with `version: "official"`. `$call-pharmacy` is a placeholder for the step the proposal creates.
+- No `slot` is given, so the step goes at the end of its cell, where all three put it. The link goes from the new step into "Start the home care visits", as it does in each branch.
+- There is no `evidenceIds`, because nobody gave a source. Don't invent one.
+
+## Evidence
+
+Evidence is an observation that backs up or weakens something in the blueprint. It is a record beside the journey, not part of any version, so adding it changes no draft and no version. Each piece has a strength, a summary and a source, and says who added it. The strengths, from weakest to strongest:
+
+- `assumption`: something the team believes and nobody has checked.
+- `anecdote`: one person's account of what happened.
+- `qualitative`: what several people say, gathered on purpose, such as interviews or visit notes.
+- `quantitative`: something counted or measured, such as records or logs.
+- `tested`: something tried out on purpose, with the result written up, such as a trial or a pilot.
+
+You add evidence with `add_evidence`, up to `quantitative`. Never add `tested`: tested evidence comes from a person, and the server refuses it. Attach it to the id of an element, a stage, a gap, a proposal, a decision or an investigation of the journey. `summary` says what the evidence shows, in at most 2,000 characters, and `source` says where it comes from, in at most 500.
+
+Add evidence only when the person has given you a real source: a document, a set of interview notes, a log, a study. Cite that source. Never invent a number, a finding or a source, and never rate evidence higher than it is: one person's account is an anecdote, however sure they sound. Evidence can clear a lint warning about a decision that rests on weak evidence. That is no reason to add any. If the person gave you no source, add none and say what is missing.
+
+To cite evidence in a proposal, add it first, then pass the ids it returns as `evidenceIds`. An id that isn't evidence of the journey is refused. The person sees each piece with its strength and source, marked as yours.
+
+## Gaps and labels
+
+A gap is a place where shared branches say the work differs from the official version, grouped by element. Several branches that say the same thing make one gap, and the gap counts them. `list_gaps` gives a journey's gaps, most branches first. Each has an `id`, its `kind`, the stage and the step's title, the roles of the people behind it, the ids of its branches (`branchIds`) and whether it has reached the threshold (`reachedThreshold`). Only shared branches on the official version count, and branches already in a proposal still do. Private branches never do. A gap stays until its branches are merged or declined.
+
+There are four kinds:
+
+- `missing`: branches take a step out, because it doesn't happen.
+- `moved`: branches put a step somewhere else.
+- `differs`: branches say a step is done differently, such as another title, owner role or description, or that a link between two steps differs.
+- `extra`: branches add a step the official version lacks. Added steps in the same stage with similar titles count as one gap.
+
+The threshold is the number of branches that makes a gap ready for a proposal. It is a setting of the journey, three unless the journey says otherwise. A gap that has reached it is `reachedThreshold: true`, and the app says it is ready for a proposal.
+
+**Labels.** Gaps about the same underlying issue can sit apart in the list: a call to the pharmacy and a moved medicines check may both come from medicines not matching. `label_gaps` gives gaps short labels, and gaps with the same label show as a group in the app. A label is plain words of at most 60 characters, with no roles and no names: "Medicines checks", not "The nurse's pharmacy calls". Send the labels for a journey in one call, as 1 to 100 `{ gapId, label }`, with each `gapId` exactly as `list_gaps` gives it. Use the same words for gaps in one group. A new label replaces the gap's old one. A label changes nothing else: not the gap, not its branches, not any version. It shows as yours.
+
+## The board
+
+The board is a page of its own in the app, made for leaders: one journey on one A4 page. It shows up to three metrics for the people served and up to three for the business, each with a traffic light against its target. It shows the top five gaps, the open investigations, the decisions waiting and the last five decisions. At the top is a short summary that you write.
+
+`get_board_data` gives exactly what the page shows, with `boardUrl`, the link to the page. `set_board_narrative` writes the summary: one per journey, and a new one replaces the old. `text` is 1 to 4,000 characters, and the `write_board_summary` prompt asks for at most 150 words. The summary shows on the page, marked as yours, and a person can remove it in the app.
+
+Write it for leaders who haven't read the blueprint. Use plain words. Say how the journey is doing against its metrics, what the biggest gaps are, which decisions are waiting and which investigations are open. Use only figures that are in `get_board_data`, as they are there, and never work one out or invent one. A metric marked `synthetic` is demo data: call it synthetic wherever you use it. Don't present a recommendation as a fact.

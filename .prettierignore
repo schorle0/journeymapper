@@ -10,3 +10,5 @@ scripts/hooks
 # Docs are hand-formatted; never reflow them.
 *.md
 **/*.md
+
+.vitest

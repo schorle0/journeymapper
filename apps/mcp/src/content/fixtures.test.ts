@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs';
 
 import {
+  applyAll,
   checkInvariants,
+  computeImpact,
   createIdFactory,
   describeCommands,
   diffSnapshots,
   emptySnapshot,
   IdSchema,
+  lint,
   officialVersion,
   resolveDraft,
 } from '@journeymapper/model';
@@ -24,7 +27,9 @@ import { MODELLING_GUIDE } from './guide.js';
 // a person would be asked to accept. The guide's worked example, its error example and its branch
 // example get the same treatment, so the guide can't show Claude something the server would
 // refuse. The nurse's account is also checked as a branch (BRANCH-CONTRACT 5): draft commands
-// against version 1 of the seed's main journey.
+// against version 1 of the seed's main journey. The pharmacy proposal (DECISION-CONTRACT 5.4)
+// combines what the seed's three shared branches agree on, and the guide's proposal example must
+// carry exactly its commands.
 
 let local: SeededServer;
 
@@ -532,5 +537,216 @@ describe("the guide's branch example", () => {
     await expect(summaryOf(official, commands)).toMatchFileSnapshot(
       './__snapshots__/guide-branch-example-summary.txt',
     );
+  });
+});
+
+// --- The proposal the three shared branches make -----------------------------------------------
+
+const ProposalCallSchema = z.strictObject({
+  journeyId: IdSchema,
+  commands: z.array(z.unknown()),
+});
+
+/** The roles of the seed's three shared branches, in the order the seed lists them. */
+const SHARED_ROLES = ['Community nurse', 'Home care worker', 'GP'] as const;
+
+const ACTOR = { kind: 'assistant', client: 'claude-code' } as const;
+
+/** The one element a branch adds to Return home's backstage cell, and the link out of it. */
+function pharmacyStep(base: JourneySnapshot, after: JourneySnapshot) {
+  const returnHome = Object.values(base.stages).find((stage) => stage.name === 'Return home');
+  const backstage = Object.values(base.lanes).find((lane) => lane.kind === 'backstage');
+  const startVisits = Object.values(base.elements).find(
+    (element) => element.title === 'Start the home care visits',
+  );
+  expect(returnHome).toBeDefined();
+  expect(backstage).toBeDefined();
+  expect(startVisits).toBeDefined();
+  const added = diffSnapshots(base, after).elements.added.filter(
+    (element) => element.stageId === returnHome?.id && element.laneId === backstage?.id,
+  );
+  expect(added).toHaveLength(1);
+  const [element] = added;
+  const links = Object.values(after.links).filter((link) => link.from === element?.id);
+  return { element, links, startVisitsId: startVisits?.id };
+}
+
+describe('the pharmacy proposal fixture', () => {
+  const call = ProposalCallSchema.parse(JSON.parse(readFixture('proposal-pharmacy-commands.json')));
+
+  it("is for the seed's main journey, with one step and its link, and a placeholder for what it creates", () => {
+    expect(call.journeyId).toBe(local.seed.journeyIds.frailty);
+    expect(call.commands).toHaveLength(2);
+
+    const base = seedVersionOne(call.journeyId);
+    const { after, commands, ids } = resolveOk(base, call.commands);
+
+    expect(checkInvariants(after)).toStrictEqual([]);
+    expect(commands.map((command) => command.type)).toStrictEqual(['addElement', 'linkElements']);
+    expect(Object.keys(ids)).toStrictEqual(['$call-pharmacy']);
+    expect(Object.keys(after.elements)).toHaveLength(Object.keys(base.elements).length + 1);
+    expect(Object.keys(after.links)).toHaveLength(Object.keys(base.links).length + 1);
+  });
+
+  it('adds the step where all three branches put it: the end of Return home, backstage, as an action, with a flow into the home care visits', () => {
+    const base = seedVersionOne(call.journeyId);
+    const { after, ids } = resolveOk(base, call.commands);
+    const { element, links, startVisitsId } = pharmacyStep(base, after);
+
+    expect(element?.id).toBe(ids['$call-pharmacy']);
+    expect(element).toMatchObject({
+      title: 'Call the pharmacy about medicines',
+      type: 'action',
+      ownerRole: 'Community nurse',
+    });
+    // No slot was given, so the step goes after the two steps that are there: slot 2, as in each branch.
+    expect(element?.slot).toBe(2);
+    expect(links.map((link) => [link.kind, link.to])).toStrictEqual([['flow', startVisitsId]]);
+  });
+
+  it('holds only what the branches agree on: nothing is removed, moved or changed', () => {
+    const base = seedVersionOne(call.journeyId);
+    const { after } = resolveOk(base, call.commands);
+    const diff = diffSnapshots(base, after);
+
+    expect(diff.elements.added).toHaveLength(1);
+    expect(diff.links.added.map((link) => link.kind)).toStrictEqual(['flow']);
+    expect(diff.elements.removed).toStrictEqual([]);
+    expect(diff.elements.moved).toStrictEqual([]);
+    expect(diff.elements.changed).toStrictEqual([]);
+    expect(diff.links.removed).toStrictEqual([]);
+    expect(diff.links.changed).toStrictEqual([]);
+    for (const part of [diff.stages, diff.lanes]) {
+      expect(part.added).toStrictEqual([]);
+      expect(part.removed).toStrictEqual([]);
+      expect(part.changed).toStrictEqual([]);
+      expect(part.moved).toStrictEqual([]);
+    }
+  });
+
+  it("is what each of the seed's three shared branches adds, in the same cell and with the same link", () => {
+    const base = seedVersionOne(call.journeyId);
+    const proposal = pharmacyStep(base, resolveOk(base, call.commands).after);
+
+    const shared = local.store.listBranches({ journeyId: call.journeyId, status: 'shared' });
+    const roles = SHARED_ROLES.map((role) => shared.filter((branch) => branch.authorRole === role));
+    for (const [index, branches] of roles.entries()) {
+      expect(branches, SHARED_ROLES[index]).toHaveLength(1);
+    }
+    expect(SHARED_ROLES as readonly string[]).toContain(proposal.element?.ownerRole);
+
+    for (const [branch] of roles) {
+      if (branch === undefined) {
+        continue;
+      }
+      const applied = applyAll(base, branch.commands, branch.author);
+      expect(applied.ok, branch.authorRole).toBe(true);
+      if (!applied.ok) {
+        continue;
+      }
+      const theirs = pharmacyStep(base, applied.snapshot);
+      expect(theirs.element, branch.authorRole).toMatchObject({
+        stageId: proposal.element?.stageId,
+        laneId: proposal.element?.laneId,
+        type: proposal.element?.type,
+        slot: proposal.element?.slot,
+      });
+      expect(theirs.links.map((link) => [link.kind, link.to])).toStrictEqual(
+        proposal.links.map((link) => [link.kind, link.to]),
+      );
+    }
+  });
+
+  it('applies to the draft as well as to version 1, with no conflicts and no new lint warnings', () => {
+    const base = seedVersionOne(call.journeyId);
+    const draft = seedDraft(call.journeyId);
+    const { after, commands } = resolveOk(base, call.commands);
+
+    for (const onto of [base, draft]) {
+      const applied = applyAll(onto, commands, ACTOR);
+      expect(applied.ok).toBe(true);
+      expect(applied.ok ? applied.snapshot : undefined).toStrictEqual(after);
+    }
+
+    const records = local.store.state().journeys[call.journeyId]?.records;
+    const evidence = records?.evidence ?? {};
+    const impact = computeImpact({ draft, base, commands, evidence, now: SEED_NOW });
+    expect(impact.summary.conflicts).toStrictEqual([]);
+    expect(impact.after).toStrictEqual(after);
+    expect(impact.summary.lintAfter).toHaveLength(lint(draft, { evidence, now: SEED_NOW }).length);
+  });
+
+  it('has the summary lines a person would be asked to decide on', async () => {
+    const base = seedVersionOne(call.journeyId);
+    const { commands } = resolveOk(base, call.commands);
+    await expect(summaryOf(base, commands)).toMatchFileSnapshot(
+      './__snapshots__/proposal-pharmacy-summary.txt',
+    );
+  });
+});
+
+const ProposalExampleSchema = z.strictObject({
+  journeyId: z.string(),
+  title: z.string().min(1),
+  rationale: z.string().min(1),
+  source: z.strictObject({ kind: z.literal('branches'), branchIds: z.array(z.string()) }),
+  commands: z.array(z.unknown()),
+});
+
+describe("the guide's proposal example", () => {
+  const example = ProposalExampleSchema.parse(
+    JSON.parse(guideBlock('## Proposals and decisions', '```json')),
+  );
+  const fixture = ProposalCallSchema.parse(
+    JSON.parse(readFixture('proposal-pharmacy-commands.json')),
+  );
+
+  /** The example's commands with real ids for its stand-ins, from version 1 of the seed journey. */
+  function exampleCommands(base: JourneySnapshot): unknown[] {
+    const commands = withIdsFrom(base, example.commands);
+    if (!Array.isArray(commands)) {
+      throw new Error('The example has no list of commands.');
+    }
+    return commands;
+  }
+
+  it('is a propose_change call from three shared branches, with stand-ins for the ids a real call gets from the tools', () => {
+    expect(Object.keys(example)).toStrictEqual([
+      'journeyId',
+      'title',
+      'rationale',
+      'source',
+      'commands',
+    ]);
+    expect(IdSchema.safeParse(example.journeyId).success).toBe(false);
+    expect(example.source.branchIds).toHaveLength(3);
+    for (const id of example.source.branchIds) {
+      expect(IdSchema.safeParse(id).success, id).toBe(false);
+    }
+    expect(example.title.length).toBeLessThanOrEqual(120);
+    expect(example.rationale.length).toBeLessThanOrEqual(20_000);
+  });
+
+  it('cites the three roles in its rationale, and no name', () => {
+    for (const role of ['community nurse', 'home care worker', 'GP']) {
+      expect(example.rationale, role).toContain(role);
+    }
+    expect(example.rationale).toContain('The accounts differ on who rings');
+  });
+
+  it("has exactly the commands of the fixture, once its stand-ins are replaced with the seed's ids", () => {
+    const base = seedVersionOne(fixture.journeyId);
+    expect(exampleCommands(base)).toStrictEqual(fixture.commands);
+  });
+
+  it('resolves against version 1 of the seed journey, with no issues', () => {
+    const base = seedVersionOne(fixture.journeyId);
+    const commands = exampleCommands(base);
+    const result = resolveDraft(base, commands, resolveContext());
+    expect(result.ok).toBe(true);
+    expect('issues' in result).toBe(false);
+    const { after, ids } = resolveOk(base, commands);
+    expect(checkInvariants(after)).toStrictEqual([]);
+    expect(Object.keys(ids)).toStrictEqual(['$call-pharmacy']);
   });
 });

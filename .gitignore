@@ -8,3 +8,6 @@ data/
 # Playwright's report and per-test results (traces, screenshots, downloads).
 playwright-report/
 test-results/
+
+# Vitest 5 writes its run report here.
+.vitest/

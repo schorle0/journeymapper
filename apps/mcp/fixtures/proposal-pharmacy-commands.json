@@ -1,0 +1,25 @@
+{
+  "journeyId": "01M3TC5H00GGTRT5TN1R9TZ3V5",
+  "commands": [
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$call-pharmacy",
+        "stageId": "01M3TC5H00RSGY6ZAK64TZC2B9",
+        "laneId": "01M3TC5H00GW2015XE9DHYH6WA",
+        "type": "action",
+        "title": "Call the pharmacy about medicines",
+        "description": "When the medicines in the person's home don't match the list, someone rings the pharmacy to check, before the home care visits start.",
+        "ownerRole": "Community nurse"
+      }
+    },
+    {
+      "type": "linkElements",
+      "link": {
+        "from": "$call-pharmacy",
+        "to": "01M3TC5H005QPP0Y34H7THQBJB",
+        "kind": "flow"
+      }
+    }
+  ]
+}

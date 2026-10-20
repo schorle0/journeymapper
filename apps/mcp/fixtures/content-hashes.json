@@ -7,8 +7,20 @@
     "version": 2,
     "sha256": "283ea0a87dd4c0c8f02da1eb499b70c3afe50d09db856e29cb755e773c41fff4"
   },
+  "draft_proposal": {
+    "version": 1,
+    "sha256": "e33632fbec61de10a7019e2755f5c57d9d44c3bac964af6acaee8401e90d05d3"
+  },
+  "group_gaps": {
+    "version": 1,
+    "sha256": "dbb593036299bb5aaa4601f52317f03eb772c82fd2ff4365c8943fa2a3f53ac0"
+  },
+  "write_board_summary": {
+    "version": 1,
+    "sha256": "4f236ec22dcc1120a0d16d267ffc594e0096114a257a0424578190739ee2b245"
+  },
   "guide/modelling": {
-    "version": 2,
-    "sha256": "8f59dbdabb7b490553e98f96d1077f20f71e9b01e0055c19de0e85733dbbf2fd"
+    "version": 3,
+    "sha256": "4178cc3237dd7d46f3f3375b6f19f3d62a2f0b44f11e60dc44db1cec61e9f777"
   }
 }
