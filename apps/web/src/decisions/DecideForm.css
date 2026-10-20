@@ -1,0 +1,119 @@
+/* The decide form (DECISION-CONTRACT 6.3), at the foot of the proposal view in the 360 px side
+   panel, and the problem under a field that the view's edit form shares. Colours, spacing and type
+   are tokens only; nothing here moves, so there is nothing for prefers-reduced-motion to turn
+   off. The base styles give everything focusable a visible ring. Text on every surface here has at
+   least 4.5:1 contrast. */
+.jm-decide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  padding-top: var(--jm-space-4);
+  border-top: 1px solid var(--jm-color-border);
+}
+
+.jm-decide__heading {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-decide__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+}
+
+.jm-decide__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.jm-decide__legend {
+  margin-bottom: var(--jm-space-1);
+  padding: 0;
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+.jm-decide__hint {
+  margin: 0 0 var(--jm-space-1);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* Each choice is a whole row to press, at least 44 px tall, like the suggestion lines. */
+.jm-decide__option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--jm-space-3);
+  min-height: 44px;
+  padding: var(--jm-space-3) var(--jm-space-2);
+  border-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.jm-decide__option:hover,
+.jm-decide__option:focus-within {
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-decide__group:disabled .jm-decide__option {
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+.jm-decide__group:disabled .jm-decide__option:hover {
+  background: none;
+}
+
+/* 24 px square, the smallest touch target, and nudged up to sit on the first line of words. */
+.jm-decide__radio {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0 0;
+  accent-color: var(--jm-color-accent);
+  cursor: inherit;
+}
+
+.jm-decide__footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jm-space-2);
+}
+
+/* The button is the form's one action, so it is a large target. */
+.jm-decide__submit {
+  min-height: 44px;
+}
+
+.jm-decide__reason {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* Under a field that is wrong. The words carry the meaning; the colour and the rule back them up. */
+.jm-field-problem {
+  margin: 0;
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  color: var(--jm-color-off-target);
+}
+
+/* The confirmation is drawn into the page's body, outside the form, so this reaches it through
+   :has(), as My step does. Merging deletes nothing: its button takes the accent, not red. */
+body:has(.jm-decide[data-confirm='merge']) .jm-dialog .jm-panel-button--danger {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent);
+}

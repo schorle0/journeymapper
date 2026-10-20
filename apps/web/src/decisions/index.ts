@@ -11,3 +11,14 @@ export { ReleaseForm } from './ReleaseForm';
 export type { ReleaseFormProps, ReleaseInput } from './ReleaseForm';
 export { VersionsList } from './VersionsList';
 export type { VersionsListProps } from './VersionsList';
+export { DecideForm } from './DecideForm';
+export type { DecideFormProps } from './DecideForm';
+export { DecisionView } from './DecisionView';
+export type { DecisionViewProps } from './DecisionView';
+export { ProposalView } from './ProposalView';
+export type { ProposalViewProps } from './ProposalView';
+export {
+  DECLINED_DONE_TEXT,
+  INVESTIGATION_OPENED_TEXT,
+  releasedVersionText,
+} from './proposal-words';

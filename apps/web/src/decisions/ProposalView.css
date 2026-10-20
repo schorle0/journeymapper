@@ -1,0 +1,301 @@
+/* The proposal view and the decision view (DECISION-CONTRACT 6.3, 6.4). They stand in the side
+   panel's place, so they have its width and look, like the suggestion review (MCP-CONTRACT 8.3),
+   and scroll on their own. Colours, spacing and type are tokens only; nothing here moves, so there
+   is nothing for prefers-reduced-motion to turn off. The base styles give everything focusable a
+   visible ring. Text on every surface here has at least 4.5:1 contrast. */
+.jm-proposal {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  width: 360px;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--jm-space-4);
+  border-left: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+}
+
+/* The panel scrolls rather than squashing what is in it. */
+.jm-proposal > * {
+  flex: none;
+}
+
+.jm-proposal__back {
+  align-self: flex-start;
+}
+
+.jm-proposal__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-proposal__title {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__meta {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* How a decided or investigated proposal stands: an accent rule, and the words say it. */
+.jm-proposal__standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2) var(--jm-space-3);
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border-left: 3px solid var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-proposal__standing-text {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+/* Why the review failed. Not an alert: it is there when the view opens, not news. */
+.jm-proposal__problem {
+  margin: 0;
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-off-target);
+  overflow-wrap: anywhere;
+}
+
+/* --- Sections ----------------------------------------------------------------------------------- */
+
+.jm-proposal__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  padding-top: var(--jm-space-4);
+  border-top: 1px solid var(--jm-color-border);
+}
+
+.jm-proposal__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+}
+
+.jm-proposal__section-heading {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-proposal__text {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__note {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}
+
+.jm-proposal__edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-proposal__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-proposal__bullets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin: var(--jm-space-1) 0 0;
+  padding-left: var(--jm-space-5);
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+/* A role's account, or the checks after: collapsed under its summary. The summary is a control,
+   so it is at least 24 px tall. */
+.jm-proposal__disclosure {
+  font-size: var(--jm-text-md);
+}
+
+.jm-proposal__disclosure summary {
+  min-height: 24px;
+  padding-block: 2px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The account keeps its own line breaks. It has no scroll box of its own: the panel scrolls. */
+.jm-proposal__account {
+  margin-top: var(--jm-space-2);
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+}
+
+/* --- What it changes -------------------------------------------------------------------------- */
+
+.jm-proposal__impact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__checks-none {
+  margin: 0;
+  font-size: var(--jm-text-md);
+}
+
+/* --- Conflicts -------------------------------------------------------------------------------- */
+
+/* The words carry the meaning; the rule only backs them up. */
+.jm-proposal__conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+}
+
+.jm-proposal__conflict-line {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__conflict-message {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- Lines ------------------------------------------------------------------------------------ */
+
+.jm-proposal__lines {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A line is a row at least 44 px tall, like the suggestion lines. */
+.jm-proposal-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  min-height: 44px;
+  padding: var(--jm-space-3) var(--jm-space-2);
+  border-bottom: 1px solid var(--jm-color-border);
+}
+
+.jm-proposal-line:last-child {
+  border-bottom: 0;
+}
+
+.jm-proposal-line:focus-within {
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-proposal-line__text {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal-line__number {
+  font-family: var(--jm-font-mono);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-proposal-line__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+}
+
+/* The word says it; the border and the colour back it up (APP-CONTRACT 6.2). */
+.jm-proposal-line__conflict {
+  padding: 2px var(--jm-space-2);
+  border: 1px solid var(--jm-color-off-target);
+  border-radius: var(--jm-radius-1);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  color: var(--jm-color-off-target);
+}
+
+.jm-proposal-line__remove {
+  margin-left: auto;
+}
+
+/* A live region, so it is in the page even when empty (one that isn't drawn may not be read out
+   when words arrive), and takes no room then. */
+.jm-proposal__announcement {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* --- A decision ------------------------------------------------------------------------------- */
+
+.jm-proposal__proposal-title {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-proposal__start {
+  align-self: flex-start;
+}
