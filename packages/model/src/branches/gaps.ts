@@ -1,16 +1,27 @@
 import { diffSnapshots } from '../diff.js';
 import type { SnapshotDiff } from '../diff.js';
 import { derivedId } from '../ids-derived.js';
-import type { Branch, Element, Gap, Id, JourneySnapshot, Version } from '../types.js';
+import type {
+  Branch,
+  Element,
+  Gap,
+  GapLabel,
+  Id,
+  JourneySnapshot,
+  Proposal,
+  Version,
+} from '../types.js';
 
-// Gaps (BRANCH-CONTRACT 2.6, decision B50). A gap is a place where the shared branches say reality
-// differs from the official version: an element they leave out, move, do differently or add. Gaps
-// are computed, never stored, so they can't drift from the branches behind them, and their ids
-// come from their key (`derivedId`), so they stay the same from one computation to the next.
+// Gaps (BRANCH-CONTRACT 2.6, decision B50; DECISION-CONTRACT 2.6, decision B61). A gap is a place
+// where the shared branches say reality differs from the official version: an element they leave
+// out, move, do differently or add. In M4 a branch that is in a proposal (`proposed`) still counts,
+// so a gap stays until its branches are merged or declined. Gaps are computed, never stored, so
+// they can't drift from the branches behind them, and their ids come from their key (`derivedId`),
+// so they stay the same from one computation to the next.
 //
 // Pure: no clock, no randomness, no I/O, and the inputs are never mutated.
 
-/** A shared branch with the snapshot it started from and the snapshot it ends in. */
+/** A shared or proposed branch with the snapshot it started from and the snapshot it ends in. */
 export interface GapInput {
   branch: Branch;
   base: JourneySnapshot;
@@ -28,6 +39,19 @@ export interface GapView {
   roles: string[];
   /** `branchIds.length` has reached the journey's `gapThreshold`. */
   reachedThreshold: boolean;
+  /**
+   * The open proposals whose `branches` source names any branch behind the gap, by `createdAt`,
+   * then id. Absent when there are none, and whenever `describeGaps` got no proposals.
+   */
+  proposalIds?: Id[];
+  /** The gap's label (D33). Absent when it has none, and whenever `describeGaps` got no labels. */
+  label?: string;
+}
+
+/** What `describeGaps` may add to each view: the proposals and the labels it knows of. */
+export interface GapExtras {
+  proposals?: readonly Proposal[];
+  labels?: readonly GapLabel[];
 }
 
 // --- Similar titles ----------------------------------------------------------------------------
@@ -130,10 +154,18 @@ function compareStrings(a: string, b: string): number {
   return a > b ? 1 : 0;
 }
 
-/** The shared branches on the official version, in `createdAt` then id order. */
+/**
+ * The branches that count: shared or proposed (B61), on the official version, in `createdAt` then
+ * id order. `computeGaps` and the titles `describeGaps` reads both start here, so they can't
+ * disagree about which branches count.
+ */
 function countedInputs(official: Version, shared: readonly GapInput[]): GapInput[] {
   return shared
-    .filter(({ branch }) => branch.status === 'shared' && branch.baseVersionId === official.id)
+    .filter(
+      ({ branch }) =>
+        (branch.status === 'shared' || branch.status === 'proposed') &&
+        branch.baseVersionId === official.id,
+    )
     .sort(
       (a, b) =>
         compareStrings(a.branch.createdAt, b.branch.createdAt) ||
@@ -306,9 +338,10 @@ function toGaps(official: Version, candidates: readonly Candidate[]): Gap[] {
 }
 
 /**
- * The gaps the shared branches on the official version make (contract 2.6). Branches that aren't
- * shared, or that start from another version, are ignored. Each gap lists its branches once, in
- * branch order (`createdAt`, then id), whatever order `shared` came in.
+ * The gaps the shared and proposed branches on the official version make (contract 2.6). Branches
+ * that are neither, or that start from another version, are ignored: a branch stops counting when
+ * it is merged or declined, and when a newer version is released (B61). Each gap lists its
+ * branches once, in branch order (`createdAt`, then id), whatever order `shared` came in.
  */
 export function computeGaps(official: Version, shared: readonly GapInput[]): Gap[] {
   return toGaps(official, collect(official, shared));
@@ -328,16 +361,54 @@ function extraTitles(official: Version, shared: readonly GapInput[]): Map<Id, st
 }
 
 /**
+ * The open proposals whose source is branches, in `createdAt` then id order, each with the branches
+ * it names. Decided proposals, and proposals from the assistant or a person, never show on a gap.
+ */
+function branchProposals(proposals: readonly Proposal[]): { id: Id; branchIds: ReadonlySet<Id> }[] {
+  return proposals
+    .filter((proposal) => proposal.status === 'open')
+    .sort((a, b) => compareStrings(a.createdAt, b.createdAt) || compareStrings(a.id, b.id))
+    .flatMap((proposal) =>
+      proposal.source.kind === 'branches'
+        ? [{ id: proposal.id, branchIds: new Set(proposal.source.branchIds) }]
+        : [],
+    );
+}
+
+/**
+ * The label of each gap, by gap id. The store keeps one label per gap. Given several for the same
+ * gap, the latest wins (`labelledAt`, then the text), so the order they arrive in doesn't matter.
+ */
+function labelsByGap(labels: readonly GapLabel[]): Map<Id, string> {
+  const latest = new Map<Id, GapLabel>();
+  for (const label of labels) {
+    const current = latest.get(label.gapId);
+    if (
+      current === undefined ||
+      (compareStrings(label.labelledAt, current.labelledAt) ||
+        compareStrings(label.label, current.label)) > 0
+    ) {
+      latest.set(label.gapId, label);
+    }
+  }
+  return new Map([...latest].map(([gapId, { label }]) => [gapId, label]));
+}
+
+/**
  * Adds names to gaps: the stage's name, the element's title, the roles behind the gap and whether
  * it has reached the journey's threshold. `branches` supplies the roles; `shared` supplies the
  * branch states for a new stage's name and for the first title of an `extra` gap. The views come
  * in the order of `gaps`.
+ *
+ * `extras` (M4, contract 2.6) adds each gap's `proposalIds` and `label`. Without it, or with
+ * nothing in it that fits a gap, the views are exactly what M3 gave.
  */
 export function describeGaps(
   official: Version,
   gaps: readonly Gap[],
   branches: readonly Branch[],
   shared: readonly GapInput[],
+  extras?: GapExtras,
 ): GapView[] {
   const inputs = new Map<Id, GapInput>(shared.map((input) => [input.branch.id, input]));
   const roles = new Map<Id, string>(shared.map(({ branch }) => [branch.id, branch.authorRole]));
@@ -347,6 +418,8 @@ export function describeGaps(
   const firstTitles = gaps.some((gap) => gap.kind === 'extra')
     ? extraTitles(official, shared)
     : new Map<Id, string>();
+  const proposals = branchProposals(extras?.proposals ?? []);
+  const labelOf = labelsByGap(extras?.labels ?? []);
 
   return gaps.map((gap) => {
     const stageName =
@@ -359,6 +432,10 @@ export function describeGaps(
       gap.elementId === undefined
         ? (firstTitles.get(gap.id) ?? '')
         : (official.snapshot.elements[gap.elementId]?.title ?? '');
+    const proposalIds = proposals
+      .filter(({ branchIds }) => gap.branchIds.some((branchId) => branchIds.has(branchId)))
+      .map(({ id }) => id);
+    const label = labelOf.get(gap.id);
     return {
       gap,
       stageName,
@@ -368,6 +445,8 @@ export function describeGaps(
         return role === undefined ? [] : [role];
       }),
       reachedThreshold: gap.branchIds.length >= official.snapshot.journey.gapThreshold,
+      ...(proposalIds.length === 0 ? {} : { proposalIds }),
+      ...(label === undefined ? {} : { label }),
     };
   });
 }

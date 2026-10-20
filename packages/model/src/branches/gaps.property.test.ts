@@ -13,14 +13,15 @@ import {
   smallJourneySnapshot,
 } from '../testing/index.js';
 import type { Intent } from '../testing/index.js';
-import type { Branch, Gap, Id, JourneySnapshot, Version } from '../types.js';
+import type { Branch, Gap, GapLabel, Id, JourneySnapshot, Proposal, Version } from '../types.js';
 import { computeGaps, describeGaps } from './gaps.js';
-import type { GapInput } from './gaps.js';
+import type { GapInput, GapView } from './gaps.js';
 
 // Property tests for gaps. Each run takes one of the fixture journeys as the official version and
 // gives it up to six branches, each the result of a random run of intents against it, with a mix
-// of statuses and base versions. Everything is deep-frozen, so a function that changes its input
-// throws.
+// of statuses (shared and proposed ones count, the rest don't) and base versions, plus a few
+// proposals and labels for `describeGaps`. Everything is deep-frozen, so a function that changes
+// its input throws.
 
 const RUNS = { numRuns: 250 };
 /** Each property builds hundreds of branches, so it gets a generous limit on a busy machine. */
@@ -31,16 +32,19 @@ const BASES: readonly JourneySnapshot[] = [
   detailedJourneySnapshot,
   richJourneySnapshot,
 ];
-// Mostly shared, so most runs have gaps to check.
+// Half of them count (shared or proposed), so most runs have gaps to check, and every status that
+// doesn't count turns up.
 const STATUSES: readonly Branch['status'][] = [
   'shared',
   'shared',
   'shared',
-  'shared',
+  'proposed',
+  'proposed',
   'private',
   'draft',
   'pending',
-  'proposed',
+  'merged',
+  'declined',
 ];
 const ROLES = ['Ward nurse', 'Porter', 'Patient', 'Consultant'] as const;
 const BRANCH_COUNT = 6;
@@ -61,9 +65,46 @@ const arbBranchSpec: fc.Arbitrary<BranchSpec> = fc.record({
   role: fc.nat({ max: ROLES.length - 1 }),
 });
 
+/** A proposal to describe gaps with: which branches it names (by position) and how it stands. */
+interface ProposalSpec {
+  status: Proposal['status'];
+  source: 'branches' | 'branches-again' | 'assistant' | 'person';
+  picks: number[];
+  minute: number;
+}
+
+const arbProposalSpec: fc.Arbitrary<ProposalSpec> = fc.record({
+  status: fc.constantFrom<Proposal['status']>('open', 'open', 'decided'),
+  // Mostly branches, so most proposals can land on a gap.
+  source: fc.constantFrom<ProposalSpec['source']>(
+    'branches',
+    'branches',
+    'branches-again',
+    'assistant',
+    'person',
+  ),
+  picks: fc.array(fc.nat({ max: 20 }), { minLength: 1, maxLength: 4 }),
+  minute: fc.nat({ max: 3 }), // few values, so createdAt often ties and the id breaks it
+});
+
+/** A label for one gap (by position among the gaps), at one of a few times and texts. */
+interface LabelSpec {
+  pick: number;
+  text: number;
+  minute: number;
+}
+
+const arbLabelSpec: fc.Arbitrary<LabelSpec> = fc.record({
+  pick: fc.nat({ max: 20 }),
+  text: fc.nat({ max: 2 }),
+  minute: fc.nat({ max: 2 }), // few values, so a gap often gets two labels at the same time
+});
+
 interface Scenario {
   official: Version;
   inputs: GapInput[];
+  proposals: ProposalSpec[];
+  labels: LabelSpec[];
   /** One sort key per input, to shuffle the inputs. */
   keys: number[];
 }
@@ -72,6 +113,7 @@ function build(
   base: JourneySnapshot,
   specs: readonly BranchSpec[],
   threshold: number,
+  extras: Pick<Scenario, 'proposals' | 'labels'>,
   keys: number[],
 ): Scenario {
   const snapshot = deepFreeze({
@@ -104,7 +146,7 @@ function build(
     };
     return deepFreeze({ branch, base: snapshot, after: steps.at(-1)?.after ?? snapshot });
   });
-  return { official, inputs, keys };
+  return { official, inputs, ...extras, keys };
 }
 
 const arbScenario: fc.Arbitrary<Scenario> = fc
@@ -112,31 +154,114 @@ const arbScenario: fc.Arbitrary<Scenario> = fc
     base: fc.constantFrom(...BASES),
     specs: fc.array(arbBranchSpec, { minLength: 1, maxLength: BRANCH_COUNT }),
     threshold: fc.integer({ min: 1, max: 4 }),
+    proposals: fc.array(arbProposalSpec, { maxLength: 4 }),
+    labels: fc.array(arbLabelSpec, { maxLength: 5 }),
     keys: fc.array(fc.nat(), { minLength: BRANCH_COUNT, maxLength: BRANCH_COUNT }),
   })
-  .map(({ base, specs, threshold, keys }) => build(base, specs, threshold, keys));
+  .map(({ base, specs, threshold, proposals, labels, keys }) =>
+    build(base, specs, threshold, { proposals, labels }, keys),
+  );
 
 // --- Helpers -----------------------------------------------------------------------------------
 
+/** Shared and proposed branches on the official version count (B61); no other branch does. */
 function counts(official: Version, input: GapInput): boolean {
-  return input.branch.status === 'shared' && input.branch.baseVersionId === official.id;
+  return (
+    (input.branch.status === 'shared' || input.branch.status === 'proposed') &&
+    input.branch.baseVersionId === official.id
+  );
 }
 
-/** The inputs in the order the keys say. */
-function shuffled(inputs: readonly GapInput[], keys: readonly number[]): GapInput[] {
-  return inputs
-    .map((input, index) => ({ input, index, key: keys[index] ?? 0 }))
+/** The items in the order the keys say, which are used over again when there are more items. */
+function shuffled<T>(items: readonly T[], keys: readonly number[]): T[] {
+  return items
+    .map((item, index) => ({ item, index, key: keys[index % keys.length] ?? 0 }))
     .sort((a, b) => a.key - b.key || a.index - b.index)
-    .map(({ input }) => input);
+    .map(({ item }) => item);
 }
 
-function describeAll(official: Version, gaps: readonly Gap[], inputs: readonly GapInput[]) {
+function describeAll(
+  official: Version,
+  gaps: readonly Gap[],
+  inputs: readonly GapInput[],
+  extras?: { proposals?: readonly Proposal[]; labels?: readonly GapLabel[] },
+) {
   return describeGaps(
     official,
     gaps,
     inputs.map(({ branch }) => branch),
     inputs,
+    extras,
   );
+}
+
+/** A view as M3 had it: without `proposalIds` and `label`. */
+function withoutExtras(view: GapView): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(view).filter(([key]) => key !== 'proposalIds' && key !== 'label'),
+  );
+}
+
+const NO_IMPACT: Proposal['impact'] = {
+  stagesTouched: [],
+  elementsTouched: [],
+  rolesTouched: [],
+  agentsTouched: [],
+  outcomesTouched: [],
+  lintAfter: [],
+  conflicts: [],
+};
+
+/**
+ * The proposals and labels a scenario describes its gaps with. Proposals name the scenario's
+ * branches (by position, wrapping), counting or not; labels go to the gaps (by position,
+ * wrapping), so a gap can get several, which the latest wins.
+ */
+function extrasOf(
+  { official, inputs, proposals, labels }: Scenario,
+  gaps: readonly Gap[],
+): { proposals: Proposal[]; labels: GapLabel[] } {
+  return {
+    proposals: proposals.map((spec, index): Proposal => {
+      const named = spec.picks.flatMap((pick) => {
+        const input = inputs[pick % inputs.length];
+        return input === undefined ? [] : [input.branch.id];
+      });
+      const source: Proposal['source'] =
+        spec.source === 'assistant'
+          ? { kind: 'assistant' }
+          : spec.source === 'person'
+            ? { kind: 'person', userId: fixtureId(1) }
+            : { kind: 'branches', branchIds: named };
+      return deepFreeze({
+        id: fixtureId(3000 + index),
+        journeyId: official.journeyId,
+        baseVersionId: official.id,
+        title: `Proposal ${index}`,
+        source,
+        commands: [],
+        rationale: 'The branches agree.',
+        evidenceIds: [],
+        impact: NO_IMPACT,
+        status: spec.status,
+        createdAt: `2026-10-19T09:0${spec.minute}:00.000Z`,
+      });
+    }),
+    labels: labels.flatMap((spec): GapLabel[] => {
+      const gap = gaps[spec.pick % Math.max(gaps.length, 1)];
+      return gap === undefined
+        ? []
+        : [
+            deepFreeze({
+              gapId: gap.id,
+              journeyId: official.journeyId,
+              label: `Label ${spec.text}`,
+              author: { kind: 'assistant', client: 'claude-code' },
+              labelledAt: `2026-10-20T09:0${spec.minute}:00.000Z`,
+            }),
+          ];
+    }),
+  };
 }
 
 function inBranchOrder(a: Branch, b: Branch): boolean {
@@ -188,7 +313,7 @@ describe('computeGaps properties', () => {
   });
 
   it(
-    'only counts shared branches on the official version, in branch order',
+    'only counts shared and proposed branches on the official version, in branch order',
     { timeout: TIMEOUT_MS },
     () => {
       fc.assert(
@@ -232,6 +357,41 @@ describe('computeGaps properties', () => {
       );
     },
   );
+
+  it('counts a proposed branch exactly as it counts a shared one', { timeout: TIMEOUT_MS }, () => {
+    fc.assert(
+      fc.property(arbScenario, ({ official, inputs }) => {
+        const asShared = inputs.map(({ branch, base, after }): GapInput => {
+          const status = branch.status === 'proposed' ? 'shared' : branch.status;
+          return { branch: { ...branch, status }, base, after };
+        });
+
+        expect(computeGaps(official, asShared)).toStrictEqual(computeGaps(official, inputs));
+      }),
+      RUNS,
+    );
+  });
+
+  it('stops counting a branch once it is merged or declined', { timeout: TIMEOUT_MS }, () => {
+    fc.assert(
+      fc.property(arbScenario, fc.boolean(), ({ official, inputs }, merged) => {
+        const decided = inputs.map(({ branch, base, after }): GapInput => {
+          const status =
+            branch.status === 'proposed' ? (merged ? 'merged' : 'declined') : branch.status;
+          return { branch: { ...branch, status }, base, after };
+        });
+        const proposedOnes = new Set(
+          inputs
+            .filter(({ branch }) => branch.status === 'proposed')
+            .map(({ branch }) => branch.id),
+        );
+        const without = inputs.filter(({ branch }) => !proposedOnes.has(branch.id));
+
+        expect(computeGaps(official, decided)).toStrictEqual(computeGaps(official, without));
+      }),
+      RUNS,
+    );
+  });
 
   it('gives gaps that are well formed, unique and in order', { timeout: TIMEOUT_MS }, () => {
     fc.assert(
@@ -325,6 +485,123 @@ describe('describeGaps properties', () => {
   });
 });
 
+describe('describeGaps extras properties', () => {
+  it(
+    'is deterministic, and does not depend on the order of anything it is given',
+    { timeout: TIMEOUT_MS },
+    () => {
+      fc.assert(
+        fc.property(arbScenario, (scenario) => {
+          const { official, inputs, keys } = scenario;
+          const gaps = computeGaps(official, inputs);
+          const extras = extrasOf(scenario, gaps);
+          const views = describeAll(official, gaps, inputs, extras);
+
+          expect(describeAll(official, gaps, inputs, extras)).toStrictEqual(views);
+          expect(
+            describeAll(official, gaps, shuffled(inputs, keys), {
+              proposals: shuffled(extras.proposals, keys),
+              labels: shuffled(extras.labels, keys),
+            }),
+          ).toStrictEqual(views);
+        }),
+        RUNS,
+      );
+    },
+  );
+
+  it(
+    'adds the open proposals that name a branch behind the gap, by createdAt then id',
+    { timeout: TIMEOUT_MS },
+    () => {
+      fc.assert(
+        fc.property(arbScenario, (scenario) => {
+          const { official, inputs } = scenario;
+          const gaps = computeGaps(official, inputs);
+          const { proposals, labels } = extrasOf(scenario, gaps);
+
+          for (const view of describeAll(official, gaps, inputs, { proposals, labels })) {
+            const behind = new Set(view.gap.branchIds);
+            const expected = proposals
+              .filter(
+                (proposal) =>
+                  proposal.status === 'open' &&
+                  proposal.source.kind === 'branches' &&
+                  proposal.source.branchIds.some((branchId) => behind.has(branchId)),
+              )
+              .sort(
+                (a, b) =>
+                  (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0) ||
+                  (a.id < b.id ? -1 : 1),
+              )
+              .map(({ id }) => id);
+
+            if (expected.length === 0) {
+              expect('proposalIds' in view).toBe(false);
+            } else {
+              expect(view.proposalIds).toStrictEqual(expected);
+            }
+          }
+        }),
+        RUNS,
+      );
+    },
+  );
+
+  it(
+    'adds the latest label of the gap, and none to a gap without one',
+    { timeout: TIMEOUT_MS },
+    () => {
+      fc.assert(
+        fc.property(arbScenario, (scenario) => {
+          const { official, inputs } = scenario;
+          const gaps = computeGaps(official, inputs);
+          const { proposals, labels } = extrasOf(scenario, gaps);
+
+          for (const view of describeAll(official, gaps, inputs, { proposals, labels })) {
+            const mine = labels
+              .filter((label) => label.gapId === view.gap.id)
+              .sort(
+                (a, b) =>
+                  (a.labelledAt < b.labelledAt ? -1 : a.labelledAt > b.labelledAt ? 1 : 0) ||
+                  (a.label < b.label ? -1 : a.label > b.label ? 1 : 0),
+              );
+
+            if (mine.length === 0) {
+              expect('label' in view).toBe(false);
+            } else {
+              expect(view.label).toBe(mine.at(-1)?.label);
+            }
+          }
+        }),
+        RUNS,
+      );
+    },
+  );
+
+  it(
+    'changes nothing but proposalIds and label compared with no extras',
+    { timeout: TIMEOUT_MS },
+    () => {
+      fc.assert(
+        fc.property(arbScenario, (scenario) => {
+          const { official, inputs } = scenario;
+          const gaps = computeGaps(official, inputs);
+          const bare = describeAll(official, gaps, inputs);
+
+          expect(describeAll(official, gaps, inputs, { proposals: [], labels: [] })).toStrictEqual(
+            bare,
+          );
+          expect(
+            describeAll(official, gaps, inputs, extrasOf(scenario, gaps)).map(withoutExtras),
+          ).toStrictEqual(bare);
+        }),
+        RUNS,
+      );
+    },
+  );
+});
+
 describe('the scenarios', () => {
   it('reach every kind of gap, and gaps with several branches', { timeout: TIMEOUT_MS }, () => {
     const kinds = new Set<Gap['kind']>();
@@ -344,4 +621,38 @@ describe('the scenarios', () => {
     expect(widest).toBeGreaterThanOrEqual(2);
     expect(withNewStage).toBeGreaterThan(0);
   });
+});
+
+describe('the extras scenarios', () => {
+  it(
+    'reach gaps with proposals, gaps with labels, and gaps with several labels',
+    { timeout: TIMEOUT_MS },
+    () => {
+      let withProposals = 0;
+      let withLabels = 0;
+      let withProposedBranch = 0;
+      let relabelled = 0;
+      for (const scenario of fc.sample(arbScenario, { numRuns: 400, seed: 7 })) {
+        const { official, inputs } = scenario;
+        const gaps = computeGaps(official, inputs);
+        const extras = extrasOf(scenario, gaps);
+        for (const view of describeAll(official, gaps, inputs, extras)) {
+          withProposals += view.proposalIds === undefined ? 0 : 1;
+          withLabels += view.label === undefined ? 0 : 1;
+          relabelled +=
+            extras.labels.filter(({ gapId }) => gapId === view.gap.id).length > 1 ? 1 : 0;
+        }
+        withProposedBranch += inputs.some(
+          (input) => input.branch.status === 'proposed' && counts(official, input),
+        )
+          ? 1
+          : 0;
+      }
+
+      expect(withProposals).toBeGreaterThan(0);
+      expect(withLabels).toBeGreaterThan(0);
+      expect(relabelled).toBeGreaterThan(0);
+      expect(withProposedBranch).toBeGreaterThan(0);
+    },
+  );
 });

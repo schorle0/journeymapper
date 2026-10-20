@@ -12,9 +12,18 @@ import {
   mustApplyAll,
   smallJourneySnapshot,
 } from '../testing/index.js';
-import type { Branch, Command, Gap, Id, JourneySnapshot, Version } from '../types.js';
+import type {
+  Branch,
+  Command,
+  Gap,
+  GapLabel,
+  Id,
+  JourneySnapshot,
+  Proposal,
+  Version,
+} from '../types.js';
 import { computeGaps, describeGaps, normaliseTitle, similarTitles } from './gaps.js';
-import type { GapInput } from './gaps.js';
+import type { GapInput, GapView } from './gaps.js';
 
 // The small journey has 3 stages (Arrive, Assess, Go home), 3 lanes (patient, ward, agent), 6
 // elements and 3 links. Its "Arrive on the ward" (30) has no links, so removing it makes one gap
@@ -876,7 +885,14 @@ describe('computeGaps', () => {
   });
 
   describe('which branches count', () => {
-    it.each<Branch['status']>(['pending', 'draft', 'private', 'proposed', 'merged', 'declined'])(
+    it.each<Branch['status']>(['shared', 'proposed'])('counts a %s branch', (status) => {
+      const gaps = computeGaps(OFFICIAL, [input(1, [remove(E.arriveOnWard)], { status })]);
+
+      expect(labels(gaps)).toStrictEqual(['missing:arriveOnWard:1']);
+      expect(only(gaps).branchIds).toStrictEqual([branchId(1)]);
+    });
+
+    it.each<Branch['status']>(['pending', 'draft', 'private', 'merged', 'declined'])(
       'ignores a %s branch',
       (status) => {
         expect(
@@ -891,6 +907,50 @@ describe('computeGaps', () => {
       expect(computeGaps(OFFICIAL, [other])).toStrictEqual([]);
     });
 
+    it('ignores a proposed branch on another version', () => {
+      const other = input(1, [remove(E.arriveOnWard)], {
+        status: 'proposed',
+        baseVersionId: fixtureId(599),
+      });
+
+      expect(computeGaps(OFFICIAL, [other])).toStrictEqual([]);
+    });
+
+    it('counts shared and proposed branches together in one gap, in branch order', () => {
+      const gaps = computeGaps(OFFICIAL, [
+        input(1, [remove(E.arriveOnWard)], { status: 'proposed' }),
+        input(2, [remove(E.arriveOnWard)], { status: 'shared' }),
+        input(3, [remove(E.arriveOnWard)], { status: 'proposed' }),
+      ]);
+
+      expect(only(gaps).branchIds).toStrictEqual([branchId(1), branchId(2), branchId(3)]);
+    });
+
+    it('stops counting a branch when it is merged or declined', () => {
+      const inProposal = [
+        input(1, [remove(E.arriveOnWard)], { status: 'proposed' }),
+        input(2, [remove(E.arriveOnWard)], { status: 'proposed' }),
+        input(3, [remove(E.arriveOnWard)], { status: 'proposed' }),
+      ];
+      const decided = inProposal.map(({ branch, base, after }, index) => ({
+        branch: { ...branch, status: index === 0 ? 'merged' : 'declined' } satisfies Branch,
+        base,
+        after,
+      }));
+
+      expect(computeGaps(OFFICIAL, inProposal)).toHaveLength(1);
+      expect(computeGaps(OFFICIAL, decided)).toStrictEqual([]);
+    });
+
+    it('gives a gap the same id whether its branches are shared or proposed', () => {
+      const shared = computeGaps(OFFICIAL, [input(1, [remove(E.arriveOnWard)])]);
+      const proposed = computeGaps(OFFICIAL, [
+        input(1, [remove(E.arriveOnWard)], { status: 'proposed' }),
+      ]);
+
+      expect(proposed).toStrictEqual(shared);
+    });
+
     it('counts only the branches that qualify when they come mixed', () => {
       const gaps = computeGaps(OFFICIAL, [
         input(1, [remove(E.arriveOnWard)], { status: 'private' }),
@@ -898,9 +958,13 @@ describe('computeGaps', () => {
         input(3, [remove(E.arriveOnWard)], { status: 'draft' }),
         input(4, [remove(E.arriveOnWard)], { baseVersionId: fixtureId(599) }),
         input(5, [remove(E.arriveOnWard)]),
+        input(6, [remove(E.arriveOnWard)], { status: 'proposed' }),
+        input(7, [remove(E.arriveOnWard)], { status: 'merged' }),
+        input(8, [remove(E.arriveOnWard)], { status: 'declined' }),
+        input(9, [remove(E.arriveOnWard)], { status: 'pending' }),
       ]);
 
-      expect(only(gaps).branchIds).toStrictEqual([branchId(2), branchId(5)]);
+      expect(only(gaps).branchIds).toStrictEqual([branchId(2), branchId(5), branchId(6)]);
     });
   });
 
@@ -1226,5 +1290,332 @@ describe('describeGaps', () => {
     expect(
       describeGaps(OFFICIAL, [...gaps].reverse(), [], inputs).map((view) => view.gap),
     ).toStrictEqual([...gaps].reverse());
+  });
+});
+
+// --- describeGaps: proposals, labels and proposed branches (DECISION-CONTRACT 2.6) --------------
+
+const NO_IMPACT: Proposal['impact'] = {
+  stagesTouched: [],
+  elementsTouched: [],
+  rolesTouched: [],
+  agentsTouched: [],
+  outcomesTouched: [],
+  lintAfter: [],
+  conflicts: [],
+};
+
+/** A proposal with id `700 + n` that answers branches `input(k, …)` for each `k` in `branchNumbers`. */
+function proposalFor(
+  n: number,
+  branchNumbers: readonly number[],
+  overrides: Partial<Proposal> = {},
+): Proposal {
+  return {
+    id: fixtureId(700 + n),
+    journeyId: OFFICIAL.journeyId,
+    baseVersionId: OFFICIAL.id,
+    title: `Proposal ${n}`,
+    source: { kind: 'branches', branchIds: branchNumbers.map(branchId) },
+    commands: [],
+    rationale: 'The branches agree.',
+    evidenceIds: [],
+    impact: NO_IMPACT,
+    status: 'open',
+    createdAt: `2026-10-19T09:00:${String(n).padStart(2, '0')}.000Z`,
+    ...overrides,
+  };
+}
+
+const proposalId = (n: number): Id => fixtureId(700 + n);
+
+/** A label for the gap with this key, written at `labelledAt`. */
+function labelFor(key: string, label: string, overrides: Partial<GapLabel> = {}): GapLabel {
+  return {
+    gapId: gapId(key),
+    journeyId: OFFICIAL.journeyId,
+    label,
+    author: { kind: 'assistant', client: 'claude-code' },
+    labelledAt: '2026-10-20T09:00:00.000Z',
+    ...overrides,
+  };
+}
+
+/** A view as M3 had it: without `proposalIds` and `label`. */
+function withoutExtras(view: GapView): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(view).filter(([key]) => key !== 'proposalIds' && key !== 'label'),
+  );
+}
+
+const MISSING_ARRIVE = `missing:${E.arriveOnWard}`;
+const DIFFERS_LEAVE = `differs:${E.leaveWard}`;
+
+/** Three branches behind one gap (arrive), two behind another (leave), described. */
+function twoGaps(statuses: readonly Branch['status'][] = []): {
+  inputs: GapInput[];
+  gaps: Gap[];
+  describe: (extras?: Parameters<typeof describeGaps>[4]) => ReturnType<typeof describeGaps>;
+} {
+  const status = (n: number): Branch['status'] => statuses[n - 1] ?? 'shared';
+  const inputs = [
+    input(1, [remove(E.arriveOnWard)], { status: status(1) }),
+    input(2, [remove(E.arriveOnWard)], { status: status(2) }),
+    input(3, [remove(E.arriveOnWard), retitle(E.leaveWard, 'Go')], { status: status(3) }),
+    input(4, [retitle(E.leaveWard, 'Depart')], { status: status(4) }),
+  ];
+  const gaps = computeGaps(OFFICIAL, inputs);
+  return {
+    inputs,
+    gaps,
+    describe: (extras) =>
+      describeGaps(
+        OFFICIAL,
+        gaps,
+        inputs.map(({ branch }) => branch),
+        inputs,
+        extras,
+      ),
+  };
+}
+
+describe('describeGaps with proposed branches', () => {
+  it('describes a gap that proposed branches make: roles, title and stage', () => {
+    const inputs = [
+      input(1, [remove(E.arriveOnWard)], { status: 'proposed', authorRole: 'Porter' }),
+      input(2, [remove(E.arriveOnWard)], { authorRole: 'Ward nurse' }),
+      input(3, [add(3, 0, 'Phone the family')], { status: 'proposed' }),
+    ];
+    const gaps = computeGaps(OFFICIAL, inputs);
+    const views = describeGaps(OFFICIAL, gaps, [], inputs);
+
+    expect(
+      views.map((view) => [view.gap.kind, view.stageName, view.title, view.roles]),
+    ).toStrictEqual([
+      ['missing', 'Arrive', 'Arrive on the ward', ['Porter', 'Ward nurse']],
+      ['extra', 'Assess', 'Phone the family', ['Role 3']],
+    ]);
+  });
+
+  it('takes a new stage’s name from a proposed branch', () => {
+    const stage = fixtureId(800);
+    const inputs = [
+      input(1, [addStage(stage, 'Follow up'), add(1, 0, 'Phone the family', stage, L.patient, 0)], {
+        status: 'proposed',
+      }),
+    ];
+    const [view] = describeGaps(OFFICIAL, computeGaps(OFFICIAL, inputs), [], inputs);
+
+    expect(view?.stageName).toBe('Follow up');
+  });
+});
+
+describe('describeGaps proposalIds', () => {
+  it('lists the open proposals that name a branch behind the gap, by createdAt then id', () => {
+    const { describe: describeAll } = twoGaps(['proposed', 'proposed', 'proposed', 'shared']);
+    const late = proposalFor(1, [1, 2], { createdAt: '2026-10-19T12:00:00.000Z' });
+    const early = proposalFor(2, [3], { createdAt: '2026-10-18T12:00:00.000Z' });
+    const tieLow = proposalFor(3, [2], { createdAt: '2026-10-19T08:00:00.000Z' });
+    const tieHigh = proposalFor(4, [2], { createdAt: '2026-10-19T08:00:00.000Z' });
+    const [arrive] = describeAll({ proposals: [tieHigh, late, tieLow, early] });
+
+    expect(arrive?.gap.branchIds).toStrictEqual([branchId(1), branchId(2), branchId(3)]);
+    expect(arrive?.proposalIds).toStrictEqual([
+      proposalId(2),
+      proposalId(3),
+      proposalId(4),
+      proposalId(1),
+    ]);
+  });
+
+  it('lists a proposal once, however many of the gap’s branches it names', () => {
+    const { describe: describeAll } = twoGaps(['proposed', 'proposed', 'proposed', 'shared']);
+    const [arrive] = describeAll({ proposals: [proposalFor(1, [1, 2, 3])] });
+
+    expect(arrive?.proposalIds).toStrictEqual([proposalId(1)]);
+  });
+
+  it('puts a proposal on every gap that one of its branches is behind', () => {
+    const { describe: describeAll } = twoGaps(['proposed', 'shared', 'proposed', 'shared']);
+    // Branch 3 is behind both gaps; branch 1 only behind the first.
+    const views = describeAll({ proposals: [proposalFor(1, [3]), proposalFor(2, [1])] });
+
+    expect(views.map(({ gap }) => labels([gap]))).toStrictEqual([
+      ['missing:arriveOnWard:3'],
+      ['differs:leaveWard:2'],
+    ]);
+    expect(views.map((view) => view.proposalIds)).toStrictEqual([
+      [proposalId(1), proposalId(2)],
+      [proposalId(1)],
+    ]);
+  });
+
+  it('leaves the key out when no open proposal names a branch behind the gap', () => {
+    const { describe: describeAll } = twoGaps();
+    const [arrive, leave] = describeAll({ proposals: [proposalFor(1, [4])] });
+
+    expect(arrive).toBeDefined();
+    expect(arrive && 'proposalIds' in arrive).toBe(false);
+    expect(leave?.proposalIds).toStrictEqual([proposalId(1)]);
+  });
+
+  it('ignores a decided proposal', () => {
+    const { describe: describeAll } = twoGaps();
+    const views = describeAll({
+      proposals: [proposalFor(1, [1, 2, 3, 4], { status: 'decided' })],
+    });
+
+    for (const view of views) {
+      expect('proposalIds' in view).toBe(false);
+    }
+  });
+
+  it('shows an open proposal next to a decided one only for the open one', () => {
+    const { describe: describeAll } = twoGaps();
+    const [arrive] = describeAll({
+      proposals: [proposalFor(1, [1, 2], { status: 'decided' }), proposalFor(2, [2, 3])],
+    });
+
+    expect(arrive?.proposalIds).toStrictEqual([proposalId(2)]);
+  });
+
+  it('ignores proposals that name no branches', () => {
+    const { describe: describeAll } = twoGaps();
+    const views = describeAll({
+      proposals: [
+        proposalFor(1, [], { source: { kind: 'assistant' } }),
+        proposalFor(2, [], { source: { kind: 'person', userId: fixtureId(1) } }),
+        proposalFor(3, [], { source: { kind: 'branches', branchIds: [] } }),
+      ],
+    });
+
+    for (const view of views) {
+      expect('proposalIds' in view).toBe(false);
+    }
+  });
+
+  it('ignores a proposal that names only branches no gap has', () => {
+    const { describe: describeAll } = twoGaps();
+    const views = describeAll({
+      proposals: [proposalFor(1, [], { source: { kind: 'branches', branchIds: [branchId(99)] } })],
+    });
+
+    for (const view of views) {
+      expect('proposalIds' in view).toBe(false);
+    }
+  });
+
+  it('gives the same ids whatever order the proposals come in', () => {
+    const { describe: describeAll } = twoGaps();
+    const list = [proposalFor(1, [1]), proposalFor(2, [2]), proposalFor(3, [3, 4])];
+
+    expect(describeAll({ proposals: [...list].reverse() })).toStrictEqual(
+      describeAll({ proposals: list }),
+    );
+  });
+});
+
+describe('describeGaps label', () => {
+  it('attaches the label of each gap by its id', () => {
+    const { describe: describeAll } = twoGaps();
+    const views = describeAll({
+      labels: [labelFor(DIFFERS_LEAVE, 'Going home'), labelFor(MISSING_ARRIVE, 'Welcome')],
+    });
+
+    expect(views.map((view) => view.label)).toStrictEqual(['Welcome', 'Going home']);
+  });
+
+  it('leaves the key out for a gap with no label', () => {
+    const { describe: describeAll } = twoGaps();
+    const [arrive, leave] = describeAll({ labels: [labelFor(DIFFERS_LEAVE, 'Going home')] });
+
+    expect(arrive && 'label' in arrive).toBe(false);
+    expect(leave?.label).toBe('Going home');
+  });
+
+  it('lets two gaps share a label', () => {
+    const { describe: describeAll } = twoGaps();
+    const views = describeAll({
+      labels: [labelFor(MISSING_ARRIVE, 'Handover'), labelFor(DIFFERS_LEAVE, 'Handover')],
+    });
+
+    expect(views.map((view) => view.label)).toStrictEqual(['Handover', 'Handover']);
+  });
+
+  it('ignores a label for a gap that is not described', () => {
+    const { describe: describeAll } = twoGaps();
+    const views = describeAll({ labels: [labelFor('missing:nothing', 'Gone')] });
+
+    for (const view of views) {
+      expect('label' in view).toBe(false);
+    }
+  });
+
+  it('takes the latest label when a gap has several, whatever order they come in', () => {
+    const { describe: describeAll } = twoGaps();
+    const older = labelFor(MISSING_ARRIVE, 'Old name', { labelledAt: '2026-10-19T09:00:00.000Z' });
+    const newer = labelFor(MISSING_ARRIVE, 'New name', { labelledAt: '2026-10-20T09:00:00.000Z' });
+    const sameTimeA = labelFor(MISSING_ARRIVE, 'A name', {
+      labelledAt: '2026-10-21T09:00:00.000Z',
+    });
+    const sameTimeB = labelFor(MISSING_ARRIVE, 'B name', {
+      labelledAt: '2026-10-21T09:00:00.000Z',
+    });
+
+    expect(describeAll({ labels: [older, newer] })[0]?.label).toBe('New name');
+    expect(describeAll({ labels: [newer, older] })[0]?.label).toBe('New name');
+    expect(describeAll({ labels: [sameTimeA, sameTimeB] })[0]?.label).toBe('B name');
+    expect(describeAll({ labels: [sameTimeB, sameTimeA] })[0]?.label).toBe('B name');
+  });
+});
+
+describe('describeGaps without extras', () => {
+  it('gives M3’s views: no proposalIds and no label key', () => {
+    const { describe: describeAll } = twoGaps();
+
+    for (const view of describeAll()) {
+      expect(Object.keys(view).sort()).toStrictEqual([
+        'gap',
+        'reachedThreshold',
+        'roles',
+        'stageName',
+        'title',
+      ]);
+    }
+  });
+
+  it('gives the same views for no extras, empty extras and extras with nothing in them', () => {
+    const { describe: describeAll } = twoGaps(['proposed', 'proposed', 'shared', 'shared']);
+    const bare = describeAll();
+
+    expect(describeAll({})).toStrictEqual(bare);
+    expect(describeAll({ proposals: [] })).toStrictEqual(bare);
+    expect(describeAll({ labels: [] })).toStrictEqual(bare);
+    expect(describeAll({ proposals: [], labels: [] })).toStrictEqual(bare);
+  });
+
+  it('adds only proposalIds and label when extras fit: every other field is unchanged', () => {
+    const { describe: describeAll } = twoGaps(['proposed', 'proposed', 'shared', 'shared']);
+    const bare = describeAll();
+    const rich = describeAll({
+      proposals: [proposalFor(1, [1, 2]), proposalFor(2, [4])],
+      labels: [labelFor(MISSING_ARRIVE, 'Welcome'), labelFor(DIFFERS_LEAVE, 'Going home')],
+    });
+
+    expect(rich.map(withoutExtras)).toStrictEqual(bare);
+    expect(rich.map((view) => view.proposalIds)).toStrictEqual([[proposalId(1)], [proposalId(2)]]);
+    expect(rich.map((view) => view.label)).toStrictEqual(['Welcome', 'Going home']);
+  });
+
+  it('does not change the extras it is given', () => {
+    const { describe: describeAll } = twoGaps();
+    const extras = deepFreeze({
+      proposals: [proposalFor(2, [2]), proposalFor(1, [1, 3])],
+      labels: [labelFor(MISSING_ARRIVE, 'Welcome')],
+    });
+    const before = JSON.stringify(extras);
+
+    expect(describeAll(extras)).toStrictEqual(describeAll(extras));
+    expect(JSON.stringify(extras)).toBe(before);
   });
 });
