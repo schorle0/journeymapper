@@ -1,0 +1,348 @@
+/* The Decisions panel (DECISION-CONTRACT 6.2 to 6.5): its four tabs, their lists, the release and
+   investigation forms and the compare form. It stands in the side panel's place, so it has the
+   side panel's width and look (APP-CONTRACT 9.1, 6.2) and scrolls on its own. Colours, spacing
+   and type are tokens only; nothing here moves, so there is nothing for prefers-reduced-motion to
+   turn off. The base styles give everything focusable a visible ring. Text on every surface here
+   has at least 4.5:1 contrast. The lists and forms don't depend on the panel around them, so the
+   element's side panel can use them too. */
+.jm-decisions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  width: 360px;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--jm-space-4);
+  border-left: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+}
+
+/* The panel scrolls rather than squashing what is in it. */
+.jm-decisions > * {
+  flex: none;
+}
+
+.jm-decisions__title {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+/* --- The tabs --------------------------------------------------------------------------------- */
+
+.jm-decisions__tabs {
+  display: flex;
+  border-bottom: 1px solid var(--jm-color-border-strong);
+}
+
+/* Four tabs share one row in the panel's 360 px, so they take the small type and little padding.
+   The selected tab carries an accent rule and bold text, and says so with aria-selected, so the
+   colour never carries it alone. Each tab is at least 44 px tall. */
+.jm-decisions__tab {
+  flex: 1 1 auto;
+  min-height: 44px;
+  margin-bottom: -1px;
+  padding: var(--jm-space-2) var(--jm-space-1);
+  border: 1px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--jm-radius-1) var(--jm-radius-1) 0 0;
+  background: none;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jm-decisions__tab:hover {
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text);
+}
+
+.jm-decisions__tab[aria-selected='true'] {
+  border-bottom-color: var(--jm-color-accent);
+  color: var(--jm-color-text);
+  font-weight: 600;
+}
+
+.jm-decisions__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+}
+
+.jm-decisions__panel[hidden] {
+  display: none;
+}
+
+/* --- Lists ------------------------------------------------------------------------------------ */
+
+.jm-investigations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-decisions__heading {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-decisions__note {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-decisions__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A waiting proposal or a decision: a button at least 44 px tall, its title above its details. */
+.jm-waiting-item,
+.jm-decided-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jm-space-1);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-waiting-item:hover,
+.jm-decided-item:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-waiting-item__title,
+.jm-decided-item__title {
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Each detail of a waiting proposal has a row of its own; a decision's date and loop share one. */
+.jm-waiting-item__meta,
+.jm-decided-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--jm-space-2);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* A dot between the date and the loop; the second declaration gives it an empty text alternative
+   where that is supported. */
+.jm-decided-item__meta > span + span::before {
+  content: '·';
+  content: '·' / '';
+  margin-right: var(--jm-space-2);
+}
+
+.jm-waiting-item__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-1) var(--jm-space-2);
+}
+
+/* A state a waiting proposal is in: a small outlined label with its words, never the colour
+   alone. */
+.jm-flag {
+  padding: 1px var(--jm-space-2);
+  border: 1px solid var(--jm-color-accent);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-accent-soft);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+}
+
+.jm-decided-item__outcome {
+  color: var(--jm-color-accent);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+.jm-decided-item__rationale {
+  font-size: var(--jm-text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* --- Versions and compare --------------------------------------------------------------------- */
+
+.jm-version-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jm-space-1);
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+}
+
+.jm-version-item__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--jm-space-2);
+}
+
+.jm-version-item__title {
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-version-item__meta {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-version-item__note {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+/* The decision that released the version: a button at least 44 px tall, with the surface's
+   border so it reads as something to press. */
+.jm-version-item__decision {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-accent);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.jm-version-item__decision:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-version-item__actions,
+.jm-investigation-item__actions,
+.jm-compare__actions,
+.jm-release-form__actions,
+.jm-investigation-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}
+
+/* --- Forms ------------------------------------------------------------------------------------ */
+
+.jm-compare,
+.jm-release-form,
+.jm-investigation-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  padding: var(--jm-space-3);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+}
+
+.jm-release-form__heading,
+.jm-investigation-form__heading {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-release-form__intro,
+.jm-investigation-form__context {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- Investigations --------------------------------------------------------------------------- */
+
+.jm-investigation-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jm-space-2);
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+}
+
+/* The hypothesis selects the investigation: a button at least 44 px tall that reads as text. */
+.jm-investigation-item__title {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--jm-space-1) 0;
+  border: 0;
+  background: none;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.jm-investigation-item__title:hover {
+  text-decoration: underline;
+}
+
+.jm-investigation-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--jm-space-2);
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The step and the owner take a row each; the due date and the status share the last. */
+.jm-investigation-item__meta > :nth-child(-n + 2) {
+  flex-basis: 100%;
+}
+
+/* A dot before the status; the second declaration gives it an empty text alternative where that
+   is supported. The status is in words, in the text colour: the one detail that isn't muted. */
+.jm-investigation-item__status {
+  color: var(--jm-color-text);
+  font-weight: 600;
+}
+
+.jm-investigation-item__status::before {
+  content: '·';
+  content: '·' / '';
+  margin-right: var(--jm-space-2);
+  font-weight: 400;
+}
+
+/* Past its due date and not closed: bold and in the warning colour, with "Overdue" in the words. */
+.jm-investigation-item__overdue {
+  color: var(--jm-color-warning);
+  font-weight: 600;
+}
