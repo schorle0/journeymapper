@@ -1,14 +1,15 @@
-import { branchSnapshot, computeGaps, describeGaps, officialVersion } from '@journeymapper/model';
-import type { GapInput, GapView, Id } from '@journeymapper/model';
+import { computeGaps, describeGaps, officialVersion } from '@journeymapper/model';
+import type { GapView, Id } from '@journeymapper/model';
 
-import { own, param } from './api.js';
+import { gapBranches, own, param } from './api.js';
 import type { Handler } from './api.js';
 import { HttpError, sendJson } from './respond.js';
 
-// The gaps route (BRANCH-CONTRACT 4, 2.6, B50). A gap is a place where the shared branches say
-// reality differs from the official version. Gaps are computed on every request from the shared
-// branches on the journey's official version, never stored, so they can't drift from the
-// branches behind them. Any client may read them.
+// The gaps route (BRANCH-CONTRACT 4, 2.6, B50; DECISION-CONTRACT 2.6, B61). A gap is a place where
+// the shared branches say reality differs from the official version. Gaps are computed on every
+// request from the shared and proposed branches on the journey's official version, never stored,
+// so they can't drift from the branches behind them; a gap stays while its branches are in a
+// proposal, and shows which proposals and its label. Any client may read them.
 
 export interface GapsResponse {
   /** The official version's id, or null when the journey has none. */
@@ -36,17 +37,13 @@ const listGaps: Handler = (request) => {
     return;
   }
 
-  const shared = store
-    .listBranches({ journeyId, status: 'shared' })
-    .filter((branch) => branch.baseVersionId === official.id);
-  const inputs = shared.flatMap((branch): GapInput[] => {
-    const built = branchSnapshot(state, branch);
-    // The store only keeps branches whose commands apply to their version, so none is left out.
-    return built.ok ? [{ branch, base: built.base, after: built.snapshot }] : [];
-  });
+  const { branches, inputs } = gapBranches(store, state, journeyId, official);
   const body: GapsResponse = {
     versionId: official.id,
-    gaps: describeGaps(official, computeGaps(official, inputs), shared, inputs),
+    gaps: describeGaps(official, computeGaps(official, inputs), branches, inputs, {
+      proposals: store.listProposals({ journeyId, status: 'open' }),
+      labels: store.listGapLabels(journeyId),
+    }),
   };
   sendJson(request.res, 200, body);
 };

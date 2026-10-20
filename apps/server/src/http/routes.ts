@@ -7,7 +7,11 @@ import { answerWrite, param, undoStateOf } from './api.js';
 import type { ApiContext, Handler } from './api.js';
 import { hasBody, readBodyText, readJsonBody, requireJsonContentType } from './body.js';
 import { branchHandlers } from './branches.js';
+import { flowHandlers } from './flow.js';
 import { gapHandlers } from './gaps.js';
+import { investigationHandlers } from './investigations.js';
+import { journeyFlowHandlers } from './journey-flow.js';
+import { proposalHandlers } from './proposals.js';
 import { HttpError, sendJson } from './respond.js';
 import { suggestionHandlers } from './suggestions.js';
 import { versionHandlers } from './versions.js';
@@ -16,7 +20,10 @@ import { versionHandlers } from './versions.js';
 // its own clock: requests carry no actor (B21). After every successful write it announces the
 // new log entry to the live streams before it answers (3.5). The suggestion routes (MCP
 // contract 5.1) are in `suggestions.ts`; the M3 routes for versions, branches and gaps
-// (BRANCH-CONTRACT 4) are in `versions.ts`, `branches.ts` and `gaps.ts`.
+// (BRANCH-CONTRACT 4) are in `versions.ts`, `branches.ts` and `gaps.ts`; the M4 routes for
+// proposals, decisions, investigations, evidence, the board summary, gap labels and the board
+// (DECISION-CONTRACT 4) are in `proposals.ts`, `investigations.ts`, `journey-flow.ts` and
+// `flow.ts`.
 
 export type { ApiContext, UndoState, WriteResponse } from './api.js';
 
@@ -194,6 +201,22 @@ const ROUTES: readonly Route[] = [
   { segments: ['branches', ':id', 'save'], post: branchHandlers.save },
   { segments: ['branches', ':id', 'share'], post: branchHandlers.share },
   { segments: ['branches', ':id', 'discard'], post: branchHandlers.discard },
+  { segments: ['flow'], get: flowHandlers.list },
+  { segments: ['proposals'], post: proposalHandlers.file },
+  { segments: ['proposals', ':id'], get: proposalHandlers.get },
+  { segments: ['proposals', ':id', 'edit'], post: proposalHandlers.edit },
+  { segments: ['proposals', ':id', 'decide'], post: proposalHandlers.decide },
+  { segments: ['decisions', ':id'], get: proposalHandlers.getDecision },
+  { segments: ['investigations'], post: investigationHandlers.open },
+  { segments: ['investigations', ':id', 'status'], post: investigationHandlers.setStatus },
+  { segments: ['journeys', ':journeyId', 'evidence'], post: journeyFlowHandlers.evidence },
+  { segments: ['journeys', ':journeyId', 'narrative'], post: journeyFlowHandlers.narrative },
+  {
+    segments: ['journeys', ':journeyId', 'narrative', 'clear'],
+    post: journeyFlowHandlers.clearNarrative,
+  },
+  { segments: ['journeys', ':journeyId', 'gap-labels'], post: journeyFlowHandlers.gapLabels },
+  { segments: ['journeys', ':journeyId', 'board'], get: journeyFlowHandlers.board },
 ];
 
 // --- Routing -----------------------------------------------------------------------------------

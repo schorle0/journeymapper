@@ -4,8 +4,9 @@ import {
   derivedId,
   describeGaps,
   LOCAL_USER,
+  newId,
 } from '@journeymapper/model';
-import type { Branch, Command, GapInput } from '@journeymapper/model';
+import type { Branch, Command, GapInput, Id } from '@journeymapper/model';
 import { fixtureId, IDS } from '@journeymapper/model/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -14,12 +15,21 @@ import type { GapsResponse } from './gaps.js';
 import type { ErrorBody } from './respond.js';
 import { startServer } from './server.js';
 import type { RunningServer } from './server.js';
-import { addAction, getJson, insertedBranch, postJson, WORLD, worldStore } from './testing.js';
+import {
+  addAction,
+  getJson,
+  insertedBranch,
+  postJson,
+  storedProposal,
+  WORLD,
+  worldStore,
+} from './testing.js';
 
-// The gaps route against a real server on a free port (BRANCH-CONTRACT 4 and 2.6): the gaps of a
-// journey are worked out on every request from the shared branches on its official version, with
-// the names a person reads. The branches here are built through the store, so the expected gaps
-// are written by hand from what each branch does to version 1.
+// The gaps route against a real server on a free port (BRANCH-CONTRACT 4 and 2.6, DECISION-CONTRACT
+// 2.6): the gaps of a journey are worked out on every request from the shared and proposed
+// branches on its official version, with the names a person reads, the open proposals behind each
+// gap and its label. The branches here are built through the store, so the expected gaps are
+// written by hand from what each branch does to version 1.
 
 const CLOCK = '2026-10-20T09:30:00.000Z';
 const { arrive, assess, goHome } = IDS.stages;
@@ -114,12 +124,17 @@ function expectedViews(): ReturnType<typeof describeGaps> {
   if (official === undefined) {
     throw new Error('Expected version 1.');
   }
-  const shared = store.listBranches({ status: 'shared' });
-  const inputs = shared.flatMap((branch): GapInput[] => {
+  const counted = store
+    .listBranches()
+    .filter((branch) => branch.status === 'shared' || branch.status === 'proposed');
+  const inputs = counted.flatMap((branch): GapInput[] => {
     const built = branchSnapshot(state, branch);
     return built.ok ? [{ branch, base: built.base, after: built.snapshot }] : [];
   });
-  return describeGaps(official, computeGaps(official, inputs), shared, inputs);
+  return describeGaps(official, computeGaps(official, inputs), counted, inputs, {
+    proposals: store.listProposals({ status: 'open' }),
+    labels: store.listGapLabels(),
+  });
 }
 
 describe('GET /api/journeys/:journeyId/gaps without gaps', () => {
@@ -131,17 +146,10 @@ describe('GET /api/journeys/:journeyId/gaps without gaps', () => {
     expect(await gapsOf(WORLD.discharge)).toStrictEqual({ versionId: WORLD.version, gaps: [] });
   });
 
-  it('counts only shared branches: not pending, draft or private ones, from anyone', async () => {
+  it('counts only shared and proposed branches: not pending, draft, private, merged or declined ones, from anyone', async () => {
     const changes = [removeCheck, addAction(PHONE_1, 'Phone the family', arrive, ward, 0)];
     let n = 0;
-    for (const status of [
-      'pending',
-      'draft',
-      'private',
-      'proposed',
-      'merged',
-      'declined',
-    ] as const) {
+    for (const status of ['pending', 'draft', 'private', 'merged', 'declined'] as const) {
       for (const author of [WORLD.other, LOCAL_USER]) {
         n += 1;
         insertedBranch(store, {
@@ -154,6 +162,35 @@ describe('GET /api/journeys/:journeyId/gaps without gaps', () => {
       }
     }
     expect(await gapsOf(WORLD.discharge)).toStrictEqual({ versionId: WORLD.version, gaps: [] });
+  });
+
+  it('counts shared and proposed branches alike, from anyone', async () => {
+    const changes = [removeCheck, addAction(PHONE_1, 'Phone the family', arrive, ward, 0)];
+    let n = 0;
+    for (const status of ['shared', 'proposed'] as const) {
+      for (const author of [WORLD.other, LOCAL_USER]) {
+        n += 1;
+        insertedBranch(store, {
+          id: fixtureId(800 + n),
+          author,
+          role: `Role ${n}`,
+          status,
+          commands: changes,
+          createdAt: `2026-10-18T0${n}:00:00.000Z`,
+        });
+      }
+    }
+    const body = await gapsOf(WORLD.discharge);
+    // At a tie the model puts a gap about an element before one about no element.
+    expect(body.gaps.map((view) => [view.gap.kind, view.gap.branchIds.length])).toStrictEqual([
+      ['missing', 4],
+      ['extra', 4],
+    ]);
+    expect(body.gaps.map((view) => view.roles)).toStrictEqual([
+      ['Role 1', 'Role 2', 'Role 3', 'Role 4'],
+      ['Role 1', 'Role 2', 'Role 3', 'Role 4'],
+    ]);
+    expect(body.gaps.every((view) => view.reachedThreshold)).toBe(true);
   });
 
   it('404 NOT_FOUND for a journey that does not exist, 404 NO_ROUTE without an id', async () => {
@@ -322,6 +359,193 @@ describe('GET /api/journeys/:journeyId/gaps with shared branches', () => {
       roles: ['Community nurse'],
       reachedThreshold: false,
     });
+  });
+});
+
+describe('GET /api/journeys/:journeyId/gaps with proposals and labels', () => {
+  /** A proposal from the nurse's and the carer's branches, filed through the store. */
+  function proposeFromTwo(at = '2026-10-19T09:00:00.000Z'): Id {
+    return storedProposal(store, {
+      source: { kind: 'branches', branchIds: [NURSE, CARER] },
+      at,
+    }).id;
+  }
+
+  it('keeps a gap while its branches are in a proposal, and names the proposal on each gap they are behind', async () => {
+    shareThree();
+    const proposalId = proposeFromTwo();
+    expect(store.getBranch(NURSE)?.status).toBe('proposed');
+    expect(store.getBranch(GP)?.status).toBe('shared');
+
+    const body = await gapsOf(WORLD.discharge);
+    // The same four gaps as before the proposal, with the same branches and roles behind them.
+    expect(body.gaps.map((view) => [view.gap.kind, view.gap.branchIds.length])).toStrictEqual([
+      ['extra', 3],
+      ['missing', 2],
+      ['differs', 1],
+      ['moved', 1],
+    ]);
+    expect(body.gaps.map((view) => view.roles)).toStrictEqual([
+      ['Community nurse', 'Home care worker', 'GP'],
+      ['Community nurse', 'GP'],
+      ['Home care worker'],
+      ['GP'],
+    ]);
+    // The nurse and the carer are behind the first three gaps; only the GP is behind the fourth.
+    expect(body.gaps.map((view) => view.proposalIds)).toStrictEqual([
+      [proposalId],
+      [proposalId],
+      [proposalId],
+      undefined,
+    ]);
+    // A gap without a proposal has no such key at all, and none has a label yet.
+    expect('proposalIds' in (body.gaps[3] ?? {})).toBe(false);
+    expect(body.gaps.every((view) => !('label' in view))).toBe(true);
+    expect(body.gaps).toStrictEqual(JSON.parse(JSON.stringify(expectedViews())));
+  });
+
+  it('lists each open proposal behind a gap once, by when it was filed', async () => {
+    shareThree();
+    const later = storedProposal(store, {
+      title: 'Move the transport',
+      source: { kind: 'branches', branchIds: [GP] },
+      at: '2026-10-19T10:00:00.000Z',
+    }).id;
+    const earlier = proposeFromTwo('2026-10-19T09:00:00.000Z');
+    const body = await gapsOf(WORLD.discharge);
+    // The first gap has all three branches behind it, so both proposals; the GP's alone has one.
+    expect(body.gaps.map((view) => view.proposalIds)).toStrictEqual([
+      [earlier, later],
+      [earlier, later],
+      [earlier],
+      [later],
+    ]);
+  });
+
+  it('drops the gaps of a declined proposal’s branches, and names no proposal that was decided', async () => {
+    shareThree();
+    const first = proposeFromTwo();
+    const second = storedProposal(store, {
+      title: 'Move the transport',
+      source: { kind: 'branches', branchIds: [GP] },
+      at: '2026-10-19T10:00:00.000Z',
+    }).id;
+    const declined = store.decideProposal(
+      first,
+      { outcome: 'decline', rationale: 'Not now.', loop: 'single' },
+      LOCAL_USER,
+      CLOCK,
+      newId,
+    );
+    expect(declined.ok, JSON.stringify(declined)).toBe(true);
+
+    // The nurse's and the carer's branches are declined, so only the GP's still count.
+    const body = await gapsOf(WORLD.discharge);
+    expect(body.gaps.map((view) => [view.gap.kind, view.gap.branchIds])).toStrictEqual([
+      ['missing', [GP]],
+      ['extra', [GP]],
+      ['moved', [GP]],
+    ]);
+    expect(body.gaps.map((view) => view.proposalIds)).toStrictEqual([[second], [second], [second]]);
+  });
+
+  it('keeps naming a proposal that was only investigated, since it stays open', async () => {
+    shareThree();
+    const proposalId = proposeFromTwo();
+    const investigated = store.decideProposal(
+      proposalId,
+      {
+        outcome: 'investigate',
+        rationale: 'Look first.',
+        loop: 'single',
+        investigation: { hypothesis: 'h', ownerRole: 'r' },
+      },
+      LOCAL_USER,
+      CLOCK,
+      newId,
+    );
+    expect(investigated.ok, JSON.stringify(investigated)).toBe(true);
+    const body = await gapsOf(WORLD.discharge);
+    expect(body.gaps[0]?.proposalIds).toStrictEqual([proposalId]);
+    expect(body.gaps[0]?.gap.branchIds).toHaveLength(3);
+  });
+
+  it('stops counting branches on version 1 once a merge makes version 2 official', async () => {
+    shareThree();
+    const proposalId = proposeFromTwo();
+    const merged = store.decideProposal(
+      proposalId,
+      { outcome: 'merge', rationale: 'Yes.', loop: 'single' },
+      LOCAL_USER,
+      CLOCK,
+      newId,
+    );
+    expect(merged.ok, JSON.stringify(merged)).toBe(true);
+    const version = merged.ok ? merged.value.version : undefined;
+    // The merged branches are merged, and the GP's shared one is on the old version (B61).
+    expect(await gapsOf(WORLD.discharge)).toStrictEqual({ versionId: version?.id, gaps: [] });
+  });
+
+  it('shows a gap’s label, from the journey’s own labels only', async () => {
+    shareThree();
+    const body = await gapsOf(WORLD.discharge);
+    const [first, second] = body.gaps;
+    const labelled = store.labelGaps(
+      WORLD.discharge,
+      [
+        { gapId: first?.gap.id ?? '', label: 'Phoning the family' },
+        { gapId: second?.gap.id ?? '', label: 'Admission' },
+      ],
+      { kind: 'assistant', client: 'claude-code' },
+      CLOCK,
+    );
+    expect(labelled.ok, JSON.stringify(labelled)).toBe(true);
+    const after = await gapsOf(WORLD.discharge);
+    expect(after.gaps.map((view) => view.label)).toStrictEqual([
+      'Phoning the family',
+      'Admission',
+      undefined,
+      undefined,
+    ]);
+    expect(after.gaps.map((view) => view.gap.id)).toStrictEqual(
+      body.gaps.map((view) => view.gap.id),
+    );
+    expect(after.gaps).toStrictEqual(JSON.parse(JSON.stringify(expectedViews())));
+
+    // Relabelling replaces the label.
+    store.labelGaps(
+      WORLD.discharge,
+      [{ gapId: first?.gap.id ?? '', label: 'Calling home' }],
+      { kind: 'assistant', client: 'claude-code' },
+      CLOCK,
+    );
+    expect((await gapsOf(WORLD.discharge)).gaps[0]?.label).toBe('Calling home');
+  });
+
+  it('shows the label and the proposal together on one gap, and writes nothing', async () => {
+    shareThree();
+    const proposalId = proposeFromTwo();
+    const [first] = (await gapsOf(WORLD.discharge)).gaps;
+    store.labelGaps(
+      WORLD.discharge,
+      [{ gapId: first?.gap.id ?? '', label: 'Phoning the family' }],
+      { kind: 'assistant', client: 'claude-code' },
+      CLOCK,
+    );
+    const before = {
+      log: store.readLog(),
+      state: store.state(),
+      branches: store.branchesRev(),
+      flow: store.flowRev(),
+    };
+    const body = await gapsOf(WORLD.discharge);
+    expect(body.gaps[0]).toMatchObject({ label: 'Phoning the family', proposalIds: [proposalId] });
+    expect({
+      log: store.readLog(),
+      state: store.state(),
+      branches: store.branchesRev(),
+      flow: store.flowRev(),
+    }).toStrictEqual(before);
   });
 });
 

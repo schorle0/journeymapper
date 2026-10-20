@@ -1,13 +1,15 @@
 import { request } from 'node:http';
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
 
-import type { Actor, AnyCommand, Branch, Command, Id } from '@journeymapper/model';
+import { newId } from '@journeymapper/model';
+import type { Actor, AnyCommand, Branch, Command, Id, Proposal } from '@journeymapper/model';
 import { fixedFreshness, fixtureId, IDS, smallJourneyCommands } from '@journeymapper/model/testing';
 
 import { BlueprintStore } from '../store/index.js';
 
 // Helpers for the HTTP tests. Nothing at runtime imports this file. Every request goes to
-// 127.0.0.1 only. The last section builds the workspace the M3 route tests share.
+// 127.0.0.1 only. The last sections build the workspace the M3 route tests share, and what the M4
+// decision-flow tests add to it.
 
 export interface RawResponse {
   status: number;
@@ -314,4 +316,157 @@ export function addAction(id: Id, title: string, stageId: Id, laneId: Id, slot: 
     type: 'addElement',
     element: { id, stageId, laneId, slot, type: 'action', title, freshness: fixedFreshness },
   };
+}
+
+// --- The decision flow for the M4 route tests --------------------------------------------------
+
+/** Every table the store keeps, to check that a request changed none of them, or only some. */
+export function everythingIn(store: BlueprintStore): {
+  log: ReturnType<BlueprintStore['readLog']>;
+  state: ReturnType<BlueprintStore['state']>;
+  branches: ReturnType<BlueprintStore['branchesSince']>;
+  discards: ReturnType<BlueprintStore['discardedBranchesSince']>;
+  branchesRev: number;
+  suggestions: ReturnType<BlueprintStore['suggestionsSince']>;
+  flow: ReturnType<typeof flowTablesIn>;
+} {
+  return {
+    log: store.readLog(),
+    state: store.state(),
+    branches: store.branchesSince(0),
+    discards: store.discardedBranchesSince(0),
+    branchesRev: store.branchesRev(),
+    suggestions: store.suggestionsSince(0),
+    flow: flowTablesIn(store),
+  };
+}
+
+/** The five decision-flow tables and their one rev. */
+export function flowTablesIn(store: BlueprintStore): {
+  rev: number;
+  proposals: ReturnType<BlueprintStore['listProposals']>;
+  decisions: ReturnType<BlueprintStore['listDecisions']>;
+  investigations: ReturnType<BlueprintStore['listInvestigations']>;
+  narratives: ReturnType<BlueprintStore['listNarratives']>;
+  labels: ReturnType<BlueprintStore['listGapLabels']>;
+} {
+  return {
+    rev: store.flowRev(),
+    proposals: store.listProposals(),
+    decisions: store.listDecisions(),
+    investigations: store.listInvestigations(),
+    narratives: store.listNarratives(),
+    labels: store.listGapLabels(),
+  };
+}
+
+/** Draft commands (placeholders, against version 1) that add one action to the ward lane. */
+export function callTheFamily(title = 'Call the family'): unknown[] {
+  return [
+    {
+      type: 'addElement',
+      element: {
+        id: '$call',
+        stageId: IDS.stages.arrive,
+        laneId: IDS.lanes.ward,
+        type: 'action',
+        title,
+      },
+    },
+  ];
+}
+
+/** Files an assistant's proposal on "Discharge" through the store, or throws why it couldn't. */
+export function storedProposal(
+  store: BlueprintStore,
+  fields: {
+    title?: string;
+    rationale?: string;
+    source?: { kind: 'branches'; branchIds: Id[] } | { kind: 'assistant' };
+    commands?: unknown[];
+    evidenceIds?: Id[];
+    at?: string;
+  } = {},
+): Proposal {
+  const filed = store.fileProposal(
+    {
+      journeyId: WORLD.discharge,
+      title: fields.title ?? 'Call the family first',
+      rationale:
+        fields.rationale ?? 'Three people say the family is rung before the ride is booked.',
+      source: fields.source ?? { kind: 'assistant' },
+      commands: fields.commands ?? callTheFamily(),
+      evidenceIds: fields.evidenceIds ?? [],
+    },
+    SETUP,
+    fields.at ?? WORLD.at,
+    newId,
+  );
+  if (!filed.ok) {
+    throw new Error(`The test proposal failed to file: ${filed.error.message}`);
+  }
+  return filed.value.proposal;
+}
+
+/** What "Medication" has once `releasedMedication` has built it. */
+export const MEDICATION = {
+  stage: fixtureId(310),
+  lane: fixtureId(311),
+  element: fixtureId(312),
+  version: fixtureId(313),
+} as const;
+
+/**
+ * Gives "Medication" a stage, a lane and a step, and releases its version 1, so there is a second
+ * journey with an official version to file proposals on and to check that nothing crosses over.
+ */
+export function releasedMedication(store: BlueprintStore): void {
+  const steps: [Id | null, AnyCommand[]][] = [
+    [
+      WORLD.medication,
+      [
+        {
+          type: 'addStage',
+          stage: { id: MEDICATION.stage, name: 'Check', intendedOutcome: 'Safe', order: 0 },
+        },
+        {
+          type: 'addLane',
+          lane: { id: MEDICATION.lane, kind: 'frontstage', name: 'Pharmacy', order: 0 },
+        },
+        {
+          type: 'addElement',
+          element: {
+            id: MEDICATION.element,
+            stageId: MEDICATION.stage,
+            laneId: MEDICATION.lane,
+            slot: 0,
+            type: 'action',
+            title: 'Check the list',
+            freshness: fixedFreshness,
+          },
+        },
+      ],
+    ],
+    [
+      null,
+      [
+        {
+          type: 'releaseVersion',
+          version: {
+            id: MEDICATION.version,
+            journeyId: WORLD.medication,
+            number: 1,
+            note: 'Version 1',
+            releasedAt: WORLD.at,
+          },
+        },
+      ],
+    ],
+  ];
+  for (const [journeyId, commands] of steps) {
+    const written = store.execute(journeyId, commands, SETUP, WORLD.at);
+    if (!written.ok) {
+      throw new Error(`"Medication" failed to build: ${written.error.message}`);
+    }
+  }
 }

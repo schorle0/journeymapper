@@ -21,6 +21,11 @@ import { visibleToLocalUser } from './visibility.js';
 // see (`visibleToLocalUser`), so the stream tells nothing about another person's private work.
 // The ids of the visible branches announced so far are kept, since a discard leaves nothing to
 // check but its id: it is announced only when the branch was visible before it went.
+//
+// From M4 (DECISION-CONTRACT 4.4) it tails the decision flow's one rev counter, after the
+// branches: when `flowRev()` has moved past the last rev it announced, one `flow` event with the
+// new rev. A removal moves the counter too, so the event covers every write to proposals,
+// decisions, investigations, board summaries and gap labels; clients refetch the flow.
 
 /** How often to look for log entries written elsewhere, in milliseconds. */
 export const DEFAULT_POLL_MS = 250;
@@ -55,6 +60,11 @@ export interface BranchEvent {
   status: Branch['status'] | 'discarded';
 }
 
+/** What a `flow` event says: the decision flow's rev has moved on to this one. */
+export interface FlowEvent {
+  rev: number;
+}
+
 /** One server-sent event, as written on the wire. */
 function frame(event: string, data: unknown, id?: number): string {
   const idLine = id === undefined ? '' : `id: ${id}\n`;
@@ -68,6 +78,7 @@ export class LiveUpdates {
   #lastSeq: number;
   #lastRev: number;
   #lastBranchRev: number;
+  #lastFlowRev: number;
   /** The ids of the branches the local user can see, as far as the streams have been told. */
   readonly #visibleBranches = new Set<Id>();
   /**
@@ -82,6 +93,7 @@ export class LiveUpdates {
     this.#lastSeq = store.readLog().at(-1)?.seq ?? 0;
     this.#lastRev = store.suggestionsRev();
     this.#lastBranchRev = store.branchesRev();
+    this.#lastFlowRev = store.flowRev();
     for (const branch of store.listBranches()) {
       if (visibleToLocalUser(branch)) {
         this.#visibleBranches.add(branch.id);
@@ -114,6 +126,11 @@ export class LiveUpdates {
     return this.#lastBranchRev;
   }
 
+  /** The decision flow's rev last announced: 0 when nothing in it was ever written. */
+  get lastFlowRev(): number {
+    return this.#lastFlowRev;
+  }
+
   /** How many event streams are open. */
   get clientCount(): number {
     return this.#clients.size;
@@ -122,8 +139,9 @@ export class LiveUpdates {
   /**
    * Reads the log after the last announced entry and announces each new entry in seq order,
    * then reads the suggestions written after the last announced rev and announces each in rev
-   * order, then does the same for the branches written or discarded. Returns the last seq. Never
-   * throws: a failed read is logged to stderr and tried again on the next sync.
+   * order, then does the same for the branches written or discarded, then announces the decision
+   * flow's rev when it has moved. Returns the last seq. Never throws: a failed read is logged to
+   * stderr and tried again on the next sync.
    */
   sync(): number {
     if (this.#closed) {
@@ -167,6 +185,15 @@ export class LiveUpdates {
         }
         // No `id:` line, as for suggestions.
         this.#broadcast(frame('branch', event));
+      }
+    });
+    this.#attempt('the decision flow', () => {
+      const rev = this.#store.flowRev();
+      if (rev > this.#lastFlowRev) {
+        this.#lastFlowRev = rev;
+        const moved: FlowEvent = { rev };
+        // No `id:` line, as for suggestions and branches.
+        this.#broadcast(frame('flow', moved));
       }
     });
     return this.#lastSeq;
