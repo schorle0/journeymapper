@@ -514,7 +514,7 @@ A page of its own at `/board?journey=<id>` (the first journey of the first servi
 The spec's history: one open proposal, one past decision with its version, one open investigation.
 
 - **The past decision** is on the medicines reconciliation journey, so the frailty journey stays on version 1 and M3's branches and gaps keep their meaning (B64). After version 1, a coordinator's changes to that journey's draft (2 to 4 commands that keep its lint clean), then a person's proposal to release them (no commands, `Release the reviewed checklist` or similar, with a rationale), then a merge with a rationale and `double` loop: version 2, linked to the decision.
-- **The open proposal** is Claude's (`source: assistant`, created 2 days ago) on the frailty journey's version 1: one or two commands that touch nothing the seed's branches touch and conflict with nothing, a title, a rationale and one evidence id of the seed's.
+- **The open proposal** is Claude's (`source: assistant`) on the frailty journey's version 1: one or two commands that touch nothing the seed's branches touch and conflict with nothing, a title, a rationale and one evidence id of the seed's.
 - **The open investigation** is on the gap the nurse and the home care worker make by moving the pharmacist's medicines check: a hypothesis, the owner role `Pharmacist`, due in 14 days.
 - Nothing in it is a real person, a real number or a statistic. Every timestamp is the seed's `now` (`ctx.at(0)`), except the investigation's due date, 14 days after it (`ctx.at(-14)`).
 

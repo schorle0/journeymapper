@@ -3,6 +3,7 @@ import type {
   Actor,
   Branch,
   Command,
+  Decision,
   Gap,
   Id,
   LintRule,
@@ -80,6 +81,57 @@ export interface ExpectedGap {
   branchKeys: string[];
 }
 
+/**
+ * The history of the decision flow, written to the store after the branches (DECISION-CONTRACT 7):
+ * a past release of the medicines journey, an open proposal from Claude on the frailty journey and
+ * an open investigation on one of its gaps. `journeyKey` names a journey of the plan, like
+ * `SeedVersion.journeyKey`. Every timestamp is the seed's `now`, bar the investigation's due date.
+ */
+export interface SeedFlow {
+  pastRelease: {
+    journeyKey: string;
+    /** What a coordinator changed in the journey's draft after version 1, one log entry each. */
+    commands: Command[];
+    /** A person's proposal to release the draft (B59): it carries no commands of its own. */
+    proposal: { id: Id; title: string; rationale: string; createdAt: string };
+    /** The merge: it releases the next version of the journey and links it to this decision. */
+    decision: {
+      id: Id;
+      rationale: string;
+      loop: Decision['loop'];
+      note: string;
+      decidedAt: string;
+    };
+    /** Version 2 of the journey. */
+    versionId: Id;
+    /** Version 1 to version 2, written by hand as an oracle, in the readable keys of the plan. */
+    expectedDiff: SeedBranchDiff;
+  };
+  openProposal: {
+    journeyKey: string;
+    id: Id;
+    title: string;
+    rationale: string;
+    /** Real commands against version 1. */
+    commands: Command[];
+    evidenceIds: Id[];
+    /** The MCP client that filed it, as the store records it. */
+    client: string;
+    createdAt: string;
+  };
+  investigation: {
+    id: Id;
+    journeyKey: string;
+    /** A gap of `SeedPlan.expectedGaps`, with the id `computeGaps` gives it. */
+    gapId: Id;
+    elementId: Id;
+    hypothesis: string;
+    ownerRole: string;
+    openedAt: string;
+    dueAt: string;
+  };
+}
+
 export interface SeedPlan {
   service: { id: Id; name: string; audience: string };
   /** Every journey is created before any command runs, so a child journey can be attached. */
@@ -89,6 +141,8 @@ export interface SeedPlan {
   versions: SeedVersion[];
   branches: SeedBranch[];
   expectedGaps: ExpectedGap[];
+  /** The decision flow's history: a past release, an open proposal and an open investigation. */
+  flow: SeedFlow;
 }
 
 const MS_PER_DAY = 86_400_000;

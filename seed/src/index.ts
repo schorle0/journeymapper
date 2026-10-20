@@ -12,6 +12,7 @@ export type {
   SeedBranch,
   SeedBranchDiff,
   SeedContext,
+  SeedFlow,
   SeedJourney,
   SeedPlan,
   SeedVersion,

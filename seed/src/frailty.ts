@@ -11,6 +11,7 @@ import type {
 } from '@journeymapper/model';
 
 import { buildFrailtyBranches } from './branches.js';
+import { buildFrailtyFlow } from './flow.js';
 import type { ExpectedLint, SeedContext, SeedJourney, SeedPlan, SeedVersion } from './plan.js';
 
 // The "Frailty pathway (demo)" seed: one service, the main journey with its purpose, and a small
@@ -1063,11 +1064,18 @@ export function buildFrailtySeed(ctx: SeedContext): SeedPlan {
   );
   const medicines = buildMedicinesJourney(ctx, serviceId, medicinesJourneyId);
   const frailtyVersion = versionOneOf(ctx, frailty);
+  const { branches, expectedGaps } = buildFrailtyBranches(
+    ctx,
+    frailty.journey.id,
+    frailtyVersion.id,
+  );
   return {
     service: { id: serviceId, name: SERVICE_NAME, audience: SERVICE_AUDIENCE },
     journeys: [frailty, medicines],
     expectedLint: FRAILTY_EXPECTED_LINT.map((expected) => ({ ...expected })),
     versions: [frailtyVersion, versionOneOf(ctx, medicines)],
-    ...buildFrailtyBranches(ctx, frailty.journey.id, frailtyVersion.id),
+    branches,
+    expectedGaps,
+    flow: buildFrailtyFlow(ctx, frailty.journey.id, expectedGaps),
   };
 }
