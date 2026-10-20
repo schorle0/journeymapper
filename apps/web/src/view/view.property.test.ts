@@ -94,6 +94,7 @@ function wrap(snapshot: JourneySnapshot): WorkspaceState {
       [serviceId]: { id: serviceId, name: 'A service', audience: 'Everyone', journeyIds: [id] },
     },
     journeys: { [id]: { draft: snapshot, records: emptyRecords() } },
+    versions: {},
   };
 }
 
@@ -1011,7 +1012,7 @@ describe('zoom properties', () => {
     const journeyId = view.focus.journeyId ?? service.journeyIds[0];
     const current = journeyId === undefined ? undefined : state.journeys[journeyId];
     if (change.kind === 'drop all') {
-      return { services: {}, journeys: {} };
+      return { services: {}, journeys: {}, versions: {} };
     }
     if (journeyId === undefined || current === undefined) {
       return state;
@@ -1027,6 +1028,7 @@ describe('zoom properties', () => {
         journeys: Object.fromEntries(
           Object.entries(state.journeys).filter(([id]) => id !== journeyId),
         ),
+        versions: state.versions,
       };
     }
     const draft = build(current.draft, change.intents);

@@ -112,13 +112,13 @@ Contract for every M3 task: [docs/BRANCH-CONTRACT.md](docs/BRANCH-CONTRACT.md), 
 | ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M3-01 | M3 | Branch contract, D27 to D29, B46 to B53 | 1 | Orch | `docs/BRANCH-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `docs/MVP-BUILD-SPEC.md` | PASS | 0 | |
-| M3-02 | M3 | Types and schemas (D28, `releaseVersion`, `WorkspaceState.versions`, error codes), workspace versions, `derivedId` | 1 | Sonnet | `packages/model/src/types.ts`, `schemas/*`, `workspace.ts`, `ids-derived.ts`, their tests, and every file that builds a `WorkspaceState` literal (add `versions: {}` only) | IN-FLIGHT | 0 | |
-| M3-03 | M3 | Overlay: `branchOverlay`, ghosts, marks | 2 | Opus | `packages/model/src/branches/overlay.ts` and tests | QUEUED | 0 | |
-| M3-04 | M3 | Gaps: `computeGaps`, `describeGaps`, similar titles | 2 | Sonnet | `packages/model/src/branches/gaps.ts` and tests | QUEUED | 0 | |
-| M3-05 | M3 | Branch state and My step brief: `branchBase`, `branchSnapshot`, `myStepBrief`, `rolesIn` | 2 | Sonnet | `packages/model/src/branches/state.ts`, `packages/model/src/mystep.ts` and tests | QUEUED | 0 | |
-| M3-06 | M3 | Seed branches: three shared, one pending account, expected gaps and diffs | 2 | Sonnet | `seed/src/branches.ts`, `seed/src/plan.ts`, `seed/src/index.ts`, seed tests | QUEUED | 0 | |
-| M3-07 | M3 | Store v3: versions and branches | 2 | Opus | `apps/server/src/store/*` | QUEUED | 0 | |
-| M3-08 | M3 | Canvas overlay marks, ghosts, side by side | 2 | Opus | `apps/web/src/canvas/*` (marks, levels), `apps/web/src/canvas/SideBySide.tsx` | QUEUED | 0 | |
+| M3-02 | M3 | Types and schemas (D28, `releaseVersion`, `WorkspaceState.versions`, error codes), workspace versions, `derivedId` | 1 | Sonnet | `packages/model/src/types.ts`, `schemas/*`, `workspace.ts`, `ids-derived.ts`, their tests, and every file that builds a `WorkspaceState` literal (add `versions: {}` only) | PASS | 0 |  3,990 tests green; 11 files outside the listed scope, each forced by the compiler (listed in its report). Orchestrator fixed the WRONG_SCOPE wording and the draft's word for releaseVersion, and exported derivedId, officialVersion, journeyVersions |
+| M3-03 | M3 | Overlay: `branchOverlay`, ghosts, marks | 2 | Opus | `packages/model/src/branches/overlay.ts` and tests | IN-FLIGHT | 0 | |
+| M3-04 | M3 | Gaps: `computeGaps`, `describeGaps`, similar titles | 2 | Sonnet | `packages/model/src/branches/gaps.ts` and tests | IN-FLIGHT | 0 | |
+| M3-05 | M3 | Branch state and My step brief: `branchBase`, `branchSnapshot`, `myStepBrief`, `rolesIn` | 2 | Sonnet | `packages/model/src/branches/state.ts`, `packages/model/src/mystep.ts` and tests | IN-FLIGHT | 0 | |
+| M3-06 | M3 | Seed branches: three shared, one pending account, expected gaps and diffs | 2 | Sonnet | `seed/src/branches.ts`, `seed/src/plan.ts`, `seed/src/index.ts`, seed tests | IN-FLIGHT | 0 | |
+| M3-07 | M3 | Store v3: versions and branches | 2 | Opus | `apps/server/src/store/*` | IN-FLIGHT | 0 | |
+| M3-08 | M3 | Canvas overlay marks, ghosts, side by side | 2 | Opus | `apps/web/src/canvas/*` (marks, levels), `apps/web/src/canvas/SideBySide.tsx` | IN-FLIGHT | 0 | |
 | M3-09 | M3 | HTTP: version, branch and gap routes, `branch` events, app-only rule | 3 | Sonnet | `apps/server/src/http/*` | QUEUED | 0 | |
 | M3-10 | M3 | Seed loader: release version 1, insert branches; seed lint and gap tests | 3 | Sonnet | `apps/server/src/seed/*` | QUEUED | 0 | |
 | M3-11 | M3 | MCP content: `structure_account` v2, the guide v2, hashes, fixture | 3 | Sonnet | `apps/mcp/src/content/*`, `apps/mcp/src/prompts/*`, `apps/mcp/fixtures/*` | QUEUED | 0 | |

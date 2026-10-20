@@ -146,9 +146,10 @@ export interface Branch {
   author: Actor;
   authorRole: string;
   showName: boolean;
-  account: { text: string };
+  account: { text: string; stageId?: Id }; // D28: stageId names the stage the account is about
   commands: Command[];
-  status: 'draft' | 'private' | 'shared' | 'proposed' | 'merged' | 'declined';
+  // D28: 'pending' is an account saved in My step, not yet structured into commands.
+  status: 'pending' | 'draft' | 'private' | 'shared' | 'proposed' | 'merged' | 'declined';
   createdAt: string;
 }
 export interface Gap {
@@ -255,7 +256,8 @@ export type EntityKind =
   | 'evidence'
   | 'metric'
   | 'service'
-  | 'journey';
+  | 'journey'
+  | 'version';
 export interface DomainEvent {
   type: 'added' | 'removed' | 'changed' | 'moved';
   entity: EntityKind;
@@ -282,7 +284,10 @@ export type ErrorCode =
   | 'CHILD_JOURNEY_CYCLE'
   | 'INVARIANT_VIOLATION'
   | 'INVALID_SUGGESTION'
-  | 'NOT_PENDING';
+  | 'NOT_PENDING'
+  | 'INVALID_BRANCH'
+  | 'NO_VERSION'
+  | 'WRONG_STATUS';
 export interface CommandError {
   code: ErrorCode;
   message: string;
@@ -330,6 +335,7 @@ export interface JourneyState {
 export interface WorkspaceState {
   services: Record<Id, Service>;
   journeys: Record<Id, JourneyState>;
+  versions: Record<Id, Version>; // released versions; once here, a version never changes
 }
 
 // --- Contract section 10: the command log entry ------------------------------------------------

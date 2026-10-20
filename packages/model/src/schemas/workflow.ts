@@ -30,6 +30,7 @@ export const EntityKindSchema = z.enum([
   'metric',
   'service',
   'journey',
+  'version',
 ]);
 
 export const DomainEventSchema = z.strictObject({
@@ -59,6 +60,9 @@ export const ErrorCodeSchema = z.enum([
   'INVARIANT_VIOLATION',
   'INVALID_SUGGESTION',
   'NOT_PENDING',
+  'INVALID_BRANCH',
+  'NO_VERSION',
+  'WRONG_STATUS',
 ]);
 
 export const CommandErrorSchema = z.strictObject({
@@ -117,16 +121,24 @@ export const SuggestionSchema = z.strictObject({
   createdAt: IsoDateTimeSchema,
 });
 
+/** The longest account a person can save in My step (D28). */
+export const MAX_ACCOUNT_LENGTH = 20_000;
+
 export const BranchSchema = z.strictObject({
   id: IdSchema,
   journeyId: IdSchema,
   baseVersionId: IdSchema,
   author: ActorSchema,
-  authorRole: z.string(),
+  authorRole: NonBlankSchema,
   showName: z.boolean(),
-  account: z.strictObject({ text: z.string() }),
+  // D28: stageId names the stage the account is about.
+  account: z.strictObject({
+    text: NonBlankSchema.max(MAX_ACCOUNT_LENGTH),
+    stageId: IdSchema.optional(),
+  }),
   commands: z.array(CommandSchema),
-  status: z.enum(['draft', 'private', 'shared', 'proposed', 'merged', 'declined']),
+  // D28: 'pending' is an account saved in My step, not yet structured into commands.
+  status: z.enum(['pending', 'draft', 'private', 'shared', 'proposed', 'merged', 'declined']),
   createdAt: IsoDateTimeSchema,
 });
 

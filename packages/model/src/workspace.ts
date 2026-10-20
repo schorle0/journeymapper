@@ -14,7 +14,7 @@ import {
 import type { Failure } from './errors.js';
 import { WorkspaceCommandSchema } from './schemas/commands.js';
 import type { CommandOf } from './schemas/commands.js';
-import { deepEqual, emptyRecords, emptySnapshot } from './snapshot.js';
+import { canonical, deepEqual, emptyRecords, emptySnapshot } from './snapshot.js';
 import type {
   Actor,
   AnyCommand,
@@ -25,12 +25,15 @@ import type {
   JourneyState,
   LogEntry,
   RecordCommand,
+  Version,
+  WorkspaceCommand,
   WorkspaceState,
 } from './types.js';
 
 // The workspace reducer (contract sections 2, 3.6, 4 rules 12 and 13, and 10): it applies one
 // log entry's commands to the whole workspace, replays a log, and finds what undo and redo
-// would act on.
+// would act on. M3 adds versions (BRANCH-CONTRACT 2.2): `releaseVersion`, and the two helpers
+// that read a journey's versions.
 
 /** The default gap threshold of a new journey: three branches make a gap worth a proposal. */
 const DEFAULT_GAP_THRESHOLD = 3;
@@ -39,9 +42,21 @@ export type ApplyToWorkspaceResult =
   | { ok: true; state: WorkspaceState; events: DomainEvent[]; inverse: AnyCommand[] }
   | { ok: false; error: CommandError; index: number };
 
-/** A workspace with no services and no journeys: where replaying a log starts. */
+/** A workspace with no services, journeys or versions: where replaying a log starts. */
 export function emptyWorkspace(): WorkspaceState {
-  return { services: {}, journeys: {} };
+  return { services: {}, journeys: {}, versions: {} };
+}
+
+/** A journey's versions, by number ascending (and by id for equal numbers, which don't occur). */
+export function journeyVersions(state: WorkspaceState, journeyId: Id): Version[] {
+  return Object.values(state.versions)
+    .filter((version) => version.journeyId === journeyId)
+    .sort((a, b) => a.number - b.number || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** A journey's official version: the one with the highest number, or `undefined` without any. */
+export function officialVersion(state: WorkspaceState, journeyId: Id): Version | undefined {
+  return journeyVersions(state, journeyId).at(-1);
 }
 
 /**
@@ -72,6 +87,11 @@ function idInUse(state: WorkspaceState, id: Id): string | undefined {
   const journey = state.journeys[id];
   if (journey !== undefined) {
     return describeEntity('journey', id, journey.draft.journey.name);
+  }
+  const version = state.versions[id];
+  if (version !== undefined) {
+    const name = state.journeys[version.journeyId]?.draft.journey.name ?? version.journeyId;
+    return describeEntity('version', id, `${name}, version ${version.number}`);
   }
   return undefined;
 }
@@ -119,6 +139,7 @@ function createJourney(state: WorkspaceState, cmd: CommandOf<'createJourney'>): 
   return {
     ok: true,
     state: {
+      ...state,
       services: {
         ...state.services,
         [service.id]: { ...service, journeyIds: [...service.journeyIds, id] },
@@ -127,6 +148,63 @@ function createJourney(state: WorkspaceState, cmd: CommandOf<'createJourney'>): 
     },
     events: [{ type: 'added', entity: 'journey', id }],
   };
+}
+
+/**
+ * Releases the journey's draft as a version (BRANCH-CONTRACT 2.2). In M3 only version 1 exists,
+ * released straight from the draft (D27); later versions come from decisions. The version holds
+ * its own deep copy of the draft, so nothing that happens to the draft afterwards reaches it.
+ */
+function releaseVersion(state: WorkspaceState, cmd: CommandOf<'releaseVersion'>): WorkspaceStep {
+  const { id, journeyId, number, note, releasedAt } = cmd.version;
+  const journey = state.journeys[journeyId];
+  if (journey === undefined) {
+    return notFound('journey', journeyId);
+  }
+  const owner = idInUse(state, id);
+  if (owner !== undefined) {
+    return fail(
+      'DUPLICATE_ID',
+      `The id ${id} is already used by ${owner}. Give the new version a new id.`,
+    );
+  }
+  const name = journey.draft.journey.name;
+  if (journeyVersions(state, journeyId).length > 0) {
+    return fail(
+      'INVALID_COMMAND',
+      `"${name}" already has version 1. Later versions come from a recorded decision.`,
+    );
+  }
+  if (number !== 1) {
+    return fail(
+      'INVALID_COMMAND',
+      `The first version of "${name}" is number 1, not ${number}. Release it as version 1.`,
+    );
+  }
+  const version: Version = {
+    id,
+    journeyId,
+    number,
+    snapshot: canonical(journey.draft),
+    note,
+    releasedAt,
+  };
+  return {
+    ok: true,
+    state: { ...state, versions: { ...state.versions, [id]: version } },
+    events: [{ type: 'added', entity: 'version', id }],
+  };
+}
+
+function applyWorkspaceCommand(state: WorkspaceState, cmd: WorkspaceCommand): WorkspaceStep {
+  switch (cmd.type) {
+    case 'createService':
+      return createService(state, cmd);
+    case 'createJourney':
+      return createJourney(state, cmd);
+    case 'releaseVersion':
+      return releaseVersion(state, cmd);
+  }
 }
 
 function applyWorkspaceCommands(
@@ -143,10 +221,7 @@ function applyWorkspaceCommands(
         fail('INVALID_COMMAND', `The command isn't valid. ${formatZodIssues(parsed.error)}`);
       return { ok: false, error: error.error, index };
     }
-    const step =
-      parsed.data.type === 'createService'
-        ? createService(current, parsed.data)
-        : createJourney(current, parsed.data);
+    const step = applyWorkspaceCommand(current, parsed.data);
     if (!step.ok) {
       return { ok: false, error: step.error, index };
     }

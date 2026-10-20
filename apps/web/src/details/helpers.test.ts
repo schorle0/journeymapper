@@ -295,6 +295,7 @@ describe('historyLabel', () => {
     setMetricSeries: "Updated a metric's data",
     createService: 'Created the service',
     createJourney: 'Created the journey',
+    releaseVersion: 'Released a version',
   };
 
   const ALL_TYPES = [
@@ -307,7 +308,7 @@ describe('historyLabel', () => {
     // The `Record` type makes tsc fail on a missing label; this checks the same at run time,
     // against the schema's own list of command types.
     const schemaTypes = AnyCommandSchema.options.map((option) => option.shape.type.value);
-    expect(schemaTypes).toHaveLength(37);
+    expect(schemaTypes).toHaveLength(38);
     expect(Object.keys(HISTORY_LABELS).toSorted()).toStrictEqual(schemaTypes.toSorted());
     expect(ALL_TYPES.toSorted()).toStrictEqual(schemaTypes.toSorted());
   });

@@ -190,7 +190,7 @@ describe('the routes', () => {
     const server = await startServer({ store, port: 0 });
     try {
       const { body } = await getJson(`${server.url}/api/state`);
-      expect(body).toStrictEqual({ seq: 0, state: { services: {}, journeys: {} } });
+      expect(body).toStrictEqual({ seq: 0, state: { services: {}, journeys: {}, versions: {} } });
     } finally {
       await server.close();
       store.close();

@@ -41,6 +41,7 @@ import {
   MoveStageCommandSchema,
   RECORD_COMMAND_TYPES,
   RecordCommandSchema,
+  ReleaseVersionCommandSchema,
   RemoveDetailPageCommandSchema,
   RemoveElementCommandSchema,
   RemoveEvidenceCommandSchema,
@@ -211,6 +212,10 @@ const VALID: { [K in AnyCommand['type']]: CommandOf<K> } = {
     type: 'createJourney',
     journey: { id: id(11), serviceId: id(10), name: 'Admission to home', gapThreshold: 4 },
   },
+  releaseVersion: {
+    type: 'releaseVersion',
+    version: { id: id(120), journeyId: id(11), number: 1, note: 'First release', releasedAt: AT },
+  },
 };
 
 /** Each command's own member schema, by the naming rule `<CommandName>CommandSchema`. */
@@ -252,6 +257,7 @@ const MEMBER_SCHEMAS: { [K in AnyCommand['type']]: z.ZodType } = {
   setMetricSeries: SetMetricSeriesCommandSchema,
   createService: CreateServiceCommandSchema,
   createJourney: CreateJourneyCommandSchema,
+  releaseVersion: ReleaseVersionCommandSchema,
 };
 
 const ALL_TYPES = [
@@ -337,13 +343,17 @@ describe('the command set', () => {
     ]);
   });
 
-  it('has exactly the 2 workspace commands', () => {
-    expect([...WORKSPACE_COMMAND_TYPES]).toEqual(['createService', 'createJourney']);
+  it('has exactly the 3 workspace commands', () => {
+    expect([...WORKSPACE_COMMAND_TYPES]).toEqual([
+      'createService',
+      'createJourney',
+      'releaseVersion',
+    ]);
   });
 
   it('lists no command twice', () => {
     expect(new Set(ALL_TYPES).size).toBe(ALL_TYPES.length);
-    expect(ALL_TYPES).toHaveLength(37);
+    expect(ALL_TYPES).toHaveLength(38);
   });
 
   it('has a union member for every listed type, in order', () => {
@@ -886,5 +896,77 @@ describe('workspace commands', () => {
       journey: { id: id(11), serviceId: id(10), name: 'J', stageIds: [] },
     });
     expect(issues).toEqual([{ path: 'journey', code: 'unrecognized_keys' }]);
+  });
+
+  describe('releaseVersion', () => {
+    const release = VALID.releaseVersion;
+
+    it('takes id, journeyId, number, note and releasedAt only', () => {
+      expect(ReleaseVersionCommandSchema.parse(release)).toStrictEqual(release);
+      expect(
+        issuesOf(ReleaseVersionCommandSchema, {
+          type: 'releaseVersion',
+          version: { ...release.version, snapshot: {} },
+        }),
+      ).toEqual([{ path: 'version', code: 'unrecognized_keys' }]);
+      expect(
+        issuesOf(ReleaseVersionCommandSchema, {
+          type: 'releaseVersion',
+          version: { ...release.version, decisionId: id(105) },
+        }),
+      ).toEqual([{ path: 'version', code: 'unrecognized_keys' }]);
+    });
+
+    it.each(['id', 'journeyId', 'number', 'note', 'releasedAt'])('requires %s', (key) => {
+      expectRejected(
+        ReleaseVersionCommandSchema,
+        { type: 'releaseVersion', version: without(release.version, key) },
+        `version.${key}`,
+      );
+    });
+
+    it.each(['', '   '])('rejects the blank note %j', (note) => {
+      expectRejected(
+        ReleaseVersionCommandSchema,
+        { type: 'releaseVersion', version: { ...release.version, note } },
+        'version.note',
+      );
+    });
+
+    it.each([0, -1, 1.5, Number.NaN])('rejects the version number %s', (number) => {
+      expectRejected(
+        ReleaseVersionCommandSchema,
+        { type: 'releaseVersion', version: { ...release.version, number } },
+        'version.number',
+      );
+    });
+
+    it('rejects a malformed id and a datetime without a timezone', () => {
+      expectRejected(
+        ReleaseVersionCommandSchema,
+        { type: 'releaseVersion', version: { ...release.version, id: id(120).toLowerCase() } },
+        'version.id',
+      );
+      expectRejected(
+        ReleaseVersionCommandSchema,
+        { type: 'releaseVersion', version: { ...release.version, journeyId: 'abc' } },
+        'version.journeyId',
+      );
+      expectRejected(
+        ReleaseVersionCommandSchema,
+        {
+          type: 'releaseVersion',
+          version: { ...release.version, releasedAt: '2026-10-17T12:00:00' },
+        },
+        'version.releasedAt',
+      );
+    });
+
+    it('is a workspace command: AnyCommandSchema and WorkspaceCommandSchema take it, CommandSchema does not', () => {
+      expect(AnyCommandSchema.safeParse(release).success).toBe(true);
+      expect(WorkspaceCommandSchema.safeParse(release).success).toBe(true);
+      expect(CommandSchema.safeParse(release).success).toBe(false);
+      expect(RecordCommandSchema.safeParse(release).success).toBe(false);
+    });
   });
 });

@@ -183,6 +183,7 @@ export const HISTORY_LABELS: Record<AnyCommand['type'], string> = {
   setMetricSeries: "Updated a metric's data",
   createService: 'Created the service',
   createJourney: 'Created the journey',
+  releaseVersion: 'Released a version',
 };
 
 // The log schema allows an entry with no commands, though the store never writes one.

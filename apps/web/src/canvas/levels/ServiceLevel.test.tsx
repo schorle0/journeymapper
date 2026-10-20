@@ -475,6 +475,7 @@ describe('ServiceLevel with little in the service', () => {
     const empty: WorkspaceState = {
       services: { [SERVICE_ID]: { ...service, journeyIds: [] } },
       journeys: {},
+      versions: {},
     };
     const { container } = render(
       <ServiceLevel {...props} state={empty} layout={layoutService([], LEVEL_METRICS[0])} />,

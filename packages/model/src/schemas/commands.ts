@@ -9,6 +9,7 @@ import {
   FreshnessSchema,
   HardLimitSchema,
   IdSchema,
+  IsoDateTimeSchema,
   LaneSchema,
   LinkSchema,
   MetricPointSchema,
@@ -279,6 +280,19 @@ export const CreateJourneyCommandSchema = z.strictObject({
   }),
 });
 
+// M3: releases a journey's draft as a version. The snapshot is taken from the draft when the
+// command is applied, so the command carries everything else.
+export const ReleaseVersionCommandSchema = z.strictObject({
+  type: z.literal('releaseVersion'),
+  version: z.strictObject({
+    id: IdSchema,
+    journeyId: IdSchema,
+    number: PositiveIntSchema,
+    note: NonBlankSchema,
+    releasedAt: IsoDateTimeSchema,
+  }),
+});
+
 // --- The unions --------------------------------------------------------------------------------
 
 /** The blueprint commands (3.1 to 3.4): what `apply` takes and what snapshots, branches and proposals carry. */
@@ -324,10 +338,11 @@ export const RecordCommandSchema = z.discriminatedUnion('type', [
   SetMetricSeriesCommandSchema,
 ]);
 
-/** The workspace commands (3.6): they create services and journeys and can't be undone. */
+/** The workspace commands (3.6): they create services, journeys and versions and can't be undone. */
 export const WorkspaceCommandSchema = z.discriminatedUnion('type', [
   CreateServiceCommandSchema,
   CreateJourneyCommandSchema,
+  ReleaseVersionCommandSchema,
 ]);
 
 export const AnyCommandSchema = z.discriminatedUnion('type', [
@@ -390,4 +405,5 @@ export const RECORD_COMMAND_TYPES = [
 export const WORKSPACE_COMMAND_TYPES = [
   'createService',
   'createJourney',
+  'releaseVersion',
 ] as const satisfies readonly WorkspaceCommand['type'][];

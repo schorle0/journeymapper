@@ -239,7 +239,7 @@ describe('command scopes', () => {
       error: {
         code: 'WRONG_SCOPE',
         message:
-          'The command "createService" creates a service or a journey, so it can\'t be applied here. Send it on its own, without a journey id.',
+          'The command "createService" changes the workspace (a service, a journey or a version), so it can\'t be applied here. Send it on its own, without a journey id.',
       },
     });
   });

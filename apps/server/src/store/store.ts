@@ -934,7 +934,8 @@ export class BlueprintStore {
         this.#sql.deleteJourney.run(id);
       }
     }
-    return deepFreeze({ services, journeys });
+    // M3-07 adds the versions table; until then the cached state holds no versions.
+    return deepFreeze({ services, journeys, versions: {} });
   }
 }
 

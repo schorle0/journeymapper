@@ -12,6 +12,7 @@ export { diffToCommands } from './diff-to-commands.js';
 export * from './freshness.js';
 export * from './health.js';
 export * from './ids.js';
+export { derivedId } from './ids-derived.js';
 export { computeImpact } from './impact.js';
 export type { ImpactInput, ImpactResult } from './impact.js';
 export { checkInvariants, INVARIANT_CODES } from './invariants.js';
@@ -22,5 +23,12 @@ export * from './schemas/index.js';
 export { emptyRecords, emptySnapshot } from './snapshot.js';
 export * from './suggestions/index.js';
 export type * from './types.js';
-export { applyToWorkspace, emptyWorkspace, replayLog, undoTargets } from './workspace.js';
+export {
+  applyToWorkspace,
+  emptyWorkspace,
+  journeyVersions,
+  officialVersion,
+  replayLog,
+  undoTargets,
+} from './workspace.js';
 export type { ApplyToWorkspaceResult } from './workspace.js';

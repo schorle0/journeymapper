@@ -48,6 +48,7 @@ function emptyJourneyWorkspace(): { state: WorkspaceState; journeyId: string } {
           records: emptyRecords(),
         },
       },
+      versions: {},
     },
   };
 }

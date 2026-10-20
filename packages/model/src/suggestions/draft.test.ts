@@ -526,6 +526,7 @@ describe('resolveDraft, pass 2: each command on its own', () => {
       'Command 5 (setMetricSeries)',
       'Command 6 (createService)',
       'Command 7 (createJourney)',
+      'Command 8 (releaseVersion)',
     ]);
     expect(issues[3]?.message).toBe(
       `Command 4 (removeMetric): a metric can't go in a suggestion. A suggestion holds blueprint commands only: ${TYPE_LIST}.`,

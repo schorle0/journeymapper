@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { LogEntrySchema } from './schemas/log.js';
+import { VersionSchema } from './schemas/workflow.js';
 import { emptyRecords, emptySnapshot } from './snapshot.js';
 import {
   codeOf,
@@ -13,8 +14,15 @@ import {
   smallJourneyCommands,
   smallJourneySnapshot,
 } from './testing/index.js';
-import type { Actor, AnyCommand, Command, Id, LogEntry, WorkspaceState } from './types.js';
-import { applyToWorkspace, emptyWorkspace, replayLog, undoTargets } from './workspace.js';
+import type { Actor, AnyCommand, Command, Id, LogEntry, Version, WorkspaceState } from './types.js';
+import {
+  applyToWorkspace,
+  emptyWorkspace,
+  journeyVersions,
+  officialVersion,
+  replayLog,
+  undoTargets,
+} from './workspace.js';
 
 // Unit tests for the workspace reducer (contract sections 2, 3.6, 4 rules 12 and 13, and 10).
 
@@ -147,8 +155,8 @@ const metric: AnyCommand = {
 };
 
 describe('emptyWorkspace', () => {
-  it('has no services and no journeys', () => {
-    expect(emptyWorkspace()).toStrictEqual({ services: {}, journeys: {} });
+  it('has no services, no journeys and no versions', () => {
+    expect(emptyWorkspace()).toStrictEqual({ services: {}, journeys: {}, versions: {} });
   });
 });
 
@@ -166,6 +174,7 @@ describe('createService', () => {
           },
         },
         journeys: {},
+        versions: {},
       },
       events: [{ type: 'added', entity: 'service', id: SERVICE }],
       inverse: [],
@@ -201,6 +210,7 @@ describe('createJourney', () => {
       state: {
         services: { [SERVICE]: { ...withService.services[SERVICE], journeyIds: [J1] } },
         journeys: { [J1]: { draft: emptyJourneySnapshot, records: emptyRecords() } },
+        versions: {},
       },
       events: [{ type: 'added', entity: 'journey', id: J1 }],
       inverse: [],
@@ -258,6 +268,351 @@ describe('createJourney', () => {
   });
 });
 
+// --- Versions (BRANCH-CONTRACT 2.2) -------------------------------------------------------------
+
+const VERSION_ID = fixtureId(900);
+const RELEASED_AT = '2026-10-20T09:00:00.000Z';
+
+type ReleasePayload = Pick<Version, 'id' | 'journeyId' | 'number' | 'note' | 'releasedAt'>;
+
+function releaseOf(overrides: Partial<ReleasePayload> = {}): AnyCommand {
+  const { id, journeyId, number, note, releasedAt } = {
+    id: VERSION_ID,
+    journeyId: J1,
+    number: 1,
+    note: 'Version 1',
+    releasedAt: RELEASED_AT,
+    ...overrides,
+  };
+  return { type: 'releaseVersion', version: { id, journeyId, number, note, releasedAt } };
+}
+
+const ALREADY_HAS_VERSION_1 =
+  '"Hospital discharge" already has version 1. Later versions come from a recorded decision.';
+
+describe('releaseVersion', () => {
+  // One journey with a stage and a lane; nothing released yet.
+  const W = workspaceWith([{ id: J1, name: 'Hospital discharge' }]);
+  const draft = W.journeys[J1]?.draft;
+  if (draft === undefined) {
+    throw new Error('The test workspace is missing its journey.');
+  }
+  const released = deepFreeze(mustApplyEntry(W, null, [releaseOf()]));
+
+  it("stores the version with the journey's draft as its snapshot, and has no inverse", () => {
+    const result = applyToWorkspace(W, null, [releaseOf()], fixedActor);
+    expect(result).toStrictEqual({
+      ok: true,
+      state: {
+        services: W.services,
+        journeys: W.journeys,
+        versions: {
+          [VERSION_ID]: {
+            id: VERSION_ID,
+            journeyId: J1,
+            number: 1,
+            snapshot: draft,
+            note: 'Version 1',
+            releasedAt: RELEASED_AT,
+          },
+        },
+      },
+      events: [{ type: 'added', entity: 'version', id: VERSION_ID }],
+      inverse: [],
+    });
+  });
+
+  it('leaves the draft, the records and the services exactly as they were', () => {
+    expect(released.journeys).toBe(W.journeys);
+    expect(released.services).toBe(W.services);
+    expect(released.journeys[J1]?.draft).toStrictEqual(draft);
+    expect(released.journeys[J1]?.draft.journey.officialVersionId).toBeUndefined();
+  });
+
+  it('keeps the note and the release time as given, and stores a version the schema accepts', () => {
+    const version = released.versions[VERSION_ID];
+    expect(version?.note).toBe('Version 1');
+    expect(version?.releasedAt).toBe(RELEASED_AT);
+    expect(VersionSchema.safeParse(version).success).toBe(true);
+  });
+
+  it('stores a deep copy of the draft, so it is not the draft itself', () => {
+    const snapshot = released.versions[VERSION_ID]?.snapshot;
+    expect(snapshot).toStrictEqual(draft);
+    expect(snapshot).not.toBe(draft);
+    expect(snapshot?.journey).not.toBe(draft.journey);
+    expect(snapshot?.journey.stageIds).not.toBe(draft.journey.stageIds);
+    expect(snapshot?.stages).not.toBe(draft.stages);
+    expect(snapshot?.stages[fixtureId(500)]).not.toBe(draft.stages[fixtureId(500)]);
+  });
+
+  it('is not changed by draft commands applied after the release', () => {
+    const before = JSON.parse(JSON.stringify(released.versions[VERSION_ID])) as unknown;
+    const later = mustApplyEntry(released, J1, [
+      { type: 'renameStage', stageId: fixtureId(500), name: 'Renamed after release' },
+      plain(0, 700),
+    ]);
+    expect(later.journeys[J1]?.draft.stages[fixtureId(500)]?.name).toBe('Renamed after release');
+    expect(later.versions[VERSION_ID]).toBe(released.versions[VERSION_ID]);
+    expect(later.versions[VERSION_ID]).toStrictEqual(before);
+    expect(later.versions[VERSION_ID]?.snapshot.stages[fixtureId(500)]?.name).toBe('Only stage');
+    expect(Object.keys(later.versions[VERSION_ID]?.snapshot.elements ?? {})).toStrictEqual([]);
+  });
+
+  it('is not changed even when the draft is changed in place afterwards', () => {
+    // A workspace nobody froze, so the draft can be altered behind the model's back.
+    const open = mustApplyEntry(
+      mustApplyEntry(emptyWorkspace(), null, [createService, createJourney(J1, 'Open journey')]),
+      J1,
+      [
+        {
+          type: 'addStage',
+          stage: { id: fixtureId(500), name: 'Before', intendedOutcome: '', order: 0 },
+        },
+      ],
+    );
+    const withVersion = mustApplyEntry(open, null, [releaseOf()]);
+    const stage = open.journeys[J1]?.draft.stages[fixtureId(500)];
+    const ids = open.journeys[J1]?.draft.journey.stageIds;
+    if (stage === undefined || ids === undefined) {
+      throw new Error('The test journey is missing its stage.');
+    }
+    stage.name = 'Changed in place';
+    ids.push(fixtureId(999));
+    const snapshot = withVersion.versions[VERSION_ID]?.snapshot;
+    expect(snapshot?.stages[fixtureId(500)]?.name).toBe('Before');
+    expect(snapshot?.journey.stageIds).toStrictEqual([fixtureId(500)]);
+  });
+
+  it('rejects a command the schema refuses with INVALID_COMMAND', () => {
+    for (const bad of [
+      releaseOf({ note: '' }),
+      releaseOf({ note: '   ' }),
+      releaseOf({ number: 0 }),
+      releaseOf({ number: 1.5 }),
+      releaseOf({ releasedAt: '2026-10-20T09:00:00' }),
+      releaseOf({ id: 'not-an-id' }),
+    ]) {
+      const result = applyToWorkspace(W, null, [bad], fixedActor);
+      expect(codeOf(result)).toBe('INVALID_COMMAND');
+      expect(result.ok ? -1 : result.index).toBe(0);
+    }
+    const blank = applyToWorkspace(W, null, [releaseOf({ note: ' ' })], fixedActor);
+    expect(blank.ok ? '' : blank.error.message).toContain('version.note');
+  });
+
+  it('rejects a journey that does not exist with NOT_FOUND', () => {
+    const result = applyToWorkspace(
+      W,
+      null,
+      [releaseOf({ journeyId: fixtureId(999) })],
+      fixedActor,
+    );
+    expect(result).toStrictEqual({
+      ok: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: `There is no journey with the id ${fixtureId(999)}. Check the id and send the command again.`,
+      },
+      index: 0,
+    });
+  });
+
+  it('rejects an id used by a service, a journey or a version with DUPLICATE_ID', () => {
+    expect(codeOf(applyToWorkspace(W, null, [releaseOf({ id: SERVICE })], fixedActor))).toBe(
+      'DUPLICATE_ID',
+    );
+    const byJourney = applyToWorkspace(W, null, [releaseOf({ id: J1 })], fixedActor);
+    expect(byJourney).toStrictEqual({
+      ok: false,
+      error: {
+        code: 'DUPLICATE_ID',
+        message: `The id ${J1} is already used by the journey "Hospital discharge". Give the new version a new id.`,
+      },
+      index: 0,
+    });
+    const byVersion = applyToWorkspace(released, null, [releaseOf({ number: 2 })], fixedActor);
+    expect(byVersion).toStrictEqual({
+      ok: false,
+      error: {
+        code: 'DUPLICATE_ID',
+        message: `The id ${VERSION_ID} is already used by the version "Hospital discharge, version 1". Give the new version a new id.`,
+      },
+      index: 0,
+    });
+  });
+
+  it('rejects a second version of the journey with the contract message', () => {
+    const result = applyToWorkspace(
+      released,
+      null,
+      [releaseOf({ id: fixtureId(901) })],
+      fixedActor,
+    );
+    expect(result).toStrictEqual({
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: ALREADY_HAS_VERSION_1 },
+      index: 0,
+    });
+  });
+
+  it('says the same when the second release asks for number 2', () => {
+    const result = applyToWorkspace(
+      released,
+      null,
+      [releaseOf({ id: fixtureId(901), number: 2 })],
+      fixedActor,
+    );
+    expect(result).toStrictEqual({
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: ALREADY_HAS_VERSION_1 },
+      index: 0,
+    });
+  });
+
+  it('rejects a first version that is not number 1, and says the first version is number 1', () => {
+    for (const number of [2, 3, 10]) {
+      const result = applyToWorkspace(W, null, [releaseOf({ number })], fixedActor);
+      expect(result).toStrictEqual({
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `The first version of "Hospital discharge" is number 1, not ${number}. Release it as version 1.`,
+        },
+        index: 0,
+      });
+    }
+  });
+
+  it('checks in order: schema, journey, id, then the number and the existing version', () => {
+    // No journey and a taken id: the missing journey comes first.
+    expect(
+      codeOf(
+        applyToWorkspace(
+          W,
+          null,
+          [releaseOf({ journeyId: fixtureId(999), id: SERVICE, number: 1 })],
+          fixedActor,
+        ),
+      ),
+    ).toBe('NOT_FOUND');
+    // A taken id and a bad number: the taken id comes first.
+    expect(codeOf(applyToWorkspace(W, null, [releaseOf({ id: J1, number: 5 })], fixedActor))).toBe(
+      'DUPLICATE_ID',
+    );
+    // A bad number and a blank note: the schema comes first.
+    const schemaFirst = applyToWorkspace(
+      W,
+      null,
+      [releaseOf({ number: 5, note: '', journeyId: fixtureId(999) })],
+      fixedActor,
+    );
+    expect(codeOf(schemaFirst)).toBe('INVALID_COMMAND');
+    expect(schemaFirst.ok ? '' : schemaFirst.error.message).toContain('version.note');
+  });
+
+  it('rejects the command with a journey id, with WRONG_SCOPE', () => {
+    const result = applyToWorkspace(W, J1, [releaseOf()], fixedActor);
+    expect(codeOf(result)).toBe('WRONG_SCOPE');
+    expect(result.ok ? -1 : result.index).toBe(0);
+  });
+
+  it('is all or nothing within an entry', () => {
+    const result = applyToWorkspace(
+      W,
+      null,
+      [releaseOf(), releaseOf({ id: fixtureId(901) })],
+      fixedActor,
+    );
+    expect(result).toStrictEqual({
+      ok: false,
+      error: { code: 'INVALID_COMMAND', message: ALREADY_HAS_VERSION_1 },
+      index: 1,
+    });
+    expect(W.versions).toStrictEqual({});
+  });
+
+  it('releases a journey created in the same entry, and each journey on its own', () => {
+    const state = mustApplyEntry(W, null, [
+      createJourney(J2, 'Medication reconciliation'),
+      releaseOf({ id: fixtureId(901), journeyId: J2 }),
+      releaseOf(),
+    ]);
+    expect(Object.keys(state.versions)).toStrictEqual([fixtureId(901), VERSION_ID]);
+    expect(state.versions[fixtureId(901)]?.snapshot).toStrictEqual(state.journeys[J2]?.draft);
+    expect(state.versions[VERSION_ID]?.snapshot).toStrictEqual(draft);
+  });
+
+  it('keeps the versions when services and journeys are created afterwards', () => {
+    const state = mustApplyEntry(released, null, [createJourney(J2, 'Medication reconciliation')]);
+    expect(state.versions).toBe(released.versions);
+    expect(state.journeys[J2]).toBeDefined();
+  });
+});
+
+describe('officialVersion and journeyVersions', () => {
+  const W = workspaceWith([
+    { id: J1, name: 'Hospital discharge' },
+    { id: J2, name: 'Medication reconciliation' },
+  ]);
+  const draft = W.journeys[J1]?.draft;
+  if (draft === undefined) {
+    throw new Error('The test workspace is missing its journey.');
+  }
+  const versionOf = (id: Id, journeyId: Id, number: number): Version => ({
+    id,
+    journeyId,
+    number,
+    snapshot: draft,
+    note: `Version ${number}`,
+    releasedAt: RELEASED_AT,
+  });
+
+  it('finds nothing for a journey without versions', () => {
+    expect(officialVersion(W, J1)).toBeUndefined();
+    expect(journeyVersions(W, J1)).toStrictEqual([]);
+    expect(officialVersion(W, fixtureId(999))).toBeUndefined();
+  });
+
+  it('finds the one version of a journey', () => {
+    const state = mustApplyEntry(W, null, [releaseOf()]);
+    const version = state.versions[VERSION_ID];
+    expect(officialVersion(state, J1)).toBe(version);
+    expect(journeyVersions(state, J1)).toStrictEqual([version]);
+    expect(officialVersion(state, J2)).toBeUndefined();
+    expect(journeyVersions(state, J2)).toStrictEqual([]);
+  });
+
+  it('finds the highest number as the official version, and lists by number ascending', () => {
+    // The command allows only number 1, so the others are built by hand, newest first.
+    const v1 = versionOf(fixtureId(901), J1, 1);
+    const v2 = versionOf(fixtureId(902), J1, 2);
+    const v3 = versionOf(fixtureId(903), J1, 3);
+    const elsewhere = versionOf(fixtureId(904), J2, 9);
+    const state: WorkspaceState = {
+      ...W,
+      versions: {
+        [v3.id]: v3,
+        [elsewhere.id]: elsewhere,
+        [v1.id]: v1,
+        [v2.id]: v2,
+      },
+    };
+    expect(journeyVersions(state, J1)).toStrictEqual([v1, v2, v3]);
+    expect(officialVersion(state, J1)).toBe(v3);
+    expect(journeyVersions(state, J2)).toStrictEqual([elsewhere]);
+    expect(officialVersion(state, J2)).toBe(elsewhere);
+  });
+
+  it('works for two versions, and does not change the state', () => {
+    const v1 = versionOf(fixtureId(901), J1, 1);
+    const v2 = versionOf(fixtureId(902), J1, 2);
+    const state = deepFreeze<WorkspaceState>({ ...W, versions: { [v2.id]: v2, [v1.id]: v1 } });
+    expect(journeyVersions(state, J1).map((version) => version.number)).toStrictEqual([1, 2]);
+    expect(officialVersion(state, J1)?.id).toBe(v2.id);
+  });
+});
+
 describe('applyToWorkspace', () => {
   const W = workspaceWith([{ id: J1, name: 'Hospital discharge' }]);
   const second = { id: fixtureId(600), name: 'Second', intendedOutcome: '', order: 1 };
@@ -281,7 +636,7 @@ describe('applyToWorkspace', () => {
       error: {
         code: 'WRONG_SCOPE',
         message:
-          'The command "createJourney" creates a service or a journey, so it can\'t be applied here. Send it on its own, without a journey id.',
+          'The command "createJourney" changes the workspace (a service, a journey or a version), so it can\'t be applied here. Send it on its own, without a journey id.',
       },
       index: 1,
     });
@@ -602,6 +957,27 @@ describe('replayLog', () => {
 
   it('starts from an empty workspace', () => {
     expect(replayLog([])).toStrictEqual(emptyWorkspace());
+  });
+
+  it('rebuilds versions, and a version keeps the draft it was released with', () => {
+    const log = new TestLog();
+    log.do(null, [createService, createJourney(J1, 'Hospital discharge')]); // 1
+    log.do(J1, [...smallJourneyCommands.slice(0, 6)]); // 2
+    const release = log.do(null, [releaseOf()]); // 3
+    log.do(J1, [...smallJourneyCommands.slice(6)]); // 4
+    log.do(J1, [{ type: 'renameStage', stageId: IDS.stages.goHome, name: 'Home' }]); // 5
+
+    expect(release.inverse).toStrictEqual([]);
+    const replayed = replayLog(log.entries);
+    expect(replayed).toStrictEqual(log.state);
+    expect(Object.keys(replayed.versions)).toStrictEqual([VERSION_ID]);
+    const version = replayed.versions[VERSION_ID];
+    expect(version?.snapshot).toStrictEqual(replayLog(log.entries.slice(0, 2)).journeys[J1]?.draft);
+    expect(version?.snapshot).not.toStrictEqual(replayed.journeys[J1]?.draft);
+    expect(officialVersion(replayed, J1)).toStrictEqual(version);
+    // Replaying only up to the release gives the same version, and none before it.
+    expect(replayLog(log.entries.slice(0, 2)).versions).toStrictEqual({});
+    expect(replayLog(log.entries.slice(0, 3)).versions).toStrictEqual({ [VERSION_ID]: version });
   });
 
   it('throws an error naming the entry that does not apply', () => {

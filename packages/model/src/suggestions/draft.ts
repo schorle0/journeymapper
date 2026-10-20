@@ -650,6 +650,7 @@ const NOT_ALLOWED_WORDS = new Map<string, string>([
   ['setMetricSeries', "a metric's values"],
   ['createService', 'a new service'],
   ['createJourney', 'a new journey'],
+  ['releaseVersion', 'a new version'],
 ]);
 
 const NOT_ALLOWED_HINTS = new Map<string, string>([

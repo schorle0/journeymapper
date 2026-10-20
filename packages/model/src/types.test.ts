@@ -58,12 +58,14 @@ import type {
   Freshness,
   Gap,
   HardLimit,
+  Id,
   ImpactSummary,
   InvariantViolation,
   Investigation,
   Journey,
   JourneyRecords,
   JourneySnapshot,
+  JourneyState,
   Lane,
   LaneKind,
   Link,
@@ -78,6 +80,7 @@ import type {
   Stage,
   Suggestion,
   Version,
+  WorkspaceState,
 } from './types.js';
 
 // Each schema's inferred type must be the hand-written type: the schemas match the types
@@ -146,5 +149,33 @@ describe('schemas match the hand-written types', () => {
 
   it('log entries', () => {
     expectTypeOf<z.infer<typeof LogEntrySchema>>().toEqualTypeOf<LogEntry>();
+  });
+
+  it('branches: D28 adds pending and the account stage', () => {
+    expectTypeOf<Branch['status']>().toEqualTypeOf<
+      'pending' | 'draft' | 'private' | 'shared' | 'proposed' | 'merged' | 'declined'
+    >();
+    expectTypeOf<Branch['account']>().toEqualTypeOf<{ text: string; stageId?: Id }>();
+    expectTypeOf<z.infer<typeof BranchSchema>['account']>().toEqualTypeOf<Branch['account']>();
+  });
+
+  it('error codes and entity kinds: M3 adds three codes and the version entity', () => {
+    expectTypeOf<
+      Extract<ErrorCode, 'INVALID_BRANCH' | 'NO_VERSION' | 'WRONG_STATUS'>
+    >().toEqualTypeOf<'INVALID_BRANCH' | 'NO_VERSION' | 'WRONG_STATUS'>();
+    expectTypeOf<Extract<EntityKind, 'version'>>().toEqualTypeOf<'version'>();
+  });
+});
+
+// The workspace has no schema of its own (the server stores its parts and the API sends the
+// whole), so its type is checked against the shape the contracts give it.
+describe('the workspace state', () => {
+  it('holds services, journeys and versions', () => {
+    expectTypeOf<WorkspaceState>().toEqualTypeOf<{
+      services: Record<Id, Service>;
+      journeys: Record<Id, JourneyState>;
+      versions: Record<Id, Version>;
+    }>();
+    expectTypeOf<WorkspaceState['versions'][Id]>().toEqualTypeOf<z.infer<typeof VersionSchema>>();
   });
 });

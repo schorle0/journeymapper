@@ -33,6 +33,7 @@ import {
   InvestigationSchema,
   LintIssueSchema,
   LintRuleSchema,
+  MAX_ACCOUNT_LENGTH,
   ProposalSchema,
   SuggestionSchema,
   VersionSchema,
@@ -216,6 +217,16 @@ describe('valid workflow types', () => {
       })(),
     ],
     ['Branch', BranchSchema, branch],
+    [
+      'Branch (pending, with the stage its account is about)',
+      BranchSchema,
+      {
+        ...branch,
+        status: 'pending',
+        commands: [],
+        account: { text: 'Nights differ', stageId: id(20) },
+      },
+    ],
     ['Gap', GapSchema, gap],
     ['Gap without element', GapSchema, { ...gap, elementId: undefined }],
     ['Investigation', InvestigationSchema, investigation],
@@ -275,9 +286,19 @@ describe('valid workflow types', () => {
   });
 
   it('lists every error code, lint rule and entity kind of the contract', () => {
-    expect(ErrorCodeSchema.options).toHaveLength(20);
+    expect(ErrorCodeSchema.options).toHaveLength(23);
     expect(LintRuleSchema.options).toHaveLength(7);
-    expect(EntityKindSchema.options).toHaveLength(12);
+    expect(EntityKindSchema.options).toHaveLength(13);
+  });
+
+  it('knows the M3 error codes and the version entity', () => {
+    for (const code of ['INVALID_BRANCH', 'NO_VERSION', 'WRONG_STATUS']) {
+      expect(ErrorCodeSchema.safeParse(code).success).toBe(true);
+    }
+    expect(EntityKindSchema.safeParse('version').success).toBe(true);
+    expect(
+      DomainEventSchema.safeParse({ type: 'added', entity: 'version', id: id(120) }).success,
+    ).toBe(true);
   });
 });
 
@@ -370,6 +391,69 @@ describe('discriminated unions', () => {
       ProposalSchema,
       { ...proposal, source: { kind: 'branches' } },
       'source.branchIds',
+    );
+  });
+});
+
+describe('branches (D28)', () => {
+  it('parses a pending branch with account.stageId and keeps it as given', () => {
+    const pending = {
+      ...branch,
+      status: 'pending',
+      commands: [],
+      account: { text: 'Nights differ from days', stageId: id(20) },
+    };
+    expect(BranchSchema.parse(pending)).toStrictEqual(pending);
+  });
+
+  it('parses every status, pending first', () => {
+    for (const status of [
+      'pending',
+      'draft',
+      'private',
+      'shared',
+      'proposed',
+      'merged',
+      'declined',
+    ]) {
+      expect(BranchSchema.safeParse({ ...branch, status }).success).toBe(true);
+    }
+  });
+
+  it('accepts an account without a stage', () => {
+    expect(BranchSchema.safeParse({ ...branch, account: { text: 'x' } }).success).toBe(true);
+  });
+
+  it.each(['', '   '])('rejects the blank authorRole %j', (authorRole) => {
+    expectRejected(BranchSchema, { ...branch, authorRole }, 'authorRole');
+  });
+
+  it.each(['', '   '])('rejects the blank account text %j', (text) => {
+    expectRejected(BranchSchema, { ...branch, account: { text } }, 'account.text');
+  });
+
+  it('accepts an account of 20,000 characters and rejects one of 20,001', () => {
+    expect(MAX_ACCOUNT_LENGTH).toBe(20_000);
+    expect(
+      BranchSchema.safeParse({ ...branch, account: { text: 'a'.repeat(20_000) } }).success,
+    ).toBe(true);
+    expectRejected(
+      BranchSchema,
+      { ...branch, account: { text: 'a'.repeat(20_001) } },
+      'account.text',
+    );
+  });
+
+  it('rejects an unknown status', () => {
+    expectRejected(BranchSchema, { ...branch, status: 'waiting' }, 'status');
+    expectRejected(BranchSchema, { ...branch, status: 'Pending' }, 'status');
+  });
+
+  it('rejects a malformed stageId', () => {
+    expectRejected(
+      BranchSchema,
+      { ...branch, account: { text: 'x', stageId: id(20).toLowerCase() } },
+      'account.stageId',
     );
   });
 });

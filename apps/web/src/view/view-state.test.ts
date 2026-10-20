@@ -829,6 +829,7 @@ describe('reconcile', () => {
     const next: WorkspaceState = {
       services: { [service.id]: { ...service, journeyIds: [medicinesId] } },
       journeys,
+      versions: {},
     };
     const result = reconcile(view, next, state);
     expect(result.level).toBe(0);
@@ -909,7 +910,7 @@ describe('reconcile', () => {
 
   it('goes to level 0 with no focus when the services are gone', () => {
     const view = viewAt(1);
-    const result = reconcile(view, { services: {}, journeys: {} }, state);
+    const result = reconcile(view, { services: {}, journeys: {}, versions: {} }, state);
     expect(result.level).toBe(0);
     expect(result.focus).toStrictEqual({
       serviceId: null,
@@ -968,7 +969,7 @@ describe('initialView', () => {
   });
 
   it('opens level 0 with no focus for an empty workspace or no state', () => {
-    const empty = initialView({ services: {}, journeys: {} }, { level: 2 }, VIEWPORT);
+    const empty = initialView({ services: {}, journeys: {}, versions: {} }, { level: 2 }, VIEWPORT);
     const none = initialView(null, { level: 3, serviceId: service.id }, VIEWPORT);
     for (const view of [empty, none]) {
       expect(view).toStrictEqual({

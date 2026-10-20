@@ -45,6 +45,7 @@ const KIND_WORDS: Record<EntityKind, string> = {
   metric: 'metric',
   service: 'service',
   journey: 'journey',
+  version: 'version',
 };
 
 /** The plain word for an entity kind, for example `detail page` for `detailPage`. */
@@ -112,7 +113,7 @@ export function commandScope(value: unknown): CommandScope | undefined {
 const SCOPE_WORDS: Record<CommandScope, string> = {
   blueprint: "changes a journey's blueprint",
   record: "changes a journey's evidence or metrics",
-  workspace: 'creates a service or a journey',
+  workspace: 'changes the workspace (a service, a journey or a version)',
 };
 
 const SCOPE_FIXES: Record<CommandScope, string> = {

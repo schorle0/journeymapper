@@ -411,6 +411,7 @@ function withCopyOfMain(copyId: Id): WorkspaceState {
       [FRAILTY]: { ...service, journeyIds: [...service.journeyIds, copyId] },
     },
     journeys: { ...WORKSPACE.journeys, [copyId]: copy },
+    versions: {},
   });
 }
 

@@ -141,6 +141,7 @@ function displayState(
     return { ...state, journeys };
   }
   return {
+    ...state,
     services: {
       ...state.services,
       [service.id]: { ...service, journeyIds: [...service.journeyIds, journeyId] },

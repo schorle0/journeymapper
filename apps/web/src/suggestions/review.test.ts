@@ -265,7 +265,9 @@ describe('reviewBase', () => {
   });
 
   it('does not need the journey to be in the workspace for a new journey', () => {
-    expect(reviewBase({ services: {}, journeys: {} }, fresh)?.journey.id).toBe(NEW.journey);
+    expect(reviewBase({ services: {}, journeys: {}, versions: {} }, fresh)?.journey.id).toBe(
+      NEW.journey,
+    );
   });
 
   it('is null for a branch, which comes in M3', () => {
@@ -280,7 +282,9 @@ describe('reviewPreview: a draft', () => {
     const gone = { ...draft, journeyId: kitId(77) };
 
     expect(reviewPreview(state, gone, startReview(gone))).toBeNull();
-    expect(reviewPreview({ services: {}, journeys: {} }, draft, startReview(draft))).toBeNull();
+    expect(
+      reviewPreview({ services: {}, journeys: {}, versions: {} }, draft, startReview(draft)),
+    ).toBeNull();
   });
 
   it('shows the journey with every ticked line applied', () => {
