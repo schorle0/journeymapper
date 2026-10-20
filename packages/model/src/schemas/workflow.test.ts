@@ -3,6 +3,7 @@ import type { z } from 'zod';
 
 import type {
   Actor,
+  BoardNarrative,
   Branch,
   Command,
   CommandError,
@@ -10,6 +11,7 @@ import type {
   Decision,
   DomainEvent,
   Gap,
+  GapLabel,
   ImpactSummary,
   InvariantViolation,
   Investigation,
@@ -20,6 +22,7 @@ import type {
   Version,
 } from '../types.js';
 import {
+  BoardNarrativeSchema,
   BranchSchema,
   CommandErrorSchema,
   ConflictSchema,
@@ -27,6 +30,7 @@ import {
   DomainEventSchema,
   EntityKindSchema,
   ErrorCodeSchema,
+  GapLabelSchema,
   GapSchema,
   ImpactSummarySchema,
   InvariantViolationSchema,
@@ -34,6 +38,13 @@ import {
   LintIssueSchema,
   LintRuleSchema,
   MAX_ACCOUNT_LENGTH,
+  MAX_GAP_LABEL_LENGTH,
+  MAX_HYPOTHESIS_LENGTH,
+  MAX_NARRATIVE_LENGTH,
+  MAX_OWNER_ROLE_LENGTH,
+  MAX_PROPOSAL_COMMANDS,
+  MAX_PROPOSAL_TITLE_LENGTH,
+  MAX_RATIONALE_LENGTH,
   ProposalSchema,
   SuggestionSchema,
   VersionSchema,
@@ -110,23 +121,27 @@ const gap: Gap = {
 };
 const investigation: Investigation = {
   id: id(103),
+  journeyId: id(11),
   gapId: id(102),
   elementId: id(30),
   hypothesis: 'Nights differ from days',
   ownerRole: 'Matron',
   status: 'open',
   dueAt: AT,
+  openedAt: AT,
 };
 const proposal: Proposal = {
   id: id(104),
   journeyId: id(11),
   baseVersionId: id(120),
+  title: 'Rename the arrival stage',
   source: { kind: 'branches', branchIds: [id(101)] },
   commands,
   rationale: 'Three nurses described the same thing.',
   evidenceIds: [id(80)],
   impact,
   status: 'open',
+  createdAt: AT,
 };
 const decision: Decision = {
   id: id(105),
@@ -138,6 +153,19 @@ const decision: Decision = {
   decidedAt: AT,
   versionId: id(120),
   investigationId: id(103),
+};
+const narrative: BoardNarrative = {
+  journeyId: id(11),
+  text: 'Discharge is steady, but the pharmacy call still slips.',
+  author: claude,
+  writtenAt: AT,
+};
+const gapLabel: GapLabel = {
+  gapId: id(102),
+  journeyId: id(11),
+  label: 'Medicines',
+  author: claude,
+  labelledAt: AT,
 };
 const snapshot: JourneySnapshot = {
   journey: {
@@ -235,9 +263,11 @@ describe('valid workflow types', () => {
       InvestigationSchema,
       {
         id: id(103),
+        journeyId: id(11),
         hypothesis: 'h',
-        ownerRole: '',
+        ownerRole: 'r',
         status: 'closed',
+        openedAt: AT,
       },
     ],
     ['Proposal (branches)', ProposalSchema, proposal],
@@ -256,13 +286,16 @@ describe('valid workflow types', () => {
         id: id(105),
         proposalId: id(104),
         outcome: 'decline',
-        rationale: '',
-        decidedBy: [],
+        rationale: 'Not enough evidence yet.',
+        decidedBy: [id(1)],
         loop: 'single',
         decidedAt: AT,
       },
     ],
     ['Version', VersionSchema, version],
+    ['Version without a decision', VersionSchema, without(version, 'decisionId')],
+    ['BoardNarrative', BoardNarrativeSchema, narrative],
+    ['GapLabel', GapLabelSchema, gapLabel],
     ['DomainEvent', DomainEventSchema, event],
     ['CommandError', CommandErrorSchema, commandError],
     ['LintIssue', LintIssueSchema, lintIssue],
@@ -283,10 +316,14 @@ describe('valid workflow types', () => {
     expect(SuggestionSchema.parse(suggestion)).toStrictEqual(suggestion);
     expect(ProposalSchema.parse(proposal)).toStrictEqual(proposal);
     expect(VersionSchema.parse(version)).toStrictEqual(version);
+    expect(InvestigationSchema.parse(investigation)).toStrictEqual(investigation);
+    expect(DecisionSchema.parse(decision)).toStrictEqual(decision);
+    expect(BoardNarrativeSchema.parse(narrative)).toStrictEqual(narrative);
+    expect(GapLabelSchema.parse(gapLabel)).toStrictEqual(gapLabel);
   });
 
   it('lists every error code, lint rule and entity kind of the contract', () => {
-    expect(ErrorCodeSchema.options).toHaveLength(23);
+    expect(ErrorCodeSchema.options).toHaveLength(27);
     expect(LintRuleSchema.options).toHaveLength(7);
     expect(EntityKindSchema.options).toHaveLength(13);
   });
@@ -300,6 +337,12 @@ describe('valid workflow types', () => {
       DomainEventSchema.safeParse({ type: 'added', entity: 'version', id: id(120) }).success,
     ).toBe(true);
   });
+
+  it('knows the M4 error codes', () => {
+    for (const code of ['INVALID_PROPOSAL', 'NOT_OPEN', 'CONFLICTS', 'NOTHING_TO_RELEASE']) {
+      expect(ErrorCodeSchema.safeParse(code).success).toBe(true);
+    }
+  });
 });
 
 describe('strict objects', () => {
@@ -312,6 +355,8 @@ describe('strict objects', () => {
     ['ImpactSummary', ImpactSummarySchema, impact],
     ['Decision', DecisionSchema, decision],
     ['Version', VersionSchema, version],
+    ['BoardNarrative', BoardNarrativeSchema, narrative],
+    ['GapLabel', GapLabelSchema, gapLabel],
     ['DomainEvent', DomainEventSchema, event],
     ['CommandError', CommandErrorSchema, commandError],
     ['LintIssue', LintIssueSchema, lintIssue],
@@ -337,6 +382,12 @@ describe('strict objects', () => {
       'source',
     );
     expectRejected(ProposalSchema, { ...proposal, impact: { ...impact, extra: [] } }, 'impact');
+    expectRejected(
+      BoardNarrativeSchema,
+      { ...narrative, author: { ...claude, userId: id(1) } },
+      'author',
+    );
+    expectRejected(GapLabelSchema, { ...gapLabel, author: { ...person, extra: 1 } }, 'author');
   });
 });
 
@@ -502,6 +553,14 @@ describe('ids, timestamps and numbers', () => {
     );
     expectRejected(DomainEventSchema, { ...event, id: 'abc' }, 'id');
     expectRejected(LintIssueSchema, { ...lintIssue, targetId: '' }, 'targetId');
+    expectRejected(
+      InvestigationSchema,
+      { ...investigation, journeyId: id(11).toLowerCase() },
+      'journeyId',
+    );
+    expectRejected(BoardNarrativeSchema, { ...narrative, journeyId: id(11).slice(1) }, 'journeyId');
+    expectRejected(GapLabelSchema, { ...gapLabel, gapId: '' }, 'gapId');
+    expectRejected(GapLabelSchema, { ...gapLabel, journeyId: 'abc' }, 'journeyId');
   });
 
   it('rejects a datetime without a timezone', () => {
@@ -509,8 +568,12 @@ describe('ids, timestamps and numbers', () => {
     expectRejected(SuggestionSchema, { ...suggestion, createdAt: naive }, 'createdAt');
     expectRejected(BranchSchema, { ...branch, createdAt: naive }, 'createdAt');
     expectRejected(InvestigationSchema, { ...investigation, dueAt: naive }, 'dueAt');
+    expectRejected(InvestigationSchema, { ...investigation, openedAt: naive }, 'openedAt');
+    expectRejected(ProposalSchema, { ...proposal, createdAt: naive }, 'createdAt');
     expectRejected(DecisionSchema, { ...decision, decidedAt: naive }, 'decidedAt');
     expectRejected(VersionSchema, { ...version, releasedAt: naive }, 'releasedAt');
+    expectRejected(BoardNarrativeSchema, { ...narrative, writtenAt: naive }, 'writtenAt');
+    expectRejected(GapLabelSchema, { ...gapLabel, labelledAt: naive }, 'labelledAt');
   });
 
   it.each([0, -1, 1.5, Number.NaN])('rejects the version number %s', (number) => {
@@ -588,5 +651,188 @@ describe('enums and literals', () => {
     expectRejected(LintIssueSchema, { ...lintIssue, severity: 'error' }, 'severity');
     expectRejected(LintIssueSchema, { ...lintIssue, targetKind: 'lane' }, 'targetKind');
     expectRejected(ConflictSchema, { ...conflict, kind: 'other' }, 'kind');
+  });
+});
+
+describe('proposals (D32)', () => {
+  it('names the limits of the contract', () => {
+    expect(MAX_PROPOSAL_TITLE_LENGTH).toBe(120);
+    expect(MAX_RATIONALE_LENGTH).toBe(20_000);
+    expect(MAX_PROPOSAL_COMMANDS).toBe(500);
+  });
+
+  it('needs a title and a creation time', () => {
+    expectRejected(ProposalSchema, without(proposal, 'title'), 'title');
+    expectRejected(ProposalSchema, without(proposal, 'createdAt'), 'createdAt');
+  });
+
+  it.each(['', '   ', '\n\t '])('rejects the blank title %j', (title) => {
+    expectRejected(ProposalSchema, { ...proposal, title }, 'title');
+  });
+
+  it('accepts a title of 120 characters and rejects one of 121', () => {
+    const title = 'a'.repeat(MAX_PROPOSAL_TITLE_LENGTH);
+    expect(ProposalSchema.safeParse({ ...proposal, title }).success).toBe(true);
+    expectRejected(ProposalSchema, { ...proposal, title: `${title}a` }, 'title');
+  });
+
+  it.each(['', '   ', '\n\t '])('rejects the blank rationale %j', (rationale) => {
+    expectRejected(ProposalSchema, { ...proposal, rationale }, 'rationale');
+  });
+
+  it('accepts a rationale of 20,000 characters and rejects one of 20,001', () => {
+    const rationale = 'a'.repeat(MAX_RATIONALE_LENGTH);
+    expect(ProposalSchema.safeParse({ ...proposal, rationale }).success).toBe(true);
+    expectRejected(ProposalSchema, { ...proposal, rationale: `${rationale}a` }, 'rationale');
+  });
+
+  it('accepts 500 commands and rejects 501', () => {
+    const [rename] = commands;
+    if (rename === undefined) {
+      throw new Error('The fixture has no commands.');
+    }
+    const list = (length: number): Command[] => Array.from({ length }, () => rename);
+    expect(
+      ProposalSchema.safeParse({ ...proposal, commands: list(MAX_PROPOSAL_COMMANDS) }).success,
+    ).toBe(true);
+    expectRejected(
+      ProposalSchema,
+      { ...proposal, commands: list(MAX_PROPOSAL_COMMANDS + 1) },
+      'commands',
+    );
+  });
+
+  it('needs at least one branch in a branches source', () => {
+    expect(
+      ProposalSchema.safeParse({
+        ...proposal,
+        source: { kind: 'branches', branchIds: [id(101), id(106)] },
+      }).success,
+    ).toBe(true);
+    expectRejected(
+      ProposalSchema,
+      { ...proposal, source: { kind: 'branches', branchIds: [] } },
+      'source.branchIds',
+    );
+  });
+
+  it('still accepts a proposal with no commands and no evidence', () => {
+    expect(
+      ProposalSchema.safeParse({
+        ...proposal,
+        source: { kind: 'person', userId: id(1) },
+        commands: [],
+        evidenceIds: [],
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('decisions (D32)', () => {
+  it.each(['', '   ', '\n\t '])('rejects the blank rationale %j', (rationale) => {
+    expectRejected(DecisionSchema, { ...decision, rationale }, 'rationale');
+  });
+
+  it('accepts a rationale of 20,000 characters and rejects one of 20,001', () => {
+    const rationale = 'a'.repeat(MAX_RATIONALE_LENGTH);
+    expect(DecisionSchema.safeParse({ ...decision, rationale }).success).toBe(true);
+    expectRejected(DecisionSchema, { ...decision, rationale: `${rationale}a` }, 'rationale');
+  });
+
+  it('needs at least one person in decidedBy', () => {
+    expectRejected(DecisionSchema, { ...decision, decidedBy: [] }, 'decidedBy');
+    expect(DecisionSchema.safeParse({ ...decision, decidedBy: [id(1), id(2)] }).success).toBe(true);
+  });
+});
+
+describe('investigations (D32)', () => {
+  it('names the limits of the contract', () => {
+    expect(MAX_HYPOTHESIS_LENGTH).toBe(2_000);
+    expect(MAX_OWNER_ROLE_LENGTH).toBe(120);
+  });
+
+  it('needs a journey and an opening time', () => {
+    expectRejected(InvestigationSchema, without(investigation, 'journeyId'), 'journeyId');
+    expectRejected(InvestigationSchema, without(investigation, 'openedAt'), 'openedAt');
+  });
+
+  it.each(['', '   ', '\n\t '])('rejects the blank hypothesis %j', (hypothesis) => {
+    expectRejected(InvestigationSchema, { ...investigation, hypothesis }, 'hypothesis');
+  });
+
+  it.each(['', '   ', '\n\t '])('rejects the blank owner role %j', (ownerRole) => {
+    expectRejected(InvestigationSchema, { ...investigation, ownerRole }, 'ownerRole');
+  });
+
+  it('accepts a hypothesis of 2,000 characters and rejects one of 2,001', () => {
+    const hypothesis = 'a'.repeat(MAX_HYPOTHESIS_LENGTH);
+    expect(InvestigationSchema.safeParse({ ...investigation, hypothesis }).success).toBe(true);
+    expectRejected(
+      InvestigationSchema,
+      { ...investigation, hypothesis: `${hypothesis}a` },
+      'hypothesis',
+    );
+  });
+
+  it('accepts an owner role of 120 characters and rejects one of 121', () => {
+    const ownerRole = 'a'.repeat(MAX_OWNER_ROLE_LENGTH);
+    expect(InvestigationSchema.safeParse({ ...investigation, ownerRole }).success).toBe(true);
+    expectRejected(
+      InvestigationSchema,
+      { ...investigation, ownerRole: `${ownerRole}a` },
+      'ownerRole',
+    );
+  });
+
+  it('keeps gapId, elementId and dueAt optional', () => {
+    const bare = without(without(without(investigation, 'gapId'), 'elementId'), 'dueAt');
+    expect(InvestigationSchema.parse(bare)).toStrictEqual(bare);
+  });
+});
+
+describe('board narratives and gap labels (D33)', () => {
+  it('names the limits of the contract', () => {
+    expect(MAX_NARRATIVE_LENGTH).toBe(4_000);
+    expect(MAX_GAP_LABEL_LENGTH).toBe(60);
+  });
+
+  it.each(['', '   ', '\n\t '])('rejects the blank narrative text %j', (text) => {
+    expectRejected(BoardNarrativeSchema, { ...narrative, text }, 'text');
+  });
+
+  it('accepts a narrative of 4,000 characters and rejects one of 4,001', () => {
+    const text = 'a'.repeat(MAX_NARRATIVE_LENGTH);
+    expect(BoardNarrativeSchema.safeParse({ ...narrative, text }).success).toBe(true);
+    expectRejected(BoardNarrativeSchema, { ...narrative, text: `${text}a` }, 'text');
+  });
+
+  it.each(['', '   ', '\n\t '])('rejects the blank gap label %j', (label) => {
+    expectRejected(GapLabelSchema, { ...gapLabel, label }, 'label');
+  });
+
+  it('accepts a gap label of 60 characters and rejects one of 61', () => {
+    const label = 'a'.repeat(MAX_GAP_LABEL_LENGTH);
+    expect(GapLabelSchema.safeParse({ ...gapLabel, label }).success).toBe(true);
+    expectRejected(GapLabelSchema, { ...gapLabel, label: `${label}a` }, 'label');
+  });
+
+  it('takes a person or Claude as the author, and rejects anything else', () => {
+    expect(BoardNarrativeSchema.safeParse({ ...narrative, author: person }).success).toBe(true);
+    expect(GapLabelSchema.safeParse({ ...gapLabel, author: person }).success).toBe(true);
+    expectRejected(
+      BoardNarrativeSchema,
+      { ...narrative, author: { kind: 'robot' } },
+      'author.kind',
+    );
+    expectRejected(GapLabelSchema, { ...gapLabel, author: undefined }, 'author');
+  });
+
+  it('rejects missing fields', () => {
+    for (const key of ['journeyId', 'text', 'author', 'writtenAt']) {
+      expectRejected(BoardNarrativeSchema, without(narrative, key), key);
+    }
+    for (const key of ['gapId', 'journeyId', 'label', 'author', 'labelledAt']) {
+      expectRejected(GapLabelSchema, without(gapLabel, key), key);
+    }
   });
 });

@@ -13,6 +13,11 @@ export const LogEntrySchema = z.strictObject({
   targetSeq: PositiveIntSchema.nullable(), // undo: the entry it undoes; redo: the undo entry it reverses
   commands: z.array(AnyCommandSchema),
   inverse: z.array(AnyCommandSchema), // what undoes this entry, in the order to apply it
-  // D25: only on the entries that apply an accepted suggestion.
-  source: z.strictObject({ kind: z.literal('suggestion'), suggestionId: IdSchema }).optional(),
+  // D25: on the entries that apply an accepted suggestion. D32: and on the two a merge writes.
+  source: z
+    .discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('suggestion'), suggestionId: IdSchema }),
+      z.strictObject({ kind: z.literal('decision'), decisionId: IdSchema }),
+    ])
+    .optional(),
 });

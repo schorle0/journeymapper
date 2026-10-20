@@ -86,7 +86,7 @@ type ErrorCode = /* MCP-CONTRACT 3.1, plus: */ 'INVALID_BRANCH' | 'NO_VERSION' |
 
 `applyToWorkspace` handles `releaseVersion` with `journeyId: null`, like the other workspace commands:
 
-- Rejects: `INVALID_COMMAND` from the schema; `NOT_FOUND` when the journey doesn't exist; `DUPLICATE_ID` when the id is any service's, journey's or version's; `INVALID_COMMAND` when `number` isn't 1, or the journey already has a version: `"<journey>" already has version 1. Later versions come from a recorded decision.`
+- Rejects: `INVALID_COMMAND` from the schema; `NOT_FOUND` when the journey doesn't exist; `DUPLICATE_ID` when the id is any service's, journey's or version's; `INVALID_COMMAND` when `number` isn't 1, or the journey already has a version: `"<journey>" already has version 1. Later versions come from a recorded decision.` (M4 replaces this number rule with DECISION-CONTRACT 2.2: the next number, and a decision for every version after 1.)
 - Effect: `versions[id] = { ...version, snapshot: <the journey's draft as it is now> }`. The draft doesn't change. Event: `{ type: 'added', entity: 'version', id }` (`EntityKind` gains `version`).
 - Inverse: none (workspace commands can't be undone).
 - Invariant: a version, once in `versions`, never changes. `replayLog` rebuilds versions like everything else.

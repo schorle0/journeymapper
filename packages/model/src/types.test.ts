@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import {
   ActorSchema,
   AgentBindingSchema,
+  BoardNarrativeSchema,
   BranchSchema,
   CommandErrorSchema,
   ConflictSchema,
@@ -17,6 +18,7 @@ import {
   EvidenceSchema,
   EvidenceStrengthSchema,
   FreshnessSchema,
+  GapLabelSchema,
   GapSchema,
   HardLimitSchema,
   ImpactSummarySchema,
@@ -35,14 +37,17 @@ import {
   OutcomeSchema,
   ProposalSchema,
   PurposeSchema,
+  ReleaseVersionCommandSchema,
   ServiceSchema,
   StageSchema,
   SuggestionSchema,
   VersionSchema,
 } from './schemas/index.js';
+import type { CommandOf } from './schemas/index.js';
 import type {
   Actor,
   AgentBinding,
+  BoardNarrative,
   Branch,
   CommandError,
   Conflict,
@@ -57,6 +62,7 @@ import type {
   EvidenceStrength,
   Freshness,
   Gap,
+  GapLabel,
   HardLimit,
   Id,
   ImpactSummary,
@@ -157,6 +163,70 @@ describe('schemas match the hand-written types', () => {
     >();
     expectTypeOf<Branch['account']>().toEqualTypeOf<{ text: string; stageId?: Id }>();
     expectTypeOf<z.infer<typeof BranchSchema>['account']>().toEqualTypeOf<Branch['account']>();
+  });
+
+  it('proposals, decisions and investigations: D32 adds four fields', () => {
+    expectTypeOf<Proposal['title']>().toEqualTypeOf<string>();
+    expectTypeOf<Proposal['createdAt']>().toEqualTypeOf<string>();
+    expectTypeOf<Investigation['journeyId']>().toEqualTypeOf<Id>();
+    expectTypeOf<Investigation['openedAt']>().toEqualTypeOf<string>();
+    expectTypeOf<z.infer<typeof ProposalSchema>['title']>().toEqualTypeOf<string>();
+    expectTypeOf<z.infer<typeof ProposalSchema>['createdAt']>().toEqualTypeOf<string>();
+    expectTypeOf<z.infer<typeof InvestigationSchema>['journeyId']>().toEqualTypeOf<Id>();
+    expectTypeOf<z.infer<typeof InvestigationSchema>['openedAt']>().toEqualTypeOf<string>();
+    expectTypeOf<Proposal['source']>().toEqualTypeOf<
+      { kind: 'branches'; branchIds: Id[] } | { kind: 'assistant' } | { kind: 'person'; userId: Id }
+    >();
+    expectTypeOf<z.infer<typeof ProposalSchema>['source']>().toEqualTypeOf<Proposal['source']>();
+    expectTypeOf<Decision['decidedBy']>().toEqualTypeOf<Id[]>();
+  });
+
+  it('log entries: D32 adds the decision source', () => {
+    expectTypeOf<LogEntry['source']>().toEqualTypeOf<
+      { kind: 'suggestion'; suggestionId: Id } | { kind: 'decision'; decisionId: Id } | undefined
+    >();
+    expectTypeOf<z.infer<typeof LogEntrySchema>['source']>().toEqualTypeOf<LogEntry['source']>();
+  });
+
+  it('board narratives and gap labels: D33 adds two records', () => {
+    expectTypeOf<z.infer<typeof BoardNarrativeSchema>>().toEqualTypeOf<BoardNarrative>();
+    expectTypeOf<z.infer<typeof GapLabelSchema>>().toEqualTypeOf<GapLabel>();
+    expectTypeOf<BoardNarrative>().toEqualTypeOf<{
+      journeyId: Id;
+      text: string;
+      author: Actor;
+      writtenAt: string;
+    }>();
+    expectTypeOf<GapLabel>().toEqualTypeOf<{
+      gapId: Id;
+      journeyId: Id;
+      label: string;
+      author: Actor;
+      labelledAt: string;
+    }>();
+  });
+
+  it('releaseVersion: M4 adds the decision that releases a later version', () => {
+    expectTypeOf<CommandOf<'releaseVersion'>>().toEqualTypeOf<{
+      type: 'releaseVersion';
+      version: {
+        id: Id;
+        journeyId: Id;
+        number: number;
+        note: string;
+        releasedAt: string;
+        decisionId?: Id;
+      };
+    }>();
+    expectTypeOf<z.infer<typeof ReleaseVersionCommandSchema>>().toEqualTypeOf<
+      CommandOf<'releaseVersion'>
+    >();
+  });
+
+  it('error codes: M4 adds four', () => {
+    expectTypeOf<
+      Extract<ErrorCode, 'INVALID_PROPOSAL' | 'NOT_OPEN' | 'CONFLICTS' | 'NOTHING_TO_RELEASE'>
+    >().toEqualTypeOf<'INVALID_PROPOSAL' | 'NOT_OPEN' | 'CONFLICTS' | 'NOTHING_TO_RELEASE'>();
   });
 
   it('error codes and entity kinds: M3 adds three codes and the version entity', () => {

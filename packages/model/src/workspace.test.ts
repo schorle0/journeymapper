@@ -268,15 +268,23 @@ describe('createJourney', () => {
   });
 });
 
-// --- Versions (BRANCH-CONTRACT 2.2) -------------------------------------------------------------
+// --- Versions (BRANCH-CONTRACT 2.2, DECISION-CONTRACT 2.2) -------------------------------------
 
 const VERSION_ID = fixtureId(900);
+const VERSION_2_ID = fixtureId(901);
+const VERSION_3_ID = fixtureId(902);
+const DECISION_2_ID = fixtureId(950);
+const DECISION_3_ID = fixtureId(951);
 const RELEASED_AT = '2026-10-20T09:00:00.000Z';
 
-type ReleasePayload = Pick<Version, 'id' | 'journeyId' | 'number' | 'note' | 'releasedAt'>;
+type ReleasePayload = Pick<
+  Version,
+  'id' | 'journeyId' | 'number' | 'note' | 'releasedAt' | 'decisionId'
+>;
 
+/** A releaseVersion command; `decisionId` is on the command only when it is given. */
 function releaseOf(overrides: Partial<ReleasePayload> = {}): AnyCommand {
-  const { id, journeyId, number, note, releasedAt } = {
+  const { id, journeyId, number, note, releasedAt, decisionId } = {
     id: VERSION_ID,
     journeyId: J1,
     number: 1,
@@ -284,11 +292,28 @@ function releaseOf(overrides: Partial<ReleasePayload> = {}): AnyCommand {
     releasedAt: RELEASED_AT,
     ...overrides,
   };
-  return { type: 'releaseVersion', version: { id, journeyId, number, note, releasedAt } };
+  return {
+    type: 'releaseVersion',
+    version: {
+      id,
+      journeyId,
+      number,
+      note,
+      releasedAt,
+      ...(decisionId === undefined ? {} : { decisionId }),
+    },
+  };
 }
 
-const ALREADY_HAS_VERSION_1 =
-  '"Hospital discharge" already has version 1. Later versions come from a recorded decision.';
+/** Version 2 of J1 (or the given number), released by decision 2. */
+function laterReleaseOf(
+  number: number,
+  id: Id,
+  decisionId: Id,
+  overrides: Partial<ReleasePayload> = {},
+): AnyCommand {
+  return releaseOf({ id, number, decisionId, note: `Version ${number}`, ...overrides });
+}
 
 describe('releaseVersion', () => {
   // One journey with a stage and a lane; nothing released yet.
@@ -442,7 +467,7 @@ describe('releaseVersion', () => {
     });
   });
 
-  it('rejects a second version of the journey with the contract message', () => {
+  it('rejects a second release of number 1, and says the next version is 2', () => {
     const result = applyToWorkspace(
       released,
       null,
@@ -451,40 +476,29 @@ describe('releaseVersion', () => {
     );
     expect(result).toStrictEqual({
       ok: false,
-      error: { code: 'INVALID_COMMAND', message: ALREADY_HAS_VERSION_1 },
+      error: {
+        code: 'INVALID_COMMAND',
+        message: 'The next version of "Hospital discharge" is 2, not 1.',
+      },
       index: 0,
     });
   });
 
-  it('says the same when the second release asks for number 2', () => {
-    const result = applyToWorkspace(
-      released,
-      null,
-      [releaseOf({ id: fixtureId(901), number: 2 })],
-      fixedActor,
-    );
-    expect(result).toStrictEqual({
-      ok: false,
-      error: { code: 'INVALID_COMMAND', message: ALREADY_HAS_VERSION_1 },
-      index: 0,
-    });
-  });
-
-  it('rejects a first version that is not number 1, and says the first version is number 1', () => {
+  it('rejects a first version that is not number 1, and says the next version is 1', () => {
     for (const number of [2, 3, 10]) {
       const result = applyToWorkspace(W, null, [releaseOf({ number })], fixedActor);
       expect(result).toStrictEqual({
         ok: false,
         error: {
           code: 'INVALID_COMMAND',
-          message: `The first version of "Hospital discharge" is number 1, not ${number}. Release it as version 1.`,
+          message: `The next version of "Hospital discharge" is 1, not ${number}.`,
         },
         index: 0,
       });
     }
   });
 
-  it('checks in order: schema, journey, id, then the number and the existing version', () => {
+  it('checks in order: schema, journey, id, number, then decision', () => {
     // No journey and a taken id: the missing journey comes first.
     expect(
       codeOf(
@@ -498,6 +512,20 @@ describe('releaseVersion', () => {
     ).toBe('NOT_FOUND');
     // A taken id and a bad number: the taken id comes first.
     expect(codeOf(applyToWorkspace(W, null, [releaseOf({ id: J1, number: 5 })], fixedActor))).toBe(
+      'DUPLICATE_ID',
+    );
+    // A bad number and a missing decision: the number comes first.
+    const numberFirst = applyToWorkspace(
+      released,
+      null,
+      [releaseOf({ id: VERSION_2_ID, number: 5 })],
+      fixedActor,
+    );
+    expect(numberFirst.ok ? '' : numberFirst.error.message).toBe(
+      'The next version of "Hospital discharge" is 2, not 5.',
+    );
+    // A taken id and a missing decision: the taken id comes first.
+    expect(codeOf(applyToWorkspace(released, null, [releaseOf({ number: 2 })], fixedActor))).toBe(
       'DUPLICATE_ID',
     );
     // A bad number and a blank note: the schema comes first.
@@ -526,7 +554,10 @@ describe('releaseVersion', () => {
     );
     expect(result).toStrictEqual({
       ok: false,
-      error: { code: 'INVALID_COMMAND', message: ALREADY_HAS_VERSION_1 },
+      error: {
+        code: 'INVALID_COMMAND',
+        message: 'The next version of "Hospital discharge" is 2, not 1.',
+      },
       index: 1,
     });
     expect(W.versions).toStrictEqual({});
@@ -535,11 +566,11 @@ describe('releaseVersion', () => {
   it('releases a journey created in the same entry, and each journey on its own', () => {
     const state = mustApplyEntry(W, null, [
       createJourney(J2, 'Medication reconciliation'),
-      releaseOf({ id: fixtureId(901), journeyId: J2 }),
+      releaseOf({ id: VERSION_2_ID, journeyId: J2 }),
       releaseOf(),
     ]);
-    expect(Object.keys(state.versions)).toStrictEqual([fixtureId(901), VERSION_ID]);
-    expect(state.versions[fixtureId(901)]?.snapshot).toStrictEqual(state.journeys[J2]?.draft);
+    expect(Object.keys(state.versions)).toStrictEqual([VERSION_2_ID, VERSION_ID]);
+    expect(state.versions[VERSION_2_ID]?.snapshot).toStrictEqual(state.journeys[J2]?.draft);
     expect(state.versions[VERSION_ID]?.snapshot).toStrictEqual(draft);
   });
 
@@ -547,6 +578,281 @@ describe('releaseVersion', () => {
     const state = mustApplyEntry(released, null, [createJourney(J2, 'Medication reconciliation')]);
     expect(state.versions).toBe(released.versions);
     expect(state.journeys[J2]).toBeDefined();
+  });
+});
+
+describe('releaseVersion: later versions (DECISION-CONTRACT 2.2)', () => {
+  const W = workspaceWith([
+    { id: J1, name: 'Hospital discharge' },
+    { id: J2, name: 'Medication reconciliation' },
+  ]);
+  const v1 = deepFreeze(mustApplyEntry(W, null, [releaseOf()]));
+  // Version 1, then a change to the draft, then version 2 by decision 2.
+  const afterChange = deepFreeze(
+    mustApplyEntry(v1, J1, [
+      { type: 'renameStage', stageId: fixtureId(500), name: 'Renamed for version 2' },
+      plain(0, 700),
+    ]),
+  );
+  const v2 = deepFreeze(
+    mustApplyEntry(afterChange, null, [laterReleaseOf(2, VERSION_2_ID, DECISION_2_ID)]),
+  );
+
+  const rejectionOf = (
+    state: WorkspaceState,
+    command: AnyCommand,
+  ): { code: string; message: string } | undefined => {
+    const result = applyToWorkspace(state, null, [command], fixedActor);
+    return result.ok ? undefined : result.error;
+  };
+
+  it('releases version 2 with the decision, and has no inverse', () => {
+    const result = applyToWorkspace(
+      afterChange,
+      null,
+      [laterReleaseOf(2, VERSION_2_ID, DECISION_2_ID)],
+      fixedActor,
+    );
+    expect(result).toStrictEqual({
+      ok: true,
+      state: {
+        services: afterChange.services,
+        journeys: afterChange.journeys,
+        versions: {
+          ...afterChange.versions,
+          [VERSION_2_ID]: {
+            id: VERSION_2_ID,
+            journeyId: J1,
+            number: 2,
+            snapshot: afterChange.journeys[J1]?.draft,
+            note: 'Version 2',
+            decisionId: DECISION_2_ID,
+            releasedAt: RELEASED_AT,
+          },
+        },
+      },
+      events: [{ type: 'added', entity: 'version', id: VERSION_2_ID }],
+      inverse: [],
+    });
+  });
+
+  it('releases version 3 with its own decision', () => {
+    const v3 = mustApplyEntry(v2, null, [laterReleaseOf(3, VERSION_3_ID, DECISION_3_ID)]);
+    expect(journeyVersions(v3, J1).map((version) => version.number)).toStrictEqual([1, 2, 3]);
+    expect(v3.versions[VERSION_3_ID]?.decisionId).toBe(DECISION_3_ID);
+    expect(officialVersion(v3, J1)).toBe(v3.versions[VERSION_3_ID]);
+  });
+
+  it('keeps no decisionId key on version 1, and the decisionId on a later one', () => {
+    expect(Object.hasOwn(v2.versions[VERSION_ID] ?? {}, 'decisionId')).toBe(false);
+    expect(v2.versions[VERSION_2_ID]?.decisionId).toBe(DECISION_2_ID);
+    for (const version of Object.values(v2.versions)) {
+      expect(VersionSchema.safeParse(version).success).toBe(true);
+    }
+  });
+
+  it("takes the draft as it is now as the snapshot, which is not version 1's", () => {
+    const snapshot = v2.versions[VERSION_2_ID]?.snapshot;
+    expect(snapshot).toStrictEqual(afterChange.journeys[J1]?.draft);
+    expect(snapshot).not.toBe(afterChange.journeys[J1]?.draft);
+    expect(snapshot).not.toStrictEqual(v2.versions[VERSION_ID]?.snapshot);
+    expect(snapshot?.stages[fixtureId(500)]?.name).toBe('Renamed for version 2');
+    expect(Object.keys(snapshot?.elements ?? {})).toStrictEqual([fixtureId(700)]);
+  });
+
+  it('leaves the draft, the records, the services and the earlier versions exactly as they were', () => {
+    expect(v2.journeys).toBe(afterChange.journeys);
+    expect(v2.services).toBe(afterChange.services);
+    expect(v2.versions[VERSION_ID]).toBe(afterChange.versions[VERSION_ID]);
+    expect(v2.versions[VERSION_ID]?.snapshot.stages[fixtureId(500)]?.name).toBe('Only stage');
+    expect(Object.keys(v2.versions[VERSION_ID]?.snapshot.elements ?? {})).toStrictEqual([]);
+  });
+
+  it('never changes an earlier version when later ones are released or the draft moves on', () => {
+    const before = JSON.parse(JSON.stringify(v2.versions)) as unknown;
+    const moved = mustApplyEntry(v2, J1, [
+      { type: 'renameStage', stageId: fixtureId(500), name: 'Renamed again' },
+    ]);
+    const v3 = mustApplyEntry(moved, null, [laterReleaseOf(3, VERSION_3_ID, DECISION_3_ID)]);
+    expect(v3.versions[VERSION_ID]).toBe(v2.versions[VERSION_ID]);
+    expect(v3.versions[VERSION_2_ID]).toBe(v2.versions[VERSION_2_ID]);
+    expect({
+      [VERSION_ID]: v3.versions[VERSION_ID],
+      [VERSION_2_ID]: v3.versions[VERSION_2_ID],
+    }).toStrictEqual(before);
+    expect(v3.versions[VERSION_3_ID]?.snapshot.stages[fixtureId(500)]?.name).toBe('Renamed again');
+  });
+
+  it('does not check that the decision exists: decisions live in the store', () => {
+    const result = applyToWorkspace(
+      afterChange,
+      null,
+      [laterReleaseOf(2, VERSION_2_ID, fixtureId(999))],
+      fixedActor,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('numbers each journey on its own', () => {
+    const both = mustApplyEntry(v2, null, [releaseOf({ id: VERSION_3_ID, journeyId: J2 })]);
+    expect(officialVersion(both, J1)?.number).toBe(2);
+    expect(officialVersion(both, J2)?.number).toBe(1);
+    expect(
+      rejectionOf(both, laterReleaseOf(3, fixtureId(903), DECISION_3_ID, { journeyId: J2 })),
+    ).toStrictEqual({
+      code: 'INVALID_COMMAND',
+      message: 'The next version of "Medication reconciliation" is 2, not 3.',
+    });
+  });
+
+  it('releases version 1 and version 2 in one entry', () => {
+    const state = mustApplyEntry(W, null, [
+      releaseOf(),
+      laterReleaseOf(2, VERSION_2_ID, DECISION_2_ID),
+    ]);
+    expect(journeyVersions(state, J1).map((version) => version.number)).toStrictEqual([1, 2]);
+    expect(state.versions[VERSION_2_ID]?.snapshot).toStrictEqual(
+      state.versions[VERSION_ID]?.snapshot,
+    );
+  });
+
+  describe('rejects a number that is not the next one', () => {
+    it('says what the next version is, with the contract words', () => {
+      expect(rejectionOf(v2, laterReleaseOf(5, VERSION_3_ID, DECISION_3_ID))).toStrictEqual({
+        code: 'INVALID_COMMAND',
+        message: 'The next version of "Hospital discharge" is 3, not 5.',
+      });
+    });
+
+    it.each([
+      [1, 'is 3, not 1'],
+      [2, 'is 3, not 2'],
+      [4, 'is 3, not 4'],
+      [10, 'is 3, not 10'],
+    ])('after version 2, number %i: %s', (number, words) => {
+      const result = applyToWorkspace(
+        v2,
+        null,
+        [laterReleaseOf(number, VERSION_3_ID, DECISION_3_ID)],
+        fixedActor,
+      );
+      expect(result).toStrictEqual({
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `The next version of "Hospital discharge" ${words}.`,
+        },
+        index: 0,
+      });
+    });
+
+    it('says so before it asks for a decision, and before it says there must be none', () => {
+      expect(rejectionOf(v2, releaseOf({ id: VERSION_3_ID, number: 5 }))?.message).toBe(
+        'The next version of "Hospital discharge" is 3, not 5.',
+      );
+      expect(rejectionOf(W, laterReleaseOf(3, VERSION_3_ID, DECISION_3_ID))?.message).toBe(
+        'The next version of "Hospital discharge" is 1, not 3.',
+      );
+      expect(rejectionOf(v1, laterReleaseOf(1, VERSION_3_ID, DECISION_3_ID))?.message).toBe(
+        'The next version of "Hospital discharge" is 2, not 1.',
+      );
+    });
+  });
+
+  describe('version 1 is released without a decision', () => {
+    it('rejects a decision on version 1 with the contract words', () => {
+      const result = applyToWorkspace(
+        W,
+        null,
+        [laterReleaseOf(1, VERSION_ID, DECISION_2_ID)],
+        fixedActor,
+      );
+      expect(result).toStrictEqual({
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: 'Version 1 of "Hospital discharge" is released without a decision.',
+        },
+        index: 0,
+      });
+    });
+
+    it('names the journey it is about', () => {
+      expect(
+        rejectionOf(W, laterReleaseOf(1, VERSION_ID, DECISION_2_ID, { journeyId: J2 }))?.message,
+      ).toBe('Version 1 of "Medication reconciliation" is released without a decision.');
+    });
+  });
+
+  describe('every later version needs the decision that releases it', () => {
+    it('rejects version 2 without a decision with the contract words', () => {
+      const result = applyToWorkspace(
+        v1,
+        null,
+        [releaseOf({ id: VERSION_2_ID, number: 2 })],
+        fixedActor,
+      );
+      expect(result).toStrictEqual({
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: 'Version 2 of "Hospital discharge" needs the decision that releases it.',
+        },
+        index: 0,
+      });
+    });
+
+    it('rejects version 3 without a decision, with its own number', () => {
+      expect(rejectionOf(v2, releaseOf({ id: VERSION_3_ID, number: 3 }))).toStrictEqual({
+        code: 'INVALID_COMMAND',
+        message: 'Version 3 of "Hospital discharge" needs the decision that releases it.',
+      });
+    });
+  });
+
+  it('rejects a malformed decision id through the schema', () => {
+    for (const decisionId of ['not-an-id', '', fixtureId(950).toLowerCase()]) {
+      const result = applyToWorkspace(
+        v1,
+        null,
+        [laterReleaseOf(2, VERSION_2_ID, decisionId)],
+        fixedActor,
+      );
+      expect(codeOf(result)).toBe('INVALID_COMMAND');
+      expect(result.ok ? '' : result.error.message).toContain('version.decisionId');
+    }
+  });
+
+  it('checks the journey, then the id, before the number and the decision', () => {
+    expect(
+      rejectionOf(v2, laterReleaseOf(9, VERSION_3_ID, DECISION_3_ID, { journeyId: fixtureId(999) }))
+        ?.code,
+    ).toBe('NOT_FOUND');
+    expect(rejectionOf(v2, laterReleaseOf(9, VERSION_2_ID, DECISION_3_ID))?.code).toBe(
+      'DUPLICATE_ID',
+    );
+    expect(rejectionOf(v2, releaseOf({ id: VERSION_2_ID, number: 9 }))?.code).toBe('DUPLICATE_ID');
+  });
+
+  it('is all or nothing within an entry', () => {
+    const result = applyToWorkspace(
+      v1,
+      null,
+      [
+        laterReleaseOf(2, VERSION_2_ID, DECISION_2_ID),
+        laterReleaseOf(2, VERSION_3_ID, DECISION_3_ID),
+      ],
+      fixedActor,
+    );
+    expect(result).toStrictEqual({
+      ok: false,
+      error: {
+        code: 'INVALID_COMMAND',
+        message: 'The next version of "Hospital discharge" is 3, not 2.',
+      },
+      index: 1,
+    });
+    expect(Object.keys(v1.versions)).toStrictEqual([VERSION_ID]);
   });
 });
 
@@ -584,7 +890,7 @@ describe('officialVersion and journeyVersions', () => {
   });
 
   it('finds the highest number as the official version, and lists by number ascending', () => {
-    // The command allows only number 1, so the others are built by hand, newest first.
+    // Built by hand, out of order, so the sort is what puts them right.
     const v1 = versionOf(fixtureId(901), J1, 1);
     const v2 = versionOf(fixtureId(902), J1, 2);
     const v3 = versionOf(fixtureId(903), J1, 3);
@@ -978,6 +1284,69 @@ describe('replayLog', () => {
     // Replaying only up to the release gives the same version, and none before it.
     expect(replayLog(log.entries.slice(0, 2)).versions).toStrictEqual({});
     expect(replayLog(log.entries.slice(0, 3)).versions).toStrictEqual({ [VERSION_ID]: version });
+  });
+
+  it('rebuilds versions 1 to 3 with their decisions, each with the draft of its moment', () => {
+    const log = new TestLog();
+    log.do(null, [createService, createJourney(J1, 'Hospital discharge')]); // 1
+    log.do(J1, [...smallJourneyCommands.slice(0, 6)]); // 2
+    log.do(null, [releaseOf()]); // 3: version 1
+    log.do(J1, [...smallJourneyCommands.slice(6, 9)]); // 4
+    log.do(null, [laterReleaseOf(2, VERSION_2_ID, DECISION_2_ID)]); // 5: version 2
+    log.do(J1, [...smallJourneyCommands.slice(9)]); // 6
+    log.do(J1, [{ type: 'renameStage', stageId: IDS.stages.goHome, name: 'Home' }]); // 7
+    log.do(null, [laterReleaseOf(3, VERSION_3_ID, DECISION_3_ID)]); // 8: version 3
+    log.do(J1, [{ type: 'renameStage', stageId: IDS.stages.arrive, name: 'Arrival' }]); // 9
+
+    const replayed = replayLog(log.entries);
+    expect(replayed).toStrictEqual(log.state);
+    expect(journeyVersions(replayed, J1).map((version) => version.number)).toStrictEqual([1, 2, 3]);
+    expect(journeyVersions(replayed, J1).map((version) => version.decisionId)).toStrictEqual([
+      undefined,
+      DECISION_2_ID,
+      DECISION_3_ID,
+    ]);
+    expect(Object.hasOwn(replayed.versions[VERSION_ID] ?? {}, 'decisionId')).toBe(false);
+    expect(officialVersion(replayed, J1)).toStrictEqual(replayed.versions[VERSION_3_ID]);
+
+    // Each version is the draft as it was when it was released, and none is the draft now.
+    for (const [id, upTo] of [
+      [VERSION_ID, 3],
+      [VERSION_2_ID, 5],
+      [VERSION_3_ID, 8],
+    ] as const) {
+      expect(replayed.versions[id]?.snapshot).toStrictEqual(
+        replayLog(log.entries.slice(0, upTo)).journeys[J1]?.draft,
+      );
+      expect(replayed.versions[id]?.snapshot).not.toStrictEqual(replayed.journeys[J1]?.draft);
+    }
+
+    // Replaying a prefix gives the versions released so far, and later ones never change them.
+    const afterOne = replayLog(log.entries.slice(0, 3));
+    const afterTwo = replayLog(log.entries.slice(0, 5));
+    expect(Object.keys(afterOne.versions)).toStrictEqual([VERSION_ID]);
+    expect(Object.keys(afterTwo.versions)).toStrictEqual([VERSION_ID, VERSION_2_ID]);
+    expect(replayed.versions[VERSION_ID]).toStrictEqual(afterOne.versions[VERSION_ID]);
+    expect(replayed.versions[VERSION_2_ID]).toStrictEqual(afterTwo.versions[VERSION_2_ID]);
+  });
+
+  it("ignores an entry's source, so the entries a merge writes replay like any others", () => {
+    const log = new TestLog();
+    log.do(null, [createService, createJourney(J1, 'Hospital discharge')]);
+    log.do(J1, [...smallJourneyCommands.slice(0, 6)]);
+    log.do(null, [releaseOf()]);
+    log.do(J1, [...smallJourneyCommands.slice(6)]);
+    log.do(null, [laterReleaseOf(2, VERSION_2_ID, DECISION_2_ID)]);
+
+    const sourced = log.entries.map((entry, index) =>
+      index >= 3
+        ? { ...entry, source: { kind: 'decision', decisionId: DECISION_2_ID } as const }
+        : entry,
+    );
+    for (const entry of sourced) {
+      expect(LogEntrySchema.safeParse(entry).success).toBe(true);
+    }
+    expect(replayLog(sourced)).toStrictEqual(log.state);
   });
 
   it('throws an error naming the entry that does not apply', () => {

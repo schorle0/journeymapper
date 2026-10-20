@@ -210,8 +210,15 @@ export function historyLabel(entry: LogEntry): string {
 /**
  * The line that says where a change came from, when it came from somewhere other than the
  * person's own edit: "From Claude's suggestion" for an entry that applies an accepted suggestion
- * (D25), else null.
+ * (D25), "From a merged proposal" for one a merge wrote (D32), else null.
  */
 export function historySource(entry: LogEntry): string | null {
-  return entry.source?.kind === 'suggestion' ? "From Claude's suggestion" : null;
+  switch (entry.source?.kind) {
+    case 'suggestion':
+      return "From Claude's suggestion";
+    case 'decision':
+      return 'From a merged proposal';
+    default:
+      return null;
+  }
 }

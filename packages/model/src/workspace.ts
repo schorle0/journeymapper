@@ -33,7 +33,7 @@ import type {
 // The workspace reducer (contract sections 2, 3.6, 4 rules 12 and 13, and 10): it applies one
 // log entry's commands to the whole workspace, replays a log, and finds what undo and redo
 // would act on. M3 adds versions (BRANCH-CONTRACT 2.2): `releaseVersion`, and the two helpers
-// that read a journey's versions.
+// that read a journey's versions. M4 lets `releaseVersion` release later versions.
 
 /** The default gap threshold of a new journey: three branches make a gap worth a proposal. */
 const DEFAULT_GAP_THRESHOLD = 3;
@@ -151,12 +151,14 @@ function createJourney(state: WorkspaceState, cmd: CommandOf<'createJourney'>): 
 }
 
 /**
- * Releases the journey's draft as a version (BRANCH-CONTRACT 2.2). In M3 only version 1 exists,
- * released straight from the draft (D27); later versions come from decisions. The version holds
- * its own deep copy of the draft, so nothing that happens to the draft afterwards reaches it.
+ * Releases the journey's draft as a version (BRANCH-CONTRACT 2.2, DECISION-CONTRACT 2.2). Version
+ * 1 is released straight from the draft (D27); every later version is the next number and names
+ * the decision that releases it. The model doesn't check that the decision exists: decisions
+ * live in the store, which writes both in one transaction. The version holds its own deep copy
+ * of the draft, so nothing that happens to the draft afterwards reaches it.
  */
 function releaseVersion(state: WorkspaceState, cmd: CommandOf<'releaseVersion'>): WorkspaceStep {
-  const { id, journeyId, number, note, releasedAt } = cmd.version;
+  const { id, journeyId, number, note, releasedAt, decisionId } = cmd.version;
   const journey = state.journeys[journeyId];
   if (journey === undefined) {
     return notFound('journey', journeyId);
@@ -169,16 +171,17 @@ function releaseVersion(state: WorkspaceState, cmd: CommandOf<'releaseVersion'>)
     );
   }
   const name = journey.draft.journey.name;
-  if (journeyVersions(state, journeyId).length > 0) {
-    return fail(
-      'INVALID_COMMAND',
-      `"${name}" already has version 1. Later versions come from a recorded decision.`,
-    );
+  const next = (officialVersion(state, journeyId)?.number ?? 0) + 1;
+  if (number !== next) {
+    return fail('INVALID_COMMAND', `The next version of "${name}" is ${next}, not ${number}.`);
   }
-  if (number !== 1) {
+  if (number === 1 && decisionId !== undefined) {
+    return fail('INVALID_COMMAND', `Version 1 of "${name}" is released without a decision.`);
+  }
+  if (number > 1 && decisionId === undefined) {
     return fail(
       'INVALID_COMMAND',
-      `The first version of "${name}" is number 1, not ${number}. Release it as version 1.`,
+      `Version ${number} of "${name}" needs the decision that releases it.`,
     );
   }
   const version: Version = {
@@ -187,6 +190,7 @@ function releaseVersion(state: WorkspaceState, cmd: CommandOf<'releaseVersion'>)
     number,
     snapshot: canonical(journey.draft),
     note,
+    ...(decisionId === undefined ? {} : { decisionId }),
     releasedAt,
   };
   return {

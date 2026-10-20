@@ -901,7 +901,7 @@ describe('workspace commands', () => {
   describe('releaseVersion', () => {
     const release = VALID.releaseVersion;
 
-    it('takes id, journeyId, number, note and releasedAt only', () => {
+    it('takes id, journeyId, number, note, releasedAt and an optional decisionId only', () => {
       expect(ReleaseVersionCommandSchema.parse(release)).toStrictEqual(release);
       expect(
         issuesOf(ReleaseVersionCommandSchema, {
@@ -912,9 +912,29 @@ describe('workspace commands', () => {
       expect(
         issuesOf(ReleaseVersionCommandSchema, {
           type: 'releaseVersion',
-          version: { ...release.version, decisionId: id(105) },
+          version: { ...release.version, extra: 1 },
         }),
       ).toEqual([{ path: 'version', code: 'unrecognized_keys' }]);
+    });
+
+    it('takes the decision that releases a later version, and keeps it as given', () => {
+      const later = {
+        type: 'releaseVersion',
+        version: { ...release.version, number: 2, decisionId: id(105) },
+      };
+      expect(ReleaseVersionCommandSchema.parse(later)).toStrictEqual(later);
+      expect(AnyCommandSchema.parse(later)).toStrictEqual(later);
+      expect(WorkspaceCommandSchema.parse(later)).toStrictEqual(later);
+    });
+
+    it('rejects a malformed decision id', () => {
+      for (const decisionId of [id(105).toLowerCase(), id(105).slice(1), '']) {
+        expectRejected(
+          ReleaseVersionCommandSchema,
+          { type: 'releaseVersion', version: { ...release.version, decisionId } },
+          'version.decisionId',
+        );
+      }
     });
 
     it.each(['id', 'journeyId', 'number', 'note', 'releasedAt'])('requires %s', (key) => {

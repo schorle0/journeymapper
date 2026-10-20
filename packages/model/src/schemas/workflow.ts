@@ -63,6 +63,10 @@ export const ErrorCodeSchema = z.enum([
   'INVALID_BRANCH',
   'NO_VERSION',
   'WRONG_STATUS',
+  'INVALID_PROPOSAL',
+  'NOT_OPEN',
+  'CONFLICTS',
+  'NOTHING_TO_RELEASE',
 ]);
 
 export const CommandErrorSchema = z.strictObject({
@@ -151,14 +155,22 @@ export const GapSchema = z.strictObject({
   branchIds: IdSetSchema,
 });
 
+/** The longest hypothesis an investigation can have (DECISION-CONTRACT 2.1). */
+export const MAX_HYPOTHESIS_LENGTH = 2_000;
+
+/** The longest owner role an investigation can have. */
+export const MAX_OWNER_ROLE_LENGTH = 120;
+
 export const InvestigationSchema = z.strictObject({
   id: IdSchema,
+  journeyId: IdSchema, // D32
   gapId: IdSchema.optional(),
   elementId: IdSchema.optional(),
-  hypothesis: z.string(),
-  ownerRole: z.string(),
+  hypothesis: NonBlankSchema.max(MAX_HYPOTHESIS_LENGTH),
+  ownerRole: NonBlankSchema.max(MAX_OWNER_ROLE_LENGTH),
   status: z.enum(['open', 'reporting', 'closed']),
   dueAt: IsoDateTimeSchema.optional(),
+  openedAt: IsoDateTimeSchema, // D32
 });
 
 // --- Spec types: proposals, decisions, versions ------------------------------------------------
@@ -173,28 +185,39 @@ export const ImpactSummarySchema = z.strictObject({
   conflicts: z.array(ConflictSchema),
 });
 
+/** The longest title a proposal can have (DECISION-CONTRACT 2.1). */
+export const MAX_PROPOSAL_TITLE_LENGTH = 120;
+
+/** The longest rationale a proposal or a decision can have. */
+export const MAX_RATIONALE_LENGTH = 20_000;
+
+/** The most commands a proposal can carry. */
+export const MAX_PROPOSAL_COMMANDS = 500;
+
 export const ProposalSchema = z.strictObject({
   id: IdSchema,
   journeyId: IdSchema,
   baseVersionId: IdSchema,
+  title: NonBlankSchema.max(MAX_PROPOSAL_TITLE_LENGTH), // D32
   source: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('branches'), branchIds: IdSetSchema }),
+    z.strictObject({ kind: z.literal('branches'), branchIds: IdSetSchema.min(1) }),
     z.strictObject({ kind: z.literal('assistant') }),
     z.strictObject({ kind: z.literal('person'), userId: IdSchema }),
   ]),
-  commands: z.array(CommandSchema),
-  rationale: z.string(),
+  commands: z.array(CommandSchema).max(MAX_PROPOSAL_COMMANDS),
+  rationale: NonBlankSchema.max(MAX_RATIONALE_LENGTH),
   evidenceIds: IdSetSchema,
   impact: ImpactSummarySchema,
   status: z.enum(['open', 'decided']),
+  createdAt: IsoDateTimeSchema, // D32
 });
 
 export const DecisionSchema = z.strictObject({
   id: IdSchema,
   proposalId: IdSchema,
   outcome: z.enum(['merge', 'decline', 'investigate']),
-  rationale: z.string(),
-  decidedBy: IdSetSchema,
+  rationale: NonBlankSchema.max(MAX_RATIONALE_LENGTH),
+  decidedBy: IdSetSchema.min(1),
   loop: z.enum(['single', 'double', 'triple']),
   decidedAt: IsoDateTimeSchema,
   versionId: IdSchema.optional(),
@@ -209,4 +232,29 @@ export const VersionSchema = z.strictObject({
   note: z.string(),
   decisionId: IdSchema.optional(),
   releasedAt: IsoDateTimeSchema,
+});
+
+// --- D33: the board's summary and the gap labels -----------------------------------------------
+
+/** The longest board summary a journey can have (D33). */
+export const MAX_NARRATIVE_LENGTH = 4_000;
+
+/** The longest label a gap can have. */
+export const MAX_GAP_LABEL_LENGTH = 60;
+
+/** Claude's summary of a journey for its board page: one per journey, replaced on each write. */
+export const BoardNarrativeSchema = z.strictObject({
+  journeyId: IdSchema,
+  text: NonBlankSchema.max(MAX_NARRATIVE_LENGTH),
+  author: ActorSchema,
+  writtenAt: IsoDateTimeSchema,
+});
+
+/** A short label on a gap: gaps with the same label form a group. One per gap. */
+export const GapLabelSchema = z.strictObject({
+  gapId: IdSchema,
+  journeyId: IdSchema,
+  label: NonBlankSchema.max(MAX_GAP_LABEL_LENGTH),
+  author: ActorSchema,
+  labelledAt: IsoDateTimeSchema,
 });

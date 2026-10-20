@@ -162,25 +162,29 @@ export interface Gap {
 }
 export interface Investigation {
   id: Id;
+  journeyId: Id; // D32
   gapId?: Id;
   elementId?: Id;
-  hypothesis: string;
-  ownerRole: string;
+  hypothesis: string; // non-blank, at most 2,000 characters
+  ownerRole: string; // non-blank, at most 120 characters
   status: 'open' | 'reporting' | 'closed';
   dueAt?: string;
+  openedAt: string; // D32
 }
 
 export interface Proposal {
   id: Id;
   journeyId: Id;
   baseVersionId: Id;
+  title: string; // D32: non-blank, at most 120 characters
   source:
     { kind: 'branches'; branchIds: Id[] } | { kind: 'assistant' } | { kind: 'person'; userId: Id };
-  commands: Command[];
-  rationale: string;
+  commands: Command[]; // at most 500
+  rationale: string; // non-blank, at most 20,000 characters
   evidenceIds: Id[];
   impact: ImpactSummary;
   status: 'open' | 'decided';
+  createdAt: string; // D32
 }
 export interface ImpactSummary {
   stagesTouched: Id[];
@@ -195,8 +199,8 @@ export interface Decision {
   id: Id;
   proposalId: Id;
   outcome: 'merge' | 'decline' | 'investigate';
-  rationale: string;
-  decidedBy: Id[];
+  rationale: string; // non-blank, at most 20,000 characters
+  decidedBy: Id[]; // non-empty
   loop: 'single' | 'double' | 'triple';
   decidedAt: string;
   versionId?: Id;
@@ -210,6 +214,22 @@ export interface Version {
   note: string;
   decisionId?: Id;
   releasedAt: string;
+}
+
+// D33: one narrative per journey, replaced on each write.
+export interface BoardNarrative {
+  journeyId: Id;
+  text: string; // non-blank, at most 4,000 characters
+  author: Actor;
+  writtenAt: string;
+}
+// D33: one label per gap; gaps with the same label form a group.
+export interface GapLabel {
+  gapId: Id;
+  journeyId: Id;
+  label: string; // non-blank, at most 60 characters
+  author: Actor;
+  labelledAt: string;
 }
 
 // Normalised, keyed by id. Diff, impact and exports all work on snapshots.
@@ -287,7 +307,11 @@ export type ErrorCode =
   | 'NOT_PENDING'
   | 'INVALID_BRANCH'
   | 'NO_VERSION'
-  | 'WRONG_STATUS';
+  | 'WRONG_STATUS'
+  | 'INVALID_PROPOSAL'
+  | 'NOT_OPEN'
+  | 'CONFLICTS'
+  | 'NOTHING_TO_RELEASE';
 export interface CommandError {
   code: ErrorCode;
   message: string;
@@ -349,5 +373,6 @@ export interface LogEntry {
   targetSeq: number | null; // undo: the entry it undoes; redo: the undo entry it reverses
   commands: AnyCommand[];
   inverse: AnyCommand[]; // what undoes this entry, in the order to apply it
-  source?: { kind: 'suggestion'; suggestionId: Id }; // D25: only on entries that apply an accepted suggestion
+  // D25: only on entries that apply an accepted suggestion; D32: and on the two a merge writes.
+  source?: { kind: 'suggestion'; suggestionId: Id } | { kind: 'decision'; decisionId: Id };
 }

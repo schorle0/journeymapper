@@ -190,3 +190,42 @@ describe('source of an applied suggestion (D25)', () => {
     );
   });
 });
+
+describe('source of a merge (D32)', () => {
+  const source: NonNullable<LogEntry['source']> = { kind: 'decision', decisionId: id(105) };
+  const suggestionSource: NonNullable<LogEntry['source']> = {
+    kind: 'suggestion',
+    suggestionId: id(100),
+  };
+
+  it('parses an entry a decision wrote and keeps it as given', () => {
+    const sourced: LogEntry = { ...entry, source };
+    expect(LogEntrySchema.parse(sourced)).toStrictEqual(sourced);
+  });
+
+  it('still parses an entry with no source, and one that applies a suggestion', () => {
+    // M3's entries have no source; M2's and M3's suggestion entries have the first kind.
+    expect(LogEntrySchema.parse(entry)).toStrictEqual(entry);
+    expect(Object.hasOwn(LogEntrySchema.parse(entry), 'source')).toBe(false);
+    const sourced: LogEntry = { ...entry, source: suggestionSource };
+    expect(LogEntrySchema.parse(sourced)).toStrictEqual(sourced);
+  });
+
+  it('rejects a malformed decision id in source', () => {
+    expectRejected(
+      { ...entry, source: { ...source, decisionId: id(105).toLowerCase() } },
+      'source.decisionId',
+    );
+    expectRejected({ ...entry, source: { kind: 'decision' } }, 'source.decisionId');
+  });
+
+  it('rejects an unknown key in a decision source', () => {
+    expectRejected({ ...entry, source: { ...source, extra: 1 } }, 'source');
+  });
+
+  it('rejects a source that mixes the two kinds', () => {
+    expectRejected({ ...entry, source: { ...source, suggestionId: id(100) } }, 'source');
+    expectRejected({ ...entry, source: { ...suggestionSource, decisionId: id(105) } }, 'source');
+    expectRejected({ ...entry, source: { kind: 'suggestion', decisionId: id(105) } }, 'source');
+  });
+});

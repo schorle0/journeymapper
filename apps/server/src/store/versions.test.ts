@@ -249,8 +249,7 @@ describe('BlueprintStore: releasing a version', () => {
         ok: false,
         error: {
           code: 'INVALID_COMMAND',
-          message:
-            '"Discharge" already has version 1. Later versions come from a recorded decision.',
+          message: 'The next version of "Discharge" is 2, not 1.',
         },
         index: 0,
       });

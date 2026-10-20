@@ -379,6 +379,17 @@ describe('historySource', () => {
     );
   });
 
+  it('says the change was from a merged proposal when a decision wrote the entry', () => {
+    const decision = { kind: 'decision', decisionId: 'decision-1' } as const;
+
+    expect(historySource(makeEntry(1, ['addStage'], { source: decision }))).toBe(
+      'From a merged proposal',
+    );
+    expect(historySource(makeEntry(2, ['releaseVersion'], { source: decision }))).toBe(
+      'From a merged proposal',
+    );
+  });
+
   it('is null for an entry with no source', () => {
     expect(historySource(makeEntry(1, ['addStage']))).toBeNull();
     expect(historySource(makeEntry(2, ['addStage'], { source: undefined }))).toBeNull();

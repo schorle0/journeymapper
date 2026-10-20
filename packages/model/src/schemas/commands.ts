@@ -281,7 +281,8 @@ export const CreateJourneyCommandSchema = z.strictObject({
 });
 
 // M3: releases a journey's draft as a version. The snapshot is taken from the draft when the
-// command is applied, so the command carries everything else.
+// command is applied, so the command carries everything else. M4: a later version names the
+// decision that releases it.
 export const ReleaseVersionCommandSchema = z.strictObject({
   type: z.literal('releaseVersion'),
   version: z.strictObject({
@@ -290,6 +291,7 @@ export const ReleaseVersionCommandSchema = z.strictObject({
     number: PositiveIntSchema,
     note: NonBlankSchema,
     releasedAt: IsoDateTimeSchema,
+    decisionId: IdSchema.optional(),
   }),
 });
 

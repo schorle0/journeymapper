@@ -159,7 +159,7 @@ describe('POST /api/journeys/:journeyId/versions refuses', () => {
     expect(second.status).toBe(422);
     expect(errorOf(second.body)).toStrictEqual({
       code: 'INVALID_COMMAND',
-      message: '"Discharge" already has version 1. Later versions come from a recorded decision.',
+      message: 'The next version of "Discharge" is 2, not 1.',
       index: 0,
     });
     expect({ state: await getState(), seq: store.readLog().at(-1)?.seq }).toStrictEqual(before);
