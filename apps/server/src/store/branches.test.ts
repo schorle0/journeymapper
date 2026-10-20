@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { applyAll, LOCAL_USER, MAX_ACCOUNT_LENGTH, resolveDraft } from '@journeymapper/model';
+import {
+  applyAll,
+  BLUEPRINT_COMMAND_TYPES,
+  LOCAL_USER,
+  MAX_ACCOUNT_LENGTH,
+  resolveDraft,
+} from '@journeymapper/model';
 import type {
   Actor,
   Branch,
@@ -404,6 +410,7 @@ describe('BlueprintStore: recording a branch', () => {
         newId: idSource(1000).newId,
         now: time(11),
         actor: CLAUDE,
+        subject: 'branch',
       });
       if (!oracle.ok) {
         throw new Error('The draft commands should resolve against version 1.');
@@ -515,6 +522,7 @@ describe('BlueprintStore: recording a branch', () => {
         newId: idSource(1000).newId,
         now: time(11),
         actor: CLAUDE,
+        subject: 'branch',
       });
       if (oracle.ok) {
         throw new Error('The bad draft should not resolve.');
@@ -555,6 +563,74 @@ describe('BlueprintStore: recording a branch', () => {
     } finally {
       store.close();
     }
+  });
+
+  describe.each([
+    ['a pending branch', { branchId: B1 }],
+    [
+      'a new branch',
+      { journeyId: JOURNEY, authorRole: 'Ward nurse', account: { text: ACCOUNT_TEXT } },
+    ],
+  ] as const)('names a branch, not a suggestion, in what it refuses on %s', (_, target) => {
+    const TYPES = BLUEPRINT_COMMAND_TYPES.join(', ');
+
+    it.each([
+      [
+        'no commands',
+        [],
+        'EMPTY',
+        'The branch has no commands. Send a list of 1 to 500 draft commands.',
+      ],
+      [
+        'too many commands',
+        Array.from({ length: 501 }, () => null),
+        'TOO_MANY',
+        'The branch has 501 commands, and one branch can hold at most 500. Split the work into several branches.',
+      ],
+      [
+        'a record command',
+        [{ type: 'addEvidence', evidence: {} }],
+        'NOT_ALLOWED',
+        `Command 1 (addEvidence): evidence can't go in a branch. A branch holds blueprint commands only: ${TYPES}.`,
+      ],
+      [
+        'a workspace command, without the hint for a suggestion',
+        [{ type: 'createJourney' }],
+        'NOT_ALLOWED',
+        `Command 1 (createJourney): a new journey can't go in a branch. A branch holds blueprint commands only: ${TYPES}.`,
+      ],
+      [
+        'a placeholder where a metric goes',
+        [{ type: 'attachMetric', outcomeId: fixtureId(504), metricId: '$m' }],
+        'UNKNOWN_PLACEHOLDER',
+        'Command 1 (attachMetric), metricId: "$m" is a placeholder, but metricId needs the id of an existing metric, and no command in a branch creates metrics. ' +
+          "Use an existing metric's id from get_blueprint_context.",
+      ],
+    ] as const)('for %s', (_what, commands, code, message) => {
+      const store = released();
+      try {
+        if ('branchId' in target) {
+          saved(store, target.branchId);
+        }
+        const result = refused(store, () =>
+          store.recordBranch(
+            { ...target, commands: [...commands] },
+            CLAUDE,
+            time(11),
+            idSource(1000).newId,
+          ),
+        );
+        expect(result.error).toStrictEqual({
+          code: 'INVALID_BRANCH',
+          message: 'The branch has 1 problem, so nothing was recorded. Fix it and send it again.',
+        });
+        expect(result.issues).toHaveLength(1);
+        expect(result.issues?.[0]?.code).toBe(code);
+        expect(result.issues?.[0]?.message).toBe(message);
+      } finally {
+        store.close();
+      }
+    });
   });
 
   it('resolves against the version, not the draft: a stage only the draft has is an issue', () => {

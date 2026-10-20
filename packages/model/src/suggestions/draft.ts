@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { apply } from '../apply/index.js';
-import { commandScope, commandTypeOf, kindWord, plural } from '../errors.js';
+import { capitalize, commandScope, commandTypeOf, kindWord, plural } from '../errors.js';
 import { ULID_REGEX } from '../ids.js';
 import {
   AddDetailPageCommandSchema,
@@ -104,7 +104,7 @@ type PlaceholderKind =
 function createdIdSchema(kind: PlaceholderKind, example: string) {
   return IdOrPlaceholderSchema.optional().describe(
     `The new ${kindWord(kind)}'s id. Give a placeholder such as "${example}" so later commands in ` +
-      `this suggestion can refer to it, or leave it out when nothing refers to it. Each placeholder ` +
+      `this call can refer to it, or leave it out when nothing refers to it. Each placeholder ` +
       `is defined once.`,
   );
 }
@@ -112,7 +112,7 @@ function createdIdSchema(kind: PlaceholderKind, example: string) {
 /** A reference to an entity of one of `words`: an existing id, or an earlier command's placeholder. */
 function referenceSchema(words: string) {
   return IdOrPlaceholderSchema.describe(
-    `The id of an existing ${words}, or the placeholder an earlier command in this suggestion ` +
+    `The id of an existing ${words}, or the placeholder an earlier command in this call ` +
       `defined for one.`,
   );
 }
@@ -424,6 +424,12 @@ export interface ResolveContext {
   now: string;
   /** The assistant writing the suggestion, for freshness (R4). */
   actor: Actor;
+  /**
+   * What the draft is filed as, so the messages name it right: `The branch has no commands.` for
+   * a branch Claude records, `The proposal has no commands.` for a proposal it files. Defaults to
+   * `'suggestion'`, which is how every message read before there were branches and proposals.
+   */
+  subject?: 'suggestion' | 'branch' | 'proposal';
 }
 
 export type ResolveResult =
@@ -653,9 +659,20 @@ const NOT_ALLOWED_WORDS = new Map<string, string>([
   ['releaseVersion', 'a new version'],
 ]);
 
+/** Hints for NOT_ALLOWED, given for a suggestion only: a branch or a proposal has no `newJourney`. */
 const NOT_ALLOWED_HINTS = new Map<string, string>([
   ['createJourney', ' To propose a whole new journey, send the suggestion with newJourney.'],
 ]);
+
+/** What a draft is filed as, as the messages name it (`ResolveContext.subject`). */
+type Subject = NonNullable<ResolveContext['subject']>;
+
+/** The plural of each subject: `branches`, not `branchs`. */
+const SUBJECT_PLURALS: Record<Subject, string> = {
+  suggestion: 'suggestions',
+  branch: 'branches',
+  proposal: 'proposals',
+};
 
 /** Where each command's label comes from (contract 3.3), and how many characters it keeps. */
 const LABELS = new Map<string, { path: Path; keep?: number }>([
@@ -783,13 +800,13 @@ const NOT_A_LIST: SuggestionIssue = {
   message: `The commands aren't a list. Send them as a list of 1 to ${MAX_SUGGESTION_COMMANDS} draft commands.`,
 };
 
-function listIssue(input: readonly unknown[]): SuggestionIssue | undefined {
+function listIssue(input: readonly unknown[], subject: Subject): SuggestionIssue | undefined {
   if (input.length === 0) {
     return {
       index: null,
       path: '',
       code: 'EMPTY',
-      message: `The suggestion has no commands. Send a list of 1 to ${MAX_SUGGESTION_COMMANDS} draft commands.`,
+      message: `The ${subject} has no commands. Send a list of 1 to ${MAX_SUGGESTION_COMMANDS} draft commands.`,
     };
   }
   if (input.length > MAX_SUGGESTION_COMMANDS) {
@@ -798,8 +815,8 @@ function listIssue(input: readonly unknown[]): SuggestionIssue | undefined {
       path: '',
       code: 'TOO_MANY',
       message:
-        `The suggestion has ${plural(input.length, 'command')}, and one suggestion can hold at most ` +
-        `${MAX_SUGGESTION_COMMANDS}. Split the work into several suggestions.`,
+        `The ${subject} has ${plural(input.length, 'command')}, and one ${subject} can hold at most ` +
+        `${MAX_SUGGESTION_COMMANDS}. Split the work into several ${SUBJECT_PLURALS[subject]}.`,
     };
   }
   return undefined;
@@ -807,7 +824,11 @@ function listIssue(input: readonly unknown[]): SuggestionIssue | undefined {
 
 // --- Pass 2: each command on its own -----------------------------------------------------------
 
-function draftIssues(command: unknown, index: number): SuggestionIssue[] | DraftCommand {
+function draftIssues(
+  command: unknown,
+  index: number,
+  subject: Subject,
+): SuggestionIssue[] | DraftCommand {
   if (typeof command !== 'object' || command === null || Array.isArray(command)) {
     return [
       commandIssue(
@@ -822,14 +843,16 @@ function draftIssues(command: unknown, index: number): SuggestionIssue[] | Draft
   const scope = commandScope(command);
   if (scope === 'record' || scope === 'workspace') {
     const type = commandTypeOf(command) ?? '';
+    const filed = withArticle(subject);
+    const hint = subject === 'suggestion' ? (NOT_ALLOWED_HINTS.get(type) ?? '') : '';
     return [
       commandIssue(
         index,
         command,
         '',
         'NOT_ALLOWED',
-        `${NOT_ALLOWED_WORDS.get(type) ?? type} can't go in a suggestion. A suggestion holds ` +
-          `blueprint commands only: ${TYPE_LIST}.${NOT_ALLOWED_HINTS.get(type) ?? ''}`,
+        `${NOT_ALLOWED_WORDS.get(type) ?? type} can't go in ${filed}. ${capitalize(filed)} holds ` +
+          `blueprint commands only: ${TYPE_LIST}.${hint}`,
       ),
     ];
   }
@@ -912,6 +935,7 @@ function useProblem(
   index: number,
   earlier: ReadonlyMap<string, Definition>,
   first: ReadonlyMap<string, Definition>,
+  subject: Subject,
 ): { code: SuggestionIssueCode; text: string } | undefined {
   const { expects, value } = use;
   const field = fieldText(use.path);
@@ -924,7 +948,7 @@ function useProblem(
       code: 'UNKNOWN_PLACEHOLDER',
       text:
         `"${value}" is a placeholder, but ${field} needs the id of an existing ${expects}, and no ` +
-        `command in a suggestion creates ${expects}s. ${hint}`,
+        `command in ${withArticle(subject)} creates ${expects}s. ${hint}`,
     };
   }
   const existing = `use the id of an existing ${kindsWords(expects)} from get_blueprint_context`;
@@ -975,6 +999,7 @@ function placeholderIssues(
   drafts: readonly DraftCommand[],
   base: JourneySnapshot,
   freshness: () => Freshness,
+  subject: Subject,
 ): SuggestionIssue[] {
   const found = drafts.map((draft, index) => placeholdersOf(draft, index, base, freshness));
   const first = new Map<string, Definition>();
@@ -991,7 +1016,7 @@ function placeholderIssues(
   found.forEach(({ definitions, uses }, index) => {
     const draft = drafts[index];
     for (const use of uses) {
-      const problem = useProblem(use, index, earlier, first);
+      const problem = useProblem(use, index, earlier, first, subject);
       if (problem !== undefined) {
         issues.push(commandIssue(index, draft, pathText(use.path), problem.code, problem.text));
       }
@@ -1114,6 +1139,7 @@ function applyDrafts(
  * On success, `commands` pass `CommandSchema`, `applyAll(base, commands, ctx.actor)` gives `after`,
  * and `ids` maps each placeholder (with its `$`) to the id it got. Pure: never mutates `input` or
  * `base`, never reads the clock, and draws ids only from `ctx.newId`, as each command is reached.
+ * `ctx.subject` says what the draft is filed as, for the messages that name it.
  */
 export function resolveDraft(
   base: JourneySnapshot,
@@ -1123,7 +1149,8 @@ export function resolveDraft(
   if (!isList(input)) {
     return { ok: false, issues: [{ ...NOT_A_LIST }] };
   }
-  const problem = listIssue(input);
+  const subject = ctx.subject ?? 'suggestion';
+  const problem = listIssue(input, subject);
   if (problem !== undefined) {
     return { ok: false, issues: [problem] };
   }
@@ -1131,7 +1158,7 @@ export function resolveDraft(
   const drafts: DraftCommand[] = [];
   const shapeIssues: SuggestionIssue[] = [];
   input.forEach((command, index) => {
-    const checked = draftIssues(command, index);
+    const checked = draftIssues(command, index, subject);
     if (Array.isArray(checked)) {
       shapeIssues.push(...checked);
     } else {
@@ -1143,7 +1170,7 @@ export function resolveDraft(
   }
 
   const freshness = (): Freshness => ({ verifiedAt: ctx.now, verifiedBy: { ...ctx.actor } });
-  const placeholderProblems = placeholderIssues(drafts, base, freshness);
+  const placeholderProblems = placeholderIssues(drafts, base, freshness, subject);
   if (placeholderProblems.length > 0) {
     return { ok: false, issues: placeholderProblems };
   }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import {
+  BLUEPRINT_COMMAND_TYPES,
   branchSnapshot,
   checkInvariants,
   isId,
@@ -595,7 +596,12 @@ describe('record_branch with commands the server refuses', () => {
     expect(textOf(result).split('\n')[0]).toBe(
       'The branch has 1 problem, so nothing was recorded. Fix it and send it again.',
     );
-    expect(textOf(result)).toContain("evidence can't go in a suggestion");
+    // The server names what is being recorded: a branch, not a suggestion.
+    expect(textOf(result).split('\n')[1]).toBe(
+      "Command 1 (addEvidence): evidence can't go in a branch. A branch holds blueprint commands " +
+        `only: ${BLUEPRINT_COMMAND_TYPES.join(', ')}.`,
+    );
+    expect(textOf(result)).not.toMatch(/suggestion/i);
     expect(snapshotBranches(local.store)).toStrictEqual(branchesBefore);
   });
 });

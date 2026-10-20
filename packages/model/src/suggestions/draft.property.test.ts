@@ -367,4 +367,50 @@ describe('resolveDraft, properties', () => {
     },
     TIMEOUT_MS,
   );
+
+  it.each(FIXTURES)(
+    'changes only the words of the issues for another subject, and nothing on success, on %s',
+    (_, base) => {
+      fc.assert(
+        fc.property(
+          arbIntents({ minLength: 1, maxLength: MAX_INTENTS }),
+          fc.boolean(),
+          arbCorruption,
+          fc.nat(),
+          (intents, trim, corruption, at) => {
+            const steps = runIntents(base, intents, fixedActor);
+            const { drafts } = toDrafts(steps, trim);
+            if (corruption !== undefined) {
+              drafts.splice(at % (drafts.length + 1), 0, corruption);
+            }
+
+            // No subject is a suggestion, as before.
+            const byDefault = resolveDraft(base, drafts, setup().ctx);
+            expect(
+              resolveDraft(base, drafts, { ...setup().ctx, subject: 'suggestion' }),
+            ).toStrictEqual(byDefault);
+
+            for (const subject of ['branch', 'proposal'] as const) {
+              const result = resolveDraft(base, drafts, { ...setup().ctx, subject });
+              if (byDefault.ok) {
+                expect(result).toStrictEqual(byDefault);
+                continue;
+              }
+              if (result.ok) {
+                throw new Error(`The drafts resolved as a ${subject}, but not as a suggestion.`);
+              }
+              const where = (issue: { index: number | null; path: string; code: string }) =>
+                [issue.index, issue.path, issue.code] as const;
+              expect(result.issues.map(where)).toStrictEqual(byDefault.issues.map(where));
+              for (const issue of result.issues) {
+                expect(issue.message).not.toMatch(/suggestion/i);
+              }
+            }
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    },
+    TIMEOUT_MS,
+  );
 });

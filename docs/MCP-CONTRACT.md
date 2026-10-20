@@ -114,6 +114,7 @@ interface ResolveContext {
   newId: () => Id;            // fresh ULIDs, in the order they're needed
   now: string;                // ISO datetime, for freshness (R4)
   actor: Actor;               // the assistant, for freshness (R4)
+  subject?: 'suggestion' | 'branch' | 'proposal';   // M4: what the messages name; 'suggestion' by default
 }
 type ResolveResult =
   | { ok: true; commands: Command[]; ids: Record<string, Id>; after: JourneySnapshot }

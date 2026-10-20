@@ -399,6 +399,13 @@ describe('DraftCommandSchema', () => {
     expect(text).toContain('Leave it out to put it at the end.');
     expect(text).toContain('verified by you');
   });
+
+  it('says "this call" in the id fields, never "suggestion": suggest_changes, record_branch and propose_change all advertise it', () => {
+    const text = JSON.stringify(z.toJSONSchema(DraftCommandSchema));
+    expect(text).toContain('so later commands in this call can refer to it');
+    expect(text).toContain('the placeholder an earlier command in this call defined for one');
+    expect(text).not.toMatch(/suggestion/i);
+  });
 });
 
 /** The length of a string in UTF-8 bytes. */
@@ -1373,5 +1380,197 @@ describe('resolveDraft, left-out freshness and defaults', () => {
     ]);
     expect(result.commands[2]).toStrictEqual({ type: 'removeStage', stageId: result.ids.$empty });
     expect(result.after.journey.stageIds).toEqual([arrive, assess, goHome]);
+  });
+});
+
+// --- The subject the messages name -------------------------------------------------------------
+
+type Subject = NonNullable<ResolveContext['subject']>;
+
+const SUBJECTS: readonly Subject[] = ['suggestion', 'branch', 'proposal'];
+
+/** `resolveDraft`'s issues for `drafts` on the small journey, filed as `subject` (none: the default). */
+function issuesAs(subject: Subject | undefined, drafts: unknown): SuggestionIssue[] {
+  const { ctx } = setup();
+  const result = resolveDraft(S, drafts, subject === undefined ? ctx : { ...ctx, subject });
+  if (result.ok) {
+    throw new Error('Expected issues, but the draft resolved.');
+  }
+  return result.issues;
+}
+
+/** One draft list for each message that names what is being filed. */
+const NAMING_DRAFTS = {
+  empty: [] as unknown[],
+  tooMany: Array.from({ length: 501 }, () => null) as unknown[],
+  record: [
+    { type: 'addEvidence', evidence: { id: fixtureId(500), attachedTo: E.leaveWard } },
+  ] as unknown[],
+  workspace: [{ type: 'createJourney' }] as unknown[],
+  metric: [{ type: 'attachMetric', outcomeId: fixtureId(504), metricId: '$m' }] as unknown[],
+  journey: [
+    { type: 'attachChildJourney', elementId: E.leaveWard, childJourneyId: '$home' },
+  ] as unknown[],
+};
+
+type Naming = keyof typeof NAMING_DRAFTS;
+
+/** The message of each, pinned in full for each subject: the words, the article, the plural. */
+const NAMING_MESSAGES: Record<Subject, Record<Naming, string>> = {
+  suggestion: {
+    empty: 'The suggestion has no commands. Send a list of 1 to 500 draft commands.',
+    tooMany:
+      'The suggestion has 501 commands, and one suggestion can hold at most 500. Split the work into several suggestions.',
+    record: `Command 1 (addEvidence): evidence can't go in a suggestion. A suggestion holds blueprint commands only: ${TYPE_LIST}.`,
+    workspace:
+      `Command 1 (createJourney): a new journey can't go in a suggestion. A suggestion holds blueprint commands only: ${TYPE_LIST}. ` +
+      'To propose a whole new journey, send the suggestion with newJourney.',
+    metric:
+      'Command 1 (attachMetric), metricId: "$m" is a placeholder, but metricId needs the id of an existing metric, and no command in a suggestion creates metrics. ' +
+      "Use an existing metric's id from get_blueprint_context.",
+    journey:
+      'Command 1 (attachChildJourney), childJourneyId: "$home" is a placeholder, but childJourneyId needs the id of an existing journey, and no command in a suggestion creates journeys. ' +
+      "Use an existing journey's id from list_journeys.",
+  },
+  branch: {
+    empty: 'The branch has no commands. Send a list of 1 to 500 draft commands.',
+    tooMany:
+      'The branch has 501 commands, and one branch can hold at most 500. Split the work into several branches.',
+    record: `Command 1 (addEvidence): evidence can't go in a branch. A branch holds blueprint commands only: ${TYPE_LIST}.`,
+    workspace: `Command 1 (createJourney): a new journey can't go in a branch. A branch holds blueprint commands only: ${TYPE_LIST}.`,
+    metric:
+      'Command 1 (attachMetric), metricId: "$m" is a placeholder, but metricId needs the id of an existing metric, and no command in a branch creates metrics. ' +
+      "Use an existing metric's id from get_blueprint_context.",
+    journey:
+      'Command 1 (attachChildJourney), childJourneyId: "$home" is a placeholder, but childJourneyId needs the id of an existing journey, and no command in a branch creates journeys. ' +
+      "Use an existing journey's id from list_journeys.",
+  },
+  proposal: {
+    empty: 'The proposal has no commands. Send a list of 1 to 500 draft commands.',
+    tooMany:
+      'The proposal has 501 commands, and one proposal can hold at most 500. Split the work into several proposals.',
+    record: `Command 1 (addEvidence): evidence can't go in a proposal. A proposal holds blueprint commands only: ${TYPE_LIST}.`,
+    workspace: `Command 1 (createJourney): a new journey can't go in a proposal. A proposal holds blueprint commands only: ${TYPE_LIST}.`,
+    metric:
+      'Command 1 (attachMetric), metricId: "$m" is a placeholder, but metricId needs the id of an existing metric, and no command in a proposal creates metrics. ' +
+      "Use an existing metric's id from get_blueprint_context.",
+    journey:
+      'Command 1 (attachChildJourney), childJourneyId: "$home" is a placeholder, but childJourneyId needs the id of an existing journey, and no command in a proposal creates journeys. ' +
+      "Use an existing journey's id from list_journeys.",
+  },
+};
+
+describe.each(SUBJECTS)('resolveDraft, the messages of a %s name it', (subject) => {
+  it.each(Object.keys(NAMING_DRAFTS) as Naming[])('%s', (naming) => {
+    const issues = issuesAs(subject, NAMING_DRAFTS[naming]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.message).toBe(NAMING_MESSAGES[subject][naming]);
+  });
+});
+
+describe('resolveDraft, the subject', () => {
+  it('is a suggestion when none is given, as every message always read', () => {
+    for (const naming of Object.keys(NAMING_DRAFTS) as Naming[]) {
+      const byDefault = issuesAs(undefined, NAMING_DRAFTS[naming]);
+      expect(byDefault, naming).toStrictEqual(issuesAs('suggestion', NAMING_DRAFTS[naming]));
+      expect(byDefault[0]?.message, naming).toBe(NAMING_MESSAGES.suggestion[naming]);
+    }
+  });
+
+  it('gives the newJourney hint to a suggestion only', () => {
+    for (const subject of SUBJECTS) {
+      const message = issuesAs(subject, NAMING_DRAFTS.workspace)[0]?.message ?? '';
+      expect(message.includes('newJourney'), subject).toBe(subject === 'suggestion');
+      expect(message.endsWith(`${TYPE_LIST}.`), subject).toBe(subject !== 'suggestion');
+    }
+  });
+
+  it('keeps the limit at 500 for all three', () => {
+    for (const subject of SUBJECTS) {
+      const { ctx } = setup();
+      const exactly = Array.from({ length: 500 }, (_, n) => rename(assess, `Assess ${n}`));
+      expect(resolveDraft(S, exactly, { ...ctx, subject }).ok, subject).toBe(true);
+      const issues = issuesAs(
+        subject,
+        Array.from({ length: 501 }, () => null),
+      );
+      expect(
+        issues.map((issue) => issue.code),
+        subject,
+      ).toEqual(['TOO_MANY']);
+    }
+  });
+
+  it('changes no other message: the rest read the same for all three', () => {
+    const batteries: [string, unknown, string[]][] = [
+      ['not a list', { commands: [] }, ['EMPTY']],
+      [
+        'pass 2',
+        [{ type: 'addStep', step: {} }, { type: 'addStage', stage: {} }, 'addStage'],
+        ['INVALID_DRAFT', 'INVALID_DRAFT', 'INVALID_DRAFT'],
+      ],
+      [
+        'pass 3',
+        [
+          rename('$ghost', 'Ghost'),
+          stageDraft('Follow up', { id: '$a' }),
+          stageDraft('Review', { id: '$a' }),
+          { type: 'linkElements', link: { from: '$a', to: E.leaveWard, kind: 'flow' } },
+        ],
+        ['UNKNOWN_PLACEHOLDER', 'DUPLICATE_PLACEHOLDER', 'WRONG_PLACEHOLDER_KIND'],
+      ],
+      [
+        'pass 4',
+        [rename(fixtureId(999), 'Nobody'), { type: 'removeElement', elementId: fixtureId(998) }],
+        ['NOT_FOUND', 'NOT_FOUND'],
+      ],
+    ];
+    for (const [what, drafts, codes] of batteries) {
+      const asSuggestion = issuesAs('suggestion', drafts);
+      expect(
+        asSuggestion.map((issue) => issue.code),
+        what,
+      ).toEqual(codes);
+      for (const subject of SUBJECTS) {
+        expect(issuesAs(subject, drafts), `${what}, as a ${subject}`).toStrictEqual(asSuggestion);
+      }
+    }
+  });
+
+  it('never says "suggestion" in the messages of a branch or a proposal', () => {
+    const drafts: unknown[] = [
+      ...Object.values(NAMING_DRAFTS),
+      [
+        { type: 'addEvidence' },
+        { type: 'createJourney' },
+        { type: 'addStep' },
+        { type: 'addStage', stage: {} },
+        rename('$ghost', 'Ghost'),
+        { type: 'attachMetric', outcomeId: '$o', metricId: '$m' },
+      ],
+    ];
+    for (const subject of ['branch', 'proposal'] as const) {
+      for (const input of drafts) {
+        for (const issue of issuesAs(subject, input)) {
+          expect(issue.message, `${subject}: ${issue.message}`).not.toMatch(/suggestion/i);
+        }
+      }
+    }
+  });
+
+  it('changes the words only: a clean draft resolves the same for all three', () => {
+    const drafts = [stageDraft('Follow up', { id: '$follow' }), rename(assess, 'Assess needs')];
+    const byDefault = resolved(S, drafts);
+    for (const subject of SUBJECTS) {
+      const { ctx, drawn } = setup();
+      const result = resolveDraft(S, drafts, { ...ctx, subject });
+      expect(result, subject).toStrictEqual({
+        ok: true,
+        commands: byDefault.commands,
+        ids: byDefault.ids,
+        after: byDefault.after,
+      });
+      expect(drawn, subject).toEqual(byDefault.drawn);
+    }
   });
 });

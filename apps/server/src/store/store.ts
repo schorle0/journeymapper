@@ -40,6 +40,7 @@ import type {
   JourneyState,
   LogEntry,
   Proposal,
+  ResolveContext,
   Service,
   Suggestion,
   SuggestionIssue,
@@ -927,7 +928,12 @@ export class BlueprintStore {
       if (!stamp.ok) {
         return stamp;
       }
-      const context = { newId, now: stamp.value.at, actor: stamp.value.actor };
+      const context: ResolveContext = {
+        newId,
+        now: stamp.value.at,
+        actor: stamp.value.actor,
+        subject: 'branch',
+      };
 
       if ('branchId' in input) {
         const found = this.#findBranch(input.branchId);

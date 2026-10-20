@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   applyAll,
+  BLUEPRINT_COMMAND_TYPES,
   branchSnapshot,
   computeGaps,
   computeImpact,
@@ -475,6 +476,7 @@ describe('BlueprintStore: filing a proposal', () => {
       newId: idSource(1001).newId,
       now: time(40),
       actor: CLAUDE,
+      subject: 'proposal',
     });
     if (!oracle.ok) {
       throw new Error('The fixture draft should resolve.');
@@ -742,6 +744,7 @@ describe('BlueprintStore: filing a proposal', () => {
       newId: idSource(1001).newId,
       now: time(40),
       actor: CLAUDE,
+      subject: 'proposal',
     });
     if (oracle.ok) {
       throw new Error('The broken draft should not resolve.');
@@ -789,6 +792,58 @@ describe('BlueprintStore: filing a proposal', () => {
       'The proposal has 1 problem, so nothing was filed. Fix it and send it again.',
     );
     expect(empty.issues?.map((issue) => issue.code)).toStrictEqual(['EMPTY']);
+  });
+
+  describe.each([
+    ['an assistant', (commands: unknown[]) => assistantInput({ commands })],
+    ['shared branches', (commands: unknown[]) => branchesInput([GP], { commands })],
+  ] as const)('names a proposal, not a suggestion, in what it refuses from %s', (_, input) => {
+    const TYPES = BLUEPRINT_COMMAND_TYPES.join(', ');
+
+    it.each([
+      [
+        'no commands',
+        [],
+        'EMPTY',
+        'The proposal has no commands. Send a list of 1 to 500 draft commands.',
+      ],
+      [
+        'too many commands',
+        Array.from({ length: 501 }, () => null),
+        'TOO_MANY',
+        'The proposal has 501 commands, and one proposal can hold at most 500. Split the work into several proposals.',
+      ],
+      [
+        'a record command',
+        [{ type: 'addEvidence', evidence: {} }],
+        'NOT_ALLOWED',
+        `Command 1 (addEvidence): evidence can't go in a proposal. A proposal holds blueprint commands only: ${TYPES}.`,
+      ],
+      [
+        'a workspace command, without the hint for a suggestion',
+        [{ type: 'createJourney' }],
+        'NOT_ALLOWED',
+        `Command 1 (createJourney): a new journey can't go in a proposal. A proposal holds blueprint commands only: ${TYPES}.`,
+      ],
+      [
+        'a placeholder where a journey goes',
+        [{ type: 'attachChildJourney', elementId: leaveWard, childJourneyId: '$home' }],
+        'UNKNOWN_PLACEHOLDER',
+        'Command 1 (attachChildJourney), childJourneyId: "$home" is a placeholder, but childJourneyId needs the id of an existing journey, and no command in a proposal creates journeys. ' +
+          "Use an existing journey's id from list_journeys.",
+      ],
+    ] as const)('for %s', (_what, commands, code, message) => {
+      const store = flowStore();
+      const result = refused(
+        store,
+        () => store.fileProposal(input([...commands]), CLAUDE, time(40), idSource(1000).newId),
+        'INVALID_PROPOSAL',
+        'The proposal has 1 problem, so nothing was filed. Fix it and send it again.',
+      );
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues?.[0]?.code).toBe(code);
+      expect(result.issues?.[0]?.message).toBe(message);
+    });
   });
 
   it('refuses an unknown source, an invalid actor or time, and an id a proposal has', () => {

@@ -1053,6 +1053,7 @@ export function fileProposal(
         newId,
         now: stamp.value.at,
         actor: stamp.value.actor,
+        subject: 'proposal',
       });
       if (!resolved.ok) {
         return invalidProposal(resolved.issues);
