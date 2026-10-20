@@ -1,4 +1,4 @@
-| IN-FLIGHT || IN-FLIGHT || IN-FLIGHT || IN-FLIGHT |# Task ledger
+# Task ledger
 
 The orchestrator's ledger for the MVP build (see [CLAUDE.md](CLAUDE.md)). Updated on every state change. After a compaction or a new session, re-read this file before doing anything else.
 
@@ -133,3 +133,32 @@ Contract for every M3 task: [docs/BRANCH-CONTRACT.md](docs/BRANCH-CONTRACT.md), 
 | M3-16 | M3 | End-to-end and gate tests | 5 | Opus | `apps/web/e2e/*` | PASS | 0 | 55 e2e tests (18 new) green twice; overlay oracle bites (element and link keys); axe 0 violations on My step, panel, overlay, side by side, adjust; keyboard-only flows. Fixed a test helper the Branches badge broke (11 M2 tests). Found: own branches couldn't be adjusted from the grid panel; sent to M3-15 |
 | M3-17 | M3 | M3 gate run and the combined live-check steps | 6 | Orch | none | PASS | 0 | Automated gate green: pnpm check 5,062; e2e 55/55 twice; seed and network checks. Live criterion (account to branch through Claude) open, in docs/LIVE-CHECK.md with M2's |
 
+## M4 Decisions
+
+Gate (spec): three shared branches become a proposal that you merge; the new version shows the change and links to its decision; the board page prints on one A4 page.
+
+Started 20 Oct 2026 in a cloud session on `claude/m3-code-review-vt0gkx`, cut from main at 3d0a79e, before the M2 and M3 live checks (D31). The branch is pushed after each reviewed wave. Baseline on the same code: `pnpm check` green (159 files, 5,062 tests); `pnpm test:e2e` 55/55 on the container's Chromium (B55: `JOURNEYMAPPER_E2E_CHROMIUM=/opt/pw-browsers/chromium`).
+
+Contract for every M4 task: [docs/DECISION-CONTRACT.md](docs/DECISION-CONTRACT.md), on top of the model, app, MCP and branch contracts. Choices: B55 to B66 in [DECISIONS.md](DECISIONS.md); D31 to D34 settled by Sebastian on 20 Oct 2026. `packages/model/src/index.ts`, `decisions/index.ts` and `board/index.ts` are the orchestrator's; exports are added at review.
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M4-01 | M4 | Decision contract, D31 to D34, B55 to B66, ledger, Chromium switch for the browser tests | 1 | Orch | `docs/DECISION-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `tasks.md`, `CLAUDE.md`, `apps/web/playwright.config.ts` | PASS | 0 | Sebastian chose all four recommended options |
+| M4-02 | M4 | Types and schemas (D32, D33, `releaseVersion.decisionId`, error codes, merge log source); later versions in the workspace (2.2) | 1 | Sonnet | `packages/model/src/types.ts`, `schemas/*`, `workspace.ts`, their tests, and files the compiler forces | QUEUED | 0 | |
+| M4-03 | M4 | Proposal review and removing lines: `proposalReview`, `suggestLoop`, `removeProposalLines` (2.3, 2.4) | 2 | Opus | `packages/model/src/decisions/review.ts`, `lines.ts` and tests | QUEUED | 0 | |
+| M4-04 | M4 | Inbox helpers, gaps in M4, board data (2.5 to 2.7) | 2 | Sonnet | `packages/model/src/decisions/inbox.ts`, `branches/gaps.ts`, `board/board.ts` and tests | QUEUED | 0 | |
+| M4-05 | M4 | Seed flow: the medicines journey's past decision, Claude's open proposal, the open investigation (7) | 2 | Sonnet | `seed/src/*` | QUEUED | 0 | |
+| M4-06 | M4 | MCP content: guide v3, `draft_proposal`, `group_gaps`, `write_board_summary`, hashes, the proposal fixture (5.3, 5.4) | 2 | Sonnet | `apps/mcp/src/content/*`, `apps/mcp/src/prompts/*`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
+| M4-07 | M4 | Canvas: investigation markers, level 0 counts, proposal and version marks (6.6) | 2 | Sonnet | `apps/web/src/canvas/*` | QUEUED | 0 | |
+| M4-08 | M4 | Store v4: the decision flow, filing, editing, deciding, investigations, summaries, labels (3) | 3 | Opus | `apps/server/src/store/*` | QUEUED | 0 | |
+| M4-09 | M4 | Web data layer for the decision flow (6.1) | 3 | Sonnet | `apps/web/src/api/*`, `apps/web/src/state/*`, stubs in `shell/test-kit.ts` and `mystep/test-kit.ts` | QUEUED | 0 | |
+| M4-10 | M4 | The proposal view, the decide form and the decision view (6.3, 6.4) | 3 | Opus | `apps/web/src/decisions/` proposal, decide and decision files | QUEUED | 0 | |
+| M4-11 | M4 | The Decisions panel: Waiting, Decided, Versions and Investigations tabs, the release and investigation forms (6.2, 6.4, 6.5) | 3 | Sonnet | `apps/web/src/decisions/` panel, list and form files | QUEUED | 0 | |
+| M4-12 | M4 | The board page with print styles (6.8) | 3 | Sonnet | `apps/web/src/board/*` | QUEUED | 0 | |
+| M4-13 | M4 | HTTP: flow, proposal, decision, investigation, evidence, summary, label and board routes; `flow` events; app-only rules (4) | 4 | Sonnet | `apps/server/src/http/*` | QUEUED | 0 | |
+| M4-14 | M4 | Seed loader for the decision flow; the web seed state; tests whose seed facts change | 4 | Sonnet | `apps/server/src/seed/*`, `apps/web/src/test/seed-state.ts`, listed tests | QUEUED | 0 | |
+| M4-15 | M4 | Investigations in the element panel and the Gaps tab; gap labels and proposals in the Gaps tab (6.5) | 4 | Sonnet | `apps/web/src/panel/*`, `apps/web/src/branches/*` | QUEUED | 0 | |
+| M4-16 | M4 | MCP tools: `propose_change`, `list_open_decisions`, `get_decision`, `label_gaps`, `add_evidence`, `get_board_data`, `set_board_narrative`; `list_journeys` additions; contract tests (5.1, 5.2) | 5 | Sonnet | `apps/mcp/src/tools/*`, `apps/mcp/src/api.ts`, `server.ts`, MCP tests | QUEUED | 0 | |
+| M4-17 | M4 | Shell: the Decisions button, proposal, decision and compare modes, the official line, the board route, the URL (6.7, 6.9) | 5 | Opus | `apps/web/src/shell/*`, `App.tsx`, `main.tsx`, `apps/web/src/view/url.ts` | QUEUED | 0 | |
+| M4-18 | M4 | End-to-end and gate tests | 6 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
+| M4-19 | M4 | M4 gate run, the live-check steps for M4, doc sweep | 7 | Orch | `docs/*`, `README.md` | QUEUED | 0 | |

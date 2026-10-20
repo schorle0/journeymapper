@@ -1,7 +1,7 @@
 # journeymapper planning: a tool for the AI-era service blueprint
 
 > **Status: early thinking, expected to change.**
-> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026 and M1 Grid and zoom on 18 Oct 2026; M2 is next. The repo stays private until the licence is settled.
+> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026 and M1 Grid and zoom on 18 Oct 2026. M2 MCP and suggestions and M3 Branches are built, with their live checks in Claude still to run (D26, D30). M4 Decisions started on 20 Oct 2026 (D31). The repo stays private until the licence is settled.
 >
 > **Source of truth:** decisions are now made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is no longer updated (D18).
 >
@@ -17,6 +17,10 @@
 | [`docs/MVP-BUILD-SPEC.md`](MVP-BUILD-SPEC.md) | The MVP build spec for Claude Code: scope, stack, data model types, command API, branches, decisions, views, zoom, MCP tools, seed data, milestones M0 to M6, testing |
 | [`docs/MODEL-CONTRACT.md`](MODEL-CONTRACT.md) | The exact contract for the model package: command payloads and inverses, invariants, lint rules, diff, impact, the command log |
 | [`docs/APP-CONTRACT.md`](APP-CONTRACT.md) | The exact contract for the app from M1: the local HTTP API and live updates, layout and connector routing, the web app's modules, zoom and interaction |
+| [`docs/MCP-CONTRACT.md`](MCP-CONTRACT.md) | The contract for M2: draft commands, suggestions, the MCP server, its tools, prompts and modelling guide |
+| [`docs/BRANCH-CONTRACT.md`](BRANCH-CONTRACT.md) | The contract for M3: versions, My step, branches, the overlay and gaps |
+| [`docs/DECISION-CONTRACT.md`](DECISION-CONTRACT.md) | The contract for M4: proposals, impact, the decision inbox, deciding, versions and compare, investigations, the board page |
+| [`docs/LIVE-CHECK.md`](LIVE-CHECK.md) | The steps for the gate checks that need a real conversation with Claude |
 | [`DECISIONS.md`](../DECISIONS.md) | Build choices made where the spec is silent (B1, B2, …) |
 | [`tasks.md`](../tasks.md) | The orchestrator's task ledger: every task's milestone, wave, tier, files and state |
 | [`docs/research/landscape.md`](research/landscape.md) | The full market research: vendors scored against the requirements, vendor profiles and prices, adjacent categories |
@@ -86,7 +90,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Twenty-two decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Thirty-four decisions are numbered: twenty-six settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -114,6 +118,10 @@ Twenty-two decisions are settled and eight are open. Settled decisions date from
 | D28 | Saved accounts wait as pending branches | An account saved in My step is a branch with the new status `pending` and no commands yet; the account can name the stage it's about (`account.stageId`, optional). Claude's `record_branch` fills in the commands and makes it a `draft`. Settled 20 Oct 2026 | Keeps one entity for an account and the branch it becomes, with two small additive changes |
 | D29 | Shared branches show the role only | The MVP has one local user with no name, so shared branches show the author's role. `showName` stays in the type, always false, until accounts with names arrive. Settled 20 Oct 2026 | No name exists to show; no model change |
 | D30 | M3's live check deferred | M3 Branches merged into local `main` before its live check (an account typed in My step becomes a branch through Claude). Its automated gate is green; the check runs later with M2's, from `docs/LIVE-CHECK.md`, and anything it finds is fixed then. Settled 20 Oct 2026 | Sebastian wanted M3 in main now and to test the Claude connection for M2 and M3 in one sitting |
+| D31 | M4 started before the live checks | M4 Decisions started on 20 Oct 2026 while M2's and M3's live checks in Claude Code and Claude Desktop are still to run (D26, D30). Both automated gates are green; the live checks run later from `docs/LIVE-CHECK.md`, and anything they find is fixed then. This session pushes its own branch after each reviewed wave, because the cloud container is deleted when it idles; `main` isn't pushed. Settled 20 Oct 2026 | Sebastian wanted to keep building |
+| D32 | Small additive fields for decisions | `Proposal` gains `title` and `createdAt`, so the inbox can sort by age and show a heading. `Investigation` gains `journeyId` and `openedAt`. The two log entries a merge writes carry `source: { kind: 'decision', decisionId }`, as D25 does for suggestions. Nothing stored before M4 changes. Settled 20 Oct 2026 | The spec's types have no date or heading for a proposal and no journey for an investigation, and every change should say where it came from |
+| D33 | Board summary and gap labels | One board summary per journey, `{ journeyId, text, author, writtenAt }`, replaced each time Claude writes it and removable in the app. One label per gap, `{ gapId, journeyId, label, author, labelledAt }`; gaps with the same label show as a group. Neither keeps history. Settled 20 Oct 2026 | `set_board_narrative` and `label_gaps` write text the spec gives no type for; the latest is all the board and the gap list need |
+| D34 | Investigating keeps a proposal open | A decision to investigate opens an investigation and leaves the proposal open, marked as being investigated, with its branches still proposed. Once the investigation reports, a second decision merges or declines it. Both decisions stay on record. Settled 20 Oct 2026 | An investigation is a step towards a decision, not the end of one |
 
 ### Open
 
@@ -652,3 +660,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 20 Oct 2026 | M3 Branches started in the orchestrator session (the app wouldn't start a separate session over Remote Control). Settled D27 (version 1 is released without a decision), D28 (saved accounts wait as `pending` branches, with an optional stage) and D29 (shared branches show the role only). |
 | 20 Oct 2026 | M3 Branches built: versions (version 1 released without a decision, D27), My step with pending accounts (D28), branches recorded by Claude through MCP, the overlay with ghosts and side by side, adjusting your own branch, and gaps. Automated gate green (5,062 tests, 55 end-to-end); the live check with Claude is open, with M2's, in `docs/LIVE-CHECK.md`. Build choices B46 to B54. |
 | 20 Oct 2026 | Settled D30: M3 merged into `main` before its live check, which joins M2's in `docs/LIVE-CHECK.md`. |
+| 20 Oct 2026 | M4 Decisions started in a cloud session, before the M2 and M3 live checks (D31). Settled D32 (proposal title and date, investigation journey and date, the merge's log source), D33 (one board summary per journey, one label per gap) and D34 (investigating keeps a proposal open). Added `docs/DECISION-CONTRACT.md` and build choices B55 onwards. |

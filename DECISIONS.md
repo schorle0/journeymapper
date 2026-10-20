@@ -259,3 +259,55 @@ The contract is [docs/BRANCH-CONTRACT.md](docs/BRANCH-CONTRACT.md). Product deci
 
 20 Oct 2026. Each MCP prompt embeds the modelling guide, so hashing the whole rendering made every guide change look like a prompt change. A prompt's recorded hash now covers its own rules and material, rendered for every combination of arguments that changes its wording; the guide keeps its own version and hash. `map_document` stays at version 1 because its own text is byte-identical.
 
+
+## M4 Decisions
+
+The contract is [docs/DECISION-CONTRACT.md](docs/DECISION-CONTRACT.md). Product decisions D31 to D34 are in PLANNING.
+
+### B55. M4 runs in a cloud session, and the browser tests can use Chromium
+
+20 Oct 2026. M4 is built in a Claude Code cloud session on the branch `claude/m3-code-review-vt0gkx`, which is pushed after each reviewed wave because the container is deleted when it idles (D31). The container has no Microsoft Edge, only the Chromium that Playwright ships, already installed. `playwright.config.ts` keeps Edge as its default (B29) and reads one environment variable, `JOURNEYMAPPER_E2E_CHROMIUM`: when it names a Chromium executable, the tests run on that instead. Nothing is downloaded either way. Gate runs say which browser they used.
+
+### B56. The decision flow lives in its own tables, with one rev and one live event
+
+20 Oct 2026. Proposals, decisions, investigations, board summaries and gap labels are rows outside the command log, like suggestions (B35) and branches (B48). Only a merge writes the log. The five tables share one rev counter, kept in `meta`, so a removal also moves it forward, and live updates send one `flow` event when it moves. The app then refetches the whole flow, which is small and local (B22).
+
+### B57. Proposals are written against the official version and replayed on the draft
+
+20 Oct 2026. Claude writes a proposal's commands against the official version, as it does a branch's (B49), so they can be checked against what the branches were based on. At merge they're replayed on the current draft, and `computeImpact` with the base flags what no longer fits as conflicts (B12). In the app, a person edits a proposal by changing its title and rationale and removing lines, with the lines that need them. A conflict is resolved by removing its line and, where the change is still wanted, making it on the draft directly: the draft's unreleased changes are released with the proposal anyway. The panel and the server use one review function, so what the person sees is what merging does.
+
+### B58. A merge is two log entries, the version and the decision, in one transaction
+
+20 Oct 2026. Merging appends a `do` entry with the proposal's commands and a workspace entry that releases the next version with the decision's id, both tagged with the decision (D32), inserts the decision, closes the proposal and marks its branches merged, all in one SQLite transaction. `releaseVersion` now takes the journey's next number: version 1 never has a decision (D27), and every later one must. Replaying the log rebuilds every version with its decision's id.
+
+### B59. A person's proposal releases the draft
+
+20 Oct 2026. The spec's third proposal source is "coordinators releasing their own draft changes". Such a proposal carries no commands: what it releases is whatever the draft holds that the official version doesn't. Every proposal's review shows the next version against the official one, and lists the draft's unreleased changes as the lines that go out with it.
+
+### B60. The suggested loop
+
+20 Oct 2026. From the spec: triple when the purpose or a hard limit changes, double when any element changes (an agent binding is part of an element), single otherwise. The change compared is the official version against the next version, so it includes unreleased draft changes.
+
+### B61. Gaps count proposed branches and stay on the official version
+
+20 Oct 2026. A gap stays while its branches are in a proposal, and shows which proposal; it goes when they're merged or declined. Gaps still compare only branches on the official version (B50), so once a new version is released, branches on the old one stop counting until their authors branch again. Rebasing branches onto a new version is left for later.
+
+### B62. The board is one projection, in the model
+
+20 Oct 2026. `boardData` builds everything the board page shows, and `get_board_data` returns the same thing, so the page and Claude never disagree. Metrics come from the official version's outcomes: the first three person and the first three business metrics in stage order. Traffic lights use the health rule (B26).
+
+### B63. What Claude may write directly
+
+20 Oct 2026. Claude writes three things without a person accepting them first, each marked as Claude's: evidence (D22, at most `quantitative`, as the spec says), gap labels and the board summary (D33). Everything else it writes is a suggestion, a branch or a proposal. Editing and deciding proposals, opening and moving investigations, and removing the board summary need the app's `Origin`, like accepting a suggestion (B39).
+
+### B64. The seed's past decision is on the medicines journey
+
+20 Oct 2026. The spec's seed history needs one past decision with its version. Putting it on the frailty journey would make version 2 official there, and the three shared branches of M3, on version 1, would stop counting as gaps (B61). So the past decision releases version 2 of the medicines reconciliation journey, from a coordinator's draft changes (B59). The open proposal and the open investigation are on the frailty journey.
+
+### B65. The board is its own page and prints on A4
+
+20 Oct 2026. `/board` is a page of its own, like My step (B52), because leaders meet it on its own and print it. Its print styles fit one A4 page, and the end-to-end tests count the pages of Chromium's PDF.
+
+### B66. Decisions, versions and investigations share one panel
+
+20 Oct 2026. The top bar already holds Suggestions and Branches, so the Decisions panel has four tabs: waiting proposals, decided ones, versions and investigations. A proposal, a decision and a version compare are modes of the grid, like a branch's overlay, and reuse its overlay and side by side. The official line is a strip above the grid that says which version is official and what the draft holds that isn't released yet.

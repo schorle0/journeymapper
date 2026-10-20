@@ -13,6 +13,10 @@ if (!(process.env.NODE_OPTIONS ?? '').includes(QUIET_SQLITE)) {
   process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} ${QUIET_SQLITE}`.trim();
 }
 
+// B55: a machine without Edge (a cloud container, say) can name an installed Chromium instead,
+// such as the one Playwright already put there. Nothing is downloaded either way.
+const chromium = process.env.JOURNEYMAPPER_E2E_CHROMIUM;
+
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
@@ -24,12 +28,14 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   outputDir: 'test-results',
   use: {
-    // The installed Edge, not a downloaded Chromium.
-    channel: 'msedge',
+    // The installed Edge, not a downloaded Chromium, unless JOURNEYMAPPER_E2E_CHROMIUM names one.
+    ...(chromium === undefined || chromium === ''
+      ? { channel: 'msedge' }
+      : { launchOptions: { executablePath: chromium } }),
     headless: true,
     viewport: { width: 1600, height: 1000 },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'msedge' }],
+  projects: [{ name: chromium === undefined || chromium === '' ? 'msedge' : 'chromium' }],
 });
