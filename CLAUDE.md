@@ -1,6 +1,6 @@
 # journeymapper
 
-A decision-making tool for people and AI agents, built on a living service blueprint. Early stage: M0 Foundations, M1 Grid and zoom and M2 MCP and suggestions are built (the model package, the SQLite command log, the seed, the local server, the working grid, the MCP server and the suggestions inbox). M2's live check in Claude Code and Claude Desktop is still to do (D26); M3 is next. Progress is in `tasks.md` and the roadmap tracker.
+A decision-making tool for people and AI agents, built on a living service blueprint. Early stage: M0 to M3 are built (the model package, the SQLite command log, the seed, the local server, the working grid, the MCP server with suggestions, and branches with My step, the overlay and gaps). The live checks for M2 and M3 in Claude Code and Claude Desktop are still to do (D26, D30; `docs/LIVE-CHECK.md`); M4 Decisions is next. Progress is in `tasks.md` and the roadmap tracker.
 
 Read [docs/PLANNING.md](docs/PLANNING.md) first for the vision, decisions and roadmap. Read [docs/MVP-BUILD-SPEC.md](docs/MVP-BUILD-SPEC.md) in full before any build work.
 

@@ -86,7 +86,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Twenty-one decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Twenty-two decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -113,6 +113,7 @@ Twenty-one decisions are settled and eight are open. Settled decisions date from
 | D27 | The first official version | A journey's first version is released from its draft without a decision: the seed releases version 1 of the demo, and the app can release version 1 of a journey that has none. Every later version needs a recorded decision (M4). Settled 20 Oct 2026 | Branches fork from the official version, and no journey has one until something releases it; decisions arrive only in M4 |
 | D28 | Saved accounts wait as pending branches | An account saved in My step is a branch with the new status `pending` and no commands yet; the account can name the stage it's about (`account.stageId`, optional). Claude's `record_branch` fills in the commands and makes it a `draft`. Settled 20 Oct 2026 | Keeps one entity for an account and the branch it becomes, with two small additive changes |
 | D29 | Shared branches show the role only | The MVP has one local user with no name, so shared branches show the author's role. `showName` stays in the type, always false, until accounts with names arrive. Settled 20 Oct 2026 | No name exists to show; no model change |
+| D30 | M3's live check deferred | M3 Branches merged into local `main` before its live check (an account typed in My step becomes a branch through Claude). Its automated gate is green; the check runs later with M2's, from `docs/LIVE-CHECK.md`, and anything it finds is fixed then. Settled 20 Oct 2026 | Sebastian wanted M3 in main now and to test the Claude connection for M2 and M3 in one sitting |
 
 ### Open
 
@@ -650,3 +651,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 20 Oct 2026 | Settled D26: M2 merged into `main` before its live check in Claude Code and Claude Desktop, which is deferred; M3 Branches started. |
 | 20 Oct 2026 | M3 Branches started in the orchestrator session (the app wouldn't start a separate session over Remote Control). Settled D27 (version 1 is released without a decision), D28 (saved accounts wait as `pending` branches, with an optional stage) and D29 (shared branches show the role only). |
 | 20 Oct 2026 | M3 Branches built: versions (version 1 released without a decision, D27), My step with pending accounts (D28), branches recorded by Claude through MCP, the overlay with ghosts and side by side, adjusting your own branch, and gaps. Automated gate green (5,062 tests, 55 end-to-end); the live check with Claude is open, with M2's, in `docs/LIVE-CHECK.md`. Build choices B46 to B54. |
+| 20 Oct 2026 | Settled D30: M3 merged into `main` before its live check, which joins M2's in `docs/LIVE-CHECK.md`. |
