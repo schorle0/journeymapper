@@ -550,7 +550,7 @@ describe('BlueprintStore: migrating a version 2 file', () => {
     const raw = new DatabaseSync(path);
     try {
       expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-        value: '3',
+        value: '4',
       });
       expect(rowsOf(raw)).toStrictEqual(m2Rows);
       for (const table of ['versions', 'branches', 'branch_discards']) {

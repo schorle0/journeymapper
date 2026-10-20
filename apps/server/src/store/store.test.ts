@@ -21,7 +21,8 @@ import type { StoreResult } from './index.js';
 // Unit tests for the SQLite store (contract section 10): writes, rejections, persistence,
 // schema versions and the migration from version 1 (MCP contract 4.1), undo and redo stacks,
 // and the workspace rules through the store. Suggestions are in suggestions.test.ts; released
-// versions and the migration from version 2 in versions.test.ts; branches in branches.test.ts.
+// versions and the migration from version 2 in versions.test.ts; branches in branches.test.ts;
+// the decision flow and the migration from version 3 in flow.test.ts and flow.property.test.ts.
 
 /**
  * Schema version 1 exactly as M1 created it, copied here rather than taken from schema.ts, so
@@ -489,7 +490,7 @@ describe('BlueprintStore: persistence', () => {
     expect(second.rebuild()).toStrictEqual(second.state());
   });
 
-  it('writes schema version 3 and opens a file at that version without changing it', () => {
+  it('writes schema version 4 and opens a file at that version without changing it', () => {
     const path = join(dir, 'blueprint.sqlite');
     const store = open(path);
     must(store.execute(null, [createService], A, time(0)));
@@ -498,10 +499,10 @@ describe('BlueprintStore: persistence', () => {
 
     const raw = new DatabaseSync(path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '3',
+      value: '4',
     });
     raw.close();
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
 
     const again = open(path);
     expect(again.listServices()).toHaveLength(1);
@@ -510,6 +511,8 @@ describe('BlueprintStore: persistence', () => {
     expect(again.state().versions).toStrictEqual({});
     expect(again.listBranches()).toStrictEqual([]);
     expect(again.branchesRev()).toBe(0);
+    expect(again.listProposals()).toStrictEqual([]);
+    expect(again.flowRev()).toBe(0);
     again.close();
     expect(readFileSync(path)).toStrictEqual(bytes);
   });
@@ -518,11 +521,11 @@ describe('BlueprintStore: persistence', () => {
     const path = join(dir, 'blueprint.sqlite');
     open(path).close();
     const raw = new DatabaseSync(path);
-    raw.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
+    raw.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
     raw.close();
     expect(() => BlueprintStore.open(path)).toThrow(Error);
     expect(() => BlueprintStore.open(path)).toThrow(
-      /schema version "4", but this version of journeymapper knows versions 1 to 3\./,
+      /schema version "5", but this version of journeymapper knows versions 1 to 4\./,
     );
   });
 
@@ -579,7 +582,7 @@ describe('BlueprintStore: persistence', () => {
     // Every M1 row is as it was, and every entry's new source is NULL.
     const raw = new DatabaseSync(m1Path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '3',
+      value: '4',
     });
     // SQLite rows have no prototype; spreading them gives plain objects to compare.
     expect(
@@ -602,7 +605,7 @@ describe('BlueprintStore: persistence', () => {
     expect(reopened.rebuild()).toStrictEqual(reopened.state());
   });
 
-  it('migrates an empty file straight to version 3', () => {
+  it('migrates an empty file straight to version 4', () => {
     const path = join(dir, 'blueprint.sqlite');
     open(path).close();
     const raw = new DatabaseSync(path);
@@ -640,6 +643,33 @@ describe('BlueprintStore: persistence', () => {
       'data',
     ]);
     expect(columnsOf('branch_discards')).toStrictEqual(['id', 'journey_id', 'rev']);
+    expect(columnsOf('proposals')).toStrictEqual([
+      'id',
+      'journey_id',
+      'status',
+      'created_at',
+      'rev',
+      'data',
+    ]);
+    expect(columnsOf('decisions')).toStrictEqual([
+      'id',
+      'journey_id',
+      'proposal_id',
+      'decided_at',
+      'rev',
+      'data',
+    ]);
+    expect(columnsOf('investigations')).toStrictEqual([
+      'id',
+      'journey_id',
+      'status',
+      'rev',
+      'data',
+    ]);
+    expect(columnsOf('board_narratives')).toStrictEqual(['journey_id', 'rev', 'data']);
+    expect(columnsOf('gap_labels')).toStrictEqual(['gap_id', 'journey_id', 'rev', 'data']);
+    // The flow rev is written with the first flow write, not by the migration.
+    expect(raw.prepare("SELECT value FROM meta WHERE key = 'flow_rev'").get()).toBeUndefined();
     raw.close();
   });
 

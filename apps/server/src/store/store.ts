@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { SQLOutputValue, StatementSync } from 'node:sqlite';
+import type { StatementSync } from 'node:sqlite';
 
 import {
   ActorSchema,
@@ -11,7 +11,6 @@ import {
   BranchSchema,
   emptySnapshot,
   emptyWorkspace,
-  IsoDateTimeSchema,
   JourneyRecordsSchema,
   JourneySnapshotSchema,
   LOCAL_USER,
@@ -29,14 +28,18 @@ import {
 import type {
   Actor,
   AnyCommand,
+  BoardNarrative,
   Branch,
   Command,
   CommandError,
-  DomainEvent,
+  Decision,
+  GapLabel,
   Id,
+  Investigation,
   JourneySnapshot,
   JourneyState,
   LogEntry,
+  Proposal,
   Service,
   Suggestion,
   SuggestionIssue,
@@ -44,6 +47,46 @@ import type {
   WorkspaceState,
 } from '@journeymapper/model';
 
+import {
+  failure,
+  formatIssues,
+  journeyNotFound,
+  json,
+  own,
+  parseActor,
+  parseRow,
+  parseStamp,
+  revOf,
+  shown,
+  text,
+  withCommas,
+} from './common.js';
+import type { Failure, Row, StoreResult, WriteResult } from './common.js';
+import {
+  clearNarrative,
+  decideProposal,
+  editProposal,
+  fileProposal,
+  FlowTables,
+  insertProposal,
+  labelGaps,
+  openInvestigation,
+  setInvestigationStatus,
+  setNarrative,
+} from './flow.js';
+import type {
+  DecideInput,
+  DecideResult,
+  DecisionFilter,
+  EditedProposal,
+  FiledProposal,
+  FileProposalInput,
+  FlowWork,
+  InvestigationFilter,
+  InvestigationInput,
+  ProposalFilter,
+  ProposalPatch,
+} from './flow.js';
 import { migrate } from './schema.js';
 
 // The local store (contract section 10): one SQLite file holding the append-only command log
@@ -62,24 +105,14 @@ import { migrate } from './schema.js';
 // only, never the log or the state, and bumps one rev. A discard deletes the row and records the
 // id and the discard's rev in `branch_discards`, so the rev never goes back and live updates can
 // announce it.
+//
+// From M4 (DECISION-CONTRACT section 3) it also keeps the decision flow: proposals, decisions,
+// investigations, board summaries and gap labels, in five tables outside the log with one rev
+// counter (B56). The operations live in flow.ts; each runs here in one transaction. Only a merge
+// writes the log: the proposal's commands and the next version's release, both recorded with the
+// decision as their source (D32, B58).
 
-/**
- * A store call's result. A failure carries `index`, the 0-based position of the command that
- * failed, when the store knows it: from command validation and from `applyToWorkspace` (B30).
- * For accepting a suggestion, it's the position of the line that can't be applied. Recording a
- * branch whose draft commands don't resolve fails with `INVALID_BRANCH` and every `issues` the
- * model found (BRANCH-CONTRACT 3.2).
- */
-export type StoreResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: CommandError; index?: number; issues?: SuggestionIssue[] };
-
-type Failure = Extract<StoreResult<never>, { ok: false }>;
-
-export interface WriteResult {
-  entry: LogEntry;
-  events: DomainEvent[];
-}
+export type { StoreResult, WriteResult } from './common.js';
 
 /** Which suggestions `listSuggestions` returns: those matching every field given. */
 export interface SuggestionFilter {
@@ -148,8 +181,6 @@ export interface DiscardedBranch {
   journeyId: Id;
 }
 
-type Row = Record<string, SQLOutputValue>;
-
 /** A log entry about to be appended, before its `seq` and `inverse` are known. */
 interface PendingEntry {
   journeyId: Id | null;
@@ -158,7 +189,7 @@ interface PendingEntry {
   commands: AnyCommand[];
   actor: Actor;
   at: string;
-  /** Only for the entries that apply an accepted suggestion (D25). */
+  /** Only on the entries that apply an accepted suggestion (D25), and a merge's two (D32). */
   source?: LogEntry['source'];
 }
 
@@ -210,17 +241,6 @@ const STATUS_FROM: Record<'private' | 'shared', ReadonlySet<Branch['status']>> =
   shared: new Set(['draft', 'private']),
 };
 
-/** A failed result, with the failing command's index when there is one. */
-function failure(code: CommandError['code'], message: string, index?: number): Failure {
-  const error = { code, message };
-  return index === undefined ? { ok: false, error } : { ok: false, error, index };
-}
-
-/** An entry of a record, if the record holds it as its own: never one from Object's prototype. */
-function own<T>(record: Readonly<Record<Id, T>>, id: Id): T | undefined {
-  return Object.hasOwn(record, id) ? record[id] : undefined;
-}
-
 /** Whether two actors are the same person, assistant or agent. */
 function sameActor(left: Actor, right: Actor): boolean {
   switch (left.kind) {
@@ -231,24 +251,6 @@ function sameActor(left: Actor, right: Actor): boolean {
     case 'agent':
       return right.kind === 'agent' && right.agentId === left.agentId;
   }
-}
-
-/** A whole number with thousands separated by commas: `20000` becomes `20,000`. */
-function withCommas(count: number): string {
-  return String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-/** Lists each Zod issue as `path: message`, separated by semicolons, like the model does. */
-function formatIssues(
-  issues: readonly { path: readonly PropertyKey[]; message: string }[],
-  root: string,
-): string {
-  return issues
-    .map((issue) => {
-      const path = issue.path.map((part) => String(part)).join('.');
-      return `${path === '' ? root : path}: ${issue.message}`;
-    })
-    .join('; ');
 }
 
 /** The `type` a value claims to have, for naming it in a message. */
@@ -291,42 +293,6 @@ function byId(left: { id: Id }, right: { id: Id }): number {
 }
 
 // --- Reading rows ------------------------------------------------------------------------------
-
-function text(row: Row, column: string, where: string): string {
-  const value = row[column];
-  if (typeof value !== 'string') {
-    throw new Error(`${where} is corrupt: the column ${column} doesn't hold text.`);
-  }
-  return value;
-}
-
-function json(row: Row, column: string, where: string): unknown {
-  const raw = text(row, column, where);
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    throw new Error(`${where} is corrupt: the column ${column} doesn't hold valid JSON.`);
-  }
-}
-
-/** Parses a value with a schema, or throws a plain error naming the row and every issue. */
-function parseRow<T>(
-  schema: {
-    safeParse: (
-      value: unknown,
-    ) =>
-      | { success: true; data: T }
-      | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } };
-  },
-  value: unknown,
-  where: string,
-): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    throw new Error(`${where} is corrupt: ${formatIssues(parsed.error.issues, '(row)')}.`);
-  }
-  return parsed.data;
-}
 
 function entryFromRow(row: Row): LogEntry {
   const where = `The command log entry ${String(row.seq)}`;
@@ -389,15 +355,6 @@ function suggestionFromRow(row: Row): SuggestionAtRev {
     }
   }
   return { rev, suggestion };
-}
-
-/** A whole number from 1 in the column `rev`, or a plain error naming the row. */
-function revOf(row: Row, where: string): number {
-  const { rev } = row;
-  if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
-    throw new Error(`${where} is corrupt: the column rev doesn't hold a whole number from 1.`);
-  }
-  return rev;
 }
 
 function versionFromRow(row: Row): Version {
@@ -516,6 +473,8 @@ export class BlueprintStore {
     readDiscardsSince: StatementSync;
     insertDiscard: StatementSync;
   };
+  /** The decision flow's tables, read on every call (B17). */
+  readonly #flow: FlowTables;
   #state: WorkspaceState;
   /**
    * Each journey's log entries in seq order, as read through the log schema: what undo and redo
@@ -595,6 +554,7 @@ export class BlueprintStore {
         'INSERT INTO branch_discards (id, journey_id, rev) VALUES (?, ?, ?)',
       ),
     };
+    this.#flow = new FlowTables(db);
     // Read the version before the data, so a commit in between only causes one more reload.
     this.#dataVersion = this.#readDataVersion();
     this.#state = this.#loadState();
@@ -1211,6 +1171,147 @@ export class BlueprintStore {
     return rev;
   }
 
+  // --- The decision flow (DECISION-CONTRACT 3.2, 3.3) ------------------------------------------
+  //
+  // Each method is one `BEGIN IMMEDIATE` transaction, all or nothing; the work itself is in
+  // flow.ts. Every write to the five flow tables takes the next flow rev. Only a merge writes the
+  // log and the state; filing and deciding also write the branches they name. The flow tables are
+  // read on every call, never cached, so another connection's writes show at once (B17).
+
+  /**
+   * Files an open proposal against the journey's official version, from shared branches, from
+   * Claude, or from a person releasing the draft (B59). `newId` gives the proposal's id first,
+   * then the ids its draft commands need. Draft commands that don't resolve fail with
+   * `INVALID_PROPOSAL` and every issue.
+   */
+  fileProposal(
+    input: FileProposalInput,
+    actor: Actor,
+    at: string,
+    newId: () => Id,
+  ): StoreResult<FiledProposal> {
+    return this.#transaction((staging) =>
+      fileProposal(this.#flowWork(staging), input, actor, at, newId),
+    );
+  }
+
+  /** Changes an open proposal's title or rationale, or removes lines with those that need them. */
+  editProposal(id: Id, patch: ProposalPatch, at: string): StoreResult<EditedProposal> {
+    return this.#transaction((staging) => editProposal(this.#flowWork(staging), id, patch, at));
+  }
+
+  /**
+   * Decides an open proposal, as a person: merge, decline or investigate (contract 3.3). A merge
+   * appends the proposal's commands and the next version's release to the log, both with the
+   * decision as their source. `newId` gives the decision's id, then the version's or the
+   * investigation's.
+   */
+  decideProposal(
+    id: Id,
+    input: DecideInput,
+    actor: Actor,
+    at: string,
+    newId: () => Id,
+  ): StoreResult<DecideResult> {
+    return this.#transaction((staging) =>
+      decideProposal(this.#flowWork(staging), id, input, actor, at, newId),
+    );
+  }
+
+  /** Opens an investigation on a gap of the journey now, an element, or both. */
+  openInvestigation(input: InvestigationInput, at: string, id: Id): StoreResult<Investigation> {
+    return this.#transaction((staging) =>
+      openInvestigation(this.#flowWork(staging), input, at, id),
+    );
+  }
+
+  /** Moves an investigation that isn't closed to another status. */
+  setInvestigationStatus(id: Id, status: Investigation['status']): StoreResult<Investigation> {
+    return this.#transaction((staging) =>
+      setInvestigationStatus(this.#flowWork(staging), id, status),
+    );
+  }
+
+  /** Writes the journey's board summary (D33), replacing the one it had. */
+  setNarrative(
+    journeyId: Id,
+    text: string,
+    author: Actor,
+    at: string,
+  ): StoreResult<BoardNarrative> {
+    return this.#transaction((staging) =>
+      setNarrative(this.#flowWork(staging), journeyId, text, author, at),
+    );
+  }
+
+  /** Removes the journey's board summary. The flow rev still moves on. */
+  clearNarrative(journeyId: Id): StoreResult<null> {
+    return this.#transaction((staging) => clearNarrative(this.#flowWork(staging), journeyId));
+  }
+
+  /** Labels gaps of the journey now (D33); returns the journey's labels by gap id. */
+  labelGaps(
+    journeyId: Id,
+    labels: { gapId: Id; label: string }[],
+    author: Actor,
+    at: string,
+  ): StoreResult<GapLabel[]> {
+    return this.#transaction((staging) =>
+      labelGaps(this.#flowWork(staging), journeyId, labels, author, at),
+    );
+  }
+
+  /** Inserts a whole proposal as it is, with the next flow rev: for the seed loader only. */
+  insertProposal(proposal: Proposal): StoreResult<Proposal> {
+    return this.#transaction((staging) => insertProposal(this.#flowWork(staging), proposal));
+  }
+
+  getProposal(id: Id): Proposal | undefined {
+    return this.#flow.getProposal(id);
+  }
+
+  /** The proposals matching `filter`, newest first: by `createdAt`, then id, both descending. */
+  listProposals(filter: ProposalFilter = {}): Proposal[] {
+    return this.#flow.listProposals(filter);
+  }
+
+  getDecision(id: Id): Decision | undefined {
+    return this.#flow.getDecision(id);
+  }
+
+  /** The decisions matching `filter`, newest first: by `decidedAt`, then id, both descending. */
+  listDecisions(filter: DecisionFilter = {}): Decision[] {
+    return this.#flow.listDecisions(filter);
+  }
+
+  getInvestigation(id: Id): Investigation | undefined {
+    return this.#flow.getInvestigation(id);
+  }
+
+  /** The investigations matching `filter`, newest first: by `openedAt`, then id, descending. */
+  listInvestigations(filter: InvestigationFilter = {}): Investigation[] {
+    return this.#flow.listInvestigations(filter);
+  }
+
+  getNarrative(journeyId: Id): BoardNarrative | undefined {
+    return this.#flow.getNarrative(journeyId);
+  }
+
+  /** Every journey's board summary, newest first: by `writtenAt`, then journey id. */
+  listNarratives(): BoardNarrative[] {
+    return this.#flow.listNarratives();
+  }
+
+  /** The gap labels, of one journey or all, newest first: by `labelledAt`, then gap id. */
+  listGapLabels(journeyId?: Id): GapLabel[] {
+    return this.#flow.listGapLabels(journeyId);
+  }
+
+  /** The rev of the latest write to the decision flow, a removal included: 0 before any. */
+  flowRev(): number {
+    return this.#flow.rev();
+  }
+
   // --- Reads -----------------------------------------------------------------------------------
 
   getService(id: Id): Service | undefined {
@@ -1301,8 +1402,8 @@ export class BlueprintStore {
 
   /**
    * Runs `work` in one `BEGIN IMMEDIATE` transaction. `work` appends log entries through
-   * `#append` on the staging it's given, and may write the suggestions table or, appending
-   * nothing, the branch tables. Commits and updates the cache with every staged entry when it
+   * `#append` on the staging it's given, and may write the suggestions table, the branch tables
+   * or the decision flow's. Commits and updates the cache with every staged entry when it
    * succeeds; rolls back when it returns an error or throws, so nothing is written.
    */
   #transaction<T>(work: (staging: Staging) => StoreResult<T>): StoreResult<T> {
@@ -1337,6 +1438,31 @@ export class BlueprintStore {
     } catch {
       // SQLite already rolled the transaction back after the error; there is nothing to undo.
     }
+  }
+
+  /**
+   * What a decision-flow operation needs inside the open transaction: the staged state, the log
+   * append (a merge's entries are `do` entries tagged with the decision), and the branches.
+   */
+  #flowWork(staging: Staging): FlowWork {
+    return {
+      tables: this.#flow,
+      state: () => staging.state,
+      writes: () => staging.writes,
+      append: (entry) =>
+        this.#append(staging, {
+          journeyId: entry.journeyId,
+          kind: 'do',
+          targetSeq: null,
+          commands: entry.commands,
+          actor: entry.actor,
+          at: entry.at,
+          source: entry.source,
+        }),
+      getBranch: (id) => this.getBranch(id),
+      journeyBranches: (journeyId) => this.listBranches({ journeyId }),
+      updateBranch: (branch) => this.#writeBranch(branch, 'update'),
+    };
   }
 
   /**
@@ -1602,35 +1728,6 @@ export class BlueprintStore {
 
 // --- Validating input --------------------------------------------------------------------------
 
-/** Checks who is writing. */
-function parseActor(actor: Actor): StoreResult<Actor> {
-  const parsed = ActorSchema.safeParse(actor);
-  if (!parsed.success) {
-    return failure(
-      'INVALID_COMMAND',
-      `The actor isn't valid. ${formatIssues(parsed.error.issues, '(actor)')}`,
-    );
-  }
-  return { ok: true, value: parsed.data };
-}
-
-/** Checks who is writing and when. */
-function parseStamp(actor: Actor, at: string): StoreResult<{ actor: Actor; at: string }> {
-  const parsedActor = parseActor(actor);
-  if (!parsedActor.ok) {
-    return parsedActor;
-  }
-  const parsedAt = IsoDateTimeSchema.safeParse(at);
-  if (!parsedAt.success) {
-    return failure(
-      'INVALID_COMMAND',
-      `The time ${JSON.stringify(at)} isn't valid. Send an ISO 8601 datetime in UTC, ` +
-        'for example 2026-10-17T12:00:00.000Z.',
-    );
-  }
-  return { ok: true, value: { actor: parsedActor.value, at: parsedAt.data } };
-}
-
 /** Checks every command against the command schema, and that there is at least one. */
 function parseCommands(commands: readonly unknown[]): StoreResult<AnyCommand[]> {
   if (!Array.isArray(commands) || commands.length === 0) {
@@ -1655,14 +1752,6 @@ function parseCommands(commands: readonly unknown[]): StoreResult<AnyCommand[]> 
 }
 
 // --- Accepting a suggestion --------------------------------------------------------------------
-
-/** A value from a request, for naming it in a message: numbers as they are, the rest as JSON. */
-function shown(value: unknown): string {
-  if (typeof value === 'number' || typeof value === 'bigint' || value === undefined) {
-    return String(value);
-  }
-  return JSON.stringify(value);
-}
 
 /**
  * Checks the lines to accept (contract 4.2, step 2): integers, each a line of the suggestion,
@@ -1774,13 +1863,6 @@ function lineFailure(suggestion: Suggestion, index: number, error: CommandError)
 /** An account as a branch holds it: the text, and the stage only when there is one. */
 function accountFor(text: string, stageId: Id | undefined): Branch['account'] {
   return stageId === undefined ? { text } : { text, stageId };
-}
-
-function journeyNotFound(journeyId: Id): Failure {
-  return failure(
-    'NOT_FOUND',
-    `There is no journey with the id ${journeyId}. Check the id and try again.`,
-  );
 }
 
 /** The account's stage, when it names one, must be a stage of the version it's about. */

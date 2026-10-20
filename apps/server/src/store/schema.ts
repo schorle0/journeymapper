@@ -5,10 +5,11 @@ import type { DatabaseSync } from 'node:sqlite';
 // nothing; an older file migrates in place; a version this code doesn't know stops the store
 // from opening. Version 2 (MCP contract 4.1) adds the suggestions table and the log's `source`.
 // Version 3 (BRANCH-CONTRACT 3.1) adds released versions, branches, and the discarded branches'
-// ids and revs.
+// ids and revs. Version 4 (DECISION-CONTRACT 3.1) adds the decision flow: proposals, decisions,
+// investigations, board summaries and gap labels.
 
 /** The schema version this code reads and writes. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /**
  * `MIGRATIONS[v]` takes a database from version `v` to `v + 1`. Version 0 is an empty database.
@@ -71,6 +72,46 @@ const MIGRATIONS: readonly string[] = [
     id TEXT PRIMARY KEY,           -- the discarded branch's id, never used again
     journey_id TEXT NOT NULL,
     rev INTEGER NOT NULL UNIQUE    -- the discard's rev: one counter with branches.rev
+  );
+  `,
+  // Version 4 (DECISION-CONTRACT 3.1, B56): the decision flow, outside the log like suggestions
+  // and branches. The five tables share one rev counter, kept in `meta` under `flow_rev` and
+  // written with the first flow write, so a removal moves it on too and it never goes back.
+  // Every M3 row stays as it was.
+  `
+  CREATE TABLE proposals (
+    id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'decided')),
+    created_at TEXT NOT NULL,
+    rev INTEGER NOT NULL UNIQUE,
+    data TEXT NOT NULL             -- JSON Proposal
+  );
+  CREATE TABLE decisions (         -- insert only
+    id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    proposal_id TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    rev INTEGER NOT NULL UNIQUE,
+    data TEXT NOT NULL             -- JSON Decision
+  );
+  CREATE TABLE investigations (
+    id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'reporting', 'closed')),
+    rev INTEGER NOT NULL UNIQUE,
+    data TEXT NOT NULL             -- JSON Investigation
+  );
+  CREATE TABLE board_narratives (
+    journey_id TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL UNIQUE,
+    data TEXT NOT NULL             -- JSON BoardNarrative
+  );
+  CREATE TABLE gap_labels (
+    gap_id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    rev INTEGER NOT NULL UNIQUE,
+    data TEXT NOT NULL             -- JSON GapLabel
   );
   `,
 ];
