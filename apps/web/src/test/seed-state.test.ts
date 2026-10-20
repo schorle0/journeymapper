@@ -1,5 +1,5 @@
 import type { JourneyState, WorkspaceState } from '@journeymapper/model';
-import { seedId } from '@journeymapper/seed';
+import { buildFrailtySeed, createSeedContext, seedId } from '@journeymapper/seed';
 import { describe, expect, it } from 'vitest';
 
 import { SEED_NOW, seedWorkspace } from './seed-state';
@@ -12,6 +12,8 @@ function journeyOf(state: WorkspaceState, key: string): JourneyState {
   return journey;
 }
 
+// That `seedWorkspace()` equals the state of a store the server loaded the seed into is tested in
+// apps/server/src/seed/load.test.ts: the store needs node:sqlite, which these jsdom tests can't load.
 describe('seedWorkspace', () => {
   const state = seedWorkspace();
 
@@ -29,6 +31,32 @@ describe('seedWorkspace', () => {
     expect(Object.keys(draft.stages)).toHaveLength(5);
     expect(Object.keys(draft.lanes)).toHaveLength(6);
     expect(Object.keys(draft.elements)).toHaveLength(27);
+  });
+
+  it('releases version 2 of the medicines journey by the past decision, and nothing else later', () => {
+    const { pastRelease } = buildFrailtySeed(createSeedContext(SEED_NOW)).flow;
+    const versions = Object.values(state.versions)
+      .map((version) => [version.journeyId, version.number])
+      .toSorted();
+
+    expect(versions).toStrictEqual(
+      [
+        [seedId('journey.frailty'), 1],
+        [seedId('journey.medicines'), 1],
+        [seedId('journey.medicines'), 2],
+      ].toSorted(),
+    );
+    expect(state.versions[pastRelease.versionId]).toMatchObject({
+      journeyId: seedId('journey.medicines'),
+      number: 2,
+      note: pastRelease.decision.note,
+      releasedAt: pastRelease.decision.decidedAt,
+      decisionId: pastRelease.decision.id,
+    });
+    expect(state.versions[pastRelease.versionId]?.snapshot).toStrictEqual(
+      journeyOf(state, 'journey.medicines').draft,
+    );
+    expect(Object.keys(journeyOf(state, 'journey.medicines').draft.elements)).toHaveLength(9);
   });
 
   it('gives the same workspace for the same now', () => {

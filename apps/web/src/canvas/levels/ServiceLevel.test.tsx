@@ -193,7 +193,7 @@ describe('ServiceLevel rows', () => {
     );
     expect(button(MEDICINES)).toHaveAccessibleName(
       new RegExp(
-        `^${literal(MEDICINES_NAME)}.*3 stages · 8 elements.*` +
+        `^${literal(MEDICINES_NAME)}.*3 stages · 9 elements.*` +
           `Blueprints one step of ${literal(FRAILTY_NAME)}$`,
       ),
     );
@@ -249,7 +249,8 @@ describe('ServiceLevel rows', () => {
     expect(
       within(row(MEDICINES)).getByText(`Blueprints one step of ${FRAILTY_NAME}`),
     ).toBeInTheDocument();
-    expect(within(row(MEDICINES)).getByText('3 stages · 8 elements')).toBeInTheDocument();
+    // Eight in version 1, and the seed's past release added one.
+    expect(within(row(MEDICINES)).getByText('3 stages · 9 elements')).toBeInTheDocument();
   });
 
   it('shows the journey’s health, gaps and decisions in the summary', () => {
@@ -683,7 +684,7 @@ describe('ServiceLevel marks', () => {
     );
     expect(button(MEDICINES)).toHaveAccessibleName(
       new RegExp(
-        `^${literal(MEDICINES_NAME)}.*3 stages · 8 elements.*` +
+        `^${literal(MEDICINES_NAME)}.*3 stages · 9 elements.*` +
           `Blueprints one step of ${literal(FRAILTY_NAME)}, changed by the suggestion$`,
       ),
     );

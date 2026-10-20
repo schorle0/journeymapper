@@ -193,7 +193,8 @@ describe('list_pending_accounts', () => {
         authorRole: 'Community pharmacist',
         text: 'I phone the GP practice before I change a dose.',
         createdAt: SEED_NOW,
-        baseVersion: { id: idOf(local.seed.versionIds, 'medicines'), number: 1 },
+        // The seed's past decision made version 2 the medicines journey's official version.
+        baseVersion: { id: local.seed.flow.versionId, number: 2 },
       },
     ]);
     // An account that names no stage has no stageId and no stageName.

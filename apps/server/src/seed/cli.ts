@@ -16,8 +16,9 @@ import { loadSeed } from './load.js';
 
 // `pnpm seed`: loads the frailty pathway demo into data/blueprint.sqlite at the repo root. It
 // refuses to touch a database that already holds a service, unless `--reset` deletes the file
-// first. It prints what it made: the journeys, their lint warnings, version 1 of each, the seed's
-// branches and the gaps the shared ones make. It makes no network calls.
+// first. It prints what it made: the journeys, their lint warnings, the official version of each,
+// the seed's branches, the gaps the shared ones make, and the decision flow's history (the
+// proposal waiting, the past decision and the open investigation). It makes no network calls.
 
 const RESET_FLAG = '--reset';
 
@@ -62,6 +63,26 @@ function gapsOf(store: BlueprintStore, journeyId: Id): GapView[] {
     return { branch, base: built.base, after: built.snapshot };
   });
   return describeGaps(official, computeGaps(official, inputs), shared, inputs);
+}
+
+/** What the decision flow holds, one line each: proposals waiting, decisions made, investigations. */
+function decisionLines(store: BlueprintStore): string[] {
+  const waiting = store
+    .listProposals({ status: 'open' })
+    .map((proposal) => `Waiting: ${proposal.title}`);
+  const decided = store.listDecisions().map((decision) => {
+    const title = store.getProposal(decision.proposalId)?.title ?? decision.proposalId;
+    const version =
+      decision.versionId === undefined ? undefined : store.getVersion(decision.versionId);
+    const made = version === undefined ? '' : `, version ${version.number}`;
+    return `Decided: ${title} (${decision.outcome}${made})`;
+  });
+  const investigating = store.listInvestigations().map((investigation) => {
+    const due =
+      investigation.dueAt === undefined ? '' : `, due ${investigation.dueAt.slice(0, 10)}`;
+    return `Investigation: ${investigation.status}, ${investigation.ownerRole}${due}`;
+  });
+  return [...waiting, ...decided, ...investigating];
 }
 
 /** Deletes the database file and any SQLite files beside it. True when there was anything to delete. */
@@ -155,6 +176,12 @@ function seed(store: BlueprintStore): number {
     for (const { gap, title, roles } of views) {
       console.log(`    ${GAP_KIND_WORDS[gap.kind]}: ${title} (${roles.join(', ')})`);
     }
+  }
+
+  console.log('');
+  console.log('Decisions');
+  for (const line of decisionLines(store)) {
+    console.log(`  ${line}`);
   }
   return 0;
 }

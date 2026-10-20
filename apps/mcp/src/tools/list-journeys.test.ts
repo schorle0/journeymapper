@@ -233,9 +233,10 @@ describe('list_journeys', () => {
       id: medicinesId,
       name: 'Medication reconciliation (demo)',
       pendingSuggestions: 0,
+      // The seed's past decision made version 2 the medicines journey's official version.
       officialVersion: {
-        id: idOf(local.seed.versionIds, 'medicines'),
-        number: 1,
+        id: local.seed.flow.versionId,
+        number: 2,
         releasedAt: SEED_NOW,
       },
       pendingAccounts: 0,

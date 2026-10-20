@@ -222,8 +222,9 @@ describe('picking', () => {
       workspace.services[v1.journey.serviceId]?.name,
     );
     expect(within(journeys).getByRole('link', { name: `${FRAILTY_NAME} Version 1` })).toBeVisible();
+    // The seed's past decision made version 2 the medicines journey's official version.
     expect(
-      within(journeys).getByRole('link', { name: `${MEDICINES_NAME} Version 1` }),
+      within(journeys).getByRole('link', { name: `${MEDICINES_NAME} Version 2` }),
     ).toBeVisible();
     expect(document.title).toBe('My step · journeymapper');
   });

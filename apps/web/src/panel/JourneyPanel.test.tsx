@@ -95,7 +95,7 @@ describe('JourneyPanel: the frame', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
       'Journey: Medication reconciliation (demo)',
     );
-    expect(screen.getByText('3 stages · 4 lanes · 8 elements')).toBeInTheDocument();
+    expect(screen.getByText('3 stages · 4 lanes · 9 elements')).toBeInTheDocument();
   });
 
   it('shows the journey of a selected segment', () => {

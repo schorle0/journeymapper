@@ -603,8 +603,9 @@ describe('DecisionsPanel: the release form', () => {
 
   it('names the focus journey and its official version', () => {
     setup({ hasUnreleased: true, focusJourneyId: MEDICINES });
+    // The seed's past decision made version 2 the medicines journey's official version.
     expect(within(visiblePanel()).getByRole('form')).toHaveTextContent(
-      `The draft of ${MEDICINES_NAME} has changes not in version 1.`,
+      `The draft of ${MEDICINES_NAME} has changes not in version 2.`,
     );
   });
 

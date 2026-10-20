@@ -253,10 +253,12 @@ describe('VersionsList: the list', () => {
   });
 
   it('lists only the versions of the journey it is given', () => {
-    const both = release(seeded, MEDICINES, 2, decision2.id, 'Reviewed.', AT_2);
+    // The seed's past decision already gave the medicines journey a version 2: this adds a 3.
+    const both = release(seeded, MEDICINES, 3, decision2.id, 'Reviewed.', AT_2);
     setup({ state: both, journeyId: MEDICINES });
-    expect(items()).toHaveLength(2);
-    expect(item(2)).toHaveTextContent('Reviewed.');
+    expect(items()).toHaveLength(3);
+    expect(item(3)).toHaveTextContent('Reviewed.');
+    expect(item(2)).toBeInTheDocument();
     expect(item(1)).toBeInTheDocument();
   });
 });
@@ -383,8 +385,8 @@ describe('VersionsList: Compare with three versions', () => {
   });
 
   it('starts again when the journey changes', async () => {
-    const both = release(threeVersions, MEDICINES, 2, decision2.id, 'Reviewed.', AT_2);
-    const { update, user } = setup({ state: both });
+    // The medicines journey has the seed's versions 1 and 2, and the frailty journey three.
+    const { update, user } = setup({ state: threeVersions });
     await user.selectOptions(fromSelect(), 'Version 1');
     await user.selectOptions(toSelect(), 'The draft');
 

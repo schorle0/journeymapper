@@ -215,11 +215,12 @@ describe('list_gaps', () => {
 
     const result = await gapsCall({ journeyId: medicinesId });
 
+    // The seed's past decision made version 2 the medicines journey's official version.
     expect(result.structuredContent).toStrictEqual({
-      versionId: idOf(local.seed.versionIds, 'medicines'),
+      versionId: local.seed.flow.versionId,
       gaps: [],
     });
-    expect(sentenceOf(result)).toBe(`No gaps in '${MEDICINES_NAME}' on version 1 yet.`);
+    expect(sentenceOf(result)).toBe(`No gaps in '${MEDICINES_NAME}' on version 2 yet.`);
   });
 
   it('says a journey with no official version has no gaps, and what to do about it', async () => {
