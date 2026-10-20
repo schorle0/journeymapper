@@ -17,7 +17,7 @@ import { expect, test } from './fixtures.js';
 // pharmacy call all three add comes first, and it is the only one to reach the journey's
 // threshold of three. The Gaps tab lists them grouped by stage, in version 1's stage order, so the
 // extra step heads its own stage, Return home, with "Ready for a proposal". Selecting it shows the
-// first branch behind it at that stage.
+// first branch behind it at that stage. Since M4 each gap also offers `Open an investigation`.
 
 /** What a gap's kind says in the panel (BRANCH-CONTRACT 6.3). */
 const KIND_WORDS = {
@@ -119,7 +119,11 @@ test('the Gaps tab lists the seed’s seven gaps by stage, the extra step first 
     .filter((stageId) => expected.some((gap) => gap.view.stageId === stageId))
     .map((stageId) => version.snapshot.stages[stageId]?.name ?? '?');
   await expect(gapsList.getByRole('heading', { level: 4 })).toHaveText(stageNames);
-  const items = gapsList.getByRole('button');
+  // Since M4 each gap also has its own `Open an investigation` button (DECISION-CONTRACT 6.5),
+  // one per gap, below the button that shows it.
+  const investigate = gapsList.getByRole('button', { name: 'Open an investigation', exact: true });
+  await expect(investigate).toHaveCount(expected.length);
+  const items = gapsList.getByRole('button').filter({ hasNotText: /^Open an investigation$/ });
   await expect(items).toHaveText(grouped.map((gap) => gap.text));
   await expect(gapsList.getByText('Ready for a proposal', { exact: true })).toHaveCount(1);
   // Return home starts with the extra step, which is ready for a proposal.
