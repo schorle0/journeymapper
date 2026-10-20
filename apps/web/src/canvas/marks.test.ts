@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  hasMarks,
   isGhost,
   NO_MARKS,
   NO_REVIEW_MARK,
@@ -137,5 +138,41 @@ describe('the overlay marks', () => {
     expect(reviewMarkAttributes({ mark: 'ghost', hovered: false })).toStrictEqual({
       'data-mark': 'ghost',
     });
+  });
+});
+
+describe('hasMarks', () => {
+  const none = new Set<string>();
+
+  it('is false for no marks: NO_MARKS, and every set empty', () => {
+    expect(hasMarks(NO_MARKS)).toBe(false);
+    expect(hasMarks({ added: none, changed: none, hovered: none })).toBe(false);
+    expect(
+      hasMarks({
+        added: none,
+        changed: none,
+        hovered: none,
+        removed: none,
+        moved: none,
+        ghosts: new Map(),
+      }),
+    ).toBe(false);
+  });
+
+  it.each([
+    ['added', { added: new Set(['a']) }],
+    ['changed', { changed: new Set(['a']) }],
+    ['hovered', { hovered: new Set(['a']) }],
+    ['removed', { removed: new Set(['a']) }],
+    ['moved', { moved: new Set(['a']) }],
+    ['ghosts', { ghosts: new Map([['g', 'a']]) }],
+  ] satisfies [string, Partial<CanvasMarks>][])('is true when %s holds an id', (_name, set) => {
+    expect(hasMarks({ ...NO_MARKS, ...set })).toBe(true);
+  });
+
+  it('is true for the preview’s three sets alone, whichever holds the id', () => {
+    expect(hasMarks({ added: new Set(['a']), changed: none, hovered: none })).toBe(true);
+    expect(hasMarks({ added: none, changed: new Set(['a']), hovered: none })).toBe(true);
+    expect(hasMarks({ added: none, changed: none, hovered: new Set(['a']) })).toBe(true);
   });
 });

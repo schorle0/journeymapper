@@ -3,14 +3,19 @@ import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { HealthBadge } from '../../details';
+import type { CanvasMark, MarksContext } from '../marks';
 import {
   countText,
+  gapsText,
   HEALTH_WORDS,
+  INVESTIGATION_NAME_TEXT,
+  INVESTIGATION_TAG_WORD,
   MARK_TAG_WORDS,
   OVERLAY_TAG_WORDS,
   otherStageLinksText,
   REVIEW_TAG_WORDS,
   reviewNameText,
+  waitingText,
 } from './words';
 
 describe('HEALTH_WORDS', () => {
@@ -78,7 +83,7 @@ describe('the overlay words (BRANCH-CONTRACT 6.4)', () => {
     expect(reviewNameText('changed', 'suggestion')).toBe(', changed by the suggestion');
   });
 
-  it.each(['suggestion', 'branch'] as const)(
+  it.each(['suggestion', 'branch', 'proposal', 'version'] as const)(
     'say removed, moved and moved from here the same for a %s',
     (context) => {
       expect(reviewNameText('removed', context)).toBe(', removed');
@@ -86,4 +91,92 @@ describe('the overlay words (BRANCH-CONTRACT 6.4)', () => {
       expect(reviewNameText('ghost', context)).toBe(', moved from here');
     },
   );
+});
+
+describe('the four contexts’ words (DECISION-CONTRACT 6.6)', () => {
+  // Every context says every mark, so a new context can't leave a mark without words.
+  const WORDS: Record<MarksContext, Record<CanvasMark | 'none', string>> = {
+    suggestion: {
+      added: ', suggested',
+      changed: ', changed by the suggestion',
+      removed: ', removed',
+      moved: ', moved',
+      ghost: ', moved from here',
+      none: '',
+    },
+    branch: {
+      added: ', added in this branch',
+      changed: ', changed in this branch',
+      removed: ', removed',
+      moved: ', moved',
+      ghost: ', moved from here',
+      none: '',
+    },
+    proposal: {
+      added: ', added by the proposal',
+      changed: ', changed by the proposal',
+      removed: ', removed',
+      moved: ', moved',
+      ghost: ', moved from here',
+      none: '',
+    },
+    version: {
+      added: ', added in this version',
+      changed: ', changed in this version',
+      removed: ', removed',
+      moved: ', moved',
+      ghost: ', moved from here',
+      none: '',
+    },
+  };
+  const cases = (Object.keys(WORDS) as MarksContext[]).flatMap((context) =>
+    (Object.keys(WORDS[context]) as (CanvasMark | 'none')[]).map(
+      (mark) => [context, mark, WORDS[context][mark]] as const,
+    ),
+  );
+
+  it.each(cases)('says %s’s %s as "%s"', (context, mark, words) => {
+    expect(reviewNameText(mark === 'none' ? null : mark, context)).toBe(words);
+  });
+
+  it('says a proposal’s and a version’s added and changed in their own words', () => {
+    expect(reviewNameText('added', 'proposal')).toBe(', added by the proposal');
+    expect(reviewNameText('changed', 'proposal')).toBe(', changed by the proposal');
+    expect(reviewNameText('added', 'version')).toBe(', added in this version');
+    expect(reviewNameText('changed', 'version')).toBe(', changed in this version');
+  });
+
+  it('keeps the suggestion’s words when no context is given', () => {
+    expect(reviewNameText('added')).toBe(', suggested');
+    expect(reviewNameText('changed')).toBe(', changed by the suggestion');
+  });
+
+  it('draws the same tag word in every context, since the words are in the name', () => {
+    expect(MARK_TAG_WORDS.added).toBe('New');
+    expect(MARK_TAG_WORDS.changed).toBe('Changed');
+  });
+});
+
+describe('the investigation words (DECISION-CONTRACT 6.6)', () => {
+  it('are the marker’s word and the name’s ending', () => {
+    expect(INVESTIGATION_TAG_WORD).toBe('Investigating');
+    expect(INVESTIGATION_NAME_TEXT).toBe(', under investigation');
+  });
+});
+
+describe('gapsText and waitingText', () => {
+  it('write a number, or "none" for 0', () => {
+    expect(gapsText(0)).toBe('Gaps: none');
+    expect(gapsText(1)).toBe('Gaps: 1');
+    expect(gapsText(3)).toBe('Gaps: 3');
+    expect(gapsText(120)).toBe('Gaps: 120');
+    expect(waitingText(0)).toBe('Decisions waiting: none');
+    expect(waitingText(1)).toBe('Decisions waiting: 1');
+    expect(waitingText(7)).toBe('Decisions waiting: 7');
+  });
+
+  it('say "none" for a count that is not a positive number', () => {
+    expect(gapsText(-1)).toBe('Gaps: none');
+    expect(waitingText(Number.NaN)).toBe('Decisions waiting: none');
+  });
 });

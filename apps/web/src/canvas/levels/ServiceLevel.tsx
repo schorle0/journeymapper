@@ -12,11 +12,13 @@ import type { CSSProperties } from 'react';
 
 import { HealthBadge } from '../../details';
 import { entityDomId, sameEntity } from '../dom-ids';
+import { NO_COUNTS } from '../flow';
+import type { JourneyCounts } from '../flow';
 import { NO_MARKS, reviewMarkAttributes, reviewMarkOf } from '../marks';
 import type { CanvasMarks, MarksContext, ReviewMark } from '../marks';
 import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames, focusableMarks, serviceTabStop } from './roving';
-import { countText } from './words';
+import { countText, gapsText, waitingText } from './words';
 import './Level.css';
 import './ServiceLevel.css';
 
@@ -36,6 +38,11 @@ export interface ServiceLevelProps {
   marks?: CanvasMarks;
   /** Whose marks they are, for the words they add to names; a suggestion's by default. */
   marksContext?: MarksContext;
+  /**
+   * Each journey's gaps and waiting proposals, by journey id, for its summary (DECISION-CONTRACT
+   * 6.6). A journey missing from the map, or no map, has none.
+   */
+  counts?: ReadonlyMap<Id, JourneyCounts>;
 }
 
 /** The inline box for `rect`, measured from the corner of `parent` (the root when it is left out). */
@@ -81,6 +88,8 @@ interface JourneyRowProps {
   idPrefix: string;
   review: ReviewMark;
   marksContext: MarksContext;
+  /** The journey's gaps and waiting proposals; `undefined` when the canvas has none for it. */
+  counts: JourneyCounts | undefined;
 }
 
 /**
@@ -95,6 +104,10 @@ interface JourneyRowProps {
  * on the hovered line, and the words at the end of the button's name. A branch's overlay marks
  * rows the same way, with its own words, and adds "Removed" (the row faded, its name struck
  * through) and "Moved" (BRANCH-CONTRACT 6.4).
+ *
+ * The summary says how many gaps and waiting proposals the journey has ("Gaps: 3", "Decisions
+ * waiting: none"), by the canvas's `counts`; a journey with none of them says "none" for both
+ * (DECISION-CONTRACT 6.6).
  */
 function JourneyRow({
   row,
@@ -106,6 +119,7 @@ function JourneyRow({
   idPrefix,
   review,
   marksContext,
+  counts,
 }: JourneyRowProps) {
   const { draft, records } = journey;
   const health = journeyHealth(draft, records);
@@ -177,9 +191,8 @@ function JourneyRow({
       </div>
       <div className="jm-service-summary" style={placed(row.summary, row.row)}>
         <HealthBadge status={health.status} />
-        {/* Gaps arrive in M3 and decisions in M4 (B32). */}
-        <span className="jm-service-summary__line">Gaps: none yet</span>
-        <span className="jm-service-summary__line">Decisions waiting: none</span>
+        <span className="jm-service-summary__line">{gapsText(counts?.gaps ?? 0)}</span>
+        <span className="jm-service-summary__line">{waitingText(counts?.waiting ?? 0)}</span>
       </div>
     </div>
   );
@@ -201,6 +214,7 @@ export function ServiceLevel({
   idPrefix = '',
   marks = NO_MARKS,
   marksContext = 'suggestion',
+  counts = NO_COUNTS,
 }: ServiceLevelProps) {
   const service = state.services[serviceId];
   const journeyIds = service?.journeyIds ?? [];
@@ -233,6 +247,7 @@ export function ServiceLevel({
               idPrefix={idPrefix}
               review={reviewMarkOf(marks, row.journeyId)}
               marksContext={marksContext}
+              counts={counts.get(row.journeyId)}
             />
           );
         })}

@@ -262,10 +262,119 @@ describe('ServiceLevel rows', () => {
     };
     expect(within(summary(FRAILTY)).getByText('Off target')).toBeInTheDocument();
     expect(within(summary(MEDICINES)).getByText('No data')).toBeInTheDocument();
+    // With no counts given, every journey has none.
     for (const journeyId of service.journeyIds) {
-      expect(within(summary(journeyId)).getByText('Gaps: none yet')).toBeInTheDocument();
+      expect(within(summary(journeyId)).getByText('Gaps: none')).toBeInTheDocument();
       expect(within(summary(journeyId)).getByText('Decisions waiting: none')).toBeInTheDocument();
     }
+  });
+});
+
+// The counts on each journey's summary (DECISION-CONTRACT 6.6), in place of M1's placeholders.
+describe('ServiceLevel counts', () => {
+  /** The lines of a journey's summary after its health, as the row writes them. */
+  function lines(journeyId: Id, suffix = ''): string[] {
+    const summary = row(journeyId, suffix).querySelector<HTMLElement>('.jm-service-summary');
+    if (summary === null) throw new Error('Expected a summary.');
+    return [...summary.querySelectorAll('.jm-service-summary__line')].map(
+      (line) => line.textContent,
+    );
+  }
+
+  it('says "none" for both when the canvas has no counts', () => {
+    render(<ServiceLevel {...propsFor()} />);
+
+    for (const journeyId of service.journeyIds) {
+      expect(lines(journeyId)).toStrictEqual(['Gaps: none', 'Decisions waiting: none']);
+    }
+    expect(document.body).not.toHaveTextContent('none yet');
+  });
+
+  it('writes each journey’s own counts, a number for one or many and "none" for 0', () => {
+    const counts = new Map([
+      [FRAILTY, { gaps: 3, waiting: 1 }],
+      [MEDICINES, { gaps: 0, waiting: 12 }],
+    ]);
+    render(<ServiceLevel {...propsFor({ counts })} />);
+
+    expect(lines(FRAILTY)).toStrictEqual(['Gaps: 3', 'Decisions waiting: 1']);
+    expect(lines(MEDICINES)).toStrictEqual(['Gaps: none', 'Decisions waiting: 12']);
+  });
+
+  it.each([
+    [{ gaps: 0, waiting: 0 }, ['Gaps: none', 'Decisions waiting: none']],
+    [{ gaps: 1, waiting: 0 }, ['Gaps: 1', 'Decisions waiting: none']],
+    [{ gaps: 0, waiting: 1 }, ['Gaps: none', 'Decisions waiting: 1']],
+    [{ gaps: 2, waiting: 2 }, ['Gaps: 2', 'Decisions waiting: 2']],
+    [{ gaps: 104, waiting: 31 }, ['Gaps: 104', 'Decisions waiting: 31']],
+  ])('writes %j as %j', (journeyCounts, expected) => {
+    render(<ServiceLevel {...propsFor({ counts: new Map([[FRAILTY, journeyCounts]]) })} />);
+
+    expect(lines(FRAILTY)).toStrictEqual(expected);
+  });
+
+  it('says "none" for a journey the map leaves out, and ignores ids that are no row', () => {
+    const counts = new Map([
+      [FRAILTY, { gaps: 4, waiting: 2 }],
+      ['not-a-journey', { gaps: 9, waiting: 9 }],
+    ]);
+    render(<ServiceLevel {...propsFor({ counts })} />);
+
+    expect(lines(FRAILTY)).toStrictEqual(['Gaps: 4', 'Decisions waiting: 2']);
+    expect(lines(MEDICINES)).toStrictEqual(['Gaps: none', 'Decisions waiting: none']);
+  });
+
+  it('keeps the counts out of the journey’s button, where the name is', () => {
+    render(
+      <ServiceLevel {...propsFor({ counts: new Map([[FRAILTY, { gaps: 3, waiting: 1 }]]) })} />,
+    );
+
+    expect(button(FRAILTY)).not.toHaveTextContent(/Gaps|Decisions waiting/);
+    expect(button(FRAILTY)).toHaveAccessibleName(
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements$`),
+    );
+  });
+
+  it('shows them after the health, in the summary', () => {
+    render(
+      <ServiceLevel {...propsFor({ counts: new Map([[FRAILTY, { gaps: 3, waiting: 1 }]]) })} />,
+    );
+
+    const summary = row(FRAILTY).querySelector<HTMLElement>('.jm-service-summary');
+    expect(summary).toHaveTextContent(/^Off target.*Gaps: 3.*Decisions waiting: 1$/);
+  });
+
+  it('writes them in the fading layer of a cross-fade too', () => {
+    const counts = new Map([[FRAILTY, { gaps: 3, waiting: 1 }]]);
+    render(<ServiceLevel {...propsFor({ counts, idSuffix: '-out' })} />);
+
+    expect(lines(FRAILTY, '-out')).toStrictEqual(['Gaps: 3', 'Decisions waiting: 1']);
+  });
+
+  it('keeps every box where the layout puts it', () => {
+    const boxes = (root: ParentNode): (string | null)[] =>
+      [
+        ...root.querySelectorAll<HTMLElement>(
+          '.jm-level, .jm-service-row, .jm-service-name, .jm-service-strip, ' +
+            '.jm-service-segment, .jm-service-summary',
+        ),
+      ].map((item) => item.getAttribute('style'));
+    const plain = render(<ServiceLevel {...propsFor()} />);
+    const before = boxes(plain.container);
+    plain.unmount();
+    const counted = render(
+      <ServiceLevel
+        {...propsFor({
+          counts: new Map([
+            [FRAILTY, { gaps: 3, waiting: 1 }],
+            [MEDICINES, { gaps: 100, waiting: 100 }],
+          ]),
+        })}
+      />,
+    );
+
+    expect(before.length).toBeGreaterThan(10);
+    expect(boxes(counted.container)).toStrictEqual(before);
   });
 });
 
@@ -633,10 +742,14 @@ describe('ServiceLevel overlay marks', () => {
   const ADDED: Record<MarksContext, string> = {
     suggestion: ', suggested',
     branch: ', added in this branch',
+    proposal: ', added by the proposal',
+    version: ', added in this version',
   };
   const CHANGED: Record<MarksContext, string> = {
     suggestion: ', changed by the suggestion',
     branch: ', changed in this branch',
+    proposal: ', changed by the proposal',
+    version: ', changed in this version',
   };
   const overlay: CanvasMarks = {
     added: new Set(),
@@ -663,7 +776,7 @@ describe('ServiceLevel overlay marks', () => {
     expect(button(FRAILTY)).not.toHaveAttribute('data-mark');
   });
 
-  it.each(['suggestion', 'branch'] as const)(
+  it.each(['suggestion', 'branch', 'proposal', 'version'] as const)(
     'ends the names of removed and moved rows the same for a %s',
     (context) => {
       render(<ServiceLevel {...propsFor({ marks: overlay, marksContext: context })} />);
@@ -678,7 +791,7 @@ describe('ServiceLevel overlay marks', () => {
     },
   );
 
-  it.each(['suggestion', 'branch'] as const)(
+  it.each(['suggestion', 'branch', 'proposal', 'version'] as const)(
     'ends the names of added and changed rows in the words of a %s',
     (context) => {
       const marks: CanvasMarks = {

@@ -242,3 +242,47 @@
 .jm-card[data-mark='moved'] .jm-card__title {
   margin-right: calc(var(--jm-space-6) + var(--jm-space-2));
 }
+
+/* An element under investigation (DECISION-CONTRACT 6.6). The marker takes the top right corner,
+   as a review tag does, and the title leaves room for it. The marker is not drawn beside a review
+   mark, so the two never share the corner.
+
+   Levels 2 and 3 draw the ring and the word, about 94px wide, so the title leaves 96px, less the
+   card's own padding there (at least 8px). */
+.jm-card--level-2.jm-card--investigating .jm-card__title,
+.jm-card--level-3.jm-card--investigating .jm-card__title {
+  margin-right: calc(3 * var(--jm-space-6) - var(--jm-space-2));
+}
+
+/* Level 1 draws the ring alone, 16px wide, so the title needs only 20px from the edge, the ring
+   and 4px of air, where a word would cost it most of its width. The card's own padding there is
+   8px, or 16px beside a decision's diamond or a stale dot, or 32px beside both, and counts toward
+   the 20px. */
+.jm-card--level-1.jm-card--investigating .jm-card__title {
+  margin-right: var(--jm-space-3);
+}
+
+.jm-card--level-1.jm-card--investigating.jm-card--decision .jm-card__title,
+.jm-card--level-1.jm-card--investigating.jm-card--stale .jm-card__title {
+  margin-right: var(--jm-space-1);
+}
+
+.jm-card--level-1.jm-card--investigating.jm-card--decision.jm-card--stale .jm-card__title {
+  margin-right: 0;
+}
+
+/* At level 1 the ring takes the corner the decision's diamond and the stale dot use, so they move
+   to the bottom right, inside the padding they already have, as they do for a review mark. */
+.jm-card--level-1.jm-card--investigating .jm-card__decision-mark {
+  top: auto;
+  bottom: 6px;
+}
+
+.jm-card--level-1.jm-card--investigating .jm-card__stale-dot {
+  top: auto;
+  bottom: var(--jm-space-1);
+}
+
+.jm-card--level-1.jm-card--decision.jm-card--investigating .jm-card__stale-dot {
+  bottom: 6px;
+}

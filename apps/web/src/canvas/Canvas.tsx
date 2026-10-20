@@ -44,6 +44,8 @@ import { AddInput } from './AddInput';
 import { entityDomId, prefixedDomId, sameEntity } from './dom-ids';
 import { dragFrame, dropCommand } from './drag';
 import { useLevelFade, usePrefersReducedMotion } from './fade';
+import { NO_COUNTS, NO_INVESTIGATIONS } from './flow';
+import type { JourneyCounts } from './flow';
 import { hitAt, keyZoomPoint, revealHovered, revealSelection } from './geometry';
 import {
   deeperZoomFactor,
@@ -61,6 +63,7 @@ import { NO_MARKS, sameIds } from './marks';
 import type { CanvasMarks, MarksContext } from './marks';
 import './Canvas.css';
 
+export type { JourneyCounts } from './flow';
 export type { CanvasMarks, MarksContext } from './marks';
 
 /** What `send` tells the canvas: success, or the server's message. */
@@ -89,17 +92,33 @@ export interface CanvasProps {
   readOnly?: boolean;
   /**
    * What a suggestion's preview adds, changes and touches on its hovered line (MCP contract 8.4),
-   * or what a branch adds, changes, removes and moves, with its ghosts (BRANCH-CONTRACT 6.4). The
-   * canvas marks those items, and pans just enough to bring a hovered one on screen. None by
+   * or what a branch adds, changes, removes and moves, with its ghosts (BRANCH-CONTRACT 6.4); a
+   * proposal's preview and a compare of two versions mark the same way (DECISION-CONTRACT 6.6).
+   * The canvas marks those items, and pans just enough to bring a hovered one on screen. None by
    * default.
    */
   marks?: CanvasMarks;
   /**
    * Whose marks they are, for the words they add to names. A suggestion's, by default, says
    * ", suggested" and ", changed by the suggestion"; a branch's says ", added in this branch" and
-   * ", changed in this branch".
+   * ", changed in this branch"; a proposal's says ", added by the proposal" and ", changed by the
+   * proposal"; a compare of two versions says ", added in this version" and ", changed in this
+   * version" (DECISION-CONTRACT 6.6).
    */
   marksContext?: MarksContext;
+  /**
+   * The elements with an open or reporting investigation (DECISION-CONTRACT 6.6). At levels 1 to 3
+   * their cards carry a small "Investigating" marker, and their names end with ", under
+   * investigation". Drawn only while `marks` has no mark of any kind (a preview, an overlay or a
+   * compare has them; see `hasMarks`). None by default.
+   */
+  investigations?: ReadonlySet<Id>;
+  /**
+   * Each journey's open gaps and the proposals waiting on it, by journey id (DECISION-CONTRACT
+   * 6.6). Level 0's summary says "Gaps: 3" and "Decisions waiting: 1", or "none" for 0; a journey
+   * missing from the map, or no map, says "none" for both.
+   */
+  counts?: ReadonlyMap<Id, JourneyCounts>;
   /**
    * Put before every DOM id the canvas writes. Empty by default, so the ids are the contract's;
    * two canvases side by side each get their own (BRANCH-CONTRACT 6.5).
@@ -284,6 +303,8 @@ interface LevelContentProps {
   idPrefix: string;
   marks: CanvasMarks;
   marksContext: MarksContext;
+  investigations: ReadonlySet<Id>;
+  counts: ReadonlyMap<Id, JourneyCounts>;
   readOnly: boolean;
 }
 
@@ -305,6 +326,8 @@ const LevelContent = memo(function LevelContent({
   idPrefix,
   marks,
   marksContext,
+  investigations,
+  counts,
   readOnly,
 }: LevelContentProps) {
   const grid = layout.level === 0 ? null : layout.layout;
@@ -326,6 +349,7 @@ const LevelContent = memo(function LevelContent({
         idPrefix={idPrefix}
         marks={marks}
         marksContext={marksContext}
+        counts={counts}
       />
     );
   }
@@ -361,6 +385,7 @@ const LevelContent = memo(function LevelContent({
       idPrefix={idPrefix}
       marks={marks}
       marksContext={marksContext}
+      investigations={investigations}
       readOnly={readOnly}
     />
   );
@@ -380,7 +405,12 @@ const LevelContent = memo(function LevelContent({
  * suggestion's marks: the canvas draws them on every level, and brings the first item of the
  * hovered line on screen by panning, never by zooming. A branch's overlay comes the same way, with
  * `marksContext` set to `branch` (BRANCH-CONTRACT 6.4); its ghosts can be selected with a pointer
- * but are never in the tab order.
+ * but are never in the tab order. A proposal's preview and a compare of two versions do too, with
+ * `proposal` and `version` (DECISION-CONTRACT 6.6).
+ *
+ * The plain grid also shows what the decision flow knows (DECISION-CONTRACT 6.6): `investigations`
+ * puts a marker on the cards under investigation, and `counts` gives level 0's rows their gaps and
+ * waiting proposals. Neither changes any box.
  */
 export function Canvas({
   state,
@@ -395,6 +425,8 @@ export function Canvas({
   readOnly = false,
   marks = NO_MARKS,
   marksContext = 'suggestion',
+  investigations = NO_INVESTIGATIONS,
+  counts = NO_COUNTS,
   idPrefix = '',
   label = CANVAS_LABEL,
 }: CanvasProps) {
@@ -1158,6 +1190,8 @@ export function Canvas({
                 idPrefix={idPrefix}
                 marks={marks}
                 marksContext={marksContext}
+                investigations={investigations}
+                counts={counts}
                 readOnly={readOnly}
               />
             </div>
@@ -1186,6 +1220,8 @@ export function Canvas({
               idPrefix={idPrefix}
               marks={marks}
               marksContext={marksContext}
+              investigations={investigations}
+              counts={counts}
               readOnly={readOnly}
             />
             {addOpen !== null && addLine !== null && (

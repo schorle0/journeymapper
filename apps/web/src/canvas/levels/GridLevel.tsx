@@ -11,7 +11,8 @@ import type {
 import type { CSSProperties, ReactNode } from 'react';
 
 import { stageOutcomes } from '../../details';
-import { isGhost, NO_MARKS, reviewMarkOf } from '../marks';
+import { NO_INVESTIGATIONS } from '../flow';
+import { hasMarks, isGhost, NO_MARKS, reviewMarkOf } from '../marks';
 import type { CanvasMarks, MarksContext } from '../marks';
 import { Card } from './Card';
 import { Connectors } from './Connectors';
@@ -47,6 +48,12 @@ export interface GridLevelProps {
   marks?: CanvasMarks;
   /** Whose marks they are, for the words they add to names; a suggestion's by default. */
   marksContext?: MarksContext;
+  /**
+   * The elements with an open or reporting investigation (DECISION-CONTRACT 6.6); none by default.
+   * Their cards carry the "Investigating" marker, but only while `marks` marks nothing (see
+   * `hasMarks`): not in a preview, an overlay or a compare.
+   */
+  investigations?: ReadonlySet<Id>;
   /** Nothing in the grid can be changed: the grid says so with `aria-readonly`. */
   readOnly?: boolean;
 }
@@ -110,6 +117,10 @@ function linksToOtherStages(snapshot: JourneySnapshot): Map<Id, number> {
  * and its ghosts (BRANCH-CONTRACT 6.4). A ghost is never the grid's tab stop, even when it is
  * selected: the tab stop goes where it would with nothing selected, so the ghost is out of the
  * tab order while a pointer can still select it.
+ *
+ * `investigations` adds a marker to the cards of the elements under investigation, without moving
+ * any box (DECISION-CONTRACT 6.6). The marker belongs to the plain grid: with marks of any kind the
+ * cards carry those instead.
  */
 export function GridLevel({
   level,
@@ -125,9 +136,11 @@ export function GridLevel({
   idPrefix = '',
   marks: preview = NO_MARKS,
   marksContext = 'suggestion',
+  investigations = NO_INVESTIGATIONS,
   readOnly = false,
 }: GridLevelProps) {
   const { metrics, bounds } = layout;
+  const showInvestigations = !hasMarks(preview);
   const ghostSelected = selection?.kind === 'element' && isGhost(preview, selection.elementId);
   const tabStop = gridTabStop(layout, ghostSelected ? null : selection);
   const cardsInCell = cardsByCell(layout.cards);
@@ -273,6 +286,7 @@ export function GridLevel({
                           expandedBody={box.expanded ? expandedBody : undefined}
                           review={reviewMarkOf(preview, element.id)}
                           marksContext={marksContext}
+                          investigating={showInvestigations && investigations.has(element.id)}
                         />
                       );
                     })}

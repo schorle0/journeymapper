@@ -156,10 +156,16 @@ interface HarnessProps {
   preview: Preview;
 }
 
-/** What the shell passes while it previews a suggestion; left out, the canvas is as in M1. */
+/**
+ * What the shell passes while it previews a suggestion, a branch, a proposal or a compare, and
+ * what the decision flow adds to the plain grid; left out, the canvas is as in M1.
+ */
 interface Preview {
   readOnly?: boolean;
   marks?: CanvasMarks;
+  marksContext?: MarksContext;
+  investigations?: ReadonlySet<Id>;
+  counts?: ReadonlyMap<Id, { gaps: number; waiting: number }>;
 }
 
 function Harness({
@@ -436,6 +442,9 @@ describe('the public API', () => {
       marksContext?: MarksContext;
       idPrefix?: string;
       label?: string;
+      // DECISION-CONTRACT 6.6: the investigation markers, and level 0's counts.
+      investigations?: ReadonlySet<Id>;
+      counts?: ReadonlyMap<Id, { gaps: number; waiting: number }>;
     }>();
     expectTypeOf<CanvasMarks>().toEqualTypeOf<{
       added: ReadonlySet<Id>;
@@ -445,7 +454,8 @@ describe('the public API', () => {
       moved?: ReadonlySet<Id>;
       ghosts?: ReadonlyMap<Id, Id>;
     }>();
-    expectTypeOf<MarksContext>().toEqualTypeOf<'suggestion' | 'branch'>();
+    expectTypeOf<MarksContext>().toEqualTypeOf<'suggestion' | 'branch' | 'proposal' | 'version'>();
+    expectTypeOf<canvas.JourneyCounts>().toEqualTypeOf<{ gaps: number; waiting: number }>();
     expectTypeOf<canvas.CanvasMarks>().toEqualTypeOf<CanvasMarks>();
   });
 });
@@ -1645,6 +1655,198 @@ describe('marks', () => {
     expect(before.length).toBeGreaterThan(5);
     expect(boxes(h.container)).toStrictEqual(before);
   });
+});
+
+// What the decision flow adds to the plain grid (DECISION-CONTRACT 6.6): the investigation
+// markers, level 0's counts, and the proposal's and the compare's words.
+describe('investigations, counts and the proposal and version words', () => {
+  const FIRST_CALL = firstCall.kind === 'element' ? firstCall.elementId : '';
+  const URGENT = urgent.kind === 'element' ? urgent.elementId : '';
+  const TRANSPORT = transport.kind === 'element' ? transport.elementId : '';
+  const investigations: ReadonlySet<Id> = new Set([URGENT, TRANSPORT]);
+  const counts = new Map([
+    [FRAILTY, { gaps: 3, waiting: 1 }],
+    [MEDICINES, { gaps: 0, waiting: 0 }],
+  ]);
+  const marks: CanvasMarks = {
+    added: new Set([FIRST_CALL]),
+    changed: new Set([URGENT]),
+    hovered: new Set(),
+  };
+
+  /** The lines of a journey's summary at level 0. */
+  function summaryLines(journeyId: Id, suffix = ''): (string | null)[] {
+    const summary = byEntity({ kind: 'journey', journeyId }, suffix).parentElement?.querySelector(
+      '.jm-service-summary',
+    );
+    return [...(summary?.querySelectorAll('.jm-service-summary__line') ?? [])].map(
+      (line) => line.textContent,
+    );
+  }
+  const markersIn = (root: ParentNode): number =>
+    root.querySelectorAll('.jm-investigation-tag').length;
+
+  it('says "none" at level 0 when the canvas has no counts', () => {
+    setup(viewAt(0));
+    for (const journeyId of [FRAILTY, MEDICINES]) {
+      expect(summaryLines(journeyId)).toStrictEqual(['Gaps: none', 'Decisions waiting: none']);
+    }
+  });
+
+  it('writes each journey’s counts at level 0, and "none" for 0', () => {
+    setup(viewAt(0), { preview: { counts } });
+    expect(summaryLines(FRAILTY)).toStrictEqual(['Gaps: 3', 'Decisions waiting: 1']);
+    expect(summaryLines(MEDICINES)).toStrictEqual(['Gaps: none', 'Decisions waiting: none']);
+  });
+
+  it('says "none" for a journey the counts leave out', () => {
+    setup(viewAt(0), { preview: { counts: new Map([[FRAILTY, { gaps: 2, waiting: 5 }]]) } });
+    expect(summaryLines(FRAILTY)).toStrictEqual(['Gaps: 2', 'Decisions waiting: 5']);
+    expect(summaryLines(MEDICINES)).toStrictEqual(['Gaps: none', 'Decisions waiting: none']);
+  });
+
+  it('follows new counts without a reload', () => {
+    const h = setup(viewAt(0), { preview: { counts } });
+    h.setPreview({ counts: new Map([[FRAILTY, { gaps: 4, waiting: 0 }]]) });
+    expect(summaryLines(FRAILTY)).toStrictEqual(['Gaps: 4', 'Decisions waiting: none']);
+  });
+
+  it.each([1, 2, 3] as const)('marks the cards under investigation at level %i', (level) => {
+    const { container } = setup(viewAt(level), { preview: { investigations } });
+
+    expect(markersIn(container)).toBe(2);
+    expect(byEntity(urgent)).toHaveClass('jm-card--investigating');
+    expect(byEntity(transport)).toHaveClass('jm-card--investigating');
+    expect(byEntity(firstCall)).not.toHaveClass('jm-card--investigating');
+    expect(byEntity(urgent).querySelector('.jm-investigation-tag__ring')).not.toBeNull();
+    // Level 1 draws the ring alone; levels 2 and 3 add the word.
+    const word = byEntity(urgent).querySelector('.jm-investigation-tag__word');
+    if (level === 1) {
+      expect(word).toBeNull();
+    } else {
+      expect(word).toHaveAttribute('data-word', 'Investigating');
+    }
+    expect(byEntity(urgent)).toHaveAccessibleName(/, under investigation$/);
+    expect(byEntity(firstCall)).not.toHaveAccessibleName(/under investigation/);
+  });
+
+  it('draws no marker by default', () => {
+    const { container } = setup(viewAt(1));
+    expect(markersIn(container)).toBe(0);
+    expect(byEntity(urgent)).toHaveAccessibleName('Decision: Decide how urgent it is');
+  });
+
+  it.each([0, 1, 2, 3] as const)(
+    'draws no marker while the canvas has marks, at level %i',
+    (level) => {
+      const { container } = setup(viewAt(level), {
+        preview: { readOnly: true, marks, investigations, counts },
+      });
+
+      expect(markersIn(container)).toBe(0);
+      if (level > 0) {
+        expect(byEntity(urgent)).toHaveAccessibleName(/, changed by the suggestion$/);
+      }
+    },
+  );
+
+  it('draws the markers when the marks are empty, and takes them away as marks arrive', () => {
+    const empty: CanvasMarks = { added: new Set(), changed: new Set(), hovered: new Set() };
+    const h = setup(viewAt(1), { preview: { marks: empty, investigations } });
+    expect(markersIn(h.container)).toBe(2);
+
+    h.setPreview({ readOnly: true, marks, investigations });
+    expect(markersIn(h.container)).toBe(0);
+
+    h.setPreview({ investigations });
+    expect(markersIn(h.container)).toBe(2);
+  });
+
+  it('marks the fading layer of a cross-fade too, cards and counts alike', () => {
+    vi.useFakeTimers();
+    const cards = setup(viewAt(1, stage('Access care')), { preview: { investigations } });
+    focusOn(byEntity(stage('Access care')));
+
+    press('Enter');
+
+    const leaving = cards.container.querySelector('.jm-canvas__layer--leaving');
+    expect(leaving?.querySelector(`#${entityDomId(urgent)}-out`)).toHaveClass(
+      'jm-card--investigating',
+    );
+    expect(markersIn(cards.container)).toBeGreaterThanOrEqual(2);
+    act(() => {
+      vi.advanceTimersByTime(160);
+    });
+    cards.unmount();
+
+    const rows = setup(viewAt(0, { kind: 'journey', journeyId: FRAILTY }), { preview: { counts } });
+    focusOn(byEntity({ kind: 'journey', journeyId: FRAILTY }));
+
+    press('Enter');
+
+    expect(rows.container.querySelector('.jm-canvas__layer--leaving')).not.toBeNull();
+    expect(summaryLines(FRAILTY, '-out')).toStrictEqual(['Gaps: 3', 'Decisions waiting: 1']);
+    act(() => {
+      vi.advanceTimersByTime(160);
+    });
+  });
+
+  it.each([0, 1, 2, 3] as const)('moves no box at level %i', (level) => {
+    const boxes = (root: HTMLElement): [string, string | null][] =>
+      [
+        ...root.querySelectorAll<HTMLElement>(
+          '.jm-canvas__layer, .jm-level, .jm-grid, [data-entity], .jm-service-row',
+        ),
+      ].map((item) => [item.id || item.className, item.getAttribute('style')]);
+    const h = setup(viewAt(level, firstCall));
+    const before = boxes(h.container);
+
+    h.setPreview({ investigations, counts });
+
+    // Something did change: the counts at level 0, the markers on the grid.
+    if (level === 0) {
+      expect(summaryLines(FRAILTY)).toStrictEqual(['Gaps: 3', 'Decisions waiting: 1']);
+    } else {
+      expect(markersIn(h.container)).toBe(2);
+    }
+    expect(before.length).toBeGreaterThan(5);
+    expect(boxes(h.container)).toStrictEqual(before);
+  });
+
+  it.each([
+    ['proposal', ', added by the proposal', ', changed by the proposal'],
+    ['version', ', added in this version', ', changed in this version'],
+  ] as const)(
+    'names added and changed items in the words of a %s',
+    (marksContext, added, changed) => {
+      setup(viewAt(1), { preview: { readOnly: true, marks, marksContext } });
+
+      expect(byEntity(firstCall)).toHaveAccessibleName(`Touchpoint: Take the first call${added}`);
+      expect(byEntity(urgent)).toHaveAccessibleName(`Decision: Decide how urgent it is${changed}`);
+    },
+  );
+
+  it.each(['proposal', 'version'] as const)(
+    'names the journey rows at level 0 in the words of a %s',
+    (marksContext) => {
+      setup(viewAt(0), {
+        preview: {
+          readOnly: true,
+          marksContext,
+          marks: { added: new Set([FRAILTY]), changed: new Set([MEDICINES]), hovered: new Set() },
+        },
+      });
+
+      const word = marksContext === 'proposal' ? 'the proposal' : 'this version';
+      const by = marksContext === 'proposal' ? 'by' : 'in';
+      expect(byEntity({ kind: 'journey', journeyId: FRAILTY })).toHaveAccessibleName(
+        new RegExp(`, added ${by} ${word}$`),
+      );
+      expect(byEntity({ kind: 'journey', journeyId: MEDICINES })).toHaveAccessibleName(
+        new RegExp(`, changed ${by} ${word}$`),
+      );
+    },
+  );
 });
 
 describe('bringing the hovered item into view', () => {

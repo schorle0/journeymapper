@@ -8,7 +8,7 @@ import { Canvas, CANVAS_LABEL } from './Canvas';
 import type { CanvasSendResult } from './Canvas';
 import { prefixedDomId, sameEntity } from './dom-ids';
 import { classNames } from './levels/roving';
-import type { CanvasMarks } from './marks';
+import type { CanvasMarks, MarksContext } from './marks';
 import './SideBySide.css';
 
 // Side by side (docs/BRANCH-CONTRACT.md 6.5): the official version and a branch on two read-only
@@ -48,6 +48,12 @@ export interface SideBySideProps {
   now: string;
   /** The level 3 element's history, loaded by the parent. */
   expandedHistory: ExpandedCardHistory;
+  /**
+   * Whose marks they are, for the words they add to names in both panes: a branch's by default
+   * (", added in this branch"); a proposal's preview says ", added by the proposal" and a compare
+   * of two versions ", added in this version" (DECISION-CONTRACT 6.6).
+   */
+  marksContext?: MarksContext;
 }
 
 type PaneKey = 'official' | 'branch';
@@ -167,6 +173,7 @@ interface PaneProps {
   setView: (update: (view: ViewState) => ViewState) => void;
   now: string;
   expandedHistory: ExpandedCardHistory;
+  marksContext: MarksContext;
 }
 
 /**
@@ -174,7 +181,17 @@ interface PaneProps {
  * in it starts with the pane's prefix, and the canvas's own region is named after the heading too
  * ("Blueprint canvas, Version 1"), so the two canvases' regions don't share a name.
  */
-function Pane({ heading, idPrefix, state, marks, view, setView, now, expandedHistory }: PaneProps) {
+function Pane({
+  heading,
+  idPrefix,
+  state,
+  marks,
+  view,
+  setView,
+  now,
+  expandedHistory,
+  marksContext,
+}: PaneProps) {
   const headingId = prefixedDomId(idPrefix, useId());
   return (
     <section className="jm-side-by-side__pane" aria-labelledby={headingId}>
@@ -194,7 +211,7 @@ function Pane({ heading, idPrefix, state, marks, view, setView, now, expandedHis
           expandedHistory={expandedHistory}
           readOnly
           marks={marks}
-          marksContext="branch"
+          marksContext={marksContext}
           idPrefix={idPrefix}
           label={`${CANVAS_LABEL}, ${heading}`}
         />
@@ -208,7 +225,9 @@ function Pane({ heading, idPrefix, state, marks, view, setView, now, expandedHis
 /**
  * The official version and a branch side by side (BRANCH-CONTRACT 6.5), each in a region named by
  * its heading, on a read-only canvas with the branch's marks in its words (", added in this
- * branch"). Below 900px wide the panes stack.
+ * branch"). Below 900px wide the panes stack. The same two panes show a proposal's preview and a
+ * compare of two versions, when the parent sets `marksContext` to `proposal` or `version`
+ * (DECISION-CONTRACT 6.6).
  *
  * The parent owns the view. Both panes show its level and focus, each fitted to its own content
  * and size, and both mark its selection. Selecting, zooming in or out, or moving between stages in
@@ -223,6 +242,7 @@ export function SideBySide({
   setView,
   now,
   expandedHistory,
+  marksContext = 'branch',
 }: SideBySideProps) {
   const stacked = useStacked();
   const [panes, setPanes] = useState<Record<PaneKey, PaneState>>({
@@ -302,6 +322,7 @@ export function SideBySide({
         }}
         now={now}
         expandedHistory={expandedHistory}
+        marksContext={marksContext}
       />
       <Pane
         heading={branch.heading}
@@ -314,6 +335,7 @@ export function SideBySide({
         }}
         now={now}
         expandedHistory={expandedHistory}
+        marksContext={marksContext}
       />
     </div>
   );

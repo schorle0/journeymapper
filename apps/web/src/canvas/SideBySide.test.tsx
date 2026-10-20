@@ -16,7 +16,7 @@ import { SEED_NOW, seedWorkspace } from '../test/seed-state';
 import { goTo, initialView } from '../view';
 import type { Camera, Level, ViewState } from '../view';
 import { entityDomId } from './dom-ids';
-import type { CanvasMarks } from './marks';
+import type { CanvasMarks, MarksContext } from './marks';
 import { OFFICIAL_HEADING, PANE_ID_PREFIXES, SideBySide, STACKED_QUERY } from './SideBySide';
 import type { SideBySidePane, SideBySideProps } from './SideBySide';
 
@@ -144,10 +144,12 @@ interface Live {
 function Harness({
   initial,
   officialHeading,
+  marksContext,
   onLive,
 }: {
   initial: ViewState;
   officialHeading?: string;
+  marksContext?: MarksContext;
   onLive: (live: Live) => void;
 }) {
   const [view, setView] = useState(initial);
@@ -165,11 +167,12 @@ function Harness({
       setView={setView}
       now={SEED_NOW}
       expandedHistory={NO_HISTORY}
+      {...(marksContext === undefined ? {} : { marksContext })}
     />
   );
 }
 
-function setup(initial: ViewState, officialHeading?: string) {
+function setup(initial: ViewState, officialHeading?: string, marksContext?: MarksContext) {
   let live: Live | undefined;
   const result = render(
     <Harness
@@ -178,6 +181,7 @@ function setup(initial: ViewState, officialHeading?: string) {
         live = next;
       }}
       {...(officialHeading === undefined ? {} : { officialHeading })}
+      {...(marksContext === undefined ? {} : { marksContext })}
     />,
   );
   const current = (): Live => {
@@ -299,6 +303,8 @@ describe('SideBySide props', () => {
       setView: (update: (view: ViewState) => ViewState) => void;
       now: string;
       expandedHistory: ExpandedCardHistory;
+      // DECISION-CONTRACT 6.6: a proposal's preview and a compare use the same two panes.
+      marksContext?: MarksContext;
     }>();
     expectTypeOf<SideBySideProps>().not.toHaveProperty('send');
     expect(OFFICIAL_HEADING).toBe('Version 1');
@@ -376,6 +382,75 @@ describe('SideBySide panes', () => {
       'Check in after, added in this branch',
     );
     expect(h.branchPane().querySelector('[data-mark="removed"]')).toBeNull();
+  });
+});
+
+describe('SideBySide marksContext (DECISION-CONTRACT 6.6)', () => {
+  const officialCard = (h: ReturnType<typeof setup>, id: Id) =>
+    nodeIn(h.officialPane(), { kind: 'element', elementId: id });
+  const branchCard = (h: ReturnType<typeof setup>, id: Id) =>
+    nodeIn(h.branchPane(), { kind: 'element', elementId: id });
+
+  it.each([
+    ['proposal', ', changed by the proposal', ', added by the proposal'],
+    ['version', ', changed in this version', ', added in this version'],
+  ] as const)('puts a %s’s words in the names of both panes', (context, changed, added) => {
+    const h = setup(viewAt(1), undefined, context);
+
+    // Both panes mark "Decide how urgent it is" as changed; only the right pane adds an element.
+    expect(officialCard(h, urgent.id)).toHaveAccessibleName(
+      `Decision: Decide how urgent it is${changed}`,
+    );
+    expect(branchCard(h, urgent.id)).toHaveAccessibleName(
+      `Decision: Decide how soon to visit${changed}`,
+    );
+    expect(branchCard(h, NEW_ELEMENT)).toHaveAccessibleName(`Action: Ring the family back${added}`);
+    expect(nodeIn(h.branchPane(), { kind: 'stage', stageId: NEW_STAGE })).toHaveAccessibleName(
+      `Check in after${added}`,
+    );
+    // Removed and moved read the same as for a branch.
+    expect(officialCard(h, transport.id)).toHaveAccessibleName(/, removed$/);
+    expect(branchCard(h, record.id)).toHaveAccessibleName(/, moved$/);
+    expect(document.body).not.toHaveTextContent('in this branch');
+    expect(document.querySelector('[aria-label*="this branch"]')).toBeNull();
+  });
+
+  it('keeps a branch’s words by default and when asked', () => {
+    for (const context of [undefined, 'branch' as const]) {
+      const h = setup(viewAt(1), undefined, context);
+      expect(branchCard(h, NEW_ELEMENT)).toHaveAccessibleName(
+        'Action: Ring the family back, added in this branch',
+      );
+      expect(officialCard(h, urgent.id)).toHaveAccessibleName(
+        'Decision: Decide how urgent it is, changed in this branch',
+      );
+      h.unmount();
+    }
+  });
+});
+
+describe('SideBySide and the decision flow', () => {
+  // Both panes carry marks, and SideBySide passes the canvases no investigations or counts
+  // (DECISION-CONTRACT 6.6): no marker is drawn, and level 0 says "none".
+  it.each([1, 2, 3] as const)(
+    'draws no investigation marker in either pane at level %i',
+    (level) => {
+      setup(viewAt(level));
+
+      expect(document.querySelectorAll('.jm-canvas')).toHaveLength(2);
+      expect(document.querySelector('.jm-investigation-tag')).toBeNull();
+      expect(document.querySelector('.jm-card--investigating')).toBeNull();
+    },
+  );
+
+  it('says "none" for gaps and waiting decisions at level 0 in both panes', () => {
+    setup(viewAt(0));
+
+    const lines = [...document.querySelectorAll('.jm-service-summary__line')].map(
+      (line) => line.textContent,
+    );
+    expect(lines.length).toBeGreaterThan(0);
+    expect(new Set(lines)).toStrictEqual(new Set(['Gaps: none', 'Decisions waiting: none']));
   });
 });
 

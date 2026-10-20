@@ -1,8 +1,9 @@
 import type { Id } from '@journeymapper/model';
 
-// What a suggestion's preview (docs/MCP-CONTRACT.md 8.4) or a branch's overlay
-// (docs/BRANCH-CONTRACT.md 2.5 and 6.4) marks on the canvas. Pure. The review model and the
-// overlay work out the sets; the canvas looks each item up by its own id: an element card by its
+// What a suggestion's preview (docs/MCP-CONTRACT.md 8.4), a branch's overlay
+// (docs/BRANCH-CONTRACT.md 2.5 and 6.4), a proposal's preview or a version compare
+// (docs/DECISION-CONTRACT.md 6.6) marks on the canvas. Pure. The review model, the overlay and the
+// decision flow work out the sets; the canvas looks each item up by its own id: an element card by its
 // element, a stage header by its stage, a lane header by its lane, a connector by its link and a
 // journey row by its journey.
 
@@ -35,11 +36,31 @@ export const NO_MARKS: CanvasMarks = Object.freeze({
 });
 
 /**
- * Whose marks they are, which decides the words they add to a name: a suggestion's preview
- * (", suggested") or a branch (", added in this branch"). Removed, moved and ghost read the same in
- * both.
+ * Whether the canvas has marks of any kind: a suggestion's preview, a branch's overlay, a
+ * proposal's preview or a compare. It has when any of the sets holds an id, a hovered one
+ * included. `NO_MARKS`, a canvas given no marks, and a preview that marks nothing (every set
+ * empty) have none. The canvas can't tell an empty preview from no preview, and draws it as it
+ * would draw none: what only belongs to the plain grid, the investigation markers, comes back
+ * with it (DECISION-CONTRACT 6.6).
  */
-export type MarksContext = 'suggestion' | 'branch';
+export function hasMarks(marks: CanvasMarks): boolean {
+  return (
+    marks.added.size > 0 ||
+    marks.changed.size > 0 ||
+    marks.hovered.size > 0 ||
+    (marks.removed?.size ?? 0) > 0 ||
+    (marks.moved?.size ?? 0) > 0 ||
+    (marks.ghosts?.size ?? 0) > 0
+  );
+}
+
+/**
+ * Whose marks they are, which decides the words they add to a name: a suggestion's preview
+ * (", suggested"), a branch (", added in this branch"), a proposal's preview (", added by the
+ * proposal") or a compare of two versions (", added in this version"). Removed, moved and ghost
+ * read the same in all four.
+ */
+export type MarksContext = 'suggestion' | 'branch' | 'proposal' | 'version';
 
 /** One item's mark. */
 export type CanvasMark = 'added' | 'removed' | 'moved' | 'changed' | 'ghost';

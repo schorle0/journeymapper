@@ -6,10 +6,11 @@ import { FreshnessBadge } from '../../details';
 import { AUTHORITY_LABELS, ELEMENT_TYPE_LABELS } from '../../labels';
 import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
 import type { MarksContext, ReviewMark } from '../marks';
+import { InvestigationName, InvestigationTag } from './InvestigationTag';
 import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
-import { otherStageLinksText, reviewNameText } from './words';
+import { INVESTIGATION_NAME_TEXT, otherStageLinksText, reviewNameText } from './words';
 import './Card.css';
 
 export interface CardProps {
@@ -35,6 +36,13 @@ export interface CardProps {
   review?: ReviewMark;
   /** Whose marks they are, for the words they add to the name; a suggestion's by default. */
   marksContext?: MarksContext;
+  /**
+   * The element has an open or reporting investigation (DECISION-CONTRACT 6.6): the card carries
+   * the "Investigating" marker (the ring alone at level 1) and its name ends with ", under
+   * investigation". The grid sets it only on a plain canvas, never beside a review mark; false by
+   * default.
+   */
+  investigating?: boolean;
 }
 
 /** "Care navigator", or "No owner" in muted text when the element has none. */
@@ -73,7 +81,10 @@ function TypeAndOwner({ element }: { element: Element }) {
  * "Removed" tag and ", removed"; a moved card has a "Moved" tag and ", moved"; and the ghost where
  * a moved card was is faded inside a dashed edge, with a "Was here" tag. A ghost shows its title
  * alone, is named "<title>, moved from here", and is never in the tab order (the grid sees to
- * that), nor is its body when it is expanded. The box never changes.
+ * that), nor is its body when it is expanded. A card whose element is under investigation
+ * (DECISION-CONTRACT 6.6) carries a small "Investigating" marker in the same corner (the ring
+ * alone on the compact card, which has no room for the word), and its name ends with ", under
+ * investigation", after any other words. The box never changes.
  *
  * The compact card is a button named by its type and title, so the type never rests on colour.
  * The full card is a button named by its content, in the order it reads: the title, the type and
@@ -95,6 +106,7 @@ export function Card({
   expandedBody,
   review = NO_REVIEW_MARK,
   marksContext = 'suggestion',
+  investigating = false,
 }: CardProps) {
   // A ghost stands for a place, not an element: it shows the title alone, with no type, owner,
   // freshness or links of its own.
@@ -104,7 +116,8 @@ export function Card({
     ? element.title + reviewNameText('ghost')
     : `${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}` +
       (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '') +
-      reviewNameText(review.mark, marksContext);
+      reviewNameText(review.mark, marksContext) +
+      (investigating ? INVESTIGATION_NAME_TEXT : '');
   const style: CSSProperties = {
     left: box.rect.x - cellOrigin.x,
     top: box.rect.y - cellOrigin.y,
@@ -116,6 +129,7 @@ export function Card({
     `jm-card--level-${level}`,
     element.type === 'decision' && !ghost && 'jm-card--decision',
     stale && 'jm-card--stale',
+    investigating && 'jm-card--investigating',
     box.expanded && 'jm-card--expanded',
     dimmed && 'jm-card--dimmed',
     dragging && 'jm-card--dragging',
@@ -146,6 +160,7 @@ export function Card({
           {expandedBody}
         </div>
         <ReviewTag mark={review.mark} />
+        {investigating && <InvestigationTag />}
       </div>
     );
   }
@@ -162,6 +177,7 @@ export function Card({
         )}
         {stale && <span className="jm-card__stale-dot" aria-hidden="true" />}
         <ReviewTag mark={review.mark} />
+        {investigating && <InvestigationTag ringOnly />}
       </div>
     );
   }
@@ -186,7 +202,9 @@ export function Card({
         </>
       )}
       <ReviewName mark={review.mark} context={marksContext} />
+      {investigating && <InvestigationName />}
       <ReviewTag mark={review.mark} />
+      {investigating && <InvestigationTag />}
     </div>
   );
 }

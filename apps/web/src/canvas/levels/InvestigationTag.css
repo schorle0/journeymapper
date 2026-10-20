@@ -1,0 +1,48 @@
+/* The marker on a card under investigation (DECISION-CONTRACT 6.6). Placed absolutely in the card's
+   top right corner, like a review tag, so it takes no room in the card's flow and no box moves;
+   the card's title leaves room for it (Card.css says how much). Calm: the muted surface inside a
+   thin grey edge, the text colour and an accent ring. The text on the muted surface is 14.1:1 and
+   the ring 5.3:1 (the test reads both from the tokens). Positioned after the card's text, it
+   paints over it, never under. At level 1 the word is left out: the marker is the ring alone, a
+   16px chip. */
+.jm-investigation-tag {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  max-width: 100%;
+  min-height: 16px;
+  padding: 0 var(--jm-space-1);
+  overflow: hidden;
+  background: var(--jm-color-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--jm-color-border-strong);
+  border-bottom-left-radius: var(--jm-radius-1);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A hollow ring, not a dot, so it reads apart from the "Changed" tag's dot. */
+.jm-investigation-tag__ring {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--jm-color-accent);
+  border-radius: 50%;
+}
+
+.jm-investigation-tag__word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The word itself, "Investigating", from the markup's `data-word` (see InvestigationTag.tsx). */
+.jm-investigation-tag__word::after {
+  content: attr(data-word);
+}

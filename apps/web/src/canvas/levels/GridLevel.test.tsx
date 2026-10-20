@@ -17,6 +17,7 @@ import type { MockInstance } from 'vitest';
 import { stageOutcomes } from '../../details';
 import { SEED_NOW, seedWorkspace } from '../../test/seed-state';
 import { entityDomId } from '../dom-ids';
+import { NO_MARKS } from '../marks';
 import type { CanvasMarks, MarksContext } from '../marks';
 import { GridLevel } from './GridLevel';
 import type { GridLevelProps } from './GridLevel';
@@ -1452,19 +1453,19 @@ describe('GridLevel overlay marks', () => {
   const ADDED: Record<MarksContext, string> = {
     suggestion: ', suggested',
     branch: ', added in this branch',
+    proposal: ', added by the proposal',
+    version: ', added in this version',
   };
   const CHANGED: Record<MarksContext, string> = {
     suggestion: ', changed by the suggestion',
     branch: ', changed in this branch',
+    proposal: ', changed by the proposal',
+    version: ', changed in this version',
   };
-  const LEVELS_AND_CONTEXTS = [
-    [1, 'suggestion'],
-    [1, 'branch'],
-    [2, 'suggestion'],
-    [2, 'branch'],
-    [3, 'suggestion'],
-    [3, 'branch'],
-  ] as const;
+  const CONTEXTS = ['suggestion', 'branch', 'proposal', 'version'] as const;
+  const LEVELS_AND_CONTEXTS = ([1, 2, 3] as const).flatMap((level) =>
+    CONTEXTS.map((context) => [level, context] as const),
+  );
 
   function overlayProps(
     level: 1 | 2 | 3,
@@ -1754,5 +1755,197 @@ describe('GridLevel overlay marks', () => {
 
     expect(before.length).toBeGreaterThan(10);
     expect(boxes(marked.container)).toStrictEqual(before);
+  });
+});
+
+// The investigation markers (DECISION-CONTRACT 6.6): a small "Investigating" marker on the cards
+// of the elements under investigation, on the plain grid only.
+describe('GridLevel investigations', () => {
+  const askForHelp = elementTitled('Ask for help');
+  const investigations: ReadonlySet<Id> = new Set([urgent.id, stale.id]);
+  const card = (item: Element): HTMLElement => byEntity({ kind: 'element', elementId: item.id });
+  const markerOf = (item: Element): HTMLElement | null =>
+    card(item).querySelector<HTMLElement>(':scope > .jm-investigation-tag');
+  const wordOf = (marker: HTMLElement | null): string | null | undefined =>
+    marker?.querySelector('.jm-investigation-tag__word')?.getAttribute('data-word');
+  /** Every box the level draws, as the inline styles say. */
+  const boxes = (root: ParentNode): [string, string | null][] =>
+    [...root.querySelectorAll<HTMLElement>('.jm-level, .jm-grid, [data-entity]')].map((item) => [
+      item.id || item.className,
+      item.getAttribute('style'),
+    ]);
+
+  it.each([1, 2, 3] as const)(
+    'puts the marker on the cards of the elements named, and no other, at level %i',
+    (level) => {
+      const { container } = render(<GridLevel {...propsFor(level, { investigations })} />);
+
+      for (const item of [urgent, stale]) {
+        expect(card(item)).toHaveClass('jm-card--investigating');
+        const marker = markerOf(item);
+        expect(marker?.querySelector('.jm-investigation-tag__ring')).not.toBeNull();
+        // Level 1 draws the ring alone; levels 2 and 3 add the word.
+        expect(wordOf(marker)).toBe(level === 1 ? undefined : 'Investigating');
+        expect(marker?.querySelector('.jm-investigation-tag__word') === null).toBe(level === 1);
+        expect(marker).toHaveAttribute('aria-hidden', 'true');
+        // The stylesheet draws the word from data-word, so the marker holds no text.
+        expect(marker).toHaveTextContent(/^$/);
+      }
+      expect(markerOf(askForHelp)).toBeNull();
+      expect(card(askForHelp)).not.toHaveClass('jm-card--investigating');
+      expect(container.querySelectorAll('.jm-investigation-tag')).toHaveLength(2);
+    },
+  );
+
+  it('ends the name of a compact card with ", under investigation", after its other words', () => {
+    render(<GridLevel {...propsFor(1, { investigations })} />);
+
+    expect(card(urgent)).toHaveAccessibleName(
+      'Decision: Decide how urgent it is, under investigation',
+    );
+    expect(card(stale)).toHaveAccessibleName(
+      'Action: Book transport to the clinic, not verified for 90 days, under investigation',
+    );
+    expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help');
+    // The label holds the only text the card shows, the title: the word is drawn by CSS.
+    expect(card(urgent)).toHaveTextContent(/^Decide how urgent it is$/);
+  });
+
+  it('ends the name of a full card with it, so the name still starts with its title', () => {
+    render(<GridLevel {...propsFor(2, { investigations })} />);
+
+    expect(card(urgent)).not.toHaveAttribute('aria-label');
+    expect(card(urgent)).toHaveAccessibleName(/^Decide how urgent it is.*, under investigation$/);
+    expect(card(stale)).toHaveAccessibleName(
+      /^Book transport to the clinic.*Not verified for 90 days, under investigation$/,
+    );
+    expect(card(askForHelp)).toHaveAccessibleName(/2 links to other stages$/);
+    // The words are read, not shown.
+    expect(within(card(urgent)).getByText(', under investigation')).toHaveClass(
+      'jm-visually-hidden',
+    );
+  });
+
+  it('names the expanded card at level 3, and marks it, like any other', () => {
+    render(<GridLevel {...propsFor(3, { investigations })} />);
+
+    expect(card(urgent)).toHaveAttribute('role', 'group');
+    expect(card(urgent)).toHaveAccessibleName(
+      'Decision: Decide how urgent it is, under investigation',
+    );
+    expect(wordOf(markerOf(urgent))).toBe('Investigating');
+    // A card that is not expanded is named by its content, and dimmed.
+    expect(card(stale)).toHaveAccessibleName(
+      /^Book transport to the clinic.*Not verified for 90 days, under investigation$/,
+    );
+    expect(card(stale)).toHaveClass('jm-card--dimmed', 'jm-card--investigating');
+  });
+
+  it('marks a stale decision, which shows the most besides the marker', () => {
+    const snapshot = withElement(draft, urgent.id, {
+      freshness: { ...urgent.freshness, verifiedAt: '2026-01-01T00:00:00.000Z' },
+    });
+    render(<GridLevel {...propsFor(1, { investigations }, snapshot)} />);
+
+    expect(card(urgent)).toHaveClass('jm-card--decision', 'jm-card--stale');
+    expect(card(urgent)).toHaveAccessibleName(
+      'Decision: Decide how urgent it is, not verified for 90 days, under investigation',
+    );
+    expect(card(urgent).querySelector('.jm-card__decision-mark')).not.toBeNull();
+    expect(card(urgent).querySelector('.jm-card__stale-dot')).not.toBeNull();
+    // The ring alone: the compact card has no room for the word.
+    expect(markerOf(urgent)?.querySelector('.jm-investigation-tag__ring')).not.toBeNull();
+    expect(markerOf(urgent)?.querySelector('.jm-investigation-tag__word')).toBeNull();
+  });
+
+  it('draws no marker by default, for an empty set, or for ids the journey does not hold', () => {
+    const { container, rerender } = render(<GridLevel {...propsFor(2)} />);
+    expect(container.querySelector('.jm-investigation-tag')).toBeNull();
+    expect(container.querySelector('.jm-card--investigating')).toBeNull();
+    expect(card(urgent)).toHaveAccessibleName(/^Decide how urgent it is.*Verified/);
+
+    rerender(<GridLevel {...propsFor(2, { investigations: new Set() })} />);
+    expect(container.querySelector('.jm-investigation-tag')).toBeNull();
+
+    rerender(<GridLevel {...propsFor(2, { investigations: new Set(['not-an-element']) })} />);
+    expect(container.querySelector('.jm-investigation-tag')).toBeNull();
+  });
+
+  it('draws the marker when the marks are the shared NO_MARKS, or every set is empty', () => {
+    const empty: CanvasMarks = {
+      added: new Set(),
+      changed: new Set(),
+      hovered: new Set(),
+      removed: new Set(),
+      moved: new Set(),
+      ghosts: new Map(),
+    };
+    for (const marks of [NO_MARKS, empty]) {
+      const { container, unmount } = render(
+        <GridLevel {...propsFor(1, { investigations, marks })} />,
+      );
+      expect(container.querySelectorAll('.jm-investigation-tag')).toHaveLength(2);
+      unmount();
+    }
+  });
+
+  // One id in any set is a mark: a preview, an overlay or a compare has them, and the markers
+  // wait for the plain grid. The id is a different element's, so the marked card and the
+  // investigated cards are not the same.
+  const marked: [string, CanvasMarks][] = [
+    ['added', { ...NO_MARKS, added: new Set([askForHelp.id]) }],
+    ['changed', { ...NO_MARKS, changed: new Set([askForHelp.id]) }],
+    ['hovered', { ...NO_MARKS, hovered: new Set([askForHelp.id]) }],
+    ['removed', { ...NO_MARKS, removed: new Set([askForHelp.id]) }],
+    ['moved', { ...NO_MARKS, moved: new Set([askForHelp.id]) }],
+    ['ghosts', { ...NO_MARKS, ghosts: new Map([['ghost-id', askForHelp.id]]) }],
+    [
+      'a suggestion’s sets only',
+      { added: new Set([askForHelp.id]), changed: new Set(), hovered: new Set() },
+    ],
+  ];
+  it.each(marked)('draws no marker while the marks hold %s', (_name, marks) => {
+    const { container } = render(<GridLevel {...propsFor(1, { investigations, marks })} />);
+
+    expect(container.querySelector('.jm-investigation-tag')).toBeNull();
+    expect(container.querySelector('.jm-card--investigating')).toBeNull();
+    expect(card(urgent)).toHaveAccessibleName('Decision: Decide how urgent it is');
+  });
+
+  it.each([1, 2, 3] as const)(
+    'keeps every box where the level %i layout puts it, marked or not',
+    (level) => {
+      const plain = render(<GridLevel {...propsFor(level)} />);
+      const before = boxes(plain.container);
+      plain.unmount();
+      const props = propsFor(level, { investigations });
+      render(<GridLevel {...props} />);
+
+      expect(before.length).toBeGreaterThan(10);
+      expect(boxes(document.body)).toStrictEqual(before);
+      // Each investigated card is exactly the layout's box, relative to its cell.
+      for (const item of [urgent, stale]) {
+        const box = props.layout.cards.find((candidate) => candidate.elementId === item.id);
+        const cell = props.layout.cells.find(
+          (candidate) => candidate.stageId === box?.stageId && candidate.laneId === box.laneId,
+        );
+        if (box === undefined || cell === undefined) throw new Error('Expected the card’s box.');
+        expect(card(item)).toHaveStyle({
+          left: `${box.rect.x - cell.rect.x}px`,
+          top: `${box.rect.y - cell.rect.y}px`,
+          width: `${box.rect.width}px`,
+          height: `${box.rect.height}px`,
+        });
+      }
+      // The marker is placed by the stylesheet, not by an inline box of its own.
+      expect(markerOf(urgent)).not.toHaveAttribute('style');
+    },
+  );
+
+  it('marks the fading layer of a cross-fade too, under its own ids', () => {
+    render(<GridLevel {...propsFor(2, { investigations, idSuffix: '-out' })} />);
+
+    const out = byEntity({ kind: 'element', elementId: urgent.id }, '-out');
+    expect(out.querySelector(':scope > .jm-investigation-tag')).not.toBeNull();
   });
 });
