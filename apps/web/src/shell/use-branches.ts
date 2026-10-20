@@ -601,6 +601,34 @@ export function useBranches(modes: BranchModes, options: BranchesOptions): Branc
     }
   };
 
+  /**
+   * From the overlay or side by side of the person's own draft or private branch: adjusts it.
+   * The URL gains `mode=adjust` as a new history entry, so Back returns to the overlay, and focus
+   * goes to the adjust banner. Back on one canvas from side by side, the view is fitted again.
+   */
+  const startAdjusting = () => {
+    if (mode === null || mode.kind === 'adjust' || display === null || view === null) {
+      return;
+    }
+    if (!canAdjust(display.branch)) {
+      return;
+    }
+    const refit = mode.kind === 'side' ? goTo(view, display.branchState, view.level, {}) : null;
+    setPanel((before) =>
+      before.mode === null
+        ? before
+        : {
+            ...before,
+            mode: { ...before.mode, kind: 'adjust', acting: null },
+            focus: focusOn(before, 'banner'),
+            fitted: refit,
+          },
+    );
+    if (refit !== null) {
+      setView(() => refit);
+    }
+  };
+
   // --- Adjusting ---
 
   const adjusting = kind === 'adjust' && branch !== undefined ? branch : null;
@@ -792,6 +820,7 @@ export function useBranches(modes: BranchModes, options: BranchesOptions): Branc
           versionNumber: display.version.number,
           mode: kind,
           onMode: setCompare,
+          ...(canAdjust(display.branch) ? { onAdjust: startAdjusting } : {}),
           onClose: () => {
             leave('panel');
           },

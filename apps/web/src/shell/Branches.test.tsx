@@ -1,7 +1,7 @@
 import { applyAll, branchOverlay, officialVersion } from '@journeymapper/model';
 import type { Branch, Id, Overlay, Version } from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
@@ -971,6 +971,113 @@ describe('Shell: adjusting your branch', () => {
     expect(screen.getByRole('button', { name: 'Save privately' })).not.toHaveAttribute(
       'aria-disabled',
     );
+  });
+});
+
+// --- Adjusting from the overlay --------------------------------------------------------------------
+
+describe('Shell: adjusting your branch from its overlay', () => {
+  const ADJUST_TEXT = 'Adjusting your branch. Changes stay private until you share.';
+
+  function overlayBanner(role: string): HTMLElement {
+    return screen.getByRole('region', { name: `Showing ${role}'s branch over version 1.` });
+  }
+
+  it.each([
+    ['draft', ownDraft()],
+    ['private', ownDraft({ status: 'private' })],
+  ])(
+    'offers Adjust on the overlay of your own %s branch, with its name',
+    async (_status, branch) => {
+      const { user } = await renderApp({ branches: [branch, ...seeded] });
+
+      await openOverlay(user, 'Duty nurse');
+
+      const adjust = within(overlayBanner('Duty nurse')).getByRole('button', { name: 'Adjust' });
+      expect(adjust).toHaveAccessibleName('Adjust');
+      // After the toggle, before Close.
+      const close = within(overlayBanner('Duty nurse')).getByRole('button', { name: 'Close' });
+      expect(adjust.nextElementSibling).toBe(close);
+    },
+  );
+
+  it.each([
+    ['someone else’s shared branch', 'GP', [] as Branch[]],
+    ['your shared branch', 'Duty nurse', [ownDraft({ status: 'shared' })]],
+    ['your pending account', 'Carer support worker', [] as Branch[]],
+  ])('doesn’t offer Adjust on %s', async (_what, role, extra) => {
+    const { user } = await renderApp({ branches: [...extra, ...seeded] });
+
+    await openOverlay(user, role);
+
+    expect(
+      within(overlayBanner(role)).queryByRole('button', { name: 'Adjust' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(overlayBanner(role))
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toStrictEqual(['Overlay', 'Side by side', 'Close']);
+  });
+
+  it('switches to adjusting, with mode=adjust as a new entry, and Back returns to the overlay', async () => {
+    const draft = ownDraft();
+    const start = urlAt(1, { journey: MEDICINES });
+    const { store, user } = await renderApp({ url: start, branches: [draft, ...seeded] });
+    await openOverlay(user, 'Duty nurse');
+    expect(window.location.search).toBe(urlAt(1, { branch: draft.id }));
+    expect(canvas()).toHaveAttribute('data-readonly', 'true');
+    const push = vi.spyOn(window.history, 'pushState');
+
+    await user.click(screen.getByRole('button', { name: 'Adjust' }));
+
+    expect(window.location.search).toBe(urlAt(1, { branch: draft.id, mode: 'adjust' }));
+    expect(push).toHaveBeenCalledTimes(1);
+    const banner = screen.getByRole('region', { name: ADJUST_TEXT });
+    expect(within(banner).getByText(ADJUST_TEXT)).toHaveFocus();
+    expect(screen.queryByText(/^Showing /)).not.toBeInTheDocument();
+    // The branch's own state, editable: the removed step is gone, and there are no ghosts.
+    expect(canvas()).not.toHaveAttribute('data-readonly');
+    expect(cardOf(TRANSPORT)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled');
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await flush();
+    expect(store.calls.undoBranch).toStrictEqual([draft.id]);
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(window.location.search).toBe(urlAt(1, { branch: draft.id }));
+    });
+    await flush();
+
+    expect(overlayBanner('Duty nurse')).toBeInTheDocument();
+    expect(screen.queryByText(ADJUST_TEXT)).not.toBeInTheDocument();
+    expect(canvas()).toHaveAttribute('data-readonly', 'true');
+    expect(window.location.search).toBe(urlAt(1, { branch: draft.id }));
+    expect(push).toHaveBeenCalledTimes(1);
+
+    // Closing the overlay still goes back to the view from before it.
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(window.location.search).toBe(start);
+  });
+
+  it('switches to adjusting from side by side, on one canvas', async () => {
+    const draft = ownDraft({ status: 'private' });
+    const { user } = await renderApp({ branches: [draft, ...seeded] });
+    await openOverlay(user, 'Duty nurse');
+    await user.click(screen.getByRole('button', { name: 'Side by side' }));
+    expect(screen.getByRole('region', { name: 'Version 1' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Adjust' }));
+
+    expect(window.location.search).toBe(urlAt(1, { branch: draft.id, mode: 'adjust' }));
+    expect(screen.queryByRole('region', { name: 'Version 1' })).not.toBeInTheDocument();
+    expect(canvas()).not.toHaveAttribute('data-readonly');
+    expect(screen.getByText(ADJUST_TEXT)).toHaveFocus();
+    // A private branch has nothing to save privately.
+    expect(screen.queryByRole('button', { name: 'Save privately' })).not.toBeInTheDocument();
   });
 });
 

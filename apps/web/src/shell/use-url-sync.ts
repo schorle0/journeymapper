@@ -15,7 +15,8 @@ import type { SetView } from './use-view';
 // `mode=adjust`. Opening and closing a review or a branch, and switching how a branch is shown,
 // rewrite the entry rather than adding one. Back and Forward go to the URL's level and focus with
 // `goTo`; an entry without the open review's suggestion closes it, and an entry that shows the
-// open branch another way, or not at all, is followed.
+// open branch another way, or not at all, is followed. Starting to adjust a branch from its
+// overlay is the one change of mode that adds an entry, so Back returns to the overlay.
 
 /** The review the URL names, and how to close it when Back or Forward leaves it. */
 export interface UrlReview {
@@ -94,12 +95,18 @@ export function useUrlSync(
     const key = branchKey(shownBranch);
     const before = synced.current;
     // The first sync corrects whatever URL the app opened on, rather than adding to it, and a
-    // review or a branch opening or closing moves the view without a step to come back to.
+    // review or a branch opening or closing moves the view without a step to come back to. Going
+    // from a branch's overlay to adjusting it is a step of its own, so Back returns to the overlay.
+    const startsAdjusting =
+      before !== null &&
+      shownBranch?.mode === 'adjust' &&
+      before.branch !== null &&
+      before.branch !== key &&
+      before.branch.startsWith(`${shownBranch.branchId}:`);
     const push =
       before !== null &&
-      level !== before.level &&
       suggestionId === before.suggestion &&
-      key === before.branch;
+      ((level !== before.level && key === before.branch) || startsAdjusting);
     synced.current = { level, suggestion: suggestionId, branch: key };
     if (url !== window.location.search) {
       writeUrl(url, push);

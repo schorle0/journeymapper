@@ -18,9 +18,12 @@ export function suggestionsButton(page: Page): Locator {
   return page.getByRole('button', { name: /^Suggestions(, \d+ waiting)?$/ });
 }
 
-/** The badge on the Suggestions button, there only while something is waiting. */
+/**
+ * The badge on the Suggestions button, there only while something is waiting. Found inside the
+ * button, since the Branches button beside it (BRANCH-CONTRACT 6.3) draws its badge the same way.
+ */
 export function suggestionsBadge(page: Page): Locator {
-  return page.locator('.jm-suggestions-button__badge');
+  return suggestionsButton(page).locator('.jm-suggestions-button__badge');
 }
 
 /** The inbox, in the side panel's place. */

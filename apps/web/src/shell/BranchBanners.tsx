@@ -1,5 +1,6 @@
 import {
   ADJUST_BANNER_TEXT,
+  ADJUST_LABEL,
   CLOSE_LABEL,
   COMPARE_LABEL,
   DONE_LABEL,
@@ -49,12 +50,18 @@ export interface OverlayBannerProps {
   /** On one canvas, or side by side. */
   mode: 'overlay' | 'side';
   onMode: (mode: 'overlay' | 'side') => void;
+  /**
+   * Adjusts the branch on the grid; given only for the person's own draft or private branch, and
+   * the `Adjust` button shows only then.
+   */
+  onAdjust?: () => void;
   onClose: () => void;
 }
 
 /**
  * The overlay's banner: "Showing GP's branch over version 1.", a toggle between the overlay and
- * side by side (two buttons that say which is on with `aria-pressed`), and Close.
+ * side by side (two buttons that say which is on with `aria-pressed`), `Adjust` for the person's
+ * own draft or private branch, and Close.
  */
 export function OverlayBanner({
   textId,
@@ -62,6 +69,7 @@ export function OverlayBanner({
   versionNumber,
   mode,
   onMode,
+  onAdjust,
   onClose,
 }: OverlayBannerProps) {
   return (
@@ -89,6 +97,7 @@ export function OverlayBanner({
             {SIDE_LABEL}
           </ToolButton>
         </div>
+        {onAdjust !== undefined && <ToolButton onClick={onAdjust}>{ADJUST_LABEL}</ToolButton>}
         <ToolButton onClick={onClose}>{CLOSE_LABEL}</ToolButton>
       </div>
     </section>

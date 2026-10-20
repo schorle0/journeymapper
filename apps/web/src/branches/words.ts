@@ -103,6 +103,9 @@ export const SIDE_LABEL = 'Side by side';
 /** Closes the overlay and goes back to the view the person had. */
 export const CLOSE_LABEL = 'Close';
 
+/** On the overlay of the person's own draft or private branch: adjusts it on the grid. */
+export const ADJUST_LABEL = 'Adjust';
+
 /** Side by side: the official version's heading, "Version 1". */
 export function versionHeading(versionNumber: number): string {
   return `Version ${versionNumber}`;
