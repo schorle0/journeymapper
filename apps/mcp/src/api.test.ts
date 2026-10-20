@@ -8,10 +8,18 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createLocalApi, networkMessage, REQUEST_TIMEOUT_MS } from './api.js';
-import type { FileSuggestionRequest, LocalApi, RecordBranchRequest } from './api.js';
+import type {
+  AddEvidenceRequest,
+  FileProposalRequest,
+  FileSuggestionRequest,
+  LabelGapsRequest,
+  LocalApi,
+  RecordBranchRequest,
+  SetNarrativeRequest,
+} from './api.js';
 
-// The API client (MCP-CONTRACT 7.3 and section 6, part 1; BRANCH-CONTRACT 5): exactly seven
-// requests, JSON, no Origin, a timeout, and plain errors instead of throws.
+// The API client (MCP-CONTRACT 7.3 and section 6, part 1; BRANCH-CONTRACT 5; DECISION-CONTRACT
+// 5.1): exactly fifteen requests, JSON, no Origin, a timeout, and plain errors instead of throws.
 
 const BASE = 'http://127.0.0.1:4280';
 const JOURNEY = '01JABCDEFGHJKMNPQRSTVWXYZ0';
@@ -64,6 +72,36 @@ const RECORD_BODY: RecordBranchRequest = {
   commands: [{ type: 'addStage', stage: { id: '$assess', name: 'Assess' } }],
 };
 
+const PROPOSAL = '01JABCDEFGHJKMNPQRSTVWXYZ3';
+
+const PROPOSAL_BODY: FileProposalRequest = {
+  client: 'claude-code',
+  journeyId: JOURNEY,
+  title: 'Call the pharmacy',
+  rationale: 'Three branches say so.',
+  source: {
+    kind: 'branches',
+    branchIds: ['01JABCDEFGHJKMNPQRSTVWXYZ2', '01JABCDEFGHJKMNPQRSTVWXYZ6'],
+  },
+  commands: [{ type: 'addStage', stage: { id: '$assess', name: 'Assess' } }],
+  evidenceIds: ['01JABCDEFGHJKMNPQRSTVWXYZ4'],
+};
+
+const EVIDENCE_BODY: AddEvidenceRequest = {
+  client: 'claude-code',
+  attachedTo: '01JABCDEFGHJKMNPQRSTVWXYZ5',
+  strength: 'quantitative',
+  summary: 'Four in five calls were answered.',
+  source: 'Ward audit, March',
+};
+
+const NARRATIVE_BODY: SetNarrativeRequest = { client: 'claude-code', text: 'A short summary.' };
+
+const LABELS_BODY: LabelGapsRequest = {
+  client: 'claude-desktop',
+  labels: [{ gapId: '0000000000T9A1QXYW5CQ90113', label: 'Medicines checks' }],
+};
+
 /** Calls every request the client knows, once. */
 async function callEverything(api: LocalApi): Promise<void> {
   await api.health();
@@ -73,10 +111,18 @@ async function callEverything(api: LocalApi): Promise<void> {
   await api.listBranches();
   await api.recordBranch(RECORD_BODY);
   await api.gaps(JOURNEY);
+  await api.flow();
+  await api.fileProposal(PROPOSAL_BODY);
+  await api.getProposal(PROPOSAL);
+  await api.getDecision(PROPOSAL);
+  await api.addEvidence(JOURNEY, EVIDENCE_BODY);
+  await api.setNarrative(JOURNEY, NARRATIVE_BODY);
+  await api.labelGaps(JOURNEY, LABELS_BODY);
+  await api.board(JOURNEY);
 }
 
 describe('createLocalApi requests', () => {
-  it('knows exactly seven requests, and nothing else', async () => {
+  it('knows exactly fifteen requests, and nothing else', async () => {
     const { fetch, sent } = recordingFetch();
     const api = createLocalApi(BASE, fetch);
 
@@ -90,6 +136,14 @@ describe('createLocalApi requests', () => {
         'listSuggestions',
         'recordBranch',
         'state',
+        'flow',
+        'fileProposal',
+        'getProposal',
+        'getDecision',
+        'addEvidence',
+        'setNarrative',
+        'labelGaps',
+        'board',
       ].toSorted(),
     );
     await callEverything(api);
@@ -102,6 +156,14 @@ describe('createLocalApi requests', () => {
       `GET ${BASE}/api/branches`,
       `POST ${BASE}/api/branches/record`,
       `GET ${BASE}/api/journeys/${JOURNEY}/gaps`,
+      `GET ${BASE}/api/flow`,
+      `POST ${BASE}/api/proposals`,
+      `GET ${BASE}/api/proposals/${PROPOSAL}`,
+      `GET ${BASE}/api/decisions/${PROPOSAL}`,
+      `POST ${BASE}/api/journeys/${JOURNEY}/evidence`,
+      `POST ${BASE}/api/journeys/${JOURNEY}/narrative`,
+      `POST ${BASE}/api/journeys/${JOURNEY}/gap-labels`,
+      `GET ${BASE}/api/journeys/${JOURNEY}/board`,
     ]);
     expect(api.baseUrl).toBe(BASE);
   });
@@ -114,6 +176,11 @@ describe('createLocalApi requests', () => {
     await api.listSuggestions();
     await api.listBranches();
     await api.gaps(JOURNEY);
+    await api.flow();
+    await api.flow({ journeyId: JOURNEY });
+    await api.getProposal(PROPOSAL);
+    await api.getDecision(PROPOSAL);
+    await api.board(JOURNEY);
     for (const request of sent) {
       expect(request.method).toBe('GET');
       expect(request.body).toBeUndefined();
@@ -187,6 +254,112 @@ describe('createLocalApi requests', () => {
     expect(JSON.parse(sent[1]?.body ?? '')).toStrictEqual(told);
   });
 
+  it('puts the flow filter in the query', async () => {
+    const { fetch, sent } = recordingFetch();
+    const api = createLocalApi(BASE, fetch);
+    await api.flow();
+    await api.flow({});
+    await api.flow({ journeyId: JOURNEY });
+    expect(sent.map((request) => request.url)).toStrictEqual([
+      `${BASE}/api/flow`,
+      `${BASE}/api/flow`,
+      `${BASE}/api/flow?journeyId=${JOURNEY}`,
+    ]);
+  });
+
+  it('files a proposal as a JSON POST with exactly the body given, and returns the 201 answer', async () => {
+    const answer = {
+      proposal: { id: PROPOSAL },
+      ids: { $assess: '01JABCDEFGHJKMNPQRSTVWXYZ1' },
+      lines: ["Add the stage 'Assess'"],
+      reviewUrl: `${BASE}/?proposal=${PROPOSAL}`,
+    };
+    const { fetch, sent } = recordingFetch(() => json(201, answer));
+    const api = createLocalApi(BASE, fetch);
+
+    const result = await api.fileProposal(PROPOSAL_BODY);
+    await api.fileProposal({
+      client: 'claude-desktop',
+      journeyId: JOURNEY,
+      title: 'T',
+      rationale: 'R',
+      commands: [],
+    });
+
+    expect(result).toStrictEqual({ ok: true, value: answer });
+    expect(sent.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
+      `POST ${BASE}/api/proposals`,
+      `POST ${BASE}/api/proposals`,
+    ]);
+    for (const request of sent) {
+      expect(request.headers).toStrictEqual({
+        accept: 'application/json',
+        'content-type': 'application/json',
+      });
+    }
+    expect(JSON.parse(sent[0]?.body ?? '')).toStrictEqual(PROPOSAL_BODY);
+    // A body without a source or evidence ids is sent without them.
+    expect(JSON.parse(sent[1]?.body ?? '')).toStrictEqual({
+      client: 'claude-desktop',
+      journeyId: JOURNEY,
+      title: 'T',
+      rationale: 'R',
+      commands: [],
+    });
+  });
+
+  it('writes evidence, the summary and the labels as JSON POSTs to the journey it is given, escaping the id', async () => {
+    const { fetch, sent } = recordingFetch(() => json(200, {}));
+    const api = createLocalApi(BASE, fetch);
+
+    await api.addEvidence(JOURNEY, EVIDENCE_BODY);
+    await api.setNarrative(JOURNEY, NARRATIVE_BODY);
+    await api.labelGaps(JOURNEY, LABELS_BODY);
+    await api.addEvidence('a/b?c', EVIDENCE_BODY);
+    await api.setNarrative('a/b?c', NARRATIVE_BODY);
+    await api.labelGaps('a/b?c', LABELS_BODY);
+
+    expect(sent.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
+      `POST ${BASE}/api/journeys/${JOURNEY}/evidence`,
+      `POST ${BASE}/api/journeys/${JOURNEY}/narrative`,
+      `POST ${BASE}/api/journeys/${JOURNEY}/gap-labels`,
+      `POST ${BASE}/api/journeys/a%2Fb%3Fc/evidence`,
+      `POST ${BASE}/api/journeys/a%2Fb%3Fc/narrative`,
+      `POST ${BASE}/api/journeys/a%2Fb%3Fc/gap-labels`,
+    ]);
+    expect(
+      sent.slice(0, 3).map((request) => JSON.parse(request.body ?? '') as unknown),
+    ).toStrictEqual([EVIDENCE_BODY, NARRATIVE_BODY, LABELS_BODY]);
+    for (const request of sent) {
+      expect(request.headers).toStrictEqual({
+        accept: 'application/json',
+        'content-type': 'application/json',
+      });
+    }
+  });
+
+  it('asks for a proposal, a decision and a board by id, escaping it, with no body', async () => {
+    const { fetch, sent } = recordingFetch(() => json(200, { board: {} }));
+    const api = createLocalApi(BASE, fetch);
+
+    const board = await api.board(JOURNEY);
+    await api.getProposal('a/b?c');
+    await api.getDecision('a/b?c');
+    await api.board('a/b?c');
+
+    expect(board).toStrictEqual({ ok: true, value: { board: {} } });
+    expect(sent.map((request) => request.url)).toStrictEqual([
+      `${BASE}/api/journeys/${JOURNEY}/board`,
+      `${BASE}/api/proposals/a%2Fb%3Fc`,
+      `${BASE}/api/decisions/a%2Fb%3Fc`,
+      `${BASE}/api/journeys/a%2Fb%3Fc/board`,
+    ]);
+    for (const request of sent) {
+      expect(request.method).toBe('GET');
+      expect(request.body).toBeUndefined();
+    }
+  });
+
   it('asks for the gaps of the journey it is given, escaping the id', async () => {
     const { fetch, sent } = recordingFetch(() => json(200, { versionId: null, gaps: [] }));
     const api = createLocalApi(BASE, fetch);
@@ -235,7 +408,8 @@ describe('createLocalApi requests', () => {
     await callEverything(api);
     await api.listSuggestions({ status: 'pending', journeyId: JOURNEY });
     await api.listBranches({ status: 'pending', journeyId: JOURNEY });
-    expect(sent).toHaveLength(9);
+    await api.flow({ journeyId: JOURNEY });
+    expect(sent).toHaveLength(18);
     for (const request of sent) {
       expect(Object.keys(request.headers)).not.toContain('origin');
     }
@@ -287,12 +461,22 @@ describe('createLocalApi against a real loopback server', () => {
       'GET /api/branches',
       'POST /api/branches/record',
       `GET /api/journeys/${JOURNEY}/gaps`,
+      'GET /api/flow',
+      'POST /api/proposals',
+      `GET /api/proposals/${PROPOSAL}`,
+      `GET /api/decisions/${PROPOSAL}`,
+      `POST /api/journeys/${JOURNEY}/evidence`,
+      `POST /api/journeys/${JOURNEY}/narrative`,
+      `POST /api/journeys/${JOURNEY}/gap-labels`,
+      `GET /api/journeys/${JOURNEY}/board`,
     ]);
     for (const { headers } of seen) {
       expect(headers.origin).toBeUndefined();
     }
-    expect(seen[3]?.headers['content-type']).toBe('application/json');
-    expect(seen[5]?.headers['content-type']).toBe('application/json');
+    for (const index of [3, 5, 8, 11, 12, 13]) {
+      expect(seen[index]?.method, `request ${index}`).toBe('POST');
+      expect(seen[index]?.headers['content-type'], `request ${index}`).toBe('application/json');
+    }
   });
 });
 
@@ -318,6 +502,14 @@ describe('createLocalApi errors', () => {
     expect(await api.listBranches()).toStrictEqual(network);
     expect(await api.recordBranch(RECORD_BODY)).toStrictEqual(network);
     expect(await api.gaps(JOURNEY)).toStrictEqual(network);
+    expect(await api.flow()).toStrictEqual(network);
+    expect(await api.fileProposal(PROPOSAL_BODY)).toStrictEqual(network);
+    expect(await api.getProposal(PROPOSAL)).toStrictEqual(network);
+    expect(await api.getDecision(PROPOSAL)).toStrictEqual(network);
+    expect(await api.addEvidence(JOURNEY, EVIDENCE_BODY)).toStrictEqual(network);
+    expect(await api.setNarrative(JOURNEY, NARRATIVE_BODY)).toStrictEqual(network);
+    expect(await api.labelGaps(JOURNEY, LABELS_BODY)).toStrictEqual(network);
+    expect(await api.board(JOURNEY)).toStrictEqual(network);
   });
 
   it('gives NETWORK when fetch throws instead of rejecting', async () => {
@@ -464,6 +656,69 @@ describe('createLocalApi errors', () => {
         issues,
       },
     });
+  });
+
+  it("passes the server's proposal issues through as they are", async () => {
+    const issues = [
+      {
+        index: 0,
+        path: 'element.stageId',
+        code: 'UNKNOWN_PLACEHOLDER',
+        message: 'Command 1 (addElement "Check"), element.stageId: "$return" isn\'t defined.',
+      },
+    ];
+    const { fetch } = recordingFetch(() =>
+      json(422, {
+        error: {
+          code: 'INVALID_PROPOSAL',
+          message: 'The proposal has 1 problem, so nothing was filed. Fix it and send it again.',
+          issues,
+        },
+      }),
+    );
+    expect(await createLocalApi(BASE, fetch).fileProposal(PROPOSAL_BODY)).toStrictEqual({
+      ok: false,
+      error: {
+        status: 422,
+        code: 'INVALID_PROPOSAL',
+        message: 'The proposal has 1 problem, so nothing was filed. Fix it and send it again.',
+        issues,
+      },
+    });
+  });
+
+  it("passes the decision flow's 404, 409 and 422 errors through with their status, for each new request", async () => {
+    const answers = [
+      [404, 'NOT_FOUND', 'There is no proposal with the id X. Check the id and try again.'],
+      [404, 'NOT_FOUND', 'There is no decision with the id X. Check the id and try again.'],
+      [
+        422,
+        'INVALID_COMMAND',
+        'Claude can add evidence up to quantitative. Tested evidence comes from a person.',
+      ],
+      [422, 'NOT_FOUND', 'There is no journey with the id X. Check the id and try again.'],
+      [422, 'NOT_FOUND', 'There is no gap with the id X in "Frailty" now.'],
+      [409, 'WRONG_STATUS', "The GP's branch is already in a proposal."],
+    ] as const;
+    const queue = [...answers];
+    const { fetch } = recordingFetch(() => {
+      const [status, code, message] = queue.shift() ?? [500, 'X', 'Y'];
+      return json(status, { error: { code, message } });
+    });
+    const api = createLocalApi(BASE, fetch);
+
+    const results = [
+      await api.getProposal(PROPOSAL),
+      await api.getDecision(PROPOSAL),
+      await api.addEvidence(JOURNEY, EVIDENCE_BODY),
+      await api.board(JOURNEY),
+      await api.labelGaps(JOURNEY, LABELS_BODY),
+      await api.fileProposal(PROPOSAL_BODY),
+    ];
+
+    expect(results).toStrictEqual(
+      answers.map(([status, code, message]) => ({ ok: false, error: { status, code, message } })),
+    );
   });
 
   it('passes a 403 or a 400 through with its status', async () => {

@@ -15,10 +15,24 @@ import {
   readCommandsFixture,
   readFixture,
   snapshotBranches,
+  snapshotFlow,
   snapshotStore,
   startSeededServer,
 } from './testing.js';
 import type { SeededServer } from './testing.js';
+import { TOOLS } from './tools/index.js';
+
+/** The tools M4 adds (DECISION-CONTRACT 5.2), which every listing must show. */
+const M4_TOOLS = [
+  'list_branches',
+  'propose_change',
+  'list_open_decisions',
+  'get_decision',
+  'label_gaps',
+  'add_evidence',
+  'get_board_data',
+  'set_board_narrative',
+];
 
 // The stdio entry (MCP-CONTRACT 7.1, 7.2), run as its own process the way Claude Code starts
 // it. Vitest can't build first, so most tests run the TypeScript source: Node 22 strips the
@@ -181,8 +195,10 @@ describe('the stdio entry', () => {
         version: MCP_SERVER_VERSION,
       });
 
+      // The listing follows the registry, and shows every tool M4 adds.
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name)).toContain('lint_blueprint');
+      expect(tools.map((tool) => tool.name)).toStrictEqual(TOOLS.map((tool) => tool.name));
+      expect(tools.map((tool) => tool.name)).toStrictEqual(expect.arrayContaining(M4_TOOLS));
 
       const journeyId = frailtyId();
       const result = await client.callTool({ name: 'lint_blueprint', arguments: { journeyId } });
@@ -244,6 +260,9 @@ describe('the stdio entry', () => {
         expect.objectContaining({ name: 'lint_blueprint' }),
       ]) as unknown,
     });
+    const listed = (messages[1]?.result as { tools: { name: string }[] }).tools;
+    expect(listed.map((tool) => tool.name)).toStrictEqual(TOOLS.map((tool) => tool.name));
+    expect(listed.map((tool) => tool.name)).toStrictEqual(expect.arrayContaining(M4_TOOLS));
     expect(messages[2]?.result).toMatchObject({ structuredContent: { journeyId } });
   }, 30_000);
 
@@ -422,6 +441,9 @@ describe('the built entry', () => {
       expect(tools.map((tool) => tool.name)).toStrictEqual(
         expect.arrayContaining(['list_pending_accounts', 'record_branch', 'list_gaps']),
       );
+      // The built entry lists the same tools as the source, M4's among them.
+      expect(tools.map((tool) => tool.name)).toStrictEqual(TOOLS.map((tool) => tool.name));
+      expect(tools.map((tool) => tool.name)).toStrictEqual(expect.arrayContaining(M4_TOOLS));
 
       // Claude's part, as the structure_account prompt asks: list the accounts, read the
       // journey's official version, then record one branch for the account.
@@ -471,6 +493,106 @@ describe('the built entry', () => {
       expect(after.rev).toBe(branchesBefore.rev + 1);
       expect(after.branches.filter((branch) => branch.id !== pendingId)).toStrictEqual(
         branchesBefore.branches.filter((branch) => branch.id !== pendingId),
+      );
+    } finally {
+      await client.close();
+    }
+  }, 60_000);
+
+  it('files the pharmacy proposal from the three shared branches over stdio, as claude-code, and reads it back', async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BUILT_ENTRY, '--server', local.url],
+      stderr: 'pipe',
+    });
+    const client = new Client({ name: 'claude-code', version: '1.0.0' });
+    const frailtyId = local.seed.journeyIds.frailty;
+    const fixture = readCommandsFixture('proposal-pharmacy-commands.json');
+    const before = snapshotStore(local.store);
+    const flowBefore = snapshotFlow(local.store);
+
+    try {
+      await client.connect(transport);
+
+      // Claude's part, as the draft_proposal prompt asks: the gap, the branches behind it, the
+      // official version, then one propose_change call.
+      const gaps = await client.callTool({
+        name: 'list_gaps',
+        arguments: { journeyId: frailtyId },
+      });
+      const gap = (
+        gaps.structuredContent as { gaps: { title: string; gap: { branchIds: string[] } }[] }
+      ).gaps.find((view) => view.title === 'Call the pharmacy about medicines');
+      expect(gap?.gap.branchIds).toHaveLength(3);
+      const branches = await client.callTool({
+        name: 'list_branches',
+        arguments: { journeyId: frailtyId, branchIds: gap?.gap.branchIds },
+      });
+      expect(branches.isError, JSON.stringify(branches.content)).toBeFalsy();
+      expect(
+        (branches.structuredContent as { branches: { authorRole: string }[] }).branches
+          .map((branch) => branch.authorRole)
+          .toSorted(),
+      ).toStrictEqual(['Community nurse', 'GP', 'Home care worker']);
+      const official = await client.callTool({
+        name: 'get_blueprint_context',
+        arguments: { depth: 2, journeyId: frailtyId, version: 'official' },
+      });
+      expect(official.isError, JSON.stringify(official.content)).toBeFalsy();
+
+      const result = await client.callTool({
+        name: 'propose_change',
+        arguments: {
+          journeyId: frailtyId,
+          title: 'Call the pharmacy when the medicines at home do not match the list',
+          rationale: 'The three roles each say they ring the pharmacy before the visits start.',
+          source: { kind: 'branches', branchIds: gap?.gap.branchIds },
+          commands: fixture.commands,
+        },
+      });
+
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      const filed = result.structuredContent as {
+        proposalId: string;
+        reviewUrl: string;
+        lines: unknown[];
+      };
+      expect(filed.reviewUrl).toBe(`${local.url}/?proposal=${filed.proposalId}`);
+      expect(filed.lines).toHaveLength(2);
+      const stored = local.store.getProposal(filed.proposalId);
+      expect(stored).toMatchObject({
+        journeyId: frailtyId,
+        status: 'open',
+        source: { kind: 'branches', branchIds: gap?.gap.branchIds },
+      });
+      const added = stored?.commands[0];
+      expect(
+        added?.type === 'addElement' ? added.element.freshness.verifiedBy : undefined,
+      ).toStrictEqual({ kind: 'assistant', client: 'claude-code' });
+      // Filing wrote the proposals table and the three branches' status only.
+      expect(snapshotStore(local.store)).toStrictEqual(before);
+      const flowAfter = snapshotFlow(local.store);
+      expect(flowAfter.proposals).toHaveLength(flowBefore.proposals.length + 1);
+      expect(flowAfter.decisions).toStrictEqual(flowBefore.decisions);
+      expect(
+        local.store
+          .listBranches({ status: 'proposed' })
+          .map((branch) => branch.id)
+          .toSorted(),
+      ).toStrictEqual([...(gap?.gap.branchIds ?? [])].toSorted());
+
+      // And a person's inbox, read back through the same process, has it first.
+      const decision = await client.callTool({
+        name: 'get_decision',
+        arguments: { id: filed.proposalId },
+      });
+      expect(decision.structuredContent).toMatchObject({
+        proposal: { id: filed.proposalId, status: 'open' },
+        review: { nextVersion: 2, conflicts: [], blocked: null },
+      });
+      const open = await client.callTool({ name: 'list_open_decisions', arguments: {} });
+      expect((open.structuredContent as { proposals: { id: string }[] }).proposals[0]?.id).toBe(
+        filed.proposalId,
       );
     } finally {
       await client.close();

@@ -2,14 +2,22 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/serv
 import type { z } from 'zod';
 
 import type { LocalApi } from '../api.js';
+import { addEvidenceTool } from './add-evidence.js';
 import { getBlueprintContextTool } from './get-blueprint-context.js';
+import { getBoardDataTool } from './get-board-data.js';
+import { getDecisionTool } from './get-decision.js';
 import { getElementDetailTool } from './get-element-detail.js';
+import { labelGapsTool } from './label-gaps.js';
 import { lintBlueprintTool } from './lint-blueprint.js';
+import { listBranchesTool } from './list-branches.js';
 import { listGapsTool } from './list-gaps.js';
 import { listJourneysTool } from './list-journeys.js';
+import { listOpenDecisionsTool } from './list-open-decisions.js';
 import { listPendingAccountsTool } from './list-pending-accounts.js';
 import { listSuggestionsTool } from './list-suggestions.js';
+import { proposeChangeTool } from './propose-change.js';
 import { recordBranchTool } from './record-branch.js';
+import { setBoardNarrativeTool } from './set-board-narrative.js';
 import { suggestChangesTool } from './suggest-changes.js';
 
 // The tool registry (MCP-CONTRACT 7.5). Each tool lives in its own file in this folder and is
@@ -60,4 +68,12 @@ export const TOOLS: readonly ToolDefinition[] = Object.freeze([
   listPendingAccountsTool,
   recordBranchTool,
   listGapsTool,
+  listBranchesTool,
+  proposeChangeTool,
+  listOpenDecisionsTool,
+  getDecisionTool,
+  labelGapsTool,
+  addEvidenceTool,
+  getBoardDataTool,
+  setBoardNarrativeTool,
 ]);

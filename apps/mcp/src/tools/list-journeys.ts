@@ -4,6 +4,7 @@ import type {
   Id,
   JourneyListEntry,
   JourneyListService,
+  Proposal,
   Suggestion,
   WorkspaceState,
 } from '@journeymapper/model';
@@ -12,10 +13,11 @@ import { z } from 'zod';
 import { apiErrorResult, toolResult } from '../format.js';
 import type { ToolDefinition } from './index.js';
 
-// `list_journeys` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5): every service with its journeys, from the
-// model's `journeyList`, with the number of pending suggestions waiting for each journey, its
-// official version, and the number of pending accounts waiting for Claude to structure them into
-// branches. It only reads.
+// `list_journeys` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5, DECISION-CONTRACT 5.2): every service with
+// its journeys, from the model's `journeyList`, with the number of pending suggestions waiting for
+// each journey, its official version, the number of pending accounts waiting for Claude to
+// structure them into branches, and the number of proposals open for a person to decide. It only
+// reads.
 
 const inputSchema = z.strictObject({});
 
@@ -32,6 +34,8 @@ export interface ListedJourney extends JourneyListEntry {
   officialVersion: ListedOfficialVersion | null;
   /** How many accounts saved in My step wait for a branch. */
   pendingAccounts: number;
+  /** How many proposals are open: waiting for a person to decide, or being investigated. */
+  openProposals: number;
 }
 
 /** A service as `list_journeys` returns it. */
@@ -64,11 +68,23 @@ function accountsByJourney(branches: readonly Branch[]): Record<Id, number> {
   return Object.fromEntries(counts);
 }
 
-/** The model's journey list with each journey's official version and pending accounts added. */
+/** How many proposals are open for each journey, by journey id. */
+function proposalsByJourney(proposals: readonly Proposal[]): Record<Id, number> {
+  const counts = new Map<Id, number>();
+  for (const { journeyId, status } of proposals) {
+    if (status === 'open') {
+      counts.set(journeyId, (counts.get(journeyId) ?? 0) + 1);
+    }
+  }
+  return Object.fromEntries(counts);
+}
+
+/** The model's journey list with each journey's official version, pending accounts and open proposals added. */
 function withVersionsAndAccounts(
   state: WorkspaceState,
   pendingSuggestions: Record<Id, number>,
   pendingAccounts: Record<Id, number>,
+  openProposals: Record<Id, number>,
 ): ListJourneysResult {
   const { services } = journeyList(state, pendingSuggestions);
   return {
@@ -84,6 +100,9 @@ function withVersionsAndAccounts(
               : { id: official.id, number: official.number, releasedAt: official.releasedAt },
           pendingAccounts: Object.hasOwn(pendingAccounts, journey.id)
             ? (pendingAccounts[journey.id] ?? 0)
+            : 0,
+          openProposals: Object.hasOwn(openProposals, journey.id)
+            ? (openProposals[journey.id] ?? 0)
             : 0,
         };
       }),
@@ -111,6 +130,11 @@ export function accountsUnreadableNote(reason: string): string {
   return ` Pending accounts couldn't be read: ${reason}`;
 }
 
+/** The words added to the sentence when the open proposals couldn't be read. */
+export function proposalsUnreadableNote(reason: string): string {
+  return ` Open proposals couldn't be read: ${reason}`;
+}
+
 export const listJourneysTool: ToolDefinition<typeof inputSchema> = {
   name: 'list_journeys',
   title: 'List services and journeys',
@@ -119,8 +143,9 @@ export const listJourneysTool: ToolDefinition<typeof inputSchema> = {
     'number of stages, lanes and elements, the number of pending suggestions waiting for a ' +
     'person to review, its official version (officialVersion: id, number and release time, or ' +
     'null when none is released yet), the number of pending accounts waiting for you to ' +
-    'structure them into branches (pendingAccounts), and, when another journey opens it from ' +
-    'one of its elements, which journey and element that is (childOf). ' +
+    'structure them into branches (pendingAccounts), the number of proposals open for a person ' +
+    'to decide (openProposals), and, when another journey opens it from one of its elements, ' +
+    'which journey and element that is (childOf). ' +
     'Call this first, before anything else: the ids it gives are the ones every other tool ' +
     'needs, and ids are never guessed. Use get_blueprint_context for what is inside a journey. ' +
     'It only reads: nothing changes.',
@@ -131,14 +156,16 @@ export const listJourneysTool: ToolDefinition<typeof inputSchema> = {
     if (!answer.ok) {
       return apiErrorResult(answer.error);
     }
-    // An older local server may not have the suggestions or branches routes yet; the journeys
-    // still matter, so what couldn't be read counts as none and the sentence says so.
+    // An older local server may not have the suggestions, branches or flow routes yet; the
+    // journeys still matter, so what couldn't be read counts as none and the sentence says so.
     const suggestions = await ctx.api.listSuggestions({ status: 'pending' });
     const accounts = await ctx.api.listBranches({ status: 'pending' });
+    const flow = await ctx.api.flow();
     const list = withVersionsAndAccounts(
       answer.value.state,
       suggestions.ok ? pendingByJourney(suggestions.value.suggestions) : {},
       accounts.ok ? accountsByJourney(accounts.value.branches) : {},
+      flow.ok ? proposalsByJourney(flow.value.proposals) : {},
     );
     const journeyCount = list.services.reduce(
       (total, service) => total + service.journeys.length,
@@ -146,7 +173,8 @@ export const listJourneysTool: ToolDefinition<typeof inputSchema> = {
     );
     const notes =
       (suggestions.ok ? '' : pendingUnreadableNote(suggestions.error.message)) +
-      (accounts.ok ? '' : accountsUnreadableNote(accounts.error.message));
+      (accounts.ok ? '' : accountsUnreadableNote(accounts.error.message)) +
+      (flow.ok ? '' : proposalsUnreadableNote(flow.error.message));
     return toolResult(`${listJourneysSentence(list.services.length, journeyCount)}${notes}`, list);
   },
 };

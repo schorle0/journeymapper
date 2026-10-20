@@ -1,20 +1,32 @@
 import type {
+  BoardData,
+  BoardNarrative,
   Branch,
+  Decision,
+  Evidence,
+  GapLabel,
   GapView,
   Id,
+  Investigation,
   LintIssue,
+  Proposal,
   Suggestion,
   SuggestionIssue,
+  Version,
   WorkspaceState,
 } from '@journeymapper/model';
 
 // The MCP server's one client to the local journeymapper server (MCP-CONTRACT 7.3 and section 6,
-// part 1; BRANCH-CONTRACT 5). It knows exactly seven requests: GET /api/health, GET /api/state,
-// GET /api/suggestions, POST /api/suggestions, GET /api/branches, POST /api/branches/record and
-// GET /api/journeys/:id/gaps. It sends JSON and never an `Origin` header, so the server's accept
-// and reject routes for suggestions (5.4) and every branch route but recording (save, share,
-// adjust, discard) always refuse it. It never throws: every failure comes back as an `ApiResult`
-// error in plain words.
+// part 1; BRANCH-CONTRACT 5; DECISION-CONTRACT 5.1). It knows exactly fifteen requests:
+// GET /api/health, GET /api/state, GET /api/suggestions, POST /api/suggestions, GET /api/branches,
+// POST /api/branches/record, GET /api/journeys/:id/gaps, and from M4 GET /api/flow,
+// POST /api/proposals, GET /api/proposals/:id, GET /api/decisions/:id,
+// POST /api/journeys/:id/evidence, POST /api/journeys/:id/narrative,
+// POST /api/journeys/:id/gap-labels and GET /api/journeys/:id/board. It sends JSON and never an
+// `Origin` header, so the server's accept and reject routes for suggestions (5.4), every branch
+// route but recording (save, share, adjust, discard) and every decision route but filing a
+// proposal (edit, decide, investigations, removing the board summary) always refuse it. It never
+// throws: every failure comes back as an `ApiResult` error in plain words.
 //
 // This is the only file in `apps/mcp/src` that calls `fetch`; a test checks.
 
@@ -29,8 +41,9 @@ export interface ApiError {
   message: string;
   index?: number;
   /**
-   * Every problem with a suggestion or a branch, from a `422 INVALID_SUGGESTION` (MCP-CONTRACT
-   * 5.2) or a `422 INVALID_BRANCH` (BRANCH-CONTRACT 4).
+   * Every problem with a suggestion, a branch or a proposal, from a `422 INVALID_SUGGESTION`
+   * (MCP-CONTRACT 5.2), a `422 INVALID_BRANCH` (BRANCH-CONTRACT 4) or a `422 INVALID_PROPOSAL`
+   * (DECISION-CONTRACT 4.1).
    */
   issues?: SuggestionIssue[];
 }
@@ -126,7 +139,111 @@ export interface GapsResponse {
   gaps: GapView[];
 }
 
-/** The seven requests the MCP server can make, and the address it makes them to. */
+/** What `flow` can filter on. */
+export interface FlowQuery {
+  journeyId?: Id;
+}
+
+/** `GET /api/flow`: the decision flow, or one journey's (DECISION-CONTRACT 4.1). */
+export interface FlowResponse {
+  /** The flow's rev when it was read: 0 when nothing in it was ever written. */
+  rev: number;
+  /** Newest first, as the store lists them. */
+  proposals: Proposal[];
+  decisions: Decision[];
+  investigations: Investigation[];
+  narratives: BoardNarrative[];
+  gapLabels: GapLabel[];
+}
+
+/**
+ * The body of `POST /api/proposals` from Claude (DECISION-CONTRACT 4.2). `source` is left out for
+ * `{ kind: 'assistant' }`, and `evidenceIds` for none. `commands` are draft commands against the
+ * journey's official version, checked by the server's `resolveDraft`.
+ */
+export interface FileProposalRequest {
+  /** The assistant's client, 1 to 64 characters, e.g. 'claude-code'. */
+  client: string;
+  journeyId: Id;
+  title: string;
+  rationale: string;
+  source?: { kind: 'branches'; branchIds: Id[] } | { kind: 'assistant' };
+  commands: unknown[];
+  evidenceIds?: Id[];
+}
+
+/** The `201` answer to `POST /api/proposals`. */
+export interface FileProposalResponse {
+  proposal: Proposal;
+  /** Placeholder (with its `$`) → the id it got. */
+  ids: Record<string, Id>;
+  /** One readable line per command, in order. */
+  lines: string[];
+  /** Where a person reviews and decides on the proposal in the app. */
+  reviewUrl: string;
+}
+
+/** `GET /api/proposals/:id`. */
+export interface ProposalResponse {
+  proposal: Proposal;
+}
+
+/** `GET /api/decisions/:id`: the decision with its proposal and what it made. */
+export interface DecisionResponse {
+  decision: Decision;
+  proposal: Proposal;
+  /** The version a merge released. */
+  version?: Version;
+  /** The investigation an `investigate` decision opened. */
+  investigation?: Investigation;
+}
+
+/** The body of `POST /api/journeys/:id/evidence` (DECISION-CONTRACT 4.3). */
+export interface AddEvidenceRequest {
+  /** The assistant's client, 1 to 64 characters, e.g. 'claude-code'. */
+  client: string;
+  attachedTo: Id;
+  /** At most `quantitative`: the server refuses `tested`. */
+  strength: Exclude<Evidence['strength'], 'tested'>;
+  summary: string;
+  source: string;
+}
+
+/** The `201` answer to `POST /api/journeys/:id/evidence`. */
+export interface AddEvidenceResponse {
+  evidence: Evidence;
+  /** The one log entry the evidence made. */
+  write: { seq: number; journeyId: Id | null };
+}
+
+/** The body of `POST /api/journeys/:id/narrative`. */
+export interface SetNarrativeRequest {
+  client: string;
+  text: string;
+}
+
+/** The `200` answer to `POST /api/journeys/:id/narrative`. */
+export interface NarrativeResponse {
+  narrative: BoardNarrative;
+}
+
+/** The body of `POST /api/journeys/:id/gap-labels`. */
+export interface LabelGapsRequest {
+  client: string;
+  labels: { gapId: Id; label: string }[];
+}
+
+/** The `200` answer to `POST /api/journeys/:id/gap-labels`: the journey's labels by gap id. */
+export interface GapLabelsResponse {
+  labels: GapLabel[];
+}
+
+/** `GET /api/journeys/:id/board`: `boardData` as the board page draws it. */
+export interface BoardResponse {
+  board: BoardData;
+}
+
+/** The fifteen requests the MCP server can make, and the address it makes them to. */
 export interface LocalApi {
   health(): Promise<ApiResult<HealthResponse>>;
   state(): Promise<ApiResult<StateResponse>>;
@@ -135,6 +252,14 @@ export interface LocalApi {
   listBranches(query?: BranchQuery): Promise<ApiResult<BranchListResponse>>;
   recordBranch(body: RecordBranchRequest): Promise<ApiResult<RecordBranchResponse>>;
   gaps(journeyId: Id): Promise<ApiResult<GapsResponse>>;
+  flow(query?: FlowQuery): Promise<ApiResult<FlowResponse>>;
+  fileProposal(body: FileProposalRequest): Promise<ApiResult<FileProposalResponse>>;
+  getProposal(id: Id): Promise<ApiResult<ProposalResponse>>;
+  getDecision(id: Id): Promise<ApiResult<DecisionResponse>>;
+  addEvidence(journeyId: Id, body: AddEvidenceRequest): Promise<ApiResult<AddEvidenceResponse>>;
+  setNarrative(journeyId: Id, body: SetNarrativeRequest): Promise<ApiResult<NarrativeResponse>>;
+  labelGaps(journeyId: Id, body: LabelGapsRequest): Promise<ApiResult<GapLabelsResponse>>;
+  board(journeyId: Id): Promise<ApiResult<BoardResponse>>;
   /** The local server's address, without a trailing slash. */
   readonly baseUrl: string;
 }
@@ -325,5 +450,38 @@ export function createLocalApi(
     recordBranch: (body) => request<RecordBranchResponse>('POST', '/api/branches/record', body),
     gaps: (journeyId) =>
       request<GapsResponse>('GET', `/api/journeys/${encodeURIComponent(journeyId)}/gaps`),
+    flow(query = {}) {
+      const params = new URLSearchParams();
+      if (query.journeyId !== undefined) {
+        params.set('journeyId', query.journeyId);
+      }
+      const search = params.toString();
+      return request<FlowResponse>('GET', search === '' ? '/api/flow' : `/api/flow?${search}`);
+    },
+    fileProposal: (body) => request<FileProposalResponse>('POST', '/api/proposals', body),
+    getProposal: (id) =>
+      request<ProposalResponse>('GET', `/api/proposals/${encodeURIComponent(id)}`),
+    getDecision: (id) =>
+      request<DecisionResponse>('GET', `/api/decisions/${encodeURIComponent(id)}`),
+    addEvidence: (journeyId, body) =>
+      request<AddEvidenceResponse>(
+        'POST',
+        `/api/journeys/${encodeURIComponent(journeyId)}/evidence`,
+        body,
+      ),
+    setNarrative: (journeyId, body) =>
+      request<NarrativeResponse>(
+        'POST',
+        `/api/journeys/${encodeURIComponent(journeyId)}/narrative`,
+        body,
+      ),
+    labelGaps: (journeyId, body) =>
+      request<GapLabelsResponse>(
+        'POST',
+        `/api/journeys/${encodeURIComponent(journeyId)}/gap-labels`,
+        body,
+      ),
+    board: (journeyId) =>
+      request<BoardResponse>('GET', `/api/journeys/${encodeURIComponent(journeyId)}/board`),
   };
 }

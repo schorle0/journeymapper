@@ -1,15 +1,18 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
+  applyAll,
   blueprintContext,
+  boardData,
   checkInvariants,
   elementDetail,
   emptySnapshot,
   previewSuggestion,
 } from '@journeymapper/model';
-import type { Id, JourneyList, JourneySnapshot, Suggestion } from '@journeymapper/model';
+import type { Id, JourneyList, JourneySnapshot, Proposal, Suggestion } from '@journeymapper/model';
 import { McpServer } from '@modelcontextprotocol/server';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -28,33 +31,61 @@ import {
   readFixture,
   SEED_NOW,
   snapshotBranches,
+  snapshotFlow,
   snapshotStore,
   startSeededServer,
 } from './testing.js';
-import type { ConnectedClient, SeededServer } from './testing.js';
+import type {
+  BranchesSnapshot,
+  ConnectedClient,
+  FlowSnapshot,
+  SeededServer,
+  StoreSnapshot,
+} from './testing.js';
+import { TESTED_MESSAGE } from './tools/add-evidence.js';
+import { unknownDecisionMessage } from './tools/get-decision.js';
 import { TOOLS } from './tools/index.js';
 import type { ToolDefinition } from './tools/index.js';
 import { unknownJourneyMessage } from './tools/lint-blueprint.js';
+import type { ListGapsResult } from './tools/list-gaps.js';
 import { ONE_BRANCH_MESSAGE } from './tools/record-branch.js';
 import { ONE_TARGET_MESSAGE } from './tools/suggest-changes.js';
 
-// The MCP contract tests (MCP-CONTRACT 9, BRANCH-CONTRACT 5), each against a fresh seeded local
-// server through a real MCP client: every tool with valid input, invalid input and a refusal in
-// plain words, with the log's last seq and the state checked after every single call (section 6,
-// part 4); `record_branch` moving the branches table only; the fixtures and the guide's worked
-// example filed through `suggest_changes`; the `map_document` prompt followed end to end with no
-// model, the tests playing Claude's part; and section 6, part 1: only `api.ts` calls `fetch`, and
-// it knows exactly seven requests. Last, that a tool's `advertisedSchema` is what `tools/list`
-// shows while its `inputSchema` is what gets checked.
+// The MCP contract tests (MCP-CONTRACT 9, BRANCH-CONTRACT 5, DECISION-CONTRACT 5.1 and 5.2), each
+// against a fresh seeded local server through a real MCP client: every tool with valid input,
+// invalid input and a refusal in plain words, with the MCP rule checked after every single call
+// (section 6, part 4, as DECISION-CONTRACT 5.1 extends it): a read tool leaves the log, the state,
+// the branches and the decision flow exactly as they were; `suggest_changes` moves the suggestions
+// table only, `record_branch` the branches table only, `propose_change` the proposals table and
+// its branches' status only, `label_gaps` and `set_board_narrative` their own tables only, and
+// `add_evidence` appends exactly one entry by the assistant. The fixtures and the guide's worked
+// example filed through `suggest_changes`; the pharmacy proposal fixture filed through
+// `propose_change` from the three branches behind the seed's gap, read back with `get_decision` and
+// first in `list_open_decisions`; the `map_document` and `draft_proposal` prompts followed end to
+// end with no model, the tests playing Claude's part; the routes only the app may call refusing
+// the MCP client; and section 6, part 1: only `api.ts` calls `fetch`, and it knows exactly fifteen
+// requests. Last, that a tool's `advertisedSchema` is what `tools/list` shows while its
+// `inputSchema` is what gets checked, and that no advertised schema passes 60 KB.
 
 let local: SeededServer;
 let connected: ConnectedClient;
+/** The seed's gaps as `list_gaps` gives them, most branches first: what `label_gaps` needs. */
+let seedGaps: { id: Id; title: string; branchIds: Id[] }[];
 
 beforeEach(async () => {
   local = await startSeededServer();
   connected = await connectClient(
     createMcpServer({ api: createLocalApi(local.url), now: () => SEED_NOW }),
   );
+  const listed = await connected.client.callTool({
+    name: 'list_gaps',
+    arguments: { journeyId: local.seed.journeyIds.frailty },
+  });
+  seedGaps = (listed.structuredContent as ListGapsResult).gaps.map((view) => ({
+    id: view.gap.id,
+    title: view.title,
+    branchIds: view.gap.branchIds,
+  }));
 });
 
 afterEach(async () => {
@@ -115,6 +146,65 @@ async function callChecked(name: string, args: Record<string, unknown>): Promise
   return result;
 }
 
+/** Every table a tool call may move, as it is now. */
+interface Tables {
+  store: StoreSnapshot;
+  branches: BranchesSnapshot;
+  flow: FlowSnapshot;
+  suggestions: Suggestion[];
+}
+
+function snapshotTables(): Tables {
+  return {
+    store: snapshotStore(local.store),
+    branches: snapshotBranches(local.store),
+    flow: snapshotFlow(local.store),
+    suggestions: structuredClone(local.store.listSuggestions()),
+  };
+}
+
+/** What a call can move: the log, the state, and each table the MCP rule names (5.1). */
+type Moved =
+  | 'log'
+  | 'state'
+  | 'branches'
+  | 'suggestions'
+  | 'proposals'
+  | 'decisions'
+  | 'investigations'
+  | 'narratives'
+  | 'labels';
+
+/** The tables that differ between two takes, in a fixed order. */
+function movedBetween(a: Tables, b: Tables): Moved[] {
+  const differs: [Moved, boolean][] = [
+    ['log', a.store.lastSeq !== b.store.lastSeq],
+    ['state', !isDeepStrictEqual(a.store.state, b.store.state)],
+    ['branches', !isDeepStrictEqual(a.branches, b.branches)],
+    ['suggestions', !isDeepStrictEqual(a.suggestions, b.suggestions)],
+    ['proposals', !isDeepStrictEqual(a.flow.proposals, b.flow.proposals)],
+    ['decisions', !isDeepStrictEqual(a.flow.decisions, b.flow.decisions)],
+    ['investigations', !isDeepStrictEqual(a.flow.investigations, b.flow.investigations)],
+    ['narratives', !isDeepStrictEqual(a.flow.narratives, b.flow.narratives)],
+    ['labels', !isDeepStrictEqual(a.flow.gapLabels, b.flow.gapLabels)],
+  ];
+  return differs.flatMap(([name, changed]) => (changed ? [name] : []));
+}
+
+/**
+ * Calls a tool through the MCP client and says which tables the call moved (DECISION-CONTRACT
+ * 5.1): the rule is that each tool moves exactly the ones it is allowed to, and no more.
+ */
+async function callMoving(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{ result: CallToolResult; moved: Moved[] }> {
+  const before = snapshotTables();
+  expect(before.store.lastSeq).toBeGreaterThan(0);
+  const result = await connected.client.callTool({ name, arguments: args });
+  return { result, moved: movedBetween(before, snapshotTables()) };
+}
+
 /** The structured result of a call that must have succeeded. */
 function structuredOf(result: CallToolResult): Record<string, unknown> {
   expect(result.isError, textOf(result)).toBeFalsy();
@@ -129,6 +219,29 @@ function structuredOf(result: CallToolResult): Record<string, unknown> {
 
 const ACCOUNT = readCommandsFixture('account-commands.json');
 const BRANCH = readCommandsFixture('account-branch-commands.json');
+const PROPOSAL = readCommandsFixture('proposal-pharmacy-commands.json');
+
+/** The seed's pharmacy gap: the one three shared branches make, and the first `list_gaps` gives. */
+function pharmacyGap(): { id: Id; title: string; branchIds: Id[] } {
+  const gap = seedGaps.find((found) => found.title === 'Call the pharmacy about medicines');
+  if (gap === undefined) {
+    throw new Error('The seed has no pharmacy gap.');
+  }
+  return gap;
+}
+
+/** The pharmacy proposal as Claude files it: the fixture's commands, from the gap's three branches. */
+function pharmacyProposalCall(): Record<string, unknown> {
+  return {
+    journeyId: frailtyId(),
+    title: 'Call the pharmacy when the medicines at home do not match the list',
+    rationale:
+      'The community nurse, the home care worker and the GP each say they ring the pharmacy ' +
+      'before the home care visits start. This adds the step once.',
+    source: { kind: 'branches', branchIds: pharmacyGap().branchIds },
+    commands: PROPOSAL.commands,
+  };
+}
 
 function pendingAccountId(): Id {
   const id = local.seed.branchIds['pending-account'];
@@ -148,6 +261,11 @@ interface ToolCase {
   issues: string[];
   /** Well-formed input naming something that doesn't exist, and the plain error it gets. */
   refused?: () => { args: Record<string, unknown>; message: string };
+  /**
+   * Which tables the valid call moves (DECISION-CONTRACT 5.1); none for a tool that only reads.
+   * An invalid or refused call moves nothing at all.
+   */
+  moves?: Moved[];
 }
 
 const TOOL_CASES: Record<string, ToolCase> = {
@@ -217,6 +335,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
         `There is no journey with the id ${UNKNOWN_ID}. Check the id, for example with ` +
         'list_journeys, and send the suggestion again.',
     }),
+    moves: ['suggestions'],
   },
   lint_blueprint: {
     valid: () => ({ journeyId: frailtyId() }),
@@ -252,6 +371,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
       args: { branchId: UNKNOWN_ID, commands: BRANCH.commands },
       message: `There is no branch with the id ${UNKNOWN_ID}. Check the id and try again.`,
     }),
+    moves: ['branches'],
   },
   list_gaps: {
     valid: () => ({ journeyId: frailtyId() }),
@@ -263,10 +383,156 @@ const TOOL_CASES: Record<string, ToolCase> = {
       message: `There is no journey with the id ${UNKNOWN_ID}. Check the id and try again.`,
     }),
   },
+  list_branches: {
+    valid: () => ({ journeyId: frailtyId() }),
+    sentence: () => `3 branches in '${FRAILTY_NAME}': 3 shared.`,
+    // Every problem at once: no journey, and an empty list of branches.
+    invalid: { branchIds: [] },
+    issues: [
+      'journeyId: Invalid input: expected string, received undefined',
+      'branchIds: must name at least one branch, or be left out',
+    ],
+    refused: () => ({
+      args: { journeyId: UNKNOWN_ID },
+      message: unknownJourneyMessage(UNKNOWN_ID),
+    }),
+  },
+  propose_change: {
+    valid: pharmacyProposalCall,
+    sentence: () =>
+      new RegExp(
+        '^' +
+          literally(
+            `Filed a proposal with 2 lines for '${FRAILTY_NAME}'. A person decides on it in the ` +
+              `app: ${local.url}/?proposal=`,
+          ) +
+          '[0-9A-Z]{26}$',
+      ),
+    // Every problem at once: no journey, no title, no rationale and no commands.
+    invalid: { commands: [] },
+    issues: [
+      'journeyId: Invalid input: expected string, received undefined',
+      'title: Invalid input: expected string, received undefined',
+      'rationale: Invalid input: expected string, received undefined',
+      'commands: must hold at least one command',
+    ],
+    refused: () => ({
+      args: { ...pharmacyProposalCall(), journeyId: UNKNOWN_ID },
+      message: `There is no journey with the id ${UNKNOWN_ID}. Check the id and try again.`,
+    }),
+    // The proposals table, and the status of the three branches it answers.
+    moves: ['branches', 'proposals'],
+  },
+  list_open_decisions: {
+    valid: () => ({ journeyId: frailtyId() }),
+    sentence: () => '1 open proposal, 1 open investigation.',
+    invalid: { journeyId: 'frailty' },
+    issues: ['journeyId: must be a 26-character ULID'],
+  },
+  get_decision: {
+    valid: () => ({ id: local.seed.flow.proposalIds.open }),
+    sentence: () =>
+      "The proposal 'Have the duty nurse sign off every call summary' is open with 1 line; it " +
+      'would release version 2.',
+    invalid: { id: 'release' },
+    issues: ['id: must be a 26-character ULID'],
+    refused: () => ({ args: { id: UNKNOWN_ID }, message: unknownDecisionMessage(UNKNOWN_ID) }),
+  },
+  label_gaps: {
+    valid: () => ({
+      journeyId: frailtyId(),
+      labels: seedGaps.slice(0, 3).map((gap) => ({ gapId: gap.id, label: 'Medicines checks' })),
+    }),
+    sentence: () => `Labelled 3 gaps in 1 group for '${FRAILTY_NAME}'.`,
+    invalid: { labels: [] },
+    issues: [
+      'journeyId: Invalid input: expected string, received undefined',
+      'labels: must hold at least one label',
+    ],
+    refused: () => ({
+      args: { journeyId: frailtyId(), labels: [{ gapId: UNKNOWN_ID, label: 'Medicines checks' }] },
+      message: `There is no gap with the id ${UNKNOWN_ID} in "${FRAILTY_NAME}" now.`,
+    }),
+    moves: ['labels'],
+  },
+  add_evidence: {
+    valid: () => ({
+      journeyId: frailtyId(),
+      attachedTo: elementIdOf('Reconcile the medicines list'),
+      strength: 'quantitative',
+      summary: 'A comparison of records found that lists disagree for the same person.',
+      source: 'Ward audit, March',
+    }),
+    sentence: () =>
+      "Added quantitative evidence to 'Reconcile the medicines list'. It shows as Claude's.",
+    // Tested evidence is a person's: refused before the server is asked, with every other gap.
+    invalid: { strength: 'tested' },
+    issues: [
+      'journeyId: Invalid input: expected string, received undefined',
+      'attachedTo: Invalid input: expected string, received undefined',
+      `strength: ${TESTED_MESSAGE}`,
+      'summary: Invalid input: expected string, received undefined',
+      'source: Invalid input: expected string, received undefined',
+    ],
+    refused: () => ({
+      args: {
+        journeyId: frailtyId(),
+        attachedTo: UNKNOWN_ID,
+        strength: 'anecdote',
+        summary: 'One account.',
+        source: 'A conversation',
+      },
+      message:
+        `There is nothing with the id ${UNKNOWN_ID} in "${FRAILTY_NAME}" that evidence can ` +
+        'attach to.',
+    }),
+    // One entry in the log, and the evidence record in the state.
+    moves: ['log', 'state'],
+  },
+  get_board_data: {
+    valid: () => ({ journeyId: frailtyId() }),
+    sentence: () =>
+      `Board data for '${FRAILTY_NAME}' on version 1: 2 metrics, 7 gaps, 1 open investigation, ` +
+      '1 decision waiting. It has no summary yet.',
+    invalid: { journeyId: 'frailty' },
+    issues: ['journeyId: must be a 26-character ULID'],
+    refused: () => {
+      const built = boardData({
+        state: local.store.state(),
+        journeyId: UNKNOWN_ID,
+        branches: [],
+        proposals: [],
+        decisions: [],
+        investigations: [],
+        narrative: null,
+        labels: [],
+      });
+      if (built.ok) {
+        throw new Error('The model drew a board for the unknown journey.');
+      }
+      return { args: { journeyId: UNKNOWN_ID }, message: built.error.message };
+    },
+  },
+  set_board_narrative: {
+    valid: () => ({ journeyId: frailtyId(), text: 'The journey is off target on both measures.' }),
+    sentence: () =>
+      `Wrote the board summary for '${FRAILTY_NAME}'. It shows on the board page, marked as ` +
+      `Claude's: ${local.url}/board?journey=${frailtyId()}`,
+    invalid: { text: '' },
+    issues: [
+      'journeyId: Invalid input: expected string, received undefined',
+      'text: must not be blank',
+    ],
+    refused: () => ({
+      args: { journeyId: UNKNOWN_ID, text: 'A summary.' },
+      message: `There is no journey with the id ${UNKNOWN_ID}. Check the id and try again.`,
+    }),
+    moves: ['narratives'],
+  },
 };
 
 describe('every tool', () => {
-  it('covers all nine tools, in the order tools/list shows them', async () => {
+  it('covers all seventeen tools, in the order tools/list shows them', async () => {
     const { tools } = await connected.client.listTools();
     expect(tools.map((tool) => tool.name)).toStrictEqual([
       'list_journeys',
@@ -278,6 +544,14 @@ describe('every tool', () => {
       'list_pending_accounts',
       'record_branch',
       'list_gaps',
+      'list_branches',
+      'propose_change',
+      'list_open_decisions',
+      'get_decision',
+      'label_gaps',
+      'add_evidence',
+      'get_board_data',
+      'set_board_narrative',
     ]);
     expect(TOOLS.map((tool) => tool.name)).toStrictEqual(tools.map((tool) => tool.name));
     expect(Object.keys(TOOL_CASES)).toStrictEqual(tools.map((tool) => tool.name));
@@ -292,11 +566,12 @@ describe('every tool', () => {
       return found;
     };
 
-    it('answers valid input with its sentence and its result as JSON, and changes nothing', async () => {
-      const { valid, sentence } = toolCase();
+    it('answers valid input with its sentence and its result as JSON, and moves only what the MCP rule allows it', async () => {
+      const { valid, sentence, moves = [] } = toolCase();
 
-      const result = await callChecked(name, valid());
+      const { result, moved } = await callMoving(name, valid());
 
+      expect(moved, `${name} moved the wrong tables`).toStrictEqual(moves);
       const structured = structuredOf(result);
       const [first, blank, ...json] = textOf(result).split('\n');
       const expected = sentence();
@@ -312,8 +587,9 @@ describe('every tool', () => {
     it('answers invalid input with a plain error, and changes nothing', async () => {
       const { invalid, issues } = toolCase();
 
-      const result = await callChecked(name, invalid);
+      const { result, moved } = await callMoving(name, invalid);
 
+      expect(moved).toStrictEqual([]);
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toBeUndefined();
       expect(textOf(result).split('\n')).toStrictEqual([
@@ -334,8 +610,9 @@ describe('every tool', () => {
       }
       const { args, message } = refused();
 
-      const result = await callChecked(name, args);
+      const { result, moved } = await callMoving(name, args);
 
+      expect(moved).toStrictEqual([]);
       expect(result.isError).toBe(true);
       expect(textOf(result)).toBe(message);
     },
@@ -407,22 +684,112 @@ describe('every tool', () => {
     expect(local.store.listSuggestions()).toStrictEqual([]);
   });
 
-  it('leaves the branches table as it was for every tool but record_branch', async () => {
-    const branches = snapshotBranches(local.store);
+  it('names, for every tool, exactly the tables the MCP rule lets it move', () => {
+    const table = Object.fromEntries(
+      Object.entries(TOOL_CASES).map(([name, toolCase]) => [name, toolCase.moves ?? []]),
+    );
 
-    for (const name of Object.keys(TOOL_CASES).filter((tool) => tool !== 'record_branch')) {
+    // Each tool's own table or tables, and nothing else: reading changes nothing at all.
+    expect(table).toStrictEqual({
+      list_journeys: [],
+      get_blueprint_context: [],
+      get_element_detail: [],
+      list_suggestions: [],
+      suggest_changes: ['suggestions'],
+      lint_blueprint: [],
+      list_pending_accounts: [],
+      record_branch: ['branches'],
+      list_gaps: [],
+      list_branches: [],
+      propose_change: ['branches', 'proposals'],
+      list_open_decisions: [],
+      get_decision: [],
+      label_gaps: ['labels'],
+      add_evidence: ['log', 'state'],
+      get_board_data: [],
+      set_board_narrative: ['narratives'],
+    });
+  });
+
+  it('never changes a draft or an official version, however many tools are called, one after another', async () => {
+    const draftsBefore = structuredClone(
+      Object.fromEntries(
+        Object.entries(local.store.state().journeys).map(([id, journey]) => [id, journey.draft]),
+      ),
+    );
+    const versionsBefore = structuredClone(local.store.state().versions);
+
+    for (const name of Object.keys(TOOL_CASES)) {
       const toolCase = TOOL_CASES[name];
       if (toolCase === undefined) {
         continue;
       }
-      if (name === 'suggest_changes') {
-        // Filing a suggestion writes the suggestions table; the branches are checked above.
-        continue;
-      }
-      await callChecked(name, toolCase.valid());
-      await callChecked(name, toolCase.invalid);
-      expect(snapshotBranches(local.store), name).toStrictEqual(branches);
+      await connected.client.callTool({ name, arguments: toolCase.valid() });
+      await connected.client.callTool({ name, arguments: toolCase.invalid });
     }
+
+    const after = local.store.state();
+    expect(
+      Object.fromEntries(
+        Object.entries(after.journeys).map(([id, journey]) => [id, journey.draft]),
+      ),
+    ).toStrictEqual(draftsBefore);
+    expect(after.versions).toStrictEqual(versionsBefore);
+    // Every tool that writes did write: the one proposal, the labels, the summary and the evidence.
+    expect(local.store.listProposals({ status: 'open' })).toHaveLength(2);
+    expect(local.store.listGapLabels(frailtyId())).toHaveLength(3);
+    expect(local.store.getNarrative(frailtyId())).toBeDefined();
+  });
+
+  it('files through propose_change into the proposals table and the branches it answers, and nothing else', async () => {
+    const branches = snapshotBranches(local.store);
+    const flow = snapshotFlow(local.store);
+    const named = pharmacyGap().branchIds;
+    expect(named).toHaveLength(3);
+
+    const { result, moved } = await callMoving('propose_change', pharmacyProposalCall());
+
+    const { proposalId } = structuredOf(result);
+    expect(moved).toStrictEqual(['branches', 'proposals']);
+    expect(
+      snapshotBranches(local.store)
+        .branches.filter((branch) => branch.status === 'proposed')
+        .map((branch) => branch.id)
+        .toSorted(),
+    ).toStrictEqual([...named].toSorted());
+    expect(
+      snapshotBranches(local.store).branches.filter((branch) => !named.includes(branch.id)),
+    ).toStrictEqual(branches.branches.filter((branch) => !named.includes(branch.id)));
+    expect(local.store.listProposals().map((proposal) => proposal.id)).toContain(proposalId);
+    expect(snapshotFlow(local.store).proposals).toHaveLength(flow.proposals.length + 1);
+    expect(local.store.suggestionsRev()).toBe(0);
+  });
+
+  it('appends one entry by the assistant for add_evidence, an addEvidence and nothing else, and no draft or version changes', async () => {
+    const before = snapshotStore(local.store);
+    const args = TOOL_CASES.add_evidence?.valid();
+    if (args === undefined) {
+      throw new Error('There is no add_evidence case.');
+    }
+
+    const result = await connected.client.callTool({ name: 'add_evidence', arguments: args });
+
+    const { evidenceId } = structuredOf(result);
+    const log = local.store.readLog();
+    expect(log).toHaveLength(before.lastSeq + 1);
+    const entry = log.at(-1);
+    expect(entry).toMatchObject({
+      kind: 'do',
+      actor: { kind: 'assistant', client: 'claude-code' },
+      journeyId: frailtyId(),
+    });
+    expect(entry?.commands.map((command) => command.type)).toStrictEqual(['addEvidence']);
+    const after = local.store.state();
+    expect(after.versions).toStrictEqual(before.state.versions);
+    for (const [id, journey] of Object.entries(after.journeys)) {
+      expect(journey.draft, id).toStrictEqual(before.state.journeys[id]?.draft);
+    }
+    expect(Object.keys(after.journeys[frailtyId()]?.records.evidence ?? {})).toContain(evidenceId);
   });
 
   it('reads version 1 with get_blueprint_context and version "official", and says NO_VERSION without one', async () => {
@@ -582,6 +949,165 @@ function guideWorkedExample(): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+// --- The proposal fixture ----------------------------------------------------------------------
+
+describe('the pharmacy proposal fixture, filed through propose_change', () => {
+  it('files the fixture from the three branches behind the seed’s pharmacy gap, gets it back with get_decision and sees it first in list_open_decisions', async () => {
+    const gap = pharmacyGap();
+    expect(gap.branchIds).toHaveLength(3);
+    const branches = snapshotBranches(local.store);
+
+    // Claude files it, with the three branches behind the gap as its source.
+    const filed = await callMoving('propose_change', pharmacyProposalCall());
+
+    expect(filed.moved).toStrictEqual(['branches', 'proposals']);
+    const proposed = structuredOf(filed.result);
+    const proposalId = String(proposed.proposalId);
+    const stored = local.store.getProposal(proposalId);
+    expect(stored).toMatchObject({
+      journeyId: frailtyId(),
+      baseVersionId: local.seed.versionIds.frailty,
+      source: { kind: 'branches', branchIds: gap.branchIds },
+      status: 'open',
+      createdAt: SEED_NOW,
+    });
+    expect(proposed.reviewUrl).toBe(`${local.url}/?proposal=${proposalId}`);
+    expect(proposed.baseVersion).toStrictEqual({ id: local.seed.versionIds.frailty, number: 1 });
+    expect(proposed.lines).toStrictEqual([
+      { line: 1, text: "Add 'Call the pharmacy about medicines' in Backstage, Return home" },
+      { line: 2, text: "Link 'Call the pharmacy about medicines' to 'Start the home care visits'" },
+    ]);
+    // The three branches, and only them, became proposed.
+    expect(
+      snapshotBranches(local.store)
+        .branches.filter((branch) => branch.status === 'proposed')
+        .map((branch) => branch.id)
+        .toSorted(),
+    ).toStrictEqual([...gap.branchIds].toSorted());
+    expect(branches.branches.filter((branch) => branch.status === 'proposed')).toStrictEqual([]);
+
+    // A person's list gets it back with get_decision, as filed, open and with nothing decided.
+    const got = (await callChecked('get_decision', { id: proposalId })).structuredContent as {
+      proposal: Record<string, unknown> & {
+        lines: { line: number; text: string; conflict: string | null }[];
+      };
+      review: Record<string, unknown> | null;
+      decisions: unknown[];
+      versions: unknown[];
+      investigations: unknown[];
+    };
+    expect(got.proposal).toMatchObject({ id: proposalId, status: 'open', title: stored?.title });
+    expect(got.proposal.commands).toStrictEqual(stored?.commands);
+    expect(got.proposal.lines.map(({ line, text }) => ({ line, text }))).toStrictEqual(
+      proposed.lines,
+    );
+    expect(got.proposal.lines.map((line) => line.conflict)).toStrictEqual([null, null]);
+    expect(got.review).toStrictEqual({
+      nextVersion: 2,
+      conflicts: [],
+      checksAfter: (proposed.impact as { checksAfter: number }).checksAfter,
+      unreleased: [],
+      suggestedLoop: 'double',
+      blocked: null,
+    });
+    expect([got.decisions, got.versions, got.investigations]).toStrictEqual([[], [], []]);
+
+    // And it is first in the inbox: three branches behind it come before Claude's one with none.
+    const listed = (await callChecked('list_open_decisions', {})).structuredContent as {
+      proposals: {
+        id: string;
+        branchCount: number;
+        roles: string[];
+        state: string;
+        lineCount: number;
+      }[];
+    };
+    expect(listed.proposals.map((proposal) => proposal.id)).toStrictEqual([
+      proposalId,
+      local.seed.flow.proposalIds.open,
+    ]);
+    expect(listed.proposals[0]).toMatchObject({
+      branchCount: 3,
+      roles: ['GP', 'Community nurse', 'Home care worker'],
+      state: 'waiting',
+      lineCount: 2,
+    });
+  });
+
+  it('shows up everywhere a person or Claude looks next: the journey list, the shared branches, the gap and the board', async () => {
+    const proposalId = String(
+      structuredOf((await callMoving('propose_change', pharmacyProposalCall())).result).proposalId,
+    );
+
+    const journeys = structuredOf(await callChecked('list_journeys', {})) as unknown as JourneyList;
+    const branches = structuredOf(
+      await callChecked('list_branches', { journeyId: frailtyId() }),
+    ) as unknown as { branches: { status: string }[] };
+    const board = structuredOf(
+      await callChecked('get_board_data', { journeyId: frailtyId() }),
+    ) as unknown as {
+      board: {
+        waiting: { proposal: { id: string } }[];
+        gaps: { title: string; proposalIds?: string[] }[];
+      };
+    };
+
+    expect(
+      journeys.services
+        .flatMap((service) => service.journeys)
+        .map((journey) => [journey.name, (journey as { openProposals?: number }).openProposals]),
+    ).toStrictEqual([
+      [FRAILTY_NAME, 2],
+      ['Medication reconciliation (demo)', 0],
+    ]);
+    expect(branches.branches.map((branch) => branch.status)).toStrictEqual([
+      'proposed',
+      'proposed',
+      'proposed',
+    ]);
+    expect(board.board.waiting.map((waiting) => waiting.proposal.id)).toStrictEqual([
+      proposalId,
+      local.seed.flow.proposalIds.open,
+    ]);
+    expect(
+      board.board.gaps.find((gap) => gap.title === 'Call the pharmacy about medicines'),
+    ).toMatchObject({
+      proposalIds: [proposalId],
+    });
+  });
+
+  it('applies to the draft as it is: no conflicts, every invariant kept, and the new step in Backstage, Return home', async () => {
+    const proposalId = String(
+      structuredOf((await callMoving('propose_change', pharmacyProposalCall())).result).proposalId,
+    );
+    const proposal: Proposal | undefined = local.store.getProposal(proposalId);
+    if (proposal === undefined) {
+      throw new Error('The proposal was not filed.');
+    }
+
+    const applied = applyAll(frailtyDraft(), proposal.commands, {
+      kind: 'assistant',
+      client: 'claude-code',
+    });
+
+    if (!applied.ok) {
+      throw new Error(`The commands don't apply: ${applied.error.message}`);
+    }
+    expect(checkInvariants(applied.snapshot)).toStrictEqual([]);
+    const step = Object.values(applied.snapshot.elements).find(
+      (element) => element.title === 'Call the pharmacy about medicines',
+    );
+    expect(step && applied.snapshot.stages[step.stageId]?.name).toBe('Return home');
+    expect(step && applied.snapshot.lanes[step.laneId]?.kind).toBe('backstage');
+    // The draft itself has no such step: only the proposal would add it.
+    expect(
+      Object.values(frailtyDraft().elements).some(
+        (element) => element.title === 'Call the pharmacy about medicines',
+      ),
+    ).toBe(false);
+  });
+});
+
 // --- The prompts end to end, without a model ---------------------------------------------------
 
 describe('map_document, followed end to end without a model', () => {
@@ -659,9 +1185,140 @@ describe('map_document, followed end to end without a model', () => {
   });
 });
 
+describe('draft_proposal, followed end to end without a model', () => {
+  it('gives the rules, the guide and no document, then list_gaps, list_branches, the official version and one propose_change call file the proposal for a person to decide', async () => {
+    const gap = pharmacyGap();
+
+    // The person picks the prompt and names the gap.
+    const prompt = await connected.client.getPrompt({
+      name: 'draft_proposal',
+      arguments: { journeyId: frailtyId(), gapId: gap.id },
+    });
+
+    expect(prompt.messages).toHaveLength(3);
+    const [rules, guide, material] = prompt.messages;
+    if (
+      rules?.content.type !== 'text' ||
+      guide?.content.type !== 'resource' ||
+      material?.content.type !== 'text' ||
+      !('text' in guide.content.resource)
+    ) {
+      throw new Error('Expected a text message, an embedded text resource, then a text message.');
+    }
+    expect(prompt.messages.map((message) => message.role)).toStrictEqual(['user', 'user', 'user']);
+    expect(rules.content.text).toContain(gap.id);
+    expect(rules.content.text).toContain('`list_branches`');
+    expect(rules.content.text).toContain('Make one `propose_change` call');
+    expect(guide.content.resource).toStrictEqual({
+      uri: 'journeymapper://guide/modelling',
+      mimeType: 'text/markdown',
+      text: MODELLING_GUIDE,
+    });
+    expect(material.content.text).toContain('No document came with this prompt.');
+
+    // Claude's part, played by the tests: find the journey, read the gap, the branches behind it
+    // and the official version, then file the fixture's commands in one call.
+    const listed = structuredOf(await callChecked('list_journeys', {})) as unknown as JourneyList;
+    expect(
+      listed.services.flatMap((service) => service.journeys.map((journey) => journey.id)),
+    ).toContain(frailtyId());
+    const gaps = structuredOf(
+      await callChecked('list_gaps', { journeyId: frailtyId() }),
+    ) as unknown as ListGapsResult;
+    const ready = gaps.gaps.find((view) => view.gap.id === gap.id);
+    expect(ready?.reachedThreshold).toBe(true);
+    const behind = structuredOf(
+      await callChecked('list_branches', {
+        journeyId: frailtyId(),
+        branchIds: ready?.gap.branchIds,
+      }),
+    ) as unknown as {
+      branches: { authorRole: string; account: { text: string }; lines: unknown[] }[];
+    };
+    expect(behind.branches.map((branch) => branch.authorRole).toSorted()).toStrictEqual([
+      'Community nurse',
+      'GP',
+      'Home care worker',
+    ]);
+    expect(
+      behind.branches.every((branch) => branch.account.text.length > 0 && branch.lines.length > 0),
+    ).toBe(true);
+    const official = structuredOf(
+      await callChecked('get_blueprint_context', {
+        depth: 2,
+        journeyId: frailtyId(),
+        version: 'official',
+      }),
+    ) as unknown as {
+      stages: { id: string; name: string }[];
+      lanes: { id: string; kind: string }[];
+      elements: { id: string; title: string }[];
+    };
+    // The ids the fixture writes against are the official version's own.
+    const [added, link] = PROPOSAL.commands as {
+      element?: { stageId: string; laneId: string };
+      link?: { to: string };
+    }[];
+    expect(official.stages.find((stage) => stage.id === added?.element?.stageId)?.name).toBe(
+      'Return home',
+    );
+    expect(official.lanes.find((lane) => lane.id === added?.element?.laneId)?.kind).toBe(
+      'backstage',
+    );
+    expect(official.elements.find((element) => element.id === link?.link?.to)?.title).toBe(
+      'Start the home care visits',
+    );
+
+    const filed = await callMoving('propose_change', pharmacyProposalCall());
+
+    expect(filed.moved).toStrictEqual(['branches', 'proposals']);
+    const structured = structuredOf(filed.result);
+    expect(structured.reviewUrl).toBe(`${local.url}/?proposal=${String(structured.proposalId)}`);
+    expect(local.store.getProposal(String(structured.proposalId))?.source).toStrictEqual({
+      kind: 'branches',
+      branchIds: gap.branchIds,
+    });
+  });
+
+  it('rests the proposal on evidence the person gave, which Claude adds first and then names in evidenceIds', async () => {
+    const gap = pharmacyGap();
+    // The person gave a real source: Claude adds it to the gap, then cites its id.
+    const added = await connected.client.callTool({
+      name: 'add_evidence',
+      arguments: {
+        journeyId: frailtyId(),
+        attachedTo: gap.id,
+        strength: 'qualitative',
+        summary: 'Three people in three roles describe the same call to the pharmacy.',
+        source: 'The three accounts shared in My step',
+      },
+    });
+    const { evidenceId } = structuredOf(added);
+    expect(textOf(added).split('\n')[0]).toBe(
+      "Added qualitative evidence to the gap. It shows as Claude's.",
+    );
+
+    const filed = await callMoving('propose_change', {
+      ...pharmacyProposalCall(),
+      evidenceIds: [evidenceId],
+    });
+
+    expect(filed.moved).toStrictEqual(['branches', 'proposals']);
+    const proposal = local.store.getProposal(String(structuredOf(filed.result).proposalId));
+    expect(proposal?.evidenceIds).toStrictEqual([evidenceId]);
+    expect(local.store.getJourney(frailtyId())?.records.evidence[String(evidenceId)]).toMatchObject(
+      {
+        attachedTo: gap.id,
+        strength: 'qualitative',
+        addedBy: { kind: 'assistant', client: 'claude-code' },
+      },
+    );
+  });
+});
+
 // --- The MCP rule, part 1 ----------------------------------------------------------------------
 
-describe('the MCP rule, part 1: the MCP server can only ask for seven things', () => {
+describe('the MCP rule, part 1: the MCP server can only ask for fifteen things', () => {
   const SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
 
   /** Every TypeScript file under `src`, relative to it, with forward slashes. */
@@ -682,6 +1339,18 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
     expect(files).toContain('tools/record-branch.ts');
     expect(files).toContain('tools/list-pending-accounts.ts');
     expect(files).toContain('tools/list-gaps.ts');
+    for (const tool of [
+      'list-branches',
+      'propose-change',
+      'list-open-decisions',
+      'get-decision',
+      'label-gaps',
+      'add-evidence',
+      'get-board-data',
+      'set-board-narrative',
+    ]) {
+      expect(files).toContain(`tools/${tool}.ts`);
+    }
 
     const callers = files
       .filter((file) => file !== 'api.ts')
@@ -691,7 +1360,7 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
     expect(readFileSync(join(SOURCE_DIR, 'api.ts'), 'utf8')).toMatch(/\bfetchImpl\(/);
   });
 
-  it("names only the seven requests' methods and paths in api.ts", () => {
+  it("names only the fifteen requests' methods and paths in api.ts", () => {
     const source = readFileSync(join(SOURCE_DIR, 'api.ts'), 'utf8');
     const methods = new Set(
       Array.from(source.matchAll(/'(GET|POST|PUT|PATCH|DELETE)'/g), (m) => m[1]),
@@ -699,19 +1368,25 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
     const paths = new Set(Array.from(source.matchAll(/['`](\/api\/[A-Za-z/]*)/g), (m) => m[1]));
 
     expect([...methods].toSorted()).toStrictEqual(['GET', 'POST']);
-    // `/api/journeys/` is the start of `/api/journeys/:id/gaps`, whose id is spliced in.
+    // `/api/journeys/`, `/api/proposals/` and `/api/decisions/` start a path whose id is spliced in.
     expect([...paths].toSorted()).toStrictEqual([
       '/api/branches',
       '/api/branches/record',
+      '/api/decisions/',
+      '/api/flow',
       '/api/health',
       '/api/journeys/',
+      '/api/proposals',
+      '/api/proposals/',
       '/api/state',
       '/api/suggestions',
     ]);
-    expect(source).toContain('/gaps`');
+    for (const tail of ['/gaps`', '/evidence`', '/narrative`', '/gap-labels`', '/board`']) {
+      expect(source, tail).toContain(tail);
+    }
   });
 
-  it('makes exactly the seven requests: health, state, suggestions (read and file), branches (list and record) and gaps', async () => {
+  it('makes exactly the fifteen requests: health, state, suggestions (read and file), branches (list and record), gaps, the flow, proposals (file and read), decisions, evidence, the narrative, gap labels and the board', async () => {
     const sent: string[] = [];
     const fake = (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
       const url = new URL(
@@ -724,13 +1399,21 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
 
     // Every method the client has, with every filter it takes.
     expect(Object.keys(api).toSorted()).toStrictEqual([
+      'addEvidence',
       'baseUrl',
+      'board',
+      'fileProposal',
       'fileSuggestion',
+      'flow',
       'gaps',
+      'getDecision',
+      'getProposal',
       'health',
+      'labelGaps',
       'listBranches',
       'listSuggestions',
       'recordBranch',
+      'setNarrative',
       'state',
     ]);
     await api.health();
@@ -761,6 +1444,30 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
       commands: [],
     });
     await api.gaps(UNKNOWN_ID);
+    await api.flow();
+    await api.flow({ journeyId: UNKNOWN_ID });
+    await api.fileProposal({
+      client: 'claude-code',
+      journeyId: UNKNOWN_ID,
+      title: 'T',
+      rationale: 'R',
+      commands: [],
+    });
+    await api.getProposal(UNKNOWN_ID);
+    await api.getDecision(UNKNOWN_ID);
+    await api.addEvidence(UNKNOWN_ID, {
+      client: 'claude-code',
+      attachedTo: UNKNOWN_ID,
+      strength: 'anecdote',
+      summary: 'S',
+      source: 'X',
+    });
+    await api.setNarrative(UNKNOWN_ID, { client: 'claude-code', text: 'T' });
+    await api.labelGaps(UNKNOWN_ID, {
+      client: 'claude-code',
+      labels: [{ gapId: UNKNOWN_ID, label: 'L' }],
+    });
+    await api.board(UNKNOWN_ID);
 
     expect(new Set(sent)).toStrictEqual(
       new Set([
@@ -771,6 +1478,14 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
         'GET /api/branches',
         'POST /api/branches/record',
         `GET /api/journeys/${UNKNOWN_ID}/gaps`,
+        'GET /api/flow',
+        'POST /api/proposals',
+        `GET /api/proposals/${UNKNOWN_ID}`,
+        `GET /api/decisions/${UNKNOWN_ID}`,
+        `POST /api/journeys/${UNKNOWN_ID}/evidence`,
+        `POST /api/journeys/${UNKNOWN_ID}/narrative`,
+        `POST /api/journeys/${UNKNOWN_ID}/gap-labels`,
+        `GET /api/journeys/${UNKNOWN_ID}/board`,
       ]),
     );
   });
@@ -808,8 +1523,10 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
       const url = new URL(
         typeof input === 'string' ? input : input instanceof URL ? input : input.url,
       );
-      // A journey's id is part of the gaps path; the route is what counts.
-      sent.push(`${init?.method ?? 'GET'} ${url.pathname.replace(/\/[0-9A-Z]{26}\//, '/:id/')}`);
+      // An id is part of the path; the route is what counts.
+      sent.push(
+        `${init?.method ?? 'GET'} ${url.pathname.replace(/\/[0-9A-Z]{26}(?=\/|$)/g, '/:id')}`,
+      );
       return await fetch(input, init);
     };
     const watched = await connectClient(
@@ -824,6 +1541,11 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
         await watched.client.callTool({ name, arguments: toolCase.valid() });
         await watched.client.callTool({ name, arguments: toolCase.invalid });
       }
+      // A decision's id finds its proposal by the decision route, after the proposal route.
+      await watched.client.callTool({
+        name: 'get_decision',
+        arguments: { id: local.seed.flow.decisionId },
+      });
       await watched.client.getPrompt({
         name: 'map_document',
         arguments: { document: readFixture('discharge-document.md') },
@@ -832,6 +1554,9 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
         name: 'structure_account',
         arguments: { account: readFixture('account-nurse.md') },
       });
+      for (const name of ['draft_proposal', 'group_gaps', 'write_board_summary']) {
+        await watched.client.getPrompt({ name, arguments: { journeyId: frailtyId() } });
+      }
       await watched.client.readResource({ uri: 'journeymapper://guide/modelling' });
     } finally {
       await watched.close();
@@ -846,8 +1571,101 @@ describe('the MCP rule, part 1: the MCP server can only ask for seven things', (
         'GET /api/branches',
         'POST /api/branches/record',
         'GET /api/journeys/:id/gaps',
+        'GET /api/flow',
+        'POST /api/proposals',
+        'GET /api/proposals/:id',
+        'GET /api/decisions/:id',
+        'POST /api/journeys/:id/evidence',
+        'POST /api/journeys/:id/narrative',
+        'POST /api/journeys/:id/gap-labels',
+        'GET /api/journeys/:id/board',
       ].toSorted(),
     );
+  });
+});
+
+describe('the MCP rule, part 5: deciding is the app’s, and the MCP client is refused', () => {
+  const DECISIONS_ONLY_IN_THE_APP = (): string =>
+    `Decisions are made in the app. Open ${local.url}/ and use the Decisions panel.`;
+
+  /** Each route the app alone may call, with the body it would send and what it says when refused. */
+  const APP_ONLY: [string, () => string, () => Record<string, unknown>, () => string][] = [
+    [
+      'POST /api/proposals/:id/edit',
+      () => `/api/proposals/${local.seed.flow.proposalIds.open}/edit`,
+      () => ({ title: 'Changed' }),
+      DECISIONS_ONLY_IN_THE_APP,
+    ],
+    [
+      'POST /api/proposals/:id/decide',
+      () => `/api/proposals/${local.seed.flow.proposalIds.open}/decide`,
+      () => ({ outcome: 'merge', rationale: 'Because.', loop: 'double' }),
+      DECISIONS_ONLY_IN_THE_APP,
+    ],
+    [
+      'POST /api/investigations',
+      () => '/api/investigations',
+      () => ({
+        journeyId: frailtyId(),
+        gapId: pharmacyGap().id,
+        hypothesis: 'Words.',
+        ownerRole: 'Pharmacist',
+      }),
+      DECISIONS_ONLY_IN_THE_APP,
+    ],
+    [
+      'POST /api/investigations/:id/status',
+      () => `/api/investigations/${local.seed.flow.investigationId}/status`,
+      () => ({ status: 'closed' }),
+      DECISIONS_ONLY_IN_THE_APP,
+    ],
+    [
+      "POST /api/proposals, a person's own, with no client",
+      () => '/api/proposals',
+      () => ({ journeyId: frailtyId(), title: 'Release the draft', rationale: 'Words.' }),
+      DECISIONS_ONLY_IN_THE_APP,
+    ],
+    [
+      'POST /api/journeys/:id/narrative/clear',
+      () => `/api/journeys/${frailtyId()}/narrative/clear`,
+      () => ({}),
+      () => 'The board summary is removed in the app.',
+    ],
+  ];
+
+  it.each(APP_ONLY.map(([name]) => name))(
+    'refuses a client with no Origin on %s, and writes nothing',
+    async (name) => {
+      const route = APP_ONLY.find(([found]) => found === name);
+      if (route === undefined) {
+        throw new Error(`No route ${name}.`);
+      }
+      const [, path, body, message] = route;
+      // Claude writes a summary first, so a refused removal has something to leave in place.
+      await callMoving('set_board_narrative', TOOL_CASES.set_board_narrative?.valid() ?? {});
+      const before = snapshotTables();
+
+      const answer = await postWithoutOrigin(local, path(), body());
+
+      expect(answer.status).toBe(403);
+      expect(answer.body).toStrictEqual({ error: { code: 'FORBIDDEN', message: message() } });
+      expect(movedBetween(before, snapshotTables())).toStrictEqual([]);
+      expect(local.store.getNarrative(frailtyId())).toBeDefined();
+      expect(local.store.getProposal(local.seed.flow.proposalIds.open)?.status).toBe('open');
+    },
+  );
+
+  it('has no tool for any of them: no tool decides, edits, investigates or removes', async () => {
+    const { tools } = await connected.client.listTools();
+    expect(
+      tools
+        .map((tool) => tool.name)
+        .filter((name) =>
+          /decide|merge|decline|edit|investigat|clear|remove|delete|release|accept|save|share|discard/.test(
+            name,
+          ),
+        ),
+    ).toStrictEqual([]);
   });
 });
 
@@ -945,6 +1763,29 @@ describe("a tool's advertised schema", () => {
     });
     expect(
       TOOLS.filter((tool) => tool.advertisedSchema !== undefined).map((tool) => tool.name),
-    ).toStrictEqual(['suggest_changes', 'record_branch']);
+    ).toStrictEqual(['suggest_changes', 'record_branch', 'propose_change']);
+  });
+
+  it('keeps every advertised schema under 60 KB, and reports their sizes', async () => {
+    const { tools } = await connected.client.listTools();
+    const sizes = Object.fromEntries(
+      TOOLS.filter((tool) => tool.advertisedSchema !== undefined).map((tool) => [
+        tool.name,
+        Buffer.byteLength(
+          JSON.stringify(tools.find((listed) => listed.name === tool.name)?.inputSchema),
+          'utf8',
+        ),
+      ]),
+    );
+
+    console.info(`Advertised input schema sizes in bytes: ${JSON.stringify(sizes)}`);
+    expect(Object.keys(sizes)).toStrictEqual([
+      'suggest_changes',
+      'record_branch',
+      'propose_change',
+    ]);
+    for (const [name, size] of Object.entries(sizes)) {
+      expect(size, name).toBeLessThan(60_000);
+    }
   });
 });

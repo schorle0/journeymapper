@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 
 import { newId } from '@journeymapper/model';
-import type { Branch, Id, WorkspaceState } from '@journeymapper/model';
+import type {
+  BoardNarrative,
+  Branch,
+  Decision,
+  GapLabel,
+  Id,
+  Investigation,
+  Proposal,
+  WorkspaceState,
+} from '@journeymapper/model';
 import { BlueprintStore, loadSeed, startServer } from '@journeymapper/server';
 import type { LoadedSeed } from '@journeymapper/server';
 import { Client } from '@modelcontextprotocol/client';
@@ -126,6 +135,14 @@ export function fakeApi(overrides: Partial<LocalApi> = {}): LocalApi {
     listBranches: overrides.listBranches ?? unreachable,
     recordBranch: overrides.recordBranch ?? unreachable,
     gaps: overrides.gaps ?? unreachable,
+    flow: overrides.flow ?? unreachable,
+    fileProposal: overrides.fileProposal ?? unreachable,
+    getProposal: overrides.getProposal ?? unreachable,
+    getDecision: overrides.getDecision ?? unreachable,
+    addEvidence: overrides.addEvidence ?? unreachable,
+    setNarrative: overrides.setNarrative ?? unreachable,
+    labelGaps: overrides.labelGaps ?? unreachable,
+    board: overrides.board ?? unreachable,
   };
 }
 
@@ -247,6 +264,32 @@ export function snapshotBranches(store: BlueprintStore): BranchesSnapshot {
     rev: store.branchesRev(),
     branches: structuredClone(store.listBranches()),
   };
+}
+
+/** The decision flow's tables: its rev and every row, to show what a call changed in them. */
+export interface FlowSnapshot {
+  rev: number;
+  proposals: Proposal[];
+  decisions: Decision[];
+  investigations: Investigation[];
+  narratives: BoardNarrative[];
+  gapLabels: GapLabel[];
+}
+
+/**
+ * Takes a deep copy of the decision flow (DECISION-CONTRACT 5.1): `propose_change` moves only the
+ * proposals, `label_gaps` only the labels and `set_board_narrative` only the summaries, and every
+ * other tool leaves it as it was.
+ */
+export function snapshotFlow(store: BlueprintStore): FlowSnapshot {
+  return structuredClone({
+    rev: store.flowRev(),
+    proposals: store.listProposals(),
+    decisions: store.listDecisions(),
+    investigations: store.listInvestigations(),
+    narratives: store.listNarratives(),
+    gapLabels: store.listGapLabels(),
+  });
 }
 
 /** A file from `apps/mcp/fixtures` (MCP-CONTRACT 7.8), as text. */

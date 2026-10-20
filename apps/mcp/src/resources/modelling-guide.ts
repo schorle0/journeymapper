@@ -20,7 +20,8 @@ export const modellingGuideResource: ResourceDefinition = {
     'outcomes, the purpose and hard limits are, which element type and lane kind to use, what ' +
     'the server rejects, how a suggestion and a branch work, the rules for draft commands with ' +
     "every command's fields, worked examples, and how to read and fix an error. Read it before " +
-    'you write anything with suggest_changes or record_branch.',
+    'you write anything with suggest_changes or record_branch. It also says how a proposal ' +
+    'works, so read it before propose_change too.',
   mimeType: 'text/markdown',
   read: () => MODELLING_GUIDE,
 };

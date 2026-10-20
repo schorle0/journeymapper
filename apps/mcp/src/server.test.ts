@@ -70,14 +70,20 @@ describe('createMcpServer', () => {
     connected = await connectClient(createMcpServer({ api: fakeApi() }));
     expect(connected.client.getServerVersion()).toMatchObject({
       name: 'journeymapper',
-      version: '0.3.0',
+      version: '0.4.0',
     });
     expect(MCP_SERVER_NAME).toBe('journeymapper');
-    expect(MCP_SERVER_VERSION).toBe('0.3.0');
+    expect(MCP_SERVER_VERSION).toBe('0.4.0');
     expect(connected.client.getInstructions()).toBe(
-      'journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app, or a branch that its author reviews there and saves or shares; the blueprint and its official versions change only when a person decides.',
+      'journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app, or a branch that its author reviews there and saves or shares; the blueprint and its official versions change only when a person decides. A proposal asks for a change to an official version, and a person decides on it in the app: you can file one and never decide it.',
     );
     expect(MCP_SERVER_INSTRUCTIONS).toContain('branch');
+    // M4: proposals are decided by a person in the app, and the older sentence is kept whole.
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('proposal');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('a person decides on it in the app');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain(
+      'the blueprint and its official versions change only when a person decides.',
+    );
     expect(connected.client.getInstructions()).toBe(MCP_SERVER_INSTRUCTIONS);
   });
 

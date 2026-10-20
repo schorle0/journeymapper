@@ -1,5 +1,5 @@
 import { emptyWorkspace, journeyList } from '@journeymapper/model';
-import type { Branch, Id, Suggestion, WorkspaceState } from '@journeymapper/model';
+import type { Branch, Id, Proposal, Suggestion, WorkspaceState } from '@journeymapper/model';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -8,6 +8,8 @@ import type {
   ApiError,
   BranchListResponse,
   BranchQuery,
+  FlowQuery,
+  FlowResponse,
   LocalApi,
   StateResponse,
   SuggestionListResponse,
@@ -20,29 +22,39 @@ import {
   createJourneyThroughApi,
   fakeApi,
   postAsApp,
+  readCommandsFixture,
   SEED_NOW,
   snapshotBranches,
+  snapshotFlow,
   snapshotStore,
   startSeededServer,
 } from '../testing.js';
-import type { BranchesSnapshot, ConnectedClient, SeededServer, StoreSnapshot } from '../testing.js';
+import type {
+  BranchesSnapshot,
+  ConnectedClient,
+  FlowSnapshot,
+  SeededServer,
+  StoreSnapshot,
+} from '../testing.js';
 import {
   accountsUnreadableNote,
   listJourneysSentence,
   pendingUnreadableNote,
+  proposalsUnreadableNote,
 } from './list-journeys.js';
 import type { ListedJourney, ListJourneysResult } from './list-journeys.js';
 
-// `list_journeys` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5) against a real seeded local server,
-// through a real MCP client: the seed's service and journeys with their official versions and
-// pending accounts, pending counts, the suggestions or branches route missing or failing, plain
-// errors, the server unreachable, and that every call leaves the blueprint and the branches
-// alone (section 6, part 4).
+// `list_journeys` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5, DECISION-CONTRACT 5.2) against a real
+// seeded local server, through a real MCP client: the seed's service and journeys with their
+// official versions, pending accounts and open proposals, pending counts, the suggestions,
+// branches or flow route missing or failing, plain errors, the server unreachable, and that every
+// call leaves the blueprint, the branches and the decision flow alone (section 6, part 4).
 
 let local: SeededServer;
 let connected: ConnectedClient;
 let before: StoreSnapshot;
 let branchesBefore: BranchesSnapshot;
+let flowBefore: FlowSnapshot;
 
 beforeEach(async () => {
   local = await startSeededServer();
@@ -51,14 +63,17 @@ beforeEach(async () => {
   );
   before = snapshotStore(local.store);
   branchesBefore = snapshotBranches(local.store);
+  flowBefore = snapshotFlow(local.store);
 });
 
 afterEach(async () => {
   try {
-    // Every call in every test leaves the log, the state and the branches exactly as they were.
+    // Every call in every test leaves the log, the state, the branches and the flow exactly as
+    // they were, bar the one test that files a proposal itself and says so.
     expect(before.lastSeq).toBeGreaterThan(0);
     expect(snapshotStore(local.store)).toStrictEqual(before);
     expect(snapshotBranches(local.store)).toStrictEqual(branchesBefore);
+    expect(snapshotFlow(local.store)).toStrictEqual(flowBefore);
   } finally {
     await connected.close();
     await local.close();
@@ -116,12 +131,14 @@ function branchesOf(branches: Branch[], asked: BranchQuery[] = []): LocalApi['li
 
 /**
  * What `list_journeys` must return for `state`: the model's list, and for each journey the
- * official version found by looking through the state's versions, and the pending accounts given.
+ * official version found by looking through the state's versions, and the pending accounts and
+ * open proposals given.
  */
 function expectedList(
   state: WorkspaceState,
   pendingSuggestions: Record<Id, number>,
   pendingAccounts: Record<Id, number> = {},
+  openProposals: Record<Id, number> = {},
 ): ListJourneysResult {
   const { services } = journeyList(state, pendingSuggestions);
   return {
@@ -138,6 +155,7 @@ function expectedList(
               ? null
               : { id: newest.id, number: newest.number, releasedAt: newest.releasedAt },
           pendingAccounts: pendingAccounts[journey.id] ?? 0,
+          openProposals: openProposals[journey.id] ?? 0,
         };
       }),
     })),
@@ -157,6 +175,47 @@ function branchFor(number: number, journeyId: Id, status: Branch['status']): Bra
     commands: [],
     status,
     createdAt: SEED_NOW,
+  };
+}
+
+/** A proposal, open or not, for `journeyId`, which is all `list_journeys` reads from it. */
+function proposalFor(number: number, journeyId: Id, status: Proposal['status']): Proposal {
+  return {
+    id: `01J${String(number).padStart(23, '0')}`,
+    journeyId,
+    baseVersionId: `01J${'V'.repeat(23)}`,
+    title: 'A change',
+    source: { kind: 'assistant' },
+    commands: [],
+    rationale: 'Words.',
+    evidenceIds: [],
+    impact: {
+      stagesTouched: [],
+      elementsTouched: [],
+      rolesTouched: [],
+      agentsTouched: [],
+      outcomesTouched: [],
+      lintAfter: [],
+      conflicts: [],
+    },
+    status,
+    createdAt: SEED_NOW,
+  };
+}
+
+/** A `flow` that answers with `proposals` and records what it was asked. */
+function flowOf(proposals: Proposal[], asked: FlowQuery[] = []): LocalApi['flow'] {
+  const answer: FlowResponse = {
+    rev: 1,
+    proposals,
+    decisions: [],
+    investigations: [],
+    narratives: [],
+    gapLabels: [],
+  };
+  return (query = {}) => {
+    asked.push(query);
+    return Promise.resolve({ ok: true, value: answer });
   };
 }
 
@@ -206,7 +265,8 @@ describe('list_journeys', () => {
 
     expect(result.isError).toBeFalsy();
     // The seed's one pending account is the frailty journey's.
-    const expected = expectedList(local.store.state(), {}, { [frailtyId]: 1 });
+    // ... and the seed's one open proposal, Claude's, is the frailty journey's too.
+    const expected = expectedList(local.store.state(), {}, { [frailtyId]: 1 }, { [frailtyId]: 1 });
     expect(result.structuredContent).toStrictEqual(expected);
     expect(expected.services).toHaveLength(1);
     const [service] = expected.services;
@@ -228,6 +288,7 @@ describe('list_journeys', () => {
         releasedAt: SEED_NOW,
       },
       pendingAccounts: 1,
+      openProposals: 1,
     });
     expect(service?.journeys[1]).toMatchObject({
       id: medicinesId,
@@ -240,6 +301,7 @@ describe('list_journeys', () => {
         releasedAt: SEED_NOW,
       },
       pendingAccounts: 0,
+      openProposals: 0,
       childOf: {
         journeyId: frailtyId,
         elementId: reconcile?.id,
@@ -261,6 +323,7 @@ describe('list_journeys', () => {
       name: 'Draft only',
       officialVersion: null,
       pendingAccounts: 0,
+      openProposals: 0,
     });
 
     const released = await postAsApp(local, `/api/journeys/${unversioned}/versions`, {});
@@ -292,7 +355,12 @@ describe('list_journeys', () => {
 
     // The seed's shared branches are not accounts waiting for Claude.
     expect(result.structuredContent).toStrictEqual(
-      expectedList(local.store.state(), {}, { [frailtyId]: 1, [medicinesId]: 1 }),
+      expectedList(
+        local.store.state(),
+        {},
+        { [frailtyId]: 1, [medicinesId]: 1 },
+        { [frailtyId]: 1 },
+      ),
     );
   });
 
@@ -305,11 +373,8 @@ describe('list_journeys', () => {
     const result = await listCall({});
 
     expect(result.isError).toBeFalsy();
-    const expected = expectedList(
-      local.store.state(),
-      {},
-      { [idOf(local.seed.journeyIds, 'frailty')]: 1 },
-    );
+    const frailtyId = idOf(local.seed.journeyIds, 'frailty');
+    const expected = expectedList(local.store.state(), {}, { [frailtyId]: 1 }, { [frailtyId]: 1 });
     expect(textOf(result)).toBe(
       `1 service, 2 journeys.${note}\n\n${JSON.stringify(expected, null, 2)}`,
     );
@@ -329,8 +394,9 @@ describe('list_journeys', () => {
     try {
       const result = await modern.client.callTool({ name: 'list_journeys', arguments: {} });
       expect(result.isError).toBeFalsy();
+      const frailtyId = idOf(local.seed.journeyIds, 'frailty');
       expect(result.structuredContent).toStrictEqual(
-        expectedList(local.store.state(), {}, { [idOf(local.seed.journeyIds, 'frailty')]: 1 }),
+        expectedList(local.store.state(), {}, { [frailtyId]: 1 }, { [frailtyId]: 1 }),
       );
     } finally {
       await modern.close();
@@ -354,6 +420,7 @@ describe('list_journeys', () => {
         asked,
       ),
       listBranches: branchesOf([]),
+      flow: flowOf([]),
     });
 
     const result = await callWith(api, {});
@@ -383,6 +450,7 @@ describe('list_journeys', () => {
         state: stateOf(local.store.state()),
         listSuggestions: failing(error),
         listBranches: branchesOf([]),
+        flow: flowOf([]),
       });
 
       const result = await callWith(api, {});
@@ -417,6 +485,7 @@ describe('list_journeys', () => {
         ],
         asked,
       ),
+      flow: flowOf([]),
     });
 
     const result = await callWith(api, {});
@@ -446,6 +515,7 @@ describe('list_journeys', () => {
         state: stateOf(local.store.state()),
         listSuggestions: suggestionsOf([]),
         listBranches: failing(error),
+        flow: flowOf([]),
       });
 
       const result = await callWith(api, {});
@@ -465,12 +535,13 @@ describe('list_journeys', () => {
     },
   );
 
-  it('says both when neither the suggestions nor the accounts can be read', async () => {
+  it('says all three when neither the suggestions, the accounts nor the proposals can be read', async () => {
     const error = { status: 0, code: 'NETWORK', message: 'Nothing answers.' };
     const api = fakeApi({
       state: stateOf(local.store.state()),
       listSuggestions: failing(error),
       listBranches: failing(error),
+      flow: failing(error),
     });
 
     const result = await callWith(api, {});
@@ -478,8 +549,105 @@ describe('list_journeys', () => {
     expect(result.isError).toBeFalsy();
     expect(sentenceOf(result)).toBe(
       "1 service, 2 journeys. Pending suggestions couldn't be read: Nothing answers." +
-        " Pending accounts couldn't be read: Nothing answers.",
+        " Pending accounts couldn't be read: Nothing answers." +
+        " Open proposals couldn't be read: Nothing answers.",
     );
+  });
+
+  it('counts the open proposals of each journey from the flow, and not the decided ones', async () => {
+    const frailtyId = idOf(local.seed.journeyIds, 'frailty');
+    const medicinesId = idOf(local.seed.journeyIds, 'medicines');
+    const asked: FlowQuery[] = [];
+    const api = fakeApi({
+      state: stateOf(local.store.state()),
+      listSuggestions: suggestionsOf([]),
+      listBranches: branchesOf([]),
+      flow: flowOf(
+        [
+          proposalFor(1, medicinesId, 'open'),
+          proposalFor(2, frailtyId, 'open'),
+          proposalFor(3, medicinesId, 'open'),
+          proposalFor(4, frailtyId, 'decided'),
+          proposalFor(5, medicinesId, 'decided'),
+          proposalFor(6, `01J${'N'.repeat(23)}`, 'open'),
+        ],
+        asked,
+      ),
+    });
+
+    const result = await callWith(api, {});
+
+    // Every journey's proposals in one request, with no filter.
+    expect(asked).toStrictEqual([{}]);
+    const expected = expectedList(
+      local.store.state(),
+      {},
+      {},
+      { [frailtyId]: 1, [medicinesId]: 2 },
+    );
+    expect(result.structuredContent).toStrictEqual(expected);
+    expect(expected.services[0]?.journeys.map((journey) => journey.openProposals)).toStrictEqual([
+      1, 2,
+    ]);
+    expect(sentenceOf(result)).toBe('1 service, 2 journeys.');
+  });
+
+  it.each([
+    [
+      'the server cannot be reached',
+      { status: 0, code: 'NETWORK', message: networkMessage('http://127.0.0.1:4280') },
+    ],
+    [
+      'the server is older and has no such route',
+      { status: 404, code: 'NOT_FOUND', message: 'There is no API route at /api/flow.' },
+    ],
+  ])(
+    'still answers with every open proposal 0 and says so when the flow cannot be read because %s',
+    async (_why, error) => {
+      const api = fakeApi({
+        state: stateOf(local.store.state()),
+        listSuggestions: suggestionsOf([]),
+        listBranches: branchesOf([]),
+        flow: failing(error),
+      });
+
+      const result = await callWith(api, {});
+
+      expect(result.isError).toBeFalsy();
+      const expected = expectedList(local.store.state(), {});
+      expect(result.structuredContent).toStrictEqual(expected);
+      expect(expected.services[0]?.journeys.map((journey) => journey.openProposals)).toStrictEqual([
+        0, 0,
+      ]);
+      expect(sentenceOf(result)).toBe(
+        `1 service, 2 journeys. Open proposals couldn't be read: ${error.message}`,
+      );
+      expect(sentenceOf(result)).toBe(
+        `1 service, 2 journeys.${proposalsUnreadableNote(error.message)}`,
+      );
+    },
+  );
+
+  it("counts a proposal filed after the seed, from the real server's flow", async () => {
+    const frailtyId = idOf(local.seed.journeyIds, 'frailty');
+    // Claude's own proposal on the frailty journey: it writes the proposals table only, so the
+    // checks after every test still hold (no branch is named, so no branch changes status).
+    const filed = await createLocalApi(local.url).fileProposal({
+      client: 'claude-code',
+      journeyId: frailtyId,
+      title: 'Call the pharmacy about medicines',
+      rationale: 'Words.',
+      commands: readCommandsFixture('proposal-pharmacy-commands.json').commands,
+    });
+    expect(filed.ok, JSON.stringify(filed)).toBe(true);
+    flowBefore = snapshotFlow(local.store);
+
+    const result = await listCall({});
+
+    expect(result.structuredContent).toStrictEqual(
+      expectedList(local.store.state(), {}, { [frailtyId]: 1 }, { [frailtyId]: 2 }),
+    );
+    expect(local.store.listProposals({ status: 'open' })).toHaveLength(2);
   });
 
   it('says there are no services yet for an empty workspace', async () => {
@@ -487,6 +655,7 @@ describe('list_journeys', () => {
       state: stateOf(emptyWorkspace()),
       listSuggestions: suggestionsOf([]),
       listBranches: branchesOf([]),
+      flow: flowOf([]),
     });
 
     const result = await callWith(api, {});
@@ -560,6 +729,7 @@ describe('tools/list', () => {
     expect(tool?.description).toMatch(/Call this first/);
     expect(tool?.description).toMatch(/officialVersion/);
     expect(tool?.description).toMatch(/pendingAccounts/);
+    expect(tool?.description).toMatch(/openProposals/);
     expect(tool?.description).toMatch(/only reads: nothing changes/);
     expect(tool?.inputSchema).toMatchObject({
       type: 'object',

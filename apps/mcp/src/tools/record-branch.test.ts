@@ -792,14 +792,24 @@ describe('record_branch and the MCP rule: Claude records, the author saves and s
     for (const name of names) {
       expect(name).not.toMatch(/save|share|discard|publish|accept|release/);
     }
+    // The seven requests of M3, and the eight M4 adds (DECISION-CONTRACT 5.1): none of them saves,
+    // shares or discards a branch.
     expect(Object.keys(createLocalApi(local.url)).toSorted()).toStrictEqual([
+      'addEvidence',
       'baseUrl',
+      'board',
+      'fileProposal',
       'fileSuggestion',
+      'flow',
       'gaps',
+      'getDecision',
+      'getProposal',
       'health',
+      'labelGaps',
       'listBranches',
       'listSuggestions',
       'recordBranch',
+      'setNarrative',
       'state',
     ]);
   });

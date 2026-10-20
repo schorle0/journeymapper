@@ -22,8 +22,8 @@ import type { McpContext, ToolDefinition } from './tools/index.js';
 
 export const MCP_SERVER_NAME = 'journeymapper';
 
-/** The MCP server's version: `0.3.0` for M3. */
-export const MCP_SERVER_VERSION = '0.3.0';
+/** The MCP server's version: `0.4.0` for M4. */
+export const MCP_SERVER_VERSION = '0.4.0';
 
 /** What the MCP client tells Claude about the server when it connects. */
 export const MCP_SERVER_INSTRUCTIONS =
@@ -31,7 +31,8 @@ export const MCP_SERVER_INSTRUCTIONS =
   'journeymapper://guide/modelling before you write anything. Everything you write becomes a ' +
   'suggestion that a person reviews and accepts in the journeymapper app, or a branch that its ' +
   'author reviews there and saves or shares; the blueprint and its official versions change ' +
-  'only when a person decides.';
+  'only when a person decides. A proposal asks for a change to an official version, and a ' +
+  'person decides on it in the app: you can file one and never decide it.';
 
 export interface McpServerDeps {
   api: LocalApi;
