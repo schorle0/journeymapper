@@ -144,12 +144,12 @@ Contract for every M4 task: [docs/DECISION-CONTRACT.md](docs/DECISION-CONTRACT.m
 | ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M4-01 | M4 | Decision contract, D31 to D34, B55 to B66, ledger, Chromium switch for the browser tests | 1 | Orch | `docs/DECISION-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `tasks.md`, `CLAUDE.md`, `apps/web/playwright.config.ts` | PASS | 0 | Sebastian chose all four recommended options |
-| M4-02 | M4 | Types and schemas (D32, D33, `releaseVersion.decisionId`, error codes, merge log source); later versions in the workspace (2.2) | 1 | Sonnet | `packages/model/src/types.ts`, `schemas/*`, `workspace.ts`, their tests, and files the compiler forces | QUEUED | 0 | |
+| M4-02 | M4 | Types and schemas (D32, D33, `releaseVersion.decisionId`, error codes, merge log source); later versions in the workspace (2.2) | 1 | Sonnet | `packages/model/src/types.ts`, `schemas/*`, `workspace.ts`, their tests, and files the compiler forces | IN-FLIGHT | 0 | |
 | M4-03 | M4 | Proposal review and removing lines: `proposalReview`, `suggestLoop`, `removeProposalLines` (2.3, 2.4) | 2 | Opus | `packages/model/src/decisions/review.ts`, `lines.ts` and tests | QUEUED | 0 | |
 | M4-04 | M4 | Inbox helpers, gaps in M4, board data (2.5 to 2.7) | 2 | Sonnet | `packages/model/src/decisions/inbox.ts`, `branches/gaps.ts`, `board/board.ts` and tests | QUEUED | 0 | |
 | M4-05 | M4 | Seed flow: the medicines journey's past decision, Claude's open proposal, the open investigation (7) | 2 | Sonnet | `seed/src/*` | QUEUED | 0 | |
-| M4-06 | M4 | MCP content: guide v3, `draft_proposal`, `group_gaps`, `write_board_summary`, hashes, the proposal fixture (5.3, 5.4) | 2 | Sonnet | `apps/mcp/src/content/*`, `apps/mcp/src/prompts/*`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
-| M4-07 | M4 | Canvas: investigation markers, level 0 counts, proposal and version marks (6.6) | 2 | Sonnet | `apps/web/src/canvas/*` | QUEUED | 0 | |
+| M4-06 | M4 | MCP content: guide v3, `draft_proposal`, `group_gaps`, `write_board_summary`, hashes, the proposal fixture (5.3, 5.4) | 1 | Sonnet | `apps/mcp/src/content/*`, `apps/mcp/src/prompts/*`, `apps/mcp/fixtures/*` | IN-FLIGHT | 0 | Needs nothing from M4-02, so it runs in wave 1 |
+| M4-07 | M4 | Canvas: investigation markers, level 0 counts, proposal and version marks (6.6) | 1 | Sonnet | `apps/web/src/canvas/*` | IN-FLIGHT | 0 | Needs nothing from M4-02, so it runs in wave 1 |
 | M4-08 | M4 | Store v4: the decision flow, filing, editing, deciding, investigations, summaries, labels (3) | 3 | Opus | `apps/server/src/store/*` | QUEUED | 0 | |
 | M4-09 | M4 | Web data layer for the decision flow (6.1) | 3 | Sonnet | `apps/web/src/api/*`, `apps/web/src/state/*`, stubs in `shell/test-kit.ts` and `mystep/test-kit.ts` | QUEUED | 0 | |
 | M4-10 | M4 | The proposal view, the decide form and the decision view (6.3, 6.4) | 3 | Opus | `apps/web/src/decisions/` proposal, decide and decision files | QUEUED | 0 | |

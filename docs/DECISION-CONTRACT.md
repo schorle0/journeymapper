@@ -176,7 +176,7 @@ function proposalState(proposal: Proposal, decisions: readonly Decision[], inves
 ### 2.6 Gaps in M4
 
 - `computeGaps` counts branches whose status is `shared` **or `proposed`**, still only on the official version. A gap stays until its branches are merged or declined. Branches on an older version stop counting once a newer version is released (B61).
-- `describeGaps` gains a last, optional argument `extras?: { proposals?: readonly Proposal[]; labels?: readonly GapLabel[] }`. `GapView` gains `proposalIds: Id[]` (the open proposals whose `branches` source names any branch behind the gap, by `createdAt` then id) and `label?: string` (the gap's label, when it has one). Existing callers keep working and get `proposalIds: []`.
+- `describeGaps` gains a last, optional argument `extras?: { proposals?: readonly Proposal[]; labels?: readonly GapLabel[] }`. `GapView` gains `proposalIds?: Id[]` (the open proposals whose `branches` source names any branch behind the gap, by `createdAt` then id; absent when there are none) and `label?: string` (the gap's label; absent when it has none). Both stay absent without `extras`, so every existing caller gets exactly what it got in M3.
 
 ### 2.7 Board data
 
@@ -195,7 +195,7 @@ interface BoardData {
   official: { id: Id; number: number; releasedAt: string } | null;
   narrative: BoardNarrative | null;
   metrics: { person: BoardMetric[]; business: BoardMetric[] };   // at most 3 each
-  gaps: GapView[];               // the top five
+  gaps: GapView[];               // the top five, with proposalIds and labels (2.6)
   gapCount: number;
   investigations: Investigation[];   // open and reporting
   waiting: { proposal: Proposal; state: ProposalState }[];       // open proposals, in sortProposals order
@@ -515,11 +515,40 @@ The spec's history: one open proposal, one past decision with its version, one o
 - **The past decision** is on the medicines reconciliation journey, so the frailty journey stays on version 1 and M3's branches and gaps keep their meaning (B64). After version 1, a coordinator's changes to that journey's draft (2 to 4 commands that keep its lint clean), then a person's proposal to release them (no commands, `Release the reviewed checklist` or similar, with a rationale), then a merge with a rationale and `double` loop: version 2, linked to the decision.
 - **The open proposal** is Claude's (`source: assistant`, created 2 days ago) on the frailty journey's version 1: one or two commands that touch nothing the seed's branches touch and conflict with nothing, a title, a rationale and one evidence id of the seed's.
 - **The open investigation** is on the gap the nurse and the home care worker make by moving the pharmacist's medicines check: a hypothesis, the owner role `Pharmacist`, due in 14 days.
-- The plan gains `flow` with these, and the loader files them through the store's own methods (`insertProposal` or `fileProposal`, `decideProposal`, `openInvestigation`) with ids from the plan and the seed's clock, after the branches are inserted. Nothing in it is a real person, a real number or a statistic.
+- Nothing in it is a real person, a real number or a statistic. Every timestamp is the seed's `now` (`ctx.at(0)`), except the investigation's due date, 14 days after it (`ctx.at(-14)`).
+
+The plan gains `flow`:
+
+```ts
+interface SeedFlow {
+  pastRelease: {
+    journeyKey: string;                    // 'medicines'
+    commands: Command[];                   // the coordinator's draft changes after version 1
+    proposal: { id: Id; title: string; rationale: string; createdAt: string };   // a person's (B59)
+    decision: { id: Id; rationale: string; loop: Decision['loop']; note: string; decidedAt: string };
+    versionId: Id;                         // version 2
+    expectedDiff: SeedBranchDiff;          // version 1 to 2, by readable key, written by hand
+  };
+  openProposal: {
+    journeyKey: string;                    // 'frailty'
+    id: Id; title: string; rationale: string;
+    commands: Command[];                   // real commands against version 1
+    evidenceIds: Id[]; client: string;     // 'claude-code'
+    createdAt: string;
+  };
+  investigation: {
+    id: Id; journeyKey: string;
+    gapId: Id; elementId: Id;              // a gap of plan.expectedGaps, as computeGaps ids it
+    hypothesis: string; ownerRole: string; openedAt: string; dueAt: string;
+  };
+}
+```
+
+After the branches are inserted, the loader, as the local user unless said otherwise: writes `pastRelease.commands` to the journey's draft, one entry each; files the person's proposal with `fileProposal` (no commands; `newId` gives `proposal.id`); merges it with `decideProposal` (`newId` gives `decision.id`, then `versionId`); files the open proposal with `fileProposal` as `{ kind: 'assistant', client }` (`newId` gives `id`; the commands, being real, resolve as they are); then opens the investigation with `openInvestigation`. Each at its plan time.
 
 ## 8. Testing and the gate
 
-- **Model:** unit tests for every rule in 2.2 to 2.7. Properties: for random proposals on random drafts, `proposalReview`'s `after` equals replaying the lines with no conflict on the draft; `blocked` is null exactly when there are no conflicts and something to release; `removeProposalLines` leaves a list closed under `needs` that still resolves on the base; `sortProposals` is a total order independent of input order; `boardData` is deterministic.
+- **Model:** unit tests for every rule in 2.2 to 2.7. Properties: for random proposals on random drafts, `proposalReview`'s `after` equals replaying the lines with no conflict on the draft; `blocked` is null exactly when there are no conflicts and something to release; `removeProposalLines` leaves a list closed under `needs` (a removed line can still leave a later line's position past the end, which the review then shows as a conflict); `sortProposals` is a total order independent of input order; `boardData` is deterministic.
 - **Store:** every method and rejection; the migration of an M3 file; a merge writes exactly the two entries, the version and the decision, and replay rebuilds the version with its `decisionId`; decline and investigate write no log; the flow rev only moves forward; a property over random proposals: merging gives a draft equal to `applyAll` of the draft before with the proposal's commands, and version n+1's snapshot equals that draft.
 - **HTTP:** every route, the app-only rule for each, `flow` events, the evidence limit.
 - **MCP:** contract tests for the seven new tools and `list_journeys`; the MCP rule as in 5.1; the content hashes; the fixture proposal filed from the three branches.
