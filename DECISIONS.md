@@ -218,3 +218,40 @@ Problems come back in four passes (the list, each command's shape, placeholders,
 ### B45. Context for Claude is a projection in the model
 
 18 Oct 2026. `get_blueprint_context`, `get_element_detail` and `list_journeys` return projections of the workspace that live in `packages/model/src/context/`, next to lint and health, so they're pure and tested once. The MCP server only fetches the state and calls them. M5's stage brief builds on the same projection.
+
+## M3 Branches
+
+The contract is [docs/BRANCH-CONTRACT.md](docs/BRANCH-CONTRACT.md). Product decisions D27 to D29 are in PLANNING.
+
+### B46. M3 runs in the orchestrator session
+
+20 Oct 2026. The app refused to start a separate M3 session while Sebastian worked over Remote Control, so the orchestrator session that built M0 runs M3 on the branch `claude/m3-branches`. Nothing else changes: the same skill, ledger, contract and review gates.
+
+### B47. The official version is derived, and releasing is a logged workspace command
+
+20 Oct 2026. `releaseVersion` is a workspace command, logged and replayed, so versions are part of the state and replay rebuilds them. The official version is the journey's highest-numbered version, worked out when needed. `Journey.officialVersionId` stays absent, so releasing never changes the draft and version compare shows no noise from it. Versions are insert-only.
+
+### B48. Branches live in their own table, outside the log
+
+20 Oct 2026. Like suggestions (B35), a branch is a row that changes as its author works on it: commands are appended, the last one can be undone, and the status moves on. None of that touches the draft, so none of it belongs in the command log. There is no redo inside a branch in M3.
+
+### B49. Claude records branches with draft commands, against the official version
+
+20 Oct 2026. `record_branch` takes the same draft commands as `suggest_changes` (B36) and the server resolves them against the branch's base version, not the draft. Claude can record a branch but never save, share or discard one: those routes need the app's Origin, as accepting a suggestion does (B39). `get_blueprint_context` gains `version: 'official'` so Claude reads what it writes against.
+
+### B50. Gaps are computed, not stored
+
+20 Oct 2026. Gaps come from the shared branches and the official version each time, by a pure function, so they can't drift from the branches behind them. Their ids are derived from their key, so they stay stable. In M3 only elements and links make gaps; stages, outcomes and purpose wait. `label_gaps` waits for M4, where gaps feed proposals and a label field can be decided with them.
+
+### B51. The overlay draws ghosts as ordinary elements
+
+20 Oct 2026. Removed items keep their own ids and go back into the display at their base position; a moved element's ghost gets an id derived from the element's, so the canvas draws the overlay with its usual renderers and layout, and marks say what each item is.
+
+### B52. My step is its own route
+
+20 Oct 2026. `/my-step` is a separate, mobile-first page rather than a mode of the grid, because frontline staff meet it on a phone and need none of the grid's tools. The grid and My step link to each other.
+
+### B53. The derived-id hash
+
+20 Oct 2026. `derivedId` uses a pure 128-bit FNV-1a hash rather than SHA-256, because the model runs in the browser without Node's crypto and only needs stable, well-spread ids, not secrecy.
+

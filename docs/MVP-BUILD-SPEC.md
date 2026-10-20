@@ -149,12 +149,14 @@ interface Suggestion {
   status: 'pending' | 'accepted' | 'partly' | 'rejected'; createdAt: string;
 }
 
+// D28: a saved account waits as a 'pending' branch; it can name the stage it's about.
+// D29: showName stays false in the MVP, which has no user names.
 interface Branch {
   id: Id; journeyId: Id; baseVersionId: Id;
   author: Actor; authorRole: string; showName: boolean;
-  account: { text: string };
+  account: { text: string; stageId?: Id };
   commands: Command[];
-  status: 'draft' | 'private' | 'shared' | 'proposed' | 'merged' | 'declined';
+  status: 'pending' | 'draft' | 'private' | 'shared' | 'proposed' | 'merged' | 'declined';
   createdAt: string;
 }
 interface Gap { id: Id; journeyId: Id; stageId: Id; elementId?: Id; kind: 'differs' | 'missing' | 'extra' | 'moved'; branchIds: Id[] }

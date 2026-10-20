@@ -86,7 +86,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Eighteen decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Twenty-one decisions are settled and eight are open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -110,6 +110,9 @@ Eighteen decisions are settled and eight are open. Settled decisions date from 1
 | D24 | Suggesting a new journey | A suggestion can propose a whole new journey: its target is `{ kind: 'newJourney', serviceId, name }`. The journey is created only when a person accepts the suggestion, so a rejected one leaves nothing behind. Additive: existing suggestions and data stay valid. Settled 18 Oct 2026 | "Map this document into a journey" usually means a new journey, and Claude may not create anything a person hasn't accepted (D7) |
 | D25 | Accepted lines record their suggestion | The log entry that applies a suggestion's accepted lines carries `source: { kind: 'suggestion', suggestionId }`, so history says where a change came from. Optional, so every existing log entry stays valid. Settled 18 Oct 2026 | The spec's "accepted lines apply as commands from you, with the suggestion as their source", and every change stays traceable |
 | D26 | M2's live check deferred | M2 MCP and suggestions merged into local `main` and M3 started before M2's live check in Claude Code and Claude Desktop. Its automated gate is green; the live check runs later, and anything it finds is fixed then. Settled 20 Oct 2026 | Sebastian wanted to keep building and test the Claude connection later |
+| D27 | The first official version | A journey's first version is released from its draft without a decision: the seed releases version 1 of the demo, and the app can release version 1 of a journey that has none. Every later version needs a recorded decision (M4). Settled 20 Oct 2026 | Branches fork from the official version, and no journey has one until something releases it; decisions arrive only in M4 |
+| D28 | Saved accounts wait as pending branches | An account saved in My step is a branch with the new status `pending` and no commands yet; the account can name the stage it's about (`account.stageId`, optional). Claude's `record_branch` fills in the commands and makes it a `draft`. Settled 20 Oct 2026 | Keeps one entity for an account and the branch it becomes, with two small additive changes |
+| D29 | Shared branches show the role only | The MVP has one local user with no name, so shared branches show the author's role. `showName` stays in the type, always false, until accounts with names arrive. Settled 20 Oct 2026 | No name exists to show; no model change |
 
 ### Open
 
@@ -645,3 +648,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 18 Oct 2026 | M1 Grid and zoom passed its gate: 17 tasks, 2,624 unit and component tests and 25 end-to-end tests in Edge. Build choices B18 to B34 in `DECISIONS.md`; connectors use our own gutter router instead of elkjs (B19), and the app's CSP stays strict (B34). |
 | 18 Oct 2026 | M2 MCP and suggestions started: 19 tasks in 6 waves, contract in `docs/MCP-CONTRACT.md`, build choices B35 to B45. Settled D24 (a suggestion can propose a new journey, created only on accept) and D25 (the log entry that applies accepted lines records its suggestion). Sebastian chose to build the MCP server from scratch on the official SDK rather than port UXMap's. |
 | 20 Oct 2026 | Settled D26: M2 merged into `main` before its live check in Claude Code and Claude Desktop, which is deferred; M3 Branches started. |
+| 20 Oct 2026 | M3 Branches started in the orchestrator session (the app wouldn't start a separate session over Remote Control). Settled D27 (version 1 is released without a decision), D28 (saved accounts wait as `pending` branches, with an optional stage) and D29 (shared branches show the role only). |

@@ -100,3 +100,32 @@ Contract for every M2 task: [docs/MCP-CONTRACT.md](docs/MCP-CONTRACT.md), on top
 | M2-17 | M2 | End-to-end: MCP over stdio, inbox, preview, partial accept, reject, axe, keyboard | 5 | Opus | `apps/web/e2e/*`, `apps/web/package.json`, `pnpm-lock.yaml` | PASS | 0 | 12 new e2e tests through the real MCP process (37/37 twice): shown live in 31-195 ms, preview and marks, untick closure, partial accept equals applyAll of the ticked lines, undo, reject, 403 without Origin, Command N errors, claude-ai as claude-desktop; axe 0 violations; keyboard-only accept |
 | M2-18 | M2 | Connection steps and the live gate check with Sebastian | 6 | Orch | `README.md` (Connect Claude section) | DEFERRED | 0 | README Connect Claude section and pnpm dev building apps/mcp done (e317257); live check steps sent to Sebastian, waiting for his report |
 | M2-19 | M2 | M2 gate run | 6 | Orch | none | DEFERRED | 0 | 19 Oct automated part green: frozen install; pnpm check exit 0 (131 files, 3,923 tests); pnpm test:e2e 37/37 twice (44.9 s, 44.3 s); no outbound calls in source; licences on B31. Waiting for Sebastian's live check (M2-18) |
+
+## M3 Branches
+
+Gate (spec): an account typed in My step becomes a draft branch through Claude; the overlay marks added, removed, changed and moved correctly on all seed branches.
+
+Started 20 Oct 2026 on `claude/m3-branches`, in the orchestrator session (B46), from local main at 26570e4. Baseline: `pnpm check` green on the same code (131 files, 3,923 tests); `pnpm test:e2e` 37/37.
+
+Contract for every M3 task: [docs/BRANCH-CONTRACT.md](docs/BRANCH-CONTRACT.md), on top of the model, app and MCP contracts. Choices: B46 to B53 in [DECISIONS.md](DECISIONS.md); D27 to D29 settled by Sebastian on 20 Oct 2026. `packages/model/src/index.ts` stays the orchestrator's.
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M3-01 | M3 | Branch contract, D27 to D29, B46 to B53 | 1 | Orch | `docs/BRANCH-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `docs/MVP-BUILD-SPEC.md` | PASS | 0 | |
+| M3-02 | M3 | Types and schemas (D28, `releaseVersion`, `WorkspaceState.versions`, error codes), workspace versions, `derivedId` | 1 | Sonnet | `packages/model/src/types.ts`, `schemas/*`, `workspace.ts`, `ids-derived.ts`, their tests, and every file that builds a `WorkspaceState` literal (add `versions: {}` only) | IN-FLIGHT | 0 | |
+| M3-03 | M3 | Overlay: `branchOverlay`, ghosts, marks | 2 | Opus | `packages/model/src/branches/overlay.ts` and tests | QUEUED | 0 | |
+| M3-04 | M3 | Gaps: `computeGaps`, `describeGaps`, similar titles | 2 | Sonnet | `packages/model/src/branches/gaps.ts` and tests | QUEUED | 0 | |
+| M3-05 | M3 | Branch state and My step brief: `branchBase`, `branchSnapshot`, `myStepBrief`, `rolesIn` | 2 | Sonnet | `packages/model/src/branches/state.ts`, `packages/model/src/mystep.ts` and tests | QUEUED | 0 | |
+| M3-06 | M3 | Seed branches: three shared, one pending account, expected gaps and diffs | 2 | Sonnet | `seed/src/branches.ts`, `seed/src/plan.ts`, `seed/src/index.ts`, seed tests | QUEUED | 0 | |
+| M3-07 | M3 | Store v3: versions and branches | 2 | Opus | `apps/server/src/store/*` | QUEUED | 0 | |
+| M3-08 | M3 | Canvas overlay marks, ghosts, side by side | 2 | Opus | `apps/web/src/canvas/*` (marks, levels), `apps/web/src/canvas/SideBySide.tsx` | QUEUED | 0 | |
+| M3-09 | M3 | HTTP: version, branch and gap routes, `branch` events, app-only rule | 3 | Sonnet | `apps/server/src/http/*` | QUEUED | 0 | |
+| M3-10 | M3 | Seed loader: release version 1, insert branches; seed lint and gap tests | 3 | Sonnet | `apps/server/src/seed/*` | QUEUED | 0 | |
+| M3-11 | M3 | MCP content: `structure_account` v2, the guide v2, hashes, fixture | 3 | Sonnet | `apps/mcp/src/content/*`, `apps/mcp/src/prompts/*`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
+| M3-12 | M3 | Web data layer: versions, branches, gaps, live events | 3 | Sonnet | `apps/web/src/api/*`, `apps/web/src/state/*` | QUEUED | 0 | |
+| M3-13 | M3 | MCP tools: `list_pending_accounts`, `record_branch`, `list_gaps`, official context, `list_journeys` additions | 4 | Sonnet | `apps/mcp/src/tools/*`, `apps/mcp/src/api.ts`, MCP tests | QUEUED | 0 | |
+| M3-14 | M3 | My step view | 4 | Opus | `apps/web/src/mystep/*` | QUEUED | 0 | |
+| M3-15 | M3 | Branches panel, gaps list, overlay and adjust modes, routes, URL | 4 | Opus | `apps/web/src/branches/*`, `apps/web/src/shell/*`, `apps/web/src/App.tsx`, `main.tsx`, `apps/web/src/view/url.ts`, `apps/web/src/panel/*` | QUEUED | 0 | |
+| M3-16 | M3 | End-to-end and gate tests | 5 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
+| M3-17 | M3 | M3 gate run and the combined live-check steps | 6 | Orch | none | QUEUED | 0 | |
+
