@@ -2,8 +2,10 @@ import { useEffect, useRef } from 'react';
 import type { SubmitEvent } from 'react';
 import type {
   Element as BlueprintElement,
+  Investigation,
   JourneyRecords,
   JourneySnapshot,
+  WorkspaceState,
 } from '@journeymapper/model';
 
 import {
@@ -28,6 +30,8 @@ import {
 } from './controls';
 import { BranchesAndGaps } from './BranchesAndGaps';
 import type { PanelGaps } from './BranchesAndGaps';
+import { ElementInvestigations } from './ElementInvestigations';
+import type { SelectInvestigation, SetInvestigationStatus } from './ElementInvestigations';
 import { LinkEditor } from './LinkEditor';
 import type { PanelActions } from './types';
 import { useEdits } from './use-edits';
@@ -36,6 +40,8 @@ import { AGENT_TASK_HINT, BLANK_ELEMENT_TITLE, ELEMENT_TYPES, pick } from './wor
 
 export interface ElementPanelProps extends PanelActions {
   element: BlueprintElement;
+  /** The workspace, which names the steps the element's investigations are on. */
+  state: WorkspaceState;
   snapshot: JourneySnapshot;
   records: JourneyRecords;
   /** The element's history, loaded by the shell. */
@@ -44,6 +50,13 @@ export interface ElementPanelProps extends PanelActions {
   editRequest: number;
   /** At level 3, the gaps on the journey's official version (BRANCH-CONTRACT 6.3). */
   gaps?: PanelGaps;
+  /**
+   * At level 3, every investigation, and what to do with one (DECISION-CONTRACT 6.5): the panel
+   * lists those on its element under `Investigations`.
+   */
+  investigations?: readonly Investigation[];
+  onSetInvestigationStatus?: SetInvestigationStatus;
+  onSelectInvestigation?: SelectInvestigation;
 }
 
 /** The text fields of the element form. A type alias, so it counts as a record of strings. */
@@ -75,16 +88,20 @@ function storedFields(values: ElementFields): ElementFields {
 
 /**
  * Edits an element and shows everything about it (contract 9.6): its fields, freshness, links,
- * evidence, its stage's outcomes and its history. Mounted with a `key` of the element's id, so
- * choosing another element starts a new draft.
+ * evidence, its stage's outcomes, its branches and gaps, its investigations and its history.
+ * Mounted with a `key` of the element's id, so choosing another element starts a new draft.
  */
 export function ElementPanel({
   element,
+  state,
   snapshot,
   records,
   history,
   editRequest,
   gaps,
+  investigations,
+  onSetInvestigationStatus,
+  onSelectInvestigation,
   send,
   newId,
   now,
@@ -235,6 +252,17 @@ export function ElementPanel({
       )}
 
       {gaps !== undefined && <BranchesAndGaps elementId={element.id} {...gaps} />}
+
+      {investigations !== undefined && (
+        <ElementInvestigations
+          elementId={element.id}
+          investigations={investigations}
+          state={state}
+          now={now}
+          onSetStatus={onSetInvestigationStatus}
+          onSelect={onSelectInvestigation}
+        />
+      )}
 
       <PanelSection title="History">
         <HistoryList

@@ -8,6 +8,7 @@ import {
 } from '@journeymapper/model';
 import type {
   Branch,
+  GapExtras,
   GapInput,
   GapView,
   Id,
@@ -152,14 +153,17 @@ function journeyOrder(state: WorkspaceState): Id[] {
 }
 
 /**
- * The gaps on a journey's official version (BRANCH-CONTRACT 2.6), from the shared branches that
- * start from it, with their words; none when the journey has no version. Computed here in the
- * browser, so they follow a branch the moment it is shared.
+ * The gaps on a journey's official version (BRANCH-CONTRACT 2.6), from the shared and proposed
+ * branches that start from it (DECISION-CONTRACT 2.6: a gap stays until its branches are merged or
+ * declined), with their words; none when the journey has no version. Computed here in the browser,
+ * so they follow a branch the moment it is shared. `extras` adds each view's `proposalIds` and
+ * `label`; without it the views are as M3 made them.
  */
 export function gapsOf(
   state: WorkspaceState,
   branches: readonly Branch[],
   journeyId: Id,
+  extras?: GapExtras,
 ): { version: Version; views: GapView[] } | null {
   const version = officialVersion(state, journeyId);
   if (version === undefined) {
@@ -169,7 +173,7 @@ export function gapsOf(
   for (const branch of branches) {
     if (
       branch.journeyId !== journeyId ||
-      branch.status !== 'shared' ||
+      (branch.status !== 'shared' && branch.status !== 'proposed') ||
       branch.baseVersionId !== version.id
     ) {
       continue;
@@ -180,14 +184,21 @@ export function gapsOf(
     }
   }
   const gaps = computeGaps(version, shared);
-  return { version, views: describeGaps(version, gaps, branches, shared) };
+  return { version, views: describeGaps(version, gaps, branches, shared, extras) };
 }
 
-/** Every journey's gaps, for the journeys that have any, in the workspace's journey order. */
-export function allGaps(state: WorkspaceState, branches: readonly Branch[]): JourneyGaps[] {
+/**
+ * Every journey's gaps, for the journeys that have any, in the workspace's journey order.
+ * `extras` is passed to each journey's gaps, so the views carry `proposalIds` and `label`.
+ */
+export function allGaps(
+  state: WorkspaceState,
+  branches: readonly Branch[],
+  extras?: GapExtras,
+): JourneyGaps[] {
   const found: JourneyGaps[] = [];
   for (const journeyId of journeyOrder(state)) {
-    const gaps = gapsOf(state, branches, journeyId);
+    const gaps = gapsOf(state, branches, journeyId, extras);
     if (gaps === null || gaps.views.length === 0) {
       continue;
     }
@@ -232,4 +243,37 @@ export function groupByStage(version: Version, views: readonly GapView[]): GapGr
   };
   // A stable sort: stages only branches add stay in the order their first gap came.
   return [...groups.values()].sort((a, b) => rank(a.stageId) - rank(b.stageId));
+}
+
+/** The gaps that share one label (D33). */
+export interface LabelGroup {
+  label: string;
+  views: GapView[];
+}
+
+/**
+ * Gaps split by label (D33): the labelled ones in a group for each label, the groups in the order
+ * their first gap comes in `views`, each keeping the gaps' own order; and the gaps with no label,
+ * in their own order, for `groupByStage`. Labels are compared as they are written.
+ */
+export function groupByLabel(views: readonly GapView[]): {
+  groups: LabelGroup[];
+  unlabelled: GapView[];
+} {
+  const groups = new Map<string, LabelGroup>();
+  const unlabelled: GapView[] = [];
+  for (const view of views) {
+    const { label } = view;
+    if (label === undefined || label === '') {
+      unlabelled.push(view);
+      continue;
+    }
+    const group = groups.get(label);
+    if (group === undefined) {
+      groups.set(label, { label, views: [view] });
+    } else {
+      group.views.push(view);
+    }
+  }
+  return { groups: [...groups.values()], unlabelled };
 }

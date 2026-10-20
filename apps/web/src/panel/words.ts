@@ -1,5 +1,6 @@
 import type { ElementType, LaneKind, Link } from '@journeymapper/model';
 
+import { INVESTIGATIONS_TAB } from '../decisions/panel-words';
 import { ELEMENT_TYPE_LABELS, LANE_KIND_LABELS, LINK_KIND_LABELS } from '../labels';
 import type { AddChoice } from './types';
 
@@ -9,6 +10,9 @@ export const AGENT_TASK_HINT = 'An agent task needs an agent binding first.';
 export const BLANK_ELEMENT_TITLE = 'Give the element a title.';
 export const BLANK_STAGE_NAME = 'Give the stage a name.';
 export const BLANK_LANE_NAME = 'Give the lane a name.';
+
+/** The element panel's section of its investigations (DECISION-CONTRACT 6.5): the tab's name. */
+export const INVESTIGATIONS_HEADING = INVESTIGATIONS_TAB;
 
 /** "1 stage", "5 stages". */
 export function plural(count: number, noun: string): string {

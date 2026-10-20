@@ -112,6 +112,20 @@
   list-style: none;
 }
 
+/* A label's group (D33): an accent rule beside it and the label in the text colour, so a group of
+   gaps that belong together reads apart from a stage. The rule is backed by the heading's words. */
+.jm-branches__label {
+  padding-left: var(--jm-space-3);
+  border-left: 3px solid var(--jm-color-accent);
+}
+
+.jm-branches__label-heading {
+  margin: var(--jm-space-1) 0 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 /* A branch or a gap: a button at least 44 px tall, its title above its details. */
 .jm-branch-item,
 .jm-gap-item {
@@ -149,6 +163,7 @@
 }
 
 .jm-branch-item__meta,
+.jm-gap-item__stage,
 .jm-gap-item__kind,
 .jm-gap-item__roles {
   display: flex;
@@ -171,8 +186,10 @@
   margin-right: var(--jm-space-2);
 }
 
-/* The threshold reached: a small accent label with its words, never the colour alone. */
-.jm-gap-item__ready {
+/* The threshold reached, or the gap in a proposal: a small accent label with its words, never the
+   colour alone. */
+.jm-gap-item__ready,
+.jm-gap__flag {
   padding: 1px var(--jm-space-2);
   border: 1px solid var(--jm-color-accent);
   border-radius: var(--jm-radius-1);
@@ -180,4 +197,45 @@
   color: var(--jm-color-text);
   font-size: var(--jm-text-xs);
   font-weight: 600;
+}
+
+/* --- What a gap offers ------------------------------------------------------------------------ */
+
+/* A gap's button, then what can be done with it, in a strip joined to the button's foot so it is
+   plain whose they are: its proposal and an investigation. The buttons here are 44 px tall, like
+   the gap's own. */
+.jm-gap__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2);
+  margin-top: -1px;
+  padding: var(--jm-space-1) var(--jm-space-2);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: 0 0 var(--jm-radius-1) var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-gap-item:has(+ .jm-gap__actions) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.jm-gap__actions .jm-panel-button {
+  min-height: 44px;
+}
+
+.jm-gap > .jm-investigation-form {
+  margin-top: var(--jm-space-2);
+}
+
+/* A live region, so it is in the page even when empty and takes no room then. */
+.jm-gap__status {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text);
+}
+
+.jm-gap__status:not(:empty) {
+  margin-top: var(--jm-space-2);
 }

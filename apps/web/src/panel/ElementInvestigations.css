@@ -1,0 +1,7 @@
+/* Level 3's `Investigations` (DECISION-CONTRACT 6.5): the Decisions panel's list inside the side
+   panel's section. The list brings its own look; only its heading is set like the headings of the
+   panel's other sections. Tokens only; nothing here moves. */
+.jm-panel-investigations .jm-decisions__heading {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}

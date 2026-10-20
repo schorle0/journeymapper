@@ -1,5 +1,7 @@
 import type { Branch, Gap } from '@journeymapper/model';
 
+import { INVESTIGATION_FORM_HEADING } from '../decisions/panel-words.js';
+
 // The words of branches on the grid (BRANCH-CONTRACT 6.3 and 6.6, APP-CONTRACT 6.2): plain
 // English, UK spelling, sentence case, short, no exclamation marks. A message from the server is
 // shown as it is, never reworded.
@@ -85,8 +87,34 @@ export function rolesText(roles: readonly string[]): string {
 /** A gap that enough branches share to propose a change. */
 export const READY_TEXT = 'Ready for a proposal';
 
+/** A gap's stage, said on a gap listed under a label, where no stage heading says it. */
+export function stageText(stageName: string): string {
+  return `Stage: ${stageName}`;
+}
+
 /** What stands in for a journey's name when the journey is gone. */
 export const GONE_JOURNEY_NAME = 'A journey that no longer exists';
+
+// --- Proposals and investigations from a gap (DECISION-CONTRACT 6.5) ---------------------------
+
+/** On a gap that is in an open proposal; a button that opens the proposal when the shell can. */
+export const IN_PROPOSAL_TEXT = 'In a proposal';
+
+/** Each gap's button, and the form it opens: the Decisions panel's own words for it. */
+export const OPEN_INVESTIGATION_LABEL = INVESTIGATION_FORM_HEADING;
+
+/**
+ * The line that names the gap an investigation is about, "About: Call the pharmacy about
+ * medicines, Return home": its title and its stage, whichever it has. `undefined` for a gap with
+ * neither.
+ */
+export function aboutText(title: string, stageName: string): string | undefined {
+  const parts = [title, stageName].filter((part) => part !== '');
+  return parts.length === 0 ? undefined : `About: ${parts.join(', ')}`;
+}
+
+/** After an investigation is opened from a gap. */
+export const OPENED_INVESTIGATION_TEXT = 'Opened an investigation.';
 
 // --- The banners ---------------------------------------------------------------------------------
 

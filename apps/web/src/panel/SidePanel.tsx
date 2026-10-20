@@ -4,6 +4,7 @@ import type {
   Command,
   Element as BlueprintElement,
   Id,
+  Investigation,
   JourneySnapshot,
   JourneyState,
   Lane,
@@ -17,6 +18,7 @@ import type { PanelGaps } from './BranchesAndGaps';
 import { CellPanel } from './CellPanel';
 import { PanelTitle } from './controls';
 import { ElementPanel } from './ElementPanel';
+import type { SelectInvestigation, SetInvestigationStatus } from './ElementInvestigations';
 import { JourneyPanel } from './JourneyPanel';
 import { LanePanel } from './LanePanel';
 import { StagePanel } from './StagePanel';
@@ -50,6 +52,14 @@ export interface SidePanelProps {
    * gaps`. Left out elsewhere.
    */
   gaps?: PanelGaps;
+  /**
+   * At level 3, every investigation and what to do with one (DECISION-CONTRACT 6.5): the element
+   * panel lists those on its element under `Investigations`, with their status buttons, and
+   * leaves the section out when there are none. Left out elsewhere.
+   */
+  investigations?: readonly Investigation[];
+  onSetInvestigationStatus?: SetInvestigationStatus;
+  onSelectInvestigation?: SelectInvestigation;
 }
 
 /**
@@ -119,22 +129,30 @@ function resolvedKey(resolved: Resolved, journeyId: Id): string {
 }
 
 interface ShownProps extends PanelActions {
+  state: WorkspaceState;
   journey: JourneyState;
   resolved: Resolved;
   shownKey: string;
   history: ExpandedCardHistory;
   editRequest: number;
   gaps: PanelGaps | undefined;
+  investigations: readonly Investigation[] | undefined;
+  onSetInvestigationStatus: SetInvestigationStatus | undefined;
+  onSelectInvestigation: SelectInvestigation | undefined;
 }
 
 /** The panel for what was resolved. A new key starts fresh forms. */
 function Shown({
+  state,
   journey,
   resolved,
   shownKey,
   history,
   editRequest,
   gaps,
+  investigations,
+  onSetInvestigationStatus,
+  onSelectInvestigation,
   ...actions
 }: ShownProps) {
   const { draft, records } = journey;
@@ -144,11 +162,15 @@ function Shown({
         <ElementPanel
           key={shownKey}
           element={resolved.element}
+          state={state}
           snapshot={draft}
           records={records}
           history={history}
           editRequest={editRequest}
           gaps={gaps}
+          investigations={investigations}
+          onSetInvestigationStatus={onSetInvestigationStatus}
+          onSelectInvestigation={onSelectInvestigation}
           {...actions}
         />
       );
@@ -197,6 +219,9 @@ export function SidePanel({
   newId,
   actor,
   gaps,
+  investigations,
+  onSetInvestigationStatus,
+  onSelectInvestigation,
 }: SidePanelProps) {
   const shownId = panelJourneyId(selection, journeyId);
   const journey = shownId === null ? undefined : state.journeys[shownId];
@@ -221,12 +246,16 @@ export function SidePanel({
         </>
       ) : (
         <Shown
+          state={state}
           journey={journey}
           resolved={resolved}
           shownKey={shownKey}
           history={history}
           editRequest={editRequest}
           gaps={gaps}
+          investigations={investigations}
+          onSetInvestigationStatus={onSetInvestigationStatus}
+          onSelectInvestigation={onSelectInvestigation}
           send={send}
           newId={newId}
           now={now}

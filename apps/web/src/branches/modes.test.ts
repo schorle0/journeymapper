@@ -6,7 +6,15 @@ import {
   LOCAL_USER,
   officialVersion,
 } from '@journeymapper/model';
-import type { Branch, GapInput, Version } from '@journeymapper/model';
+import type {
+  Branch,
+  GapInput,
+  GapLabel,
+  GapView,
+  Id,
+  Proposal,
+  Version,
+} from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
 import { describe, expect, it } from 'vitest';
 
@@ -18,6 +26,7 @@ import {
   branchMarks,
   canAdjust,
   gapsOf,
+  groupByLabel,
   groupByStage,
   isOwnBranch,
   officialMarks,
@@ -283,5 +292,204 @@ describe('gaps', () => {
     const groups = groupByStage(version, views);
     expect(groups.at(-1)?.stageId).toBe(NEW_STAGE);
     expect(groups.at(-1)?.stageName).toBe('Follow up');
+  });
+});
+
+// Proposals and labels on the gaps (DECISION-CONTRACT 2.6, D33): what the views carry when the
+// shell gives `extras`, which gaps count a branch that is in a proposal, and the groups a label
+// makes.
+describe('gaps with proposals and labels', () => {
+  const NO_IMPACT: Proposal['impact'] = {
+    stagesTouched: [],
+    elementsTouched: [],
+    rolesTouched: [],
+    agentsTouched: [],
+    outcomesTouched: [],
+    lintAfter: [],
+    conflicts: [],
+  };
+
+  /** An open proposal from these branches, on the frailty journey's version 1. */
+  function proposal(n: number, branchIds: Id[], overrides: Partial<Proposal> = {}): Proposal {
+    return {
+      id: branchKitId(40 + n),
+      journeyId: FRAILTY,
+      baseVersionId: version.id,
+      title: `Proposal ${n}`,
+      source: { kind: 'branches', branchIds },
+      commands: [],
+      rationale: 'Because they agree.',
+      evidenceIds: [],
+      impact: NO_IMPACT,
+      status: 'open',
+      createdAt: `2026-10-1${n}T10:00:00.000Z`,
+      ...overrides,
+    };
+  }
+
+  function label(gapId: Id, text: string): GapLabel {
+    return {
+      gapId,
+      journeyId: FRAILTY,
+      label: text,
+      author: LOCAL_USER,
+      labelledAt: '2026-10-19T09:00:00.000Z',
+    };
+  }
+
+  const plain = gapsOf(workspace, branches, FRAILTY)?.views ?? [];
+  const byTitle = (title: string): GapView => {
+    const found = plain.find((view) => view.title === title);
+    if (found === undefined) throw new Error(`Expected a gap on "${title}".`);
+    return found;
+  };
+  const transport = byTitle('Book transport to the clinic');
+  const medicines = byTitle('Check medicines at home');
+  /** The extra step all three branches add: it has no element of its own. */
+  const extra = plain.find((view) => view.gap.kind === 'extra');
+  if (extra === undefined) throw new Error('Expected the extra step.');
+
+  /** A view without the two fields extras add, to compare with what M3 gave. */
+  function bare(view: GapView): GapView {
+    const rest = { ...view };
+    delete rest.proposalIds;
+    delete rest.label;
+    return rest;
+  }
+
+  it('gives each view the proposals its branches are in and its label', () => {
+    const early = proposal(1, [gp.id]);
+    const labels = [label(transport.gap.id, 'Getting there')];
+    const views = gapsOf(workspace, branches, FRAILTY, { proposals: [early], labels })?.views ?? [];
+
+    // The GP's branch is behind three gaps; only those are in the proposal.
+    const inProposal = views.filter((view) => view.proposalIds !== undefined);
+    expect(inProposal.map((view) => view.gap.id).sort()).toStrictEqual(
+      plain
+        .filter((view) => view.gap.branchIds.includes(gp.id))
+        .map((view) => view.gap.id)
+        .sort(),
+    );
+    expect(inProposal).toHaveLength(3);
+    expect(inProposal.every((view) => view.proposalIds?.[0] === early.id)).toBe(true);
+    // The label is on its own gap only.
+    expect(
+      views.filter((view) => view.label !== undefined).map((view) => view.title),
+    ).toStrictEqual(['Book transport to the clinic']);
+    expect(views.find((view) => view.gap.id === transport.gap.id)?.label).toBe('Getting there');
+    // Nothing else about a view changes.
+    expect(views.map(bare)).toStrictEqual(plain);
+  });
+
+  it('lists the proposals a gap is in by when they were filed, then by id', () => {
+    // The first filed has the later id, so the two orders differ.
+    const first = proposal(1, [gp.id], { id: branchKitId(99) });
+    const second = proposal(2, [gp.id], { id: branchKitId(50) });
+    const views = gapsOf(workspace, branches, FRAILTY, { proposals: [second, first] })?.views ?? [];
+    expect(views.find((view) => view.gap.id === transport.gap.id)?.proposalIds).toStrictEqual([
+      first.id,
+      second.id,
+    ]);
+  });
+
+  it('is exactly what M3 gave without extras, or with extras that fit no gap', () => {
+    const decided = proposal(1, [gp.id], { status: 'decided' });
+    const elsewhere = proposal(2, [branchKitId(77)]);
+    const assistant = proposal(3, [], { source: { kind: 'assistant' } });
+    for (const extras of [
+      undefined,
+      {},
+      { proposals: [], labels: [] },
+      { proposals: [decided, elsewhere, assistant] },
+    ]) {
+      const views = gapsOf(workspace, branches, FRAILTY, extras)?.views;
+      expect(views).toStrictEqual(plain);
+      expect(views?.some((view) => 'proposalIds' in view || 'label' in view)).toBe(false);
+    }
+  });
+
+  it('passes the extras to every journey from allGaps', () => {
+    const extras = {
+      proposals: [proposal(1, [nurse.id])],
+      labels: [label(medicines.gap.id, 'Medicines')],
+    };
+    const all = allGaps(workspace, branches, extras);
+    expect(all.map((entry) => entry.journeyId)).toStrictEqual([FRAILTY]);
+    expect(all[0]?.views).toStrictEqual(gapsOf(workspace, branches, FRAILTY, extras)?.views);
+    const views = all[0]?.views ?? [];
+    expect(views.find((view) => view.gap.id === medicines.gap.id)?.label).toBe('Medicines');
+    expect(views.find((view) => view.gap.id === medicines.gap.id)?.proposalIds).toStrictEqual([
+      extras.proposals[0]?.id,
+    ]);
+    // Without them allGaps is M3's.
+    expect(allGaps(workspace, branches)[0]?.views).toStrictEqual(plain);
+  });
+
+  it('keeps counting a branch that is in a proposal, and stops at one that was decided', () => {
+    const withStatus = (status: Branch['status']) =>
+      branches.map((branch) => (branch.id === gp.id ? { ...branch, status } : branch));
+
+    // Filing a proposal sets its branches to proposed; the gaps stay (DECISION-CONTRACT 2.6).
+    const proposed = gapsOf(workspace, withStatus('proposed'), FRAILTY)?.views ?? [];
+    expect(proposed).toStrictEqual(plain);
+    expect(proposed[0]?.reachedThreshold).toBe(true);
+
+    for (const status of ['merged', 'declined'] as const) {
+      const views = gapsOf(workspace, withStatus(status), FRAILTY)?.views ?? [];
+      expect(views.some((view) => view.gap.branchIds.includes(gp.id))).toBe(false);
+      expect(views[0]?.reachedThreshold).toBe(false);
+    }
+  });
+
+  describe('groupByLabel', () => {
+    const labelled = (labels: [GapView, string][]): GapView[] =>
+      plain.map((view) => {
+        const found = labels.find(([target]) => target.gap.id === view.gap.id);
+        return found === undefined ? view : { ...view, label: found[1] };
+      });
+
+    it('groups gaps that share a label, in the order their first gap comes', () => {
+      const visit = byTitle('Visit at home each week');
+      // plain's order: the extra step, transport, medicines, visit, then the rest.
+      const views = labelled([
+        [extra, 'Going home'],
+        [transport, 'Transport'],
+        [medicines, 'Medicines'],
+        [visit, 'Medicines'],
+      ]);
+      const { groups, unlabelled } = groupByLabel(views);
+      expect(groups.map((group) => group.label)).toStrictEqual([
+        'Going home',
+        'Transport',
+        'Medicines',
+      ]);
+      expect(groups.map((group) => group.views.map((view) => view.title))).toStrictEqual([
+        [extra.title],
+        ['Book transport to the clinic'],
+        ['Check medicines at home', 'Visit at home each week'],
+      ]);
+      expect(unlabelled.map((view) => view.title)).toStrictEqual([
+        'Reconcile the medicines list',
+        'Hand over to home care',
+        'Fit equipment at home',
+      ]);
+    });
+
+    it('gives no groups, and every gap in its own order, when nothing is labelled', () => {
+      expect(groupByLabel(plain)).toStrictEqual({ groups: [], unlabelled: plain });
+      expect(groupByLabel([])).toStrictEqual({ groups: [], unlabelled: [] });
+    });
+
+    it('compares labels as they are written, and reads a blank one as none', () => {
+      const views = labelled([
+        [transport, 'Medicines'],
+        [medicines, 'medicines'],
+        [extra, ''],
+      ]);
+      const { groups, unlabelled } = groupByLabel(views);
+      expect(groups.map((group) => group.label)).toStrictEqual(['Medicines', 'medicines']);
+      expect(unlabelled).toContainEqual(expect.objectContaining({ title: extra.title }));
+      expect(groups.flatMap((group) => group.views)).toHaveLength(2);
+    });
   });
 });

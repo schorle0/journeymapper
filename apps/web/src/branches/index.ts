@@ -10,6 +10,7 @@ export {
   branchMarks,
   canAdjust,
   gapsOf,
+  groupByLabel,
   groupByStage,
   isOwnBranch,
   officialMarks,
@@ -17,4 +18,4 @@ export {
   sharedCount,
   withDraft,
 } from './modes.js';
-export type { BranchDisplay, GapGroup, JourneyGaps } from './modes.js';
+export type { BranchDisplay, GapGroup, JourneyGaps, LabelGroup } from './modes.js';
