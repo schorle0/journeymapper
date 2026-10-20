@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { formatUrl, parseUrl } from './index';
 import type { Focus, Level, ViewState } from './index';
-import { formatReviewUrl, parseSuggestion } from './url';
+import { formatReviewUrl, formatShellUrl, parseBranch, parseSuggestion } from './url';
+import type { BranchMode, UrlBranch } from './url';
 
 // The view in the URL (contract 7.5): keys in the contract's order, only those the level uses,
 // ULIDs only, and bad levels falling back to level 0. While a review is open, `suggestion`
-// follows the level keys (MCP contract 8.5).
+// follows the level keys (MCP contract 8.5); while a branch is shown, `branch` follows them and
+// the `suggestion` key, then `compare=side` or `mode=adjust` (BRANCH-CONTRACT 6.7).
 
 const SERVICE = '01M3TC5H00F0Q4SNSVWKEDY76B';
 const JOURNEY = '01M3TC5H00GGTRT5TN1R9TZ3V5';
@@ -205,5 +207,137 @@ describe('a round trip', () => {
       stageId: parsed.stageId ?? null,
       elementId: parsed.elementId ?? null,
     }).toStrictEqual(view.focus);
+  });
+});
+
+describe('parseBranch', () => {
+  const BRANCH = '01M3TC5H00BRANCHZZZZZZZZZZ';
+
+  it('reads the branch and how it is shown, wherever the keys stand', () => {
+    expect(parseBranch(`?level=1&${FULL}&branch=${BRANCH}`)).toStrictEqual({
+      branchId: BRANCH,
+      mode: 'overlay',
+    });
+    expect(parseBranch(`branch=${BRANCH}&compare=side`)).toStrictEqual({
+      branchId: BRANCH,
+      mode: 'side',
+    });
+    expect(parseBranch(`?mode=adjust&level=1&branch=${BRANCH}`)).toStrictEqual({
+      branchId: BRANCH,
+      mode: 'adjust',
+    });
+  });
+
+  it('adjusts when both `mode=adjust` and `compare=side` are there', () => {
+    expect(parseBranch(`?branch=${BRANCH}&compare=side&mode=adjust`)).toStrictEqual({
+      branchId: BRANCH,
+      mode: 'adjust',
+    });
+  });
+
+  it('shows an overlay for any other value of `compare` or `mode`', () => {
+    for (const extra of ['&compare=SIDE', '&compare=', '&mode=overlay', '&mode=ADJUST', '']) {
+      expect(parseBranch(`?branch=${BRANCH}${extra}`)).toStrictEqual({
+        branchId: BRANCH,
+        mode: 'overlay',
+      });
+    }
+  });
+
+  it('is null without the key, or for a value that is not a ULID', () => {
+    for (const search of [
+      '',
+      `?level=1&${FULL}`,
+      '?compare=side&mode=adjust',
+      '?branch=',
+      '?branch=abc',
+      `?branch=${BRANCH.toLowerCase()}`,
+      `?branch=8${BRANCH.slice(1)}`,
+    ]) {
+      expect(parseBranch(search)).toBeNull();
+    }
+  });
+
+  it('takes the first value of a repeated key', () => {
+    expect(parseBranch(`?branch=${BRANCH}&branch=${SERVICE}&mode=adjust&mode=x`)).toStrictEqual({
+      branchId: BRANCH,
+      mode: 'adjust',
+    });
+  });
+
+  it('leaves parseUrl and parseSuggestion alone', () => {
+    const search = `?level=2&${FULL}&branch=${BRANCH}&compare=side`;
+    expect(parseUrl(search)).toStrictEqual(parseUrl(`?level=2&${FULL}`));
+    expect(parseSuggestion(search)).toBeNull();
+  });
+});
+
+describe('formatShellUrl', () => {
+  const SUGGESTION = '01M3TC5H00QWERTYZXCVBNMASD';
+  const BRANCH = '01M3TC5H00BRANCHZZZZZZZZZZ';
+  const focus = { serviceId: SERVICE, journeyId: JOURNEY, stageId: STAGE, elementId: ELEMENT };
+  const LEVEL_1 = `?level=1&service=${SERVICE}&journey=${JOURNEY}`;
+
+  it('writes the branch after the level keys, with its mode', () => {
+    const view = viewOf(1, focus);
+    expect(formatShellUrl(view, { branch: { branchId: BRANCH, mode: 'overlay' } })).toBe(
+      `${LEVEL_1}&branch=${BRANCH}`,
+    );
+    expect(formatShellUrl(view, { branch: { branchId: BRANCH, mode: 'side' } })).toBe(
+      `${LEVEL_1}&branch=${BRANCH}&compare=side`,
+    );
+    expect(formatShellUrl(view, { branch: { branchId: BRANCH, mode: 'adjust' } })).toBe(
+      `${LEVEL_1}&branch=${BRANCH}&mode=adjust`,
+    );
+    expect(formatShellUrl(viewOf(3, focus), { branch: { branchId: BRANCH, mode: 'side' } })).toBe(
+      `?level=3&${FULL}&branch=${BRANCH}&compare=side`,
+    );
+  });
+
+  it('writes the branch after the suggestion key', () => {
+    expect(
+      formatShellUrl(viewOf(1, focus), {
+        suggestionId: SUGGESTION,
+        branch: { branchId: BRANCH, mode: 'overlay' },
+      }),
+    ).toBe(`${LEVEL_1}&suggestion=${SUGGESTION}&branch=${BRANCH}`);
+  });
+
+  it('is exactly formatReviewUrl with no branch, or one whose id is not a ULID', () => {
+    for (const level of [0, 1, 2, 3] as const) {
+      const view = viewOf(level, focus);
+      expect(formatShellUrl(view)).toBe(formatUrl(view));
+      expect(formatShellUrl(view, { branch: null })).toBe(formatUrl(view));
+      expect(formatShellUrl(view, { suggestionId: SUGGESTION })).toBe(
+        formatReviewUrl(view, SUGGESTION),
+      );
+      expect(formatShellUrl(view, { branch: { branchId: 'not-an-id', mode: 'side' } })).toBe(
+        formatUrl(view),
+      );
+    }
+  });
+
+  it.each(['overlay', 'side', 'adjust'] as const)(
+    'round-trips a branch shown as %s through parseBranch, parseUrl and parseSuggestion',
+    (mode: BranchMode) => {
+      const branch: UrlBranch = { branchId: BRANCH, mode };
+      for (const level of [0, 1, 2, 3] as const) {
+        const view = viewOf(level, focus);
+        const url = formatShellUrl(view, { branch });
+        expect(parseBranch(url)).toStrictEqual(branch);
+        expect(parseUrl(url)).toStrictEqual(parseUrl(formatUrl(view)));
+        expect(parseSuggestion(url)).toBeNull();
+        // Written again from what was read, it is the same string.
+        expect(formatShellUrl(view, { branch: parseBranch(url) })).toBe(url);
+      }
+    },
+  );
+
+  it('keeps My step’s adjust link as it is', () => {
+    // BRANCH-CONTRACT 6.7: the link My step builds opens adjust mode.
+    const link = `?level=1&service=${SERVICE}&journey=${JOURNEY}&branch=${BRANCH}&mode=adjust`;
+    expect(parseUrl(link)).toStrictEqual({ level: 1, serviceId: SERVICE, journeyId: JOURNEY });
+    expect(parseBranch(link)).toStrictEqual({ branchId: BRANCH, mode: 'adjust' });
+    expect(formatShellUrl(viewOf(1, focus), { branch: parseBranch(link) })).toBe(link);
   });
 });

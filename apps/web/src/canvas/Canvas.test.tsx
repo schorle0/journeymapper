@@ -431,9 +431,11 @@ describe('the public API', () => {
       // MCP contract 8.4: the preview of a suggestion.
       readOnly?: boolean;
       marks?: CanvasMarks;
-      // BRANCH-CONTRACT 6.4 and 6.5: a branch's overlay, and two canvases side by side.
+      // BRANCH-CONTRACT 6.4 and 6.5: a branch's overlay, and two canvases side by side, each
+      // with a region name of its own.
       marksContext?: MarksContext;
       idPrefix?: string;
+      label?: string;
     }>();
     expectTypeOf<CanvasMarks>().toEqualTypeOf<{
       added: ReadonlySet<Id>;

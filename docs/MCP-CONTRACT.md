@@ -239,7 +239,7 @@ Plain JSON for `get_blueprint_context`, `get_element_detail` and `list_journeys`
 
 **The journey** is `focus`'s journey (the one that holds the focused stage, lane or element), else `journeyId`. For depths 1 to 4 one of them is needed; a mismatch between the two is `INVALID_COMMAND`, and an id that isn't found is `NOT_FOUND` with the model's plain message.
 
-**Focus** narrows the elements; stages and lanes are always all listed, because they're the frame Claude writes into. `journey` or none: every element. `stage`: the elements in that stage. `lane`: the elements in that lane. `element`: that element. Links: every link with at least one included end. Outcomes: those of the stages that hold an included element, and always a focused stage's own; every stage's for a journey focus or none. The context records `focus` as given, and `version: 'draft'`.
+**Focus** narrows the elements; stages and lanes are always all listed, because they're the frame Claude writes into. `journey` or none: every element. `stage`: the elements in that stage. `lane`: the elements in that lane. `element`: that element. Links: every link with at least one included end. Outcomes: those of the stages that hold an included element, and always a focused stage's own; every stage's for a journey focus or none. The context records `focus` as given, and `version: 'draft'`; from M3, the `get_blueprint_context` tool stamps `version: 'official'` on a read of the official version.
 
 **`elementDetail`**: `{ journeyId, element: { id, title, type, stageId, laneId }, detailPages: [...as depth 4], childJourney?: { id, name, stages: [{ id, name }], elementCount } }`. An unknown element is `NOT_FOUND`.
 
@@ -355,7 +355,7 @@ data: {"rev":4,"id":"01J…","journeyId":"01J…","status":"pending"}
 
 The spec's rule, from this milestone on: **a command that arrives through MCP never changes the draft or the official version directly; it becomes a suggestion that a person accepts in the app.** It holds by construction, and tests prove each part:
 
-1. **The MCP server can't ask for anything else.** Its API client (7.3) knows exactly four requests: `GET /api/health`, `GET /api/state`, `GET /api/suggestions` and `POST /api/suggestions`. A test lists them; nothing in `apps/mcp/src` outside `api.ts` calls `fetch`.
+1. **The MCP server can't ask for anything else.** Its API client (7.3) knew exactly four requests in M2 (M3 adds three for branches; see [BRANCH-CONTRACT.md section 5](BRANCH-CONTRACT.md#5-mcp)): `GET /api/health`, `GET /api/state`, `GET /api/suggestions` and `POST /api/suggestions`. A test lists them; nothing in `apps/mcp/src` outside `api.ts` calls `fetch`.
 2. **Filing changes nothing but the suggestions table.** Server tests file valid, invalid and randomly generated suggestions and check that the state and the log are exactly as before, every time.
 3. **Only the app accepts** (5.4). A test shows accept and reject without an Origin are refused and write nothing.
 4. **Every MCP tool leaves the blueprint alone.** The contract tests check, after every tool call, that the log's last seq and the state are unchanged.
@@ -377,7 +377,7 @@ claude mcp add journeymapper -- node <repo>/apps/mcp/dist/index.js
 - It holds no state of its own and never touches the SQLite file: every tool asks the local server.
 - It ends when stdin closes, and on SIGINT and SIGTERM.
 - It doesn't start the local server. If the server isn't running, each tool says so (7.3).
-- Server info: name `journeymapper`, version from `MCP_SERVER_VERSION` (`0.2.0` for M2), and these instructions: `journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.`
+- Server info: name `journeymapper`, version from `MCP_SERVER_VERSION` (`0.2.0` for M2, `0.3.0` from M3, whose instructions also mention branches), and these instructions: `journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.`
 
 ### 7.2 Configuration
 

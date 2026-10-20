@@ -7,7 +7,8 @@ import type { ViewState } from './view-state';
 // The view in the URL (docs/APP-CONTRACT.md section 7.5): the level and the focus as a query
 // string, for example "?level=2&service=…&journey=…&stage=…". Only the keys the level uses, and
 // only ids that are ULIDs, in both directions. While a suggestion's review is open, `suggestion`
-// follows the level keys (MCP contract 8.5).
+// follows the level keys (MCP contract 8.5); while a branch is shown, `branch` comes after them,
+// then `compare=side` for side by side or `mode=adjust` for adjusting (BRANCH-CONTRACT 6.7).
 
 /** The level and focus a URL names. Ids the level doesn't use are left out. */
 export interface UrlView {
@@ -90,4 +91,55 @@ export function parseSuggestion(search: string): Id | null {
 export function formatReviewUrl(view: ViewState, suggestionId: Id | null): string {
   const url = formatUrl(view);
   return suggestionId !== null && isId(suggestionId) ? `${url}&suggestion=${suggestionId}` : url;
+}
+
+/**
+ * How a branch is shown on the grid (BRANCH-CONTRACT 6.6): over its version on one canvas, side
+ * by side with its version, or on a canvas its author can change.
+ */
+export type BranchMode = 'overlay' | 'side' | 'adjust';
+
+/** The branch a URL shows, and how. */
+export interface UrlBranch {
+  branchId: Id;
+  mode: BranchMode;
+}
+
+/**
+ * The branch a query string shows, from its `branch` key, and how: `mode=adjust` adjusts it,
+ * else `compare=side` shows it side by side, else it is an overlay. `null` when there is no
+ * `branch` key or it isn't a ULID. The first value of a repeated key counts.
+ */
+export function parseBranch(search: string): UrlBranch | null {
+  const params = new URLSearchParams(search);
+  const branchId = params.get('branch');
+  if (branchId === null || !isId(branchId)) {
+    return null;
+  }
+  if (params.get('mode') === 'adjust') {
+    return { branchId, mode: 'adjust' };
+  }
+  return { branchId, mode: params.get('compare') === 'side' ? 'side' : 'overlay' };
+}
+
+/** What the grid's URL says beyond the level and focus: an open review, or a branch shown. */
+export interface UrlModes {
+  suggestionId?: Id | null;
+  branch?: UrlBranch | null;
+}
+
+/**
+ * The grid's whole query string: the view's level and focus as `formatUrl` writes them, then
+ * `suggestion=<id>` while a review is open, then `branch=<id>` while a branch is shown, followed
+ * by `compare=side` side by side or `mode=adjust` while adjusting. Ids that aren't ULIDs are left
+ * out with their keys; with no modes it is exactly `formatUrl`'s.
+ */
+export function formatShellUrl(view: ViewState, modes: UrlModes = {}): string {
+  const url = formatReviewUrl(view, modes.suggestionId ?? null);
+  const branch = modes.branch ?? null;
+  if (branch === null || !isId(branch.branchId)) {
+    return url;
+  }
+  const extra = { overlay: '', side: '&compare=side', adjust: '&mode=adjust' }[branch.mode];
+  return `${url}&branch=${branch.branchId}${extra}`;
 }

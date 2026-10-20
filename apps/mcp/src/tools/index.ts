@@ -5,8 +5,11 @@ import type { LocalApi } from '../api.js';
 import { getBlueprintContextTool } from './get-blueprint-context.js';
 import { getElementDetailTool } from './get-element-detail.js';
 import { lintBlueprintTool } from './lint-blueprint.js';
+import { listGapsTool } from './list-gaps.js';
 import { listJourneysTool } from './list-journeys.js';
+import { listPendingAccountsTool } from './list-pending-accounts.js';
 import { listSuggestionsTool } from './list-suggestions.js';
+import { recordBranchTool } from './record-branch.js';
 import { suggestChangesTool } from './suggest-changes.js';
 
 // The tool registry (MCP-CONTRACT 7.5). Each tool lives in its own file in this folder and is
@@ -54,4 +57,7 @@ export const TOOLS: readonly ToolDefinition[] = Object.freeze([
   listSuggestionsTool,
   suggestChangesTool,
   lintBlueprintTool,
+  listPendingAccountsTool,
+  recordBranchTool,
+  listGapsTool,
 ]);

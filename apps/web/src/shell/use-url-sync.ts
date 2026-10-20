@@ -3,14 +3,19 @@ import { useEffect, useEffectEvent, useRef } from 'react';
 
 import { formatUrl, goTo, parseUrl } from '../view';
 import type { ViewState } from '../view';
-import { formatReviewUrl, parseSuggestion } from '../view/url';
+import { formatShellUrl, parseBranch, parseSuggestion } from '../view/url';
+import type { BranchMode, UrlBranch } from '../view/url';
+import { pageOf } from './route';
 import type { SetView } from './use-view';
 
-// The view in the address bar (docs/APP-CONTRACT.md 7.5, MCP contract 8.5). A new level or focus
-// is a new history entry, so Back goes back a zoom step; anything else only corrects the URL in
-// place. While a suggestion's review is open, `suggestion=<id>` follows the level keys; opening
-// and closing a review rewrite the entry rather than adding one. Back and Forward go to the
-// URL's level and focus with `goTo`, and an entry without the open review's suggestion closes it.
+// The view in the address bar (docs/APP-CONTRACT.md 7.5, MCP contract 8.5, BRANCH-CONTRACT 6.7).
+// A new level or focus is a new history entry, so Back goes back a zoom step; anything else only
+// corrects the URL in place. While a suggestion's review is open, `suggestion=<id>` follows the
+// level keys; while a branch is on the grid, `branch=<id>` follows them, with `compare=side` or
+// `mode=adjust`. Opening and closing a review or a branch, and switching how a branch is shown,
+// rewrite the entry rather than adding one. Back and Forward go to the URL's level and focus with
+// `goTo`; an entry without the open review's suggestion closes it, and an entry that shows the
+// open branch another way, or not at all, is followed.
 
 /** The review the URL names, and how to close it when Back or Forward leaves it. */
 export interface UrlReview {
@@ -23,11 +28,30 @@ export interface UrlReview {
   leave: () => WorkspaceState;
 }
 
+/** The branch the URL shows, and how to follow Back and Forward to an entry that differs. */
+export interface UrlBranchSync {
+  /** The branch on the grid and how it is shown, or `null`. */
+  branch: UrlBranch | null;
+  /**
+   * Back or Forward went to an entry that shows the open branch another way (`entry`), or shows
+   * another branch or none. Follows it as far as it can, and gives the branch the URL shows now
+   * and the workspace state the view runs against.
+   */
+  follow: (entry: UrlBranch | null) => { branch: UrlBranch | null; state: WorkspaceState };
+}
+
 /** What the address bar was last brought in step with. */
 interface Synced {
   /** The level and focus, as `formatUrl` writes them. */
   level: string;
   suggestion: Id | null;
+  /** The branch and how it is shown, as one string; `null` with none. */
+  branch: string | null;
+}
+
+/** A branch and its mode as one string, so two can be compared; `null` for none. */
+function branchKey(branch: UrlBranch | null): string | null {
+  return branch === null ? null : `${branch.branchId}:${branch.mode}`;
 }
 
 /** Writes `search` into the address bar, keeping the path; `push` adds a history entry. */
@@ -41,46 +65,69 @@ function writeUrl(search: string, push: boolean): void {
 }
 
 /**
- * Keeps the URL in step with the view and the open review, and the view with the URL on
- * `popstate`. `currentState` gives the freshest state the view runs against (the preview's while
- * a review is open) when Back or Forward is pressed.
+ * Keeps the URL in step with the view, the open review and the branch on the grid, and the view
+ * with the URL on `popstate`. `currentState` gives the freshest state the view runs against (the
+ * preview's while a review is open, the branch's while one is shown) when Back or Forward is
+ * pressed. Without `branch`, no branch is ever shown.
  */
 export function useUrlSync(
   view: ViewState | null,
   setView: SetView,
   currentState: () => WorkspaceState,
   review: UrlReview,
+  branch?: UrlBranchSync,
 ): void {
   const synced = useRef<Synced | null>(null);
   const { suggestionId } = review;
+  const branchId = branch?.branch?.branchId ?? null;
+  const branchMode: BranchMode | null = branch?.branch?.mode ?? null;
 
   useEffect(() => {
     if (view === null) {
       return;
     }
+    const shownBranch: UrlBranch | null =
+      branchId === null || branchMode === null ? null : { branchId, mode: branchMode };
     // `formatUrl` writes only the level and the focus, so a new string means a new level or focus.
     const level = formatUrl(view);
-    const url = formatReviewUrl(view, suggestionId);
+    const url = formatShellUrl(view, { suggestionId, branch: shownBranch });
+    const key = branchKey(shownBranch);
     const before = synced.current;
     // The first sync corrects whatever URL the app opened on, rather than adding to it, and a
-    // review opening or closing moves the view without a step to come back to.
-    const push = before !== null && level !== before.level && suggestionId === before.suggestion;
-    synced.current = { level, suggestion: suggestionId };
+    // review or a branch opening or closing moves the view without a step to come back to.
+    const push =
+      before !== null &&
+      level !== before.level &&
+      suggestionId === before.suggestion &&
+      key === before.branch;
+    synced.current = { level, suggestion: suggestionId, branch: key };
     if (url !== window.location.search) {
       writeUrl(url, push);
     }
-  }, [view, suggestionId]);
+  }, [view, suggestionId, branchId, branchMode]);
 
   const onPopState = useEffectEvent(() => {
-    if (view === null) {
+    // Back or Forward to the other page: that page answers it, and the grid is about to go.
+    if (view === null || pageOf(window.location.pathname) !== 'grid') {
       return;
     }
     const search = window.location.search;
     const url = parseUrl(search);
     // An entry without the open review's suggestion is from before or after it: it closes.
     const leaving = review.suggestionId !== null && parseSuggestion(search) !== review.suggestionId;
-    const state = leaving ? review.leave() : currentState();
+    let state = leaving ? review.leave() : currentState();
     const suggestion = leaving ? null : review.suggestionId;
+    // An entry that shows the open branch another way, or not at all, is followed. With no
+    // branch on the grid, an entry's branch keys are dropped, as a closed review's key is.
+    let shownBranch = branch?.branch ?? null;
+    if (branch !== undefined && shownBranch !== null) {
+      const entry = parseBranch(search);
+      if (branchKey(entry) !== branchKey(shownBranch)) {
+        const followed = branch.follow(entry);
+        shownBranch = followed.branch;
+        state = followed.state;
+      }
+    }
     const focus = {
       serviceId: url.serviceId ?? null,
       journeyId: url.journeyId ?? null,
@@ -89,10 +136,14 @@ export function useUrlSync(
     };
     const next = goTo(view, state, url.level, focus);
     // The browser is already at this entry, so the view's change must not push another. When the
-    // entry names something that has gone since, or a review that isn't open, the URL is
-    // corrected in place.
-    const canonical = formatReviewUrl(next, suggestion);
-    synced.current = { level: formatUrl(next), suggestion };
+    // entry names something that has gone since, or a review or branch that isn't open, the URL
+    // is corrected in place.
+    const canonical = formatShellUrl(next, { suggestionId: suggestion, branch: shownBranch });
+    synced.current = {
+      level: formatUrl(next),
+      suggestion,
+      branch: branchKey(shownBranch),
+    };
     if (canonical !== search) {
       writeUrl(canonical, false);
     }

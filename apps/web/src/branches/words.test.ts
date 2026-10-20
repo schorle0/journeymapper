@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  branchesButtonName,
+  branchName,
+  changesText,
+  gapKindText,
+  overlayBannerText,
+  rolesText,
+  STATUS_TEXT,
+  versionHeading,
+} from './words.js';
+
+// The words of branches on the grid (BRANCH-CONTRACT 6.3 and 6.6, APP-CONTRACT 6.2).
+
+describe('branch words', () => {
+  it('names the Branches button by how many are shared', () => {
+    expect(branchesButtonName(0)).toBe('Branches');
+    expect(branchesButtonName(1)).toBe('Branches, 1 shared');
+    expect(branchesButtonName(3)).toBe('Branches, 3 shared');
+  });
+
+  it('says every status in words', () => {
+    expect(STATUS_TEXT).toStrictEqual({
+      pending: 'Waiting for Claude',
+      draft: 'Draft',
+      private: 'Private',
+      shared: 'Shared',
+      proposed: 'Proposed',
+      merged: 'Merged',
+      declined: 'Declined',
+    });
+  });
+
+  it('counts changes', () => {
+    expect(changesText(0)).toBe('No changes yet');
+    expect(changesText(1)).toBe('1 change');
+    expect(changesText(6)).toBe('6 changes');
+  });
+
+  it('says what each kind of gap is, and in how many branches', () => {
+    expect(gapKindText('missing', 2)).toBe('Missing in 2 branches');
+    expect(gapKindText('moved', 2)).toBe('Moved in 2 branches');
+    expect(gapKindText('differs', 1)).toBe('Done differently in 1 branch');
+    expect(gapKindText('extra', 3)).toBe('Extra step in 3 branches');
+  });
+
+  it('names roles, branches, banners and headings', () => {
+    expect(rolesText(['GP', 'Community nurse'])).toBe('GP, Community nurse');
+    expect(rolesText([])).toBe('');
+    expect(branchName('GP')).toBe("GP's branch");
+    expect(overlayBannerText('Home care worker', 1)).toBe(
+      "Showing Home care worker's branch over version 1.",
+    );
+    expect(versionHeading(1)).toBe('Version 1');
+  });
+});

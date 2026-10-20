@@ -51,6 +51,10 @@ export function pageTitle(journeyName: string | null): string {
 /** What the side panel's send answers when it shows no journey to send to. */
 export const NO_JOURNEY_TEXT = 'Choose a journey first.';
 
+/** The links between the app's two pages (BRANCH-CONTRACT 6.7). */
+export const MY_STEP_LINK = 'My step';
+export const WORKING_GRID_LINK = 'Working grid';
+
 // --- Suggestions (MCP contract 8.5) ------------------------------------------------------------
 
 /** The top bar's button that opens and closes the Suggestions panel. */

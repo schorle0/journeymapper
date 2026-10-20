@@ -70,13 +70,14 @@ describe('createMcpServer', () => {
     connected = await connectClient(createMcpServer({ api: fakeApi() }));
     expect(connected.client.getServerVersion()).toMatchObject({
       name: 'journeymapper',
-      version: '0.2.0',
+      version: '0.3.0',
     });
     expect(MCP_SERVER_NAME).toBe('journeymapper');
-    expect(MCP_SERVER_VERSION).toBe('0.2.0');
+    expect(MCP_SERVER_VERSION).toBe('0.3.0');
     expect(connected.client.getInstructions()).toBe(
-      'journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.',
+      'journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app, or a branch that its author reviews there and saves or shares; the blueprint and its official versions change only when a person decides.',
     );
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('branch');
     expect(connected.client.getInstructions()).toBe(MCP_SERVER_INSTRUCTIONS);
   });
 

@@ -1,7 +1,8 @@
-/* The shell while suggestions are open (MCP contract 8.5). The rest of the frame is App.css. */
+/* The shell while suggestions or branches are open (MCP contract 8.5, BRANCH-CONTRACT 6.6). The
+   rest of the frame is App.css. */
 
-/* While a suggestion is previewed, the canvas area holds the banner and, under it, the canvas,
-   which takes the height that is left. */
+/* While a suggestion is previewed or a branch is shown, the canvas area holds the banner and,
+   under it, the canvas, or the two side by side, which take the height that is left. */
 .jm-app__main--reviewing {
   display: flex;
   flex-direction: column;
@@ -12,8 +13,14 @@
   height: auto;
 }
 
-/* The Suggestions panel's holder, in the side panel's place: the panel inside keeps the side
-   panel's 360 px and its full height, so the canvas area keeps its size. */
+.jm-app__main--reviewing > .jm-side-by-side {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* The Suggestions or Branches panel's holder, in the side panel's place: the panel inside keeps
+   the side panel's 360 px and its full height, so the canvas area keeps its size. */
 .jm-app__suggestions {
   display: flex;
   flex: none;

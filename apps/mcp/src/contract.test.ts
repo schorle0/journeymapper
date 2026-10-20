@@ -22,9 +22,12 @@ import { toolResult } from './format.js';
 import { createMcpServer, registerToolDefinition, runTool } from './server.js';
 import {
   connectClient,
+  createJourneyThroughApi,
+  postWithoutOrigin,
   readCommandsFixture,
   readFixture,
   SEED_NOW,
+  snapshotBranches,
   snapshotStore,
   startSeededServer,
 } from './testing.js';
@@ -32,15 +35,17 @@ import type { ConnectedClient, SeededServer } from './testing.js';
 import { TOOLS } from './tools/index.js';
 import type { ToolDefinition } from './tools/index.js';
 import { unknownJourneyMessage } from './tools/lint-blueprint.js';
+import { ONE_BRANCH_MESSAGE } from './tools/record-branch.js';
 import { ONE_TARGET_MESSAGE } from './tools/suggest-changes.js';
 
-// The MCP contract tests (MCP-CONTRACT 9), each against a fresh seeded local server through a
-// real MCP client: every tool with valid input, invalid input and a refusal in plain words, with
-// the log's last seq and the state checked after every single call (section 6, part 4); the
-// fixtures and the guide's worked example filed through `suggest_changes`; the `map_document`
-// prompt followed end to end with no model, the tests playing Claude's part; and section 6,
-// part 1: only `api.ts` calls `fetch`, and it knows exactly four requests. Last, that a tool's
-// `advertisedSchema` is what `tools/list` shows while its `inputSchema` is what gets checked.
+// The MCP contract tests (MCP-CONTRACT 9, BRANCH-CONTRACT 5), each against a fresh seeded local
+// server through a real MCP client: every tool with valid input, invalid input and a refusal in
+// plain words, with the log's last seq and the state checked after every single call (section 6,
+// part 4); `record_branch` moving the branches table only; the fixtures and the guide's worked
+// example filed through `suggest_changes`; the `map_document` prompt followed end to end with no
+// model, the tests playing Claude's part; and section 6, part 1: only `api.ts` calls `fetch`, and
+// it knows exactly seven requests. Last, that a tool's `advertisedSchema` is what `tools/list`
+// shows while its `inputSchema` is what gets checked.
 
 let local: SeededServer;
 let connected: ConnectedClient;
@@ -123,6 +128,15 @@ function structuredOf(result: CallToolResult): Record<string, unknown> {
 // --- Every tool --------------------------------------------------------------------------------
 
 const ACCOUNT = readCommandsFixture('account-commands.json');
+const BRANCH = readCommandsFixture('account-branch-commands.json');
+
+function pendingAccountId(): Id {
+  const id = local.seed.branchIds['pending-account'];
+  if (id === undefined) {
+    throw new Error('The seed has no pending account.');
+  }
+  return id;
+}
 
 /** One tool's three calls: valid input, invalid input, and input the model or server refuses. */
 interface ToolCase {
@@ -214,10 +228,45 @@ const TOOL_CASES: Record<string, ToolCase> = {
       message: unknownJourneyMessage(UNKNOWN_ID),
     }),
   },
+  list_pending_accounts: {
+    valid: () => ({ journeyId: frailtyId() }),
+    sentence: () => '1 pending account.',
+    invalid: { journeyId: 'frailty' },
+    issues: ['journeyId: must be a 26-character ULID'],
+  },
+  record_branch: {
+    valid: () => ({ branchId: pendingAccountId(), commands: BRANCH.commands }),
+    sentence: () =>
+      new RegExp(
+        '^' +
+          literally(
+            `Recorded a draft branch with 5 changes for '${FRAILTY_NAME}'. The author reviews ` +
+              `it in My step before saving or sharing: ${local.url}/my-step?branch=`,
+          ) +
+          '[0-9A-Z]{26}$',
+      ),
+    // Every problem at once: no commands, and no branch or journey.
+    invalid: { commands: [] },
+    issues: ['commands: must hold at least one command', `input: ${ONE_BRANCH_MESSAGE}`],
+    refused: () => ({
+      args: { branchId: UNKNOWN_ID, commands: BRANCH.commands },
+      message: `There is no branch with the id ${UNKNOWN_ID}. Check the id and try again.`,
+    }),
+  },
+  list_gaps: {
+    valid: () => ({ journeyId: frailtyId() }),
+    sentence: () => `7 gaps in '${FRAILTY_NAME}' on version 1; 1 is ready for a proposal.`,
+    invalid: { journeyId: 'frailty' },
+    issues: ['journeyId: must be a 26-character ULID'],
+    refused: () => ({
+      args: { journeyId: UNKNOWN_ID },
+      message: `There is no journey with the id ${UNKNOWN_ID}. Check the id and try again.`,
+    }),
+  },
 };
 
 describe('every tool', () => {
-  it('covers all six tools, in the order tools/list shows them', async () => {
+  it('covers all nine tools, in the order tools/list shows them', async () => {
     const { tools } = await connected.client.listTools();
     expect(tools.map((tool) => tool.name)).toStrictEqual([
       'list_journeys',
@@ -226,6 +275,9 @@ describe('every tool', () => {
       'list_suggestions',
       'suggest_changes',
       'lint_blueprint',
+      'list_pending_accounts',
+      'record_branch',
+      'list_gaps',
     ]);
     expect(TOOLS.map((tool) => tool.name)).toStrictEqual(tools.map((tool) => tool.name));
     expect(Object.keys(TOOL_CASES)).toStrictEqual(tools.map((tool) => tool.name));
@@ -271,7 +323,8 @@ describe('every tool', () => {
     });
   });
 
-  // list_journeys takes no ids, and list_suggestions lists nothing for an id it doesn't know.
+  // list_journeys takes no ids, and list_suggestions and list_pending_accounts list nothing for
+  // an id they don't know.
   it.each(Object.keys(TOOL_CASES).filter((name) => TOOL_CASES[name]?.refused !== undefined))(
     '%s answers input naming something that does not exist in plain words, and changes nothing',
     async (name) => {
@@ -315,6 +368,8 @@ describe('every tool', () => {
   });
 
   it('files through suggest_changes into the suggestions table only', async () => {
+    const branches = snapshotBranches(local.store);
+
     const result = await callChecked('suggest_changes', {
       journeyId: frailtyId(),
       commands: ACCOUNT.commands,
@@ -325,6 +380,74 @@ describe('every tool', () => {
       suggestionId,
     ]);
     expect(local.store.suggestionsRev()).toBe(1);
+    expect(snapshotBranches(local.store)).toStrictEqual(branches);
+  });
+
+  it('records through record_branch into the branches table only: its rev goes up and the branch is now a draft', async () => {
+    const branches = snapshotBranches(local.store);
+    expect(branches.branches.find((branch) => branch.id === pendingAccountId())?.status).toBe(
+      'pending',
+    );
+
+    const result = await callChecked('record_branch', {
+      branchId: pendingAccountId(),
+      commands: BRANCH.commands,
+    });
+
+    expect(structuredOf(result).branchId).toBe(pendingAccountId());
+    const after = snapshotBranches(local.store);
+    expect(after.rev).toBe(branches.rev + 1);
+    expect(after.branches.find((branch) => branch.id === pendingAccountId())?.status).toBe('draft');
+    expect(after.branches.filter((branch) => branch.id !== pendingAccountId())).toStrictEqual(
+      branches.branches.filter((branch) => branch.id !== pendingAccountId()),
+    );
+    // The suggestions table did not move, and the draft is as it was (callChecked checked the
+    // state, with every version, and the log).
+    expect(local.store.suggestionsRev()).toBe(0);
+    expect(local.store.listSuggestions()).toStrictEqual([]);
+  });
+
+  it('leaves the branches table as it was for every tool but record_branch', async () => {
+    const branches = snapshotBranches(local.store);
+
+    for (const name of Object.keys(TOOL_CASES).filter((tool) => tool !== 'record_branch')) {
+      const toolCase = TOOL_CASES[name];
+      if (toolCase === undefined) {
+        continue;
+      }
+      if (name === 'suggest_changes') {
+        // Filing a suggestion writes the suggestions table; the branches are checked above.
+        continue;
+      }
+      await callChecked(name, toolCase.valid());
+      await callChecked(name, toolCase.invalid);
+      expect(snapshotBranches(local.store), name).toStrictEqual(branches);
+    }
+  });
+
+  it('reads version 1 with get_blueprint_context and version "official", and says NO_VERSION without one', async () => {
+    const official = await callChecked('get_blueprint_context', {
+      depth: 2,
+      journeyId: frailtyId(),
+      version: 'official',
+    });
+
+    expect(structuredOf(official)).toMatchObject({ depth: 2, version: 'official' });
+    expect(textOf(official).split('\n')[0]).toBe(
+      `'${FRAILTY_NAME}' at depth 2, official version 1: 5 stages, 6 lanes, 27 elements.`,
+    );
+
+    // A journey a person has just created has a draft and no version.
+    const draftOnly = await createJourneyThroughApi(local, 'Draft only');
+    const none = await callChecked('get_blueprint_context', {
+      depth: 1,
+      journeyId: draftOnly,
+      version: 'official',
+    });
+    expect(none.isError).toBe(true);
+    expect(textOf(none)).toBe(
+      '"Draft only" has no official version yet. Ask the person to release version 1 in My step.',
+    );
   });
 });
 
@@ -538,7 +661,7 @@ describe('map_document, followed end to end without a model', () => {
 
 // --- The MCP rule, part 1 ----------------------------------------------------------------------
 
-describe('the MCP rule, part 1: the MCP server can only ask for four things', () => {
+describe('the MCP rule, part 1: the MCP server can only ask for seven things', () => {
   const SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
 
   /** Every TypeScript file under `src`, relative to it, with forward slashes. */
@@ -556,6 +679,9 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
     const files = sourceFiles().filter((file) => !file.endsWith('.test.ts'));
     expect(files).toContain('tools/suggest-changes.ts');
     expect(files).toContain('tools/list-suggestions.ts');
+    expect(files).toContain('tools/record-branch.ts');
+    expect(files).toContain('tools/list-pending-accounts.ts');
+    expect(files).toContain('tools/list-gaps.ts');
 
     const callers = files
       .filter((file) => file !== 'api.ts')
@@ -565,7 +691,7 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
     expect(readFileSync(join(SOURCE_DIR, 'api.ts'), 'utf8')).toMatch(/\bfetchImpl\(/);
   });
 
-  it("names only the four requests' methods and paths in api.ts", () => {
+  it("names only the seven requests' methods and paths in api.ts", () => {
     const source = readFileSync(join(SOURCE_DIR, 'api.ts'), 'utf8');
     const methods = new Set(
       Array.from(source.matchAll(/'(GET|POST|PUT|PATCH|DELETE)'/g), (m) => m[1]),
@@ -573,10 +699,19 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
     const paths = new Set(Array.from(source.matchAll(/['`](\/api\/[A-Za-z/]*)/g), (m) => m[1]));
 
     expect([...methods].toSorted()).toStrictEqual(['GET', 'POST']);
-    expect([...paths].toSorted()).toStrictEqual(['/api/health', '/api/state', '/api/suggestions']);
+    // `/api/journeys/` is the start of `/api/journeys/:id/gaps`, whose id is spliced in.
+    expect([...paths].toSorted()).toStrictEqual([
+      '/api/branches',
+      '/api/branches/record',
+      '/api/health',
+      '/api/journeys/',
+      '/api/state',
+      '/api/suggestions',
+    ]);
+    expect(source).toContain('/gaps`');
   });
 
-  it('makes exactly GET /api/health, GET /api/state, GET /api/suggestions and POST /api/suggestions', async () => {
+  it('makes exactly the seven requests: health, state, suggestions (read and file), branches (list and record) and gaps', async () => {
     const sent: string[] = [];
     const fake = (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
       const url = new URL(
@@ -591,8 +726,11 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
     expect(Object.keys(api).toSorted()).toStrictEqual([
       'baseUrl',
       'fileSuggestion',
+      'gaps',
       'health',
+      'listBranches',
       'listSuggestions',
+      'recordBranch',
       'state',
     ]);
     await api.health();
@@ -611,6 +749,18 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
       commands: [],
       sourceText: 'A document.',
     });
+    await api.listBranches();
+    await api.listBranches({ status: 'pending' });
+    await api.listBranches({ journeyId: UNKNOWN_ID, status: 'shared' });
+    await api.recordBranch({ client: 'claude-code', branchId: UNKNOWN_ID, commands: [] });
+    await api.recordBranch({
+      client: 'claude-desktop',
+      journeyId: UNKNOWN_ID,
+      authorRole: 'Ward nurse',
+      account: { text: 'An account.', stageId: UNKNOWN_ID },
+      commands: [],
+    });
+    await api.gaps(UNKNOWN_ID);
 
     expect(new Set(sent)).toStrictEqual(
       new Set([
@@ -618,8 +768,38 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
         'GET /api/state',
         'GET /api/suggestions',
         'POST /api/suggestions',
+        'GET /api/branches',
+        'POST /api/branches/record',
+        `GET /api/journeys/${UNKNOWN_ID}/gaps`,
       ]),
     );
+  });
+
+  it('cannot save, share, adjust or discard a branch: those routes refuse a client with no Origin, and the client has no request for them', async () => {
+    const recorded = await callChecked('record_branch', {
+      branchId: pendingAccountId(),
+      commands: BRANCH.commands,
+    });
+    const id = String(structuredOf(recorded).branchId);
+    const afterRecording = snapshotBranches(local.store);
+
+    for (const route of ['save', 'share', 'discard', 'undo', 'commands']) {
+      const answer = await postWithoutOrigin(
+        local,
+        `/api/branches/${id}/${route}`,
+        route === 'commands' ? { commands: [] } : {},
+      );
+      expect(answer.status, route).toBe(403);
+      expect(answer.body, route).toStrictEqual({
+        error: {
+          code: 'FORBIDDEN',
+          message: `Branches are saved, changed and shared in the app. Open ${local.url}/my-step.`,
+        },
+      });
+    }
+
+    expect(snapshotBranches(local.store)).toStrictEqual(afterRecording);
+    expect(local.store.getBranch(id)?.status).toBe('draft');
   });
 
   it('makes no other request through any tool, prompt or resource', async () => {
@@ -628,7 +808,8 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
       const url = new URL(
         typeof input === 'string' ? input : input instanceof URL ? input : input.url,
       );
-      sent.push(`${init?.method ?? 'GET'} ${url.pathname}`);
+      // A journey's id is part of the gaps path; the route is what counts.
+      sent.push(`${init?.method ?? 'GET'} ${url.pathname.replace(/\/[0-9A-Z]{26}\//, '/:id/')}`);
       return await fetch(input, init);
     };
     const watched = await connectClient(
@@ -658,7 +839,14 @@ describe('the MCP rule, part 1: the MCP server can only ask for four things', ()
 
     expect(sent.length).toBeGreaterThan(0);
     expect([...new Set(sent)].toSorted()).toStrictEqual(
-      ['GET /api/state', 'GET /api/suggestions', 'POST /api/suggestions'].toSorted(),
+      [
+        'GET /api/state',
+        'GET /api/suggestions',
+        'POST /api/suggestions',
+        'GET /api/branches',
+        'POST /api/branches/record',
+        'GET /api/journeys/:id/gaps',
+      ].toSorted(),
     );
   });
 });
@@ -757,6 +945,6 @@ describe("a tool's advertised schema", () => {
     });
     expect(
       TOOLS.filter((tool) => tool.advertisedSchema !== undefined).map((tool) => tool.name),
-    ).toStrictEqual(['suggest_changes']);
+    ).toStrictEqual(['suggest_changes', 'record_branch']);
   });
 });

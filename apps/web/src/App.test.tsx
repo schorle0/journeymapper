@@ -920,3 +920,92 @@ describe('App: history', () => {
     await flush();
   });
 });
+
+// --- The two pages (BRANCH-CONTRACT 6.7) -------------------------------------------------------
+
+describe('App: the grid and My step', () => {
+  /** The app opened on a path, with the store it was given. */
+  async function openAt(path: string) {
+    window.history.replaceState(null, '', path);
+    const store = createFakeStore(workspace);
+    const result = render(<App store={store} now={() => SEED_NOW} />);
+    await flush();
+    return { ...result, store };
+  }
+
+  function myStepHeading(): HTMLElement | null {
+    return screen.queryByRole('heading', { level: 1, name: 'My step' });
+  }
+
+  it('shows My step at /my-step, with or without a trailing slash, and starts the store', async () => {
+    for (const path of ['/my-step', '/my-step/']) {
+      const { store, unmount } = await openAt(path);
+      expect(myStepHeading()).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Blueprint canvas' })).not.toBeInTheDocument();
+      // My step's own top bar links back to the grid.
+      expect(screen.getByRole('link', { name: 'Working grid' })).toHaveAttribute(
+        'href',
+        expect.stringMatching(/^\/(\?|$)/),
+      );
+      expect(store.calls.start).toBe(1);
+      unmount();
+      expect(store.calls.stop).toBe(1);
+    }
+  });
+
+  it('shows the grid at / and at any other path', async () => {
+    for (const path of [`/${urlAt(1)}`, '/elsewhere', '/my-steps']) {
+      const { unmount } = await openAt(path);
+      expect(screen.getByRole('region', { name: 'Blueprint canvas' })).toBeInTheDocument();
+      expect(myStepHeading()).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('goes to My step from the grid’s link in place, and back to the grid with Back', async () => {
+    const { store } = await openAt(`/${urlAt(2)}`);
+    const user = userEvent.setup();
+    const link = within(screen.getByRole('banner')).getByRole('link', { name: 'My step' });
+    expect(link).toHaveAttribute('href', '/my-step');
+
+    await user.click(link);
+    await flush();
+
+    expect(window.location.pathname).toBe('/my-step');
+    expect(myStepHeading()).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Blueprint canvas' })).not.toBeInTheDocument();
+    // The same store, still running: nothing was loaded again.
+    expect(store.calls.start).toBe(1);
+    expect(store.calls.stop).toBe(0);
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/');
+    });
+    await flush();
+
+    expect(screen.getByRole('region', { name: 'Blueprint canvas' })).toBeInTheDocument();
+    expect(myStepHeading()).not.toBeInTheDocument();
+    // The grid opens where it was, from its URL.
+    expect(window.location.search).toBe(urlAt(2));
+  });
+
+  it('leaves a modified click to the browser', async () => {
+    await openAt(`/${urlAt(1)}`);
+    const link = within(screen.getByRole('banner')).getByRole('link', { name: 'My step' });
+
+    // A click with Ctrl (a new tab) isn't the app's to handle: the page stays. (jsdom can't open
+    // the tab, so the browser's own default is stopped once the app has had its turn.)
+    const stopNavigation = (event: Event) => {
+      event.preventDefault();
+    };
+    window.addEventListener('click', stopNavigation);
+    fireEvent.click(link, { ctrlKey: true });
+    window.removeEventListener('click', stopNavigation);
+
+    expect(window.location.pathname).toBe('/');
+    expect(myStepHeading()).not.toBeInTheDocument();
+  });
+});

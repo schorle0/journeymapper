@@ -1,0 +1,47 @@
+/* Level 3's `Branches and gaps` (BRANCH-CONTRACT 6.3): each gap's words, then a button per
+   branch behind it. Tokens only; nothing here moves. Text has at least 4.5:1 contrast. */
+.jm-panel-gaps,
+.jm-panel-gaps__branches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-panel-gaps__gap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-panel-gaps__gap + .jm-panel-gaps__gap {
+  padding-top: var(--jm-space-2);
+  border-top: 1px solid var(--jm-color-border);
+}
+
+.jm-panel-gaps__kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2);
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-panel-gaps__branches {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+/* The threshold reached: a small accent label with its words, never the colour alone. */
+.jm-panel-gaps__ready {
+  padding: 1px var(--jm-space-2);
+  border: 1px solid var(--jm-color-accent);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-accent-soft);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+}

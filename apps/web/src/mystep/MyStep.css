@@ -1,0 +1,572 @@
+/* My step (BRANCH-CONTRACT 6.2): a page of its own, mobile first. One column, read on a phone at
+   375 px with no sideways scroll; every button, link and field is at least 44 px tall. Calm greys
+   with the one accent, as on the grid; red only for what goes wrong and for discarding. */
+
+.jm-mystep {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--jm-color-bg);
+  color: var(--jm-color-text);
+  /* Long words, such as a pasted link in an account, wrap rather than widen the page. */
+  overflow-wrap: anywhere;
+}
+
+/* Programmatic focus lands on headings, lists and notes after an action: a ring for keyboard
+   users (from the base styles), none after a tap. */
+.jm-mystep [tabindex='-1']:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* --- Top bar ------------------------------------------------------------------------------- */
+
+.jm-mystep-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-3);
+  padding: var(--jm-space-1) var(--jm-space-4);
+  border-bottom: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+}
+
+.jm-mystep-bar__title {
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* --- The column ------------------------------------------------------------------------------ */
+
+.jm-mystep-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-5);
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--jm-space-4) var(--jm-space-4) var(--jm-space-6);
+}
+
+.jm-mystep-lead {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-mystep-intro {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-lg);
+  line-height: 1.5;
+}
+
+.jm-mystep-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-mystep-section__heading {
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.jm-mystep-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-mystep-group__heading {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-mystep-text,
+.jm-mystep-hint,
+.jm-mystep-problem {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  line-height: 1.5;
+}
+
+.jm-mystep-hint {
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+/* The words carry the problem; the rule only points at it. */
+.jm-mystep-problem {
+  padding-left: var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-off-target);
+}
+
+.jm-mystep-code {
+  padding: 1px var(--jm-space-1);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  font-family: var(--jm-font-mono);
+  font-size: 0.95em;
+}
+
+/* --- Touch targets, buttons and links -------------------------------------------------------- */
+
+/* Every control on the page: 44 px tall at least (WCAG 2.5.5, BRANCH-CONTRACT 6.2). */
+.jm-mystep-target {
+  min-height: 44px;
+}
+
+.jm-mystep-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: var(--jm-space-2) var(--jm-space-4);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+}
+
+.jm-mystep-button:hover:not(:disabled) {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-mystep-button--primary {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent);
+  color: var(--jm-color-on-accent);
+}
+
+.jm-mystep-button--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--jm-color-accent) 85%, black);
+}
+
+/* Discarding can't be undone: red words in a red outline, and the dialog asks first. */
+.jm-mystep-button--danger {
+  border-color: var(--jm-color-off-target);
+  color: var(--jm-color-off-target);
+}
+
+.jm-mystep-button:disabled {
+  border-color: var(--jm-color-border);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+.jm-mystep-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--jm-space-1);
+  color: var(--jm-color-accent);
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.jm-mystep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2);
+}
+
+/* --- Picking ---------------------------------------------------------------------------------- */
+
+.jm-mystep-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A journey, stage or role to pick: a whole row to tap, with its name and what it is. */
+.jm-mystep-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-1) var(--jm-space-3);
+  padding: var(--jm-space-2) var(--jm-space-4);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-lg);
+  text-decoration: none;
+}
+
+a.jm-mystep-choice:hover {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+}
+
+/* A journey with no version yet can't be picked: no outline of a control, just its words. */
+.jm-mystep-choice--static {
+  border-style: dashed;
+}
+
+.jm-mystep-choice__name {
+  font-weight: 600;
+}
+
+.jm-mystep-choice__meta {
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+.jm-mystep-picked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  padding: var(--jm-space-3) var(--jm-space-4);
+  border-left: 3px solid var(--jm-color-accent);
+  background: var(--jm-color-surface);
+}
+
+.jm-mystep-picked__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2) var(--jm-space-3);
+}
+
+.jm-mystep-picked__text {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+}
+
+.jm-mystep-picked__name {
+  font-weight: 600;
+}
+
+/* By stage or by role: two halves of one control, the pressed one filled. */
+.jm-mystep-toggle {
+  display: flex;
+  max-width: 420px;
+  border: 1px solid var(--jm-color-accent);
+  border-radius: var(--jm-radius-2);
+  overflow: hidden;
+}
+
+.jm-mystep-toggle__button {
+  flex: 1 1 0;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 0;
+  background: var(--jm-color-surface);
+  color: var(--jm-color-accent);
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jm-mystep-toggle__button + .jm-mystep-toggle__button {
+  border-left: 1px solid var(--jm-color-accent);
+}
+
+.jm-mystep-toggle__button[aria-pressed='true'] {
+  background: var(--jm-color-accent);
+  color: var(--jm-color-on-accent);
+}
+
+/* Inside the clipped toggle, the ring sits within the button. */
+.jm-mystep-toggle__button:focus-visible {
+  outline-offset: -4px;
+}
+
+.jm-mystep-toggle__button[aria-pressed='true']:focus-visible {
+  outline-color: var(--jm-color-on-accent);
+}
+
+/* --- The brief -------------------------------------------------------------------------------- */
+
+.jm-mystep-list,
+.jm-mystep-steps,
+.jm-mystep-lines {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  line-height: 1.5;
+}
+
+.jm-mystep-list,
+.jm-mystep-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  padding-left: var(--jm-space-5);
+}
+
+.jm-mystep-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.jm-mystep-step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+}
+
+.jm-mystep-step--escalation {
+  display: block;
+}
+
+.jm-mystep-step__title {
+  font-weight: 600;
+}
+
+.jm-mystep-step__meta {
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+/* --- Tell us how it really works -------------------------------------------------------------- */
+
+.jm-mystep-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+}
+
+.jm-mystep-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-mystep-field__label {
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-mystep-field__control {
+  width: 100%;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  /* 16 px, so a phone doesn't zoom the page when the field takes focus. */
+  font-size: var(--jm-text-lg);
+}
+
+.jm-mystep-field__control--long {
+  min-height: 12em;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.jm-mystep-field__control[aria-invalid='true'] {
+  border: 2px solid var(--jm-color-off-target);
+}
+
+.jm-mystep-field__problem {
+  margin: 0;
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  color: var(--jm-color-off-target);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+/* --- Messages: the note tone and the error tone, as in the shell's status area ---------------- */
+
+/* The regions stay in the page while empty, taking no room, so what arrives in them is read out. */
+.jm-mystep-messages {
+  display: flex;
+  flex-direction: column;
+}
+
+.jm-mystep-messages__region:not(:empty) + .jm-mystep-messages__region:not(:empty) {
+  margin-top: var(--jm-space-2);
+}
+
+.jm-mystep-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2) var(--jm-space-3);
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border-left: 3px solid var(--jm-color-off-target);
+  background: var(--jm-color-surface);
+}
+
+.jm-mystep-message__icon {
+  flex: none;
+  color: var(--jm-color-off-target);
+}
+
+.jm-mystep-message--note {
+  border-left-color: var(--jm-color-accent);
+}
+
+.jm-mystep-message--note .jm-mystep-message__icon {
+  color: var(--jm-color-accent);
+}
+
+.jm-mystep-message__text {
+  flex: 1 1 12em;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  line-height: 1.5;
+}
+
+.jm-mystep-message__dismiss {
+  flex: none;
+  padding: 0 var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jm-mystep-message__dismiss:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+/* --- My branches ------------------------------------------------------------------------------ */
+
+.jm-mystep-branches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-mystep-branch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  padding: var(--jm-space-3) var(--jm-space-4);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+}
+
+.jm-mystep-branch__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+}
+
+.jm-mystep-branch__date {
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+.jm-mystep-branch__about {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-mystep-branch__text,
+.jm-mystep-said__text {
+  margin: 0;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-border);
+  font-size: var(--jm-text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* The status is a word; the badge only frames it. */
+.jm-mystep-status {
+  padding: 2px var(--jm-space-2);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+.jm-mystep-status--shared {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+  color: var(--jm-color-accent);
+}
+
+/* --- The preview ------------------------------------------------------------------------------ */
+
+.jm-mystep-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  padding-top: var(--jm-space-3);
+  border-top: 1px solid var(--jm-color-border);
+}
+
+.jm-mystep-preview__heading {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-mystep-preview__subheading {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+}
+
+/* The canvas fills its box, so the box needs a size of its own. It is shorter than the screen,
+   so the page can still be scrolled past it: on the canvas a finger pans the stage. */
+.jm-mystep-preview__canvas {
+  position: relative;
+  height: clamp(280px, 60vh, 560px);
+  /* Out to the branch's own edges: a phone has no width to spare for the stage. */
+  margin-inline: calc(-1 * var(--jm-space-4));
+  border-block: 1px solid var(--jm-color-border-strong);
+  overflow: hidden;
+}
+
+/* A list item, so the browser keeps the disclosure triangle; the padding makes it 44 px tall. */
+.jm-mystep-said__summary {
+  display: list-item;
+  padding-block: 10px;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+/* --- The confirmation dialog, while My step is open --------------------------------------- */
+
+/* The dialog is drawn into the page's body, outside My step, so these reach it through :has(). Its
+   buttons are 44 px tall here like the rest of the page. */
+body:has(.jm-mystep) .jm-dialog .jm-panel-button {
+  min-height: 44px;
+  font-size: var(--jm-text-lg);
+}
+
+/* Releasing and sharing delete nothing: their confirm button takes the accent, not red. */
+body:has(.jm-mystep[data-confirm='release']) .jm-dialog .jm-panel-button--danger,
+body:has(.jm-mystep[data-confirm='share']) .jm-dialog .jm-panel-button--danger {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent);
+}

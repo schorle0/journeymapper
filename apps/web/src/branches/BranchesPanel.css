@@ -1,0 +1,183 @@
+/* The Branches panel (BRANCH-CONTRACT 6.3). It stands in the side panel's place, so it has the
+   side panel's width and look (APP-CONTRACT 9.1, 6.2) and scrolls on its own. Colours, spacing
+   and type are tokens only; nothing here moves, so there is nothing for prefers-reduced-motion to
+   turn off. The base styles give everything focusable a visible ring. Text on every surface here
+   has at least 4.5:1 contrast. */
+.jm-branches {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  width: 360px;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--jm-space-4);
+  border-left: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+}
+
+/* The panel scrolls rather than squashing what is in it. */
+.jm-branches > * {
+  flex: none;
+}
+
+.jm-branches__title {
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+/* --- The tabs --------------------------------------------------------------------------------- */
+
+.jm-branches__tabs {
+  display: flex;
+  gap: var(--jm-space-1);
+  border-bottom: 1px solid var(--jm-color-border-strong);
+}
+
+/* The selected tab carries an accent rule and bold text, and says so with aria-selected, so the
+   colour never carries it alone. Each tab is at least 44 px tall. */
+.jm-branches__tab {
+  min-height: 44px;
+  margin-bottom: -1px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--jm-radius-1) var(--jm-radius-1) 0 0;
+  background: none;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+  cursor: pointer;
+}
+
+.jm-branches__tab:hover {
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text);
+}
+
+.jm-branches__tab[aria-selected='true'] {
+  border-bottom-color: var(--jm-color-accent);
+  color: var(--jm-color-text);
+  font-weight: 600;
+}
+
+.jm-branches__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+}
+
+.jm-branches__panel[hidden] {
+  display: none;
+}
+
+/* --- Lists ------------------------------------------------------------------------------------ */
+
+.jm-branches__group,
+.jm-branches__stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-branches__heading {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-branches__subheading {
+  margin: var(--jm-space-1) 0 0;
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-branches__note {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-branches__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A branch or a gap: a button at least 44 px tall, its title above its details. */
+.jm-branch-item,
+.jm-gap-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jm-space-1);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-branch-item:hover,
+.jm-gap-item:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+/* The branch on the grid: the accent's border and soft background, said in words by
+   aria-current. */
+.jm-branch-item[aria-current='true'] {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-branch-item__title,
+.jm-gap-item__title {
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-branch-item__meta,
+.jm-gap-item__kind,
+.jm-gap-item__roles {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--jm-space-2);
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-gap-item__kind {
+  color: var(--jm-color-text);
+}
+
+/* A dot between the details; the second declaration gives it an empty text alternative where
+   that is supported. */
+.jm-branch-item__meta > span + span::before {
+  content: '·';
+  content: '·' / '';
+  margin-right: var(--jm-space-2);
+}
+
+/* The threshold reached: a small accent label with its words, never the colour alone. */
+.jm-gap-item__ready {
+  padding: 1px var(--jm-space-2);
+  border: 1px solid var(--jm-color-accent);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-accent-soft);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+}

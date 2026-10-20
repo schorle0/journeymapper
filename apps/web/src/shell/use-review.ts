@@ -15,6 +15,7 @@ import { goTo, reconcile, setViewport } from '../view';
 import type { ViewState } from '../view';
 import { parseSuggestion } from '../view/url';
 import { useUrlSync } from './use-url-sync';
+import type { UrlBranchSync } from './use-url-sync';
 import { useView } from './use-view';
 import type { SetView } from './use-view';
 import { acceptedText, ALREADY_HANDLED_TEXT, HANDLED_ELSEWHERE_TEXT, REJECTED_TEXT } from './words';
@@ -79,6 +80,14 @@ export interface ReviewOptions {
   report: Report;
   /** The canvas area, measured to fit the preview once the banner is in place. */
   main: RefObject<HTMLElement | null>;
+  /**
+   * What the canvas shows instead of the workspace while a branch is on the grid
+   * (BRANCH-CONTRACT 6.6): the view runs against it as it does against a preview. A branch and a
+   * review are never open together.
+   */
+  alternate?: WorkspaceState | null;
+  /** The branch on the grid, for the URL; none by default. */
+  branchUrl?: UrlBranchSync;
 }
 
 export interface ReviewHandle {
@@ -86,9 +95,15 @@ export interface ReviewHandle {
   view: ViewState | null;
   setView: SetView;
   start: (viewport: { width: number; height: number }) => void;
-  /** What the canvas, the breadcrumb and export show: the preview's workspace while reviewing. */
+  /**
+   * What the canvas, the breadcrumb and export show: the preview's workspace while reviewing, the
+   * branch's while one is on the grid.
+   */
   shown: WorkspaceState;
-  /** The freshest of `shown`, for work that runs after a change: the store's state outside a review. */
+  /**
+   * The freshest of `shown`, for work that runs after a change: the store's state outside a
+   * review or a branch.
+   */
   shownState: () => WorkspaceState;
   /** Whether a suggestion is being reviewed: the canvas is read-only and undo waits. */
   reviewing: boolean;
@@ -195,6 +210,8 @@ export function useReview({
   suggestions,
   report,
   main,
+  alternate = null,
+  branchUrl,
 }: ReviewOptions): ReviewHandle {
   const [panel, setPanel] = useState<PanelState>(() => ({
     open: false,
@@ -235,12 +252,12 @@ export function useReview({
   }, [preview, hovered]);
 
   const display = open === null ? null : (preview?.display ?? null);
-  const shown = display ?? state;
+  const shown = display ?? alternate ?? state;
   const { view, setView, start } = useView(shown);
 
   /** The freshest state the server holds, for work that runs after a request. */
   const currentState = (): WorkspaceState => store.get().state ?? state;
-  const shownState = (): WorkspaceState => display ?? currentState();
+  const shownState = (): WorkspaceState => display ?? alternate ?? currentState();
 
   // The latest view, for work that finishes after a request.
   const latest = useRef({ view, panel });
@@ -417,20 +434,26 @@ export function useReview({
 
   // --- The URL ---
 
-  useUrlSync(view, setView, shownState, {
-    suggestionId: open?.suggestion.id ?? null,
-    leave: () => {
-      // Back or Forward left the review: the view goes where the entry says, not back.
-      setPanel((before) => ({
-        ...before,
-        review: null,
-        linked: null,
-        focus: focusOn(before, 'inbox'),
-        fitted: null,
-      }));
-      return currentState();
+  useUrlSync(
+    view,
+    setView,
+    shownState,
+    {
+      suggestionId: open?.suggestion.id ?? null,
+      leave: () => {
+        // Back or Forward left the review: the view goes where the entry says, not back.
+        setPanel((before) => ({
+          ...before,
+          review: null,
+          linked: null,
+          focus: focusOn(before, 'inbox'),
+          fitted: null,
+        }));
+        return currentState();
+      },
     },
-  });
+    branchUrl,
+  );
 
   // --- Focus and fit, once a change is on screen ---
 

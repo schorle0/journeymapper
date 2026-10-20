@@ -13,6 +13,7 @@ import type {
 } from '@journeymapper/model';
 
 import type { ExpandedCardHistory } from '../details';
+import type { PanelGaps } from './BranchesAndGaps';
 import { CellPanel } from './CellPanel';
 import { PanelTitle } from './controls';
 import { ElementPanel } from './ElementPanel';
@@ -43,6 +44,12 @@ export interface SidePanelProps {
   editRequest: number;
   newId: () => Id;
   actor: Actor;
+  /**
+   * At level 3, the gaps on the journey's official version and a way to show the branches behind
+   * them (BRANCH-CONTRACT 6.3): the element panel lists those on its element under `Branches and
+   * gaps`. Left out elsewhere.
+   */
+  gaps?: PanelGaps;
 }
 
 /**
@@ -117,10 +124,19 @@ interface ShownProps extends PanelActions {
   shownKey: string;
   history: ExpandedCardHistory;
   editRequest: number;
+  gaps: PanelGaps | undefined;
 }
 
 /** The panel for what was resolved. A new key starts fresh forms. */
-function Shown({ journey, resolved, shownKey, history, editRequest, ...actions }: ShownProps) {
+function Shown({
+  journey,
+  resolved,
+  shownKey,
+  history,
+  editRequest,
+  gaps,
+  ...actions
+}: ShownProps) {
   const { draft, records } = journey;
   switch (resolved.kind) {
     case 'element':
@@ -132,6 +148,7 @@ function Shown({ journey, resolved, shownKey, history, editRequest, ...actions }
           records={records}
           history={history}
           editRequest={editRequest}
+          gaps={gaps}
           {...actions}
         />
       );
@@ -179,6 +196,7 @@ export function SidePanel({
   editRequest,
   newId,
   actor,
+  gaps,
 }: SidePanelProps) {
   const shownId = panelJourneyId(selection, journeyId);
   const journey = shownId === null ? undefined : state.journeys[shownId];
@@ -208,6 +226,7 @@ export function SidePanel({
           shownKey={shownKey}
           history={history}
           editRequest={editRequest}
+          gaps={gaps}
           send={send}
           newId={newId}
           now={now}

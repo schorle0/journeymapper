@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ExpandedCardHistory } from '../details';
 import { endTransition, goTo } from '../view';
 import type { Camera, Focus, Level, ViewState } from '../view';
-import { Canvas } from './Canvas';
+import { Canvas, CANVAS_LABEL } from './Canvas';
 import type { CanvasSendResult } from './Canvas';
 import { prefixedDomId, sameEntity } from './dom-ids';
 import { classNames } from './levels/roving';
@@ -171,7 +171,8 @@ interface PaneProps {
 
 /**
  * A region named by its heading, holding a read-only canvas with the branch's marks. Every DOM id
- * in it starts with the pane's prefix.
+ * in it starts with the pane's prefix, and the canvas's own region is named after the heading too
+ * ("Blueprint canvas, Version 1"), so the two canvases' regions don't share a name.
  */
 function Pane({ heading, idPrefix, state, marks, view, setView, now, expandedHistory }: PaneProps) {
   const headingId = prefixedDomId(idPrefix, useId());
@@ -195,6 +196,7 @@ function Pane({ heading, idPrefix, state, marks, view, setView, now, expandedHis
           marks={marks}
           marksContext="branch"
           idPrefix={idPrefix}
+          label={`${CANVAS_LABEL}, ${heading}`}
         />
       </div>
     </section>

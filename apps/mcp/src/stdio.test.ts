@@ -11,7 +11,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { LOOPBACK_ONLY_MESSAGE } from './config.js';
 import { MCP_SERVER_VERSION } from './server.js';
-import { readCommandsFixture, readFixture, snapshotStore, startSeededServer } from './testing.js';
+import {
+  readCommandsFixture,
+  readFixture,
+  snapshotBranches,
+  snapshotStore,
+  startSeededServer,
+} from './testing.js';
 import type { SeededServer } from './testing.js';
 
 // The stdio entry (MCP-CONTRACT 7.1, 7.2), run as its own process the way Claude Code starts
@@ -392,6 +398,80 @@ describe('the built entry', () => {
       await vi.waitFor(() => {
         expect(stderr).toContain(`journeymapper MCP server, using ${local.url}${NEWLINE}`);
       });
+    } finally {
+      await client.close();
+    }
+  }, 60_000);
+
+  it("records the nurse account's branch against the seed's pending account over stdio, as claude-code", async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BUILT_ENTRY, '--server', local.url],
+      stderr: 'pipe',
+    });
+    const client = new Client({ name: 'claude-code', version: '1.0.0' });
+    const pendingId = local.seed.branchIds['pending-account'];
+    const frailtyId = local.seed.journeyIds.frailty;
+    const fixture = readCommandsFixture('account-branch-commands.json');
+    const before = snapshotStore(local.store);
+    const branchesBefore = snapshotBranches(local.store);
+
+    try {
+      await client.connect(transport);
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toStrictEqual(
+        expect.arrayContaining(['list_pending_accounts', 'record_branch', 'list_gaps']),
+      );
+
+      // Claude's part, as the structure_account prompt asks: list the accounts, read the
+      // journey's official version, then record one branch for the account.
+      const listed = await client.callTool({ name: 'list_pending_accounts', arguments: {} });
+      expect(listed.isError, JSON.stringify(listed.content)).toBeFalsy();
+      expect(listed.structuredContent).toMatchObject({
+        accounts: [
+          { branchId: pendingId, journeyId: frailtyId, authorRole: 'Carer support worker' },
+        ],
+      });
+      const official = await client.callTool({
+        name: 'get_blueprint_context',
+        arguments: { depth: 2, journeyId: frailtyId, version: 'official' },
+      });
+      expect(official.isError, JSON.stringify(official.content)).toBeFalsy();
+      expect(official.structuredContent).toMatchObject({ depth: 2, version: 'official' });
+
+      const result = await client.callTool({
+        name: 'record_branch',
+        arguments: { branchId: pendingId, commands: fixture.commands },
+      });
+
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        branchId: pendingId,
+        journeyId: frailtyId,
+        status: 'draft',
+        reviewUrl: `${local.url}/my-step?branch=${pendingId ?? ''}`,
+      });
+      const lines = (result.structuredContent as { lines: unknown[] }).lines;
+      expect(lines).toHaveLength(5);
+
+      const stored = local.store.getBranch(pendingId ?? '');
+      expect(stored).toMatchObject({ status: 'draft', authorRole: 'Carer support worker' });
+      expect(stored?.commands).toHaveLength(5);
+      const added = stored?.commands[0];
+      expect(
+        added?.type === 'addElement' ? added.element.freshness.verifiedBy : undefined,
+      ).toStrictEqual({
+        kind: 'assistant',
+        client: 'claude-code',
+      });
+      // Recording wrote the branches table only: the log and the state, with every version,
+      // are as they were, and so is every other branch.
+      expect(snapshotStore(local.store)).toStrictEqual(before);
+      const after = snapshotBranches(local.store);
+      expect(after.rev).toBe(branchesBefore.rev + 1);
+      expect(after.branches.filter((branch) => branch.id !== pendingId)).toStrictEqual(
+        branchesBefore.branches.filter((branch) => branch.id !== pendingId),
+      );
     } finally {
       await client.close();
     }

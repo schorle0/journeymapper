@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 
-import type { WorkspaceState } from '@journeymapper/model';
+import { newId } from '@journeymapper/model';
+import type { Branch, Id, WorkspaceState } from '@journeymapper/model';
 import { BlueprintStore, loadSeed, startServer } from '@journeymapper/server';
 import type { LoadedSeed } from '@journeymapper/server';
 import { Client } from '@modelcontextprotocol/client';
@@ -121,6 +123,9 @@ export function fakeApi(overrides: Partial<LocalApi> = {}): LocalApi {
     state: overrides.state ?? unreachable,
     listSuggestions: overrides.listSuggestions ?? unreachable,
     fileSuggestion: overrides.fileSuggestion ?? unreachable,
+    listBranches: overrides.listBranches ?? unreachable,
+    recordBranch: overrides.recordBranch ?? unreachable,
+    gaps: overrides.gaps ?? unreachable,
   };
 }
 
@@ -135,6 +140,112 @@ export function snapshotStore(store: BlueprintStore): StoreSnapshot {
   return {
     lastSeq: store.readLog().at(-1)?.seq ?? 0,
     state: structuredClone(store.state()),
+  };
+}
+
+/** An answer from the local server, read as JSON. */
+export interface PostedAnswer {
+  status: number;
+  body: unknown;
+}
+
+/**
+ * POSTs `body` as JSON to `path` on the seeded server with `headers`. It uses `node:http`
+ * rather than `fetch`, because `api.ts` is the only file in `apps/mcp/src` that calls `fetch`
+ * (MCP-CONTRACT section 6, part 1), and this helper stands in for the app, not for the MCP server.
+ */
+function postJson(
+  local: SeededServer,
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+): Promise<PostedAnswer> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const request = httpRequest(
+      new URL(path, local.url),
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          ...headers,
+        },
+      },
+      (response) => {
+        let text = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          text += chunk;
+        });
+        response.on('end', () => {
+          try {
+            resolve({ status: response.statusCode ?? 0, body: JSON.parse(text) as unknown });
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        });
+      },
+    );
+    request.on('error', reject);
+    request.end(payload);
+  });
+}
+
+/**
+ * POSTs `body` to `path` on the seeded server the way the app does, with the server's own
+ * `Origin`: the one thing the MCP server's client never sends. Tests use it to do what a person
+ * does in the app (save an account, create a journey) and to show what Claude can't do.
+ */
+export function postAsApp(local: SeededServer, path: string, body: unknown): Promise<PostedAnswer> {
+  return postJson(local, path, body, { Origin: local.url });
+}
+
+/**
+ * POSTs to `path` with no `Origin` at all, as the MCP server's client would if it could ask: the
+ * branch routes that save, share, adjust and discard refuse it.
+ */
+export function postWithoutOrigin(
+  local: SeededServer,
+  path: string,
+  body: unknown = {},
+): Promise<PostedAnswer> {
+  return postJson(local, path, body, {});
+}
+
+/**
+ * Creates an empty journey, without a version, in the seed's service, the way the app does: a
+ * `createJourney` command posted to `POST /api/commands`. Returns the journey's id. It changes
+ * the blueprint, so call it before taking a snapshot.
+ */
+export async function createJourneyThroughApi(local: SeededServer, name: string): Promise<Id> {
+  const id = newId();
+  const answer = await postAsApp(local, '/api/commands', {
+    journeyId: null,
+    commands: [{ type: 'createJourney', journey: { id, serviceId: local.seed.serviceId, name } }],
+  });
+  if (answer.status !== 200) {
+    throw new Error(
+      `Creating the journey failed (HTTP ${answer.status}): ${JSON.stringify(answer.body)}`,
+    );
+  }
+  return id;
+}
+
+/** The branches table: its rev and every row, to show what a call changed in it. */
+export interface BranchesSnapshot {
+  rev: number;
+  branches: Branch[];
+}
+
+/**
+ * Takes a deep copy of the branches table (BRANCH-CONTRACT 5): `record_branch` moves only this,
+ * and every other tool leaves it as it was.
+ */
+export function snapshotBranches(store: BlueprintStore): BranchesSnapshot {
+  return {
+    rev: store.branchesRev(),
+    branches: structuredClone(store.listBranches()),
   };
 }
 

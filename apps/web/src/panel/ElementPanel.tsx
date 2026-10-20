@@ -26,6 +26,8 @@ import {
   TextAreaField,
   TextField,
 } from './controls';
+import { BranchesAndGaps } from './BranchesAndGaps';
+import type { PanelGaps } from './BranchesAndGaps';
 import { LinkEditor } from './LinkEditor';
 import type { PanelActions } from './types';
 import { useEdits } from './use-edits';
@@ -40,6 +42,8 @@ export interface ElementPanelProps extends PanelActions {
   history: ExpandedCardHistory;
   /** Increases when the canvas asks to edit; the title field takes focus. */
   editRequest: number;
+  /** At level 3, the gaps on the journey's official version (BRANCH-CONTRACT 6.3). */
+  gaps?: PanelGaps;
 }
 
 /** The text fields of the element form. A type alias, so it counts as a record of strings. */
@@ -80,6 +84,7 @@ export function ElementPanel({
   records,
   history,
   editRequest,
+  gaps,
   send,
   newId,
   now,
@@ -228,6 +233,8 @@ export function ElementPanel({
           <OutcomeList outcomes={outcomes} metrics={records.metrics} />
         </PanelSection>
       )}
+
+      {gaps !== undefined && <BranchesAndGaps elementId={element.id} {...gaps} />}
 
       <PanelSection title="History">
         <HistoryList

@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createLocalApi, networkMessage, REQUEST_TIMEOUT_MS } from './api.js';
-import type { FileSuggestionRequest, LocalApi } from './api.js';
+import type { FileSuggestionRequest, LocalApi, RecordBranchRequest } from './api.js';
 
-// The API client (MCP-CONTRACT 7.3 and section 6, part 1): exactly four requests, JSON, no
-// Origin, a timeout, and plain errors instead of throws.
+// The API client (MCP-CONTRACT 7.3 and section 6, part 1; BRANCH-CONTRACT 5): exactly seven
+// requests, JSON, no Origin, a timeout, and plain errors instead of throws.
 
 const BASE = 'http://127.0.0.1:4280';
 const JOURNEY = '01JABCDEFGHJKMNPQRSTVWXYZ0';
@@ -58,21 +58,39 @@ const FILE_BODY: FileSuggestionRequest = {
   sourceText: 'A short account.',
 };
 
+const RECORD_BODY: RecordBranchRequest = {
+  client: 'claude-code',
+  branchId: '01JABCDEFGHJKMNPQRSTVWXYZ2',
+  commands: [{ type: 'addStage', stage: { id: '$assess', name: 'Assess' } }],
+};
+
 /** Calls every request the client knows, once. */
 async function callEverything(api: LocalApi): Promise<void> {
   await api.health();
   await api.state();
   await api.listSuggestions();
   await api.fileSuggestion(FILE_BODY);
+  await api.listBranches();
+  await api.recordBranch(RECORD_BODY);
+  await api.gaps(JOURNEY);
 }
 
 describe('createLocalApi requests', () => {
-  it('knows exactly four requests, and nothing else', async () => {
+  it('knows exactly seven requests, and nothing else', async () => {
     const { fetch, sent } = recordingFetch();
     const api = createLocalApi(BASE, fetch);
 
     expect(Object.keys(api).toSorted()).toStrictEqual(
-      ['baseUrl', 'fileSuggestion', 'health', 'listSuggestions', 'state'].toSorted(),
+      [
+        'baseUrl',
+        'fileSuggestion',
+        'gaps',
+        'health',
+        'listBranches',
+        'listSuggestions',
+        'recordBranch',
+        'state',
+      ].toSorted(),
     );
     await callEverything(api);
 
@@ -81,6 +99,9 @@ describe('createLocalApi requests', () => {
       `GET ${BASE}/api/state`,
       `GET ${BASE}/api/suggestions`,
       `POST ${BASE}/api/suggestions`,
+      `GET ${BASE}/api/branches`,
+      `POST ${BASE}/api/branches/record`,
+      `GET ${BASE}/api/journeys/${JOURNEY}/gaps`,
     ]);
     expect(api.baseUrl).toBe(BASE);
   });
@@ -91,6 +112,8 @@ describe('createLocalApi requests', () => {
     await api.health();
     await api.state();
     await api.listSuggestions();
+    await api.listBranches();
+    await api.gaps(JOURNEY);
     for (const request of sent) {
       expect(request.method).toBe('GET');
       expect(request.body).toBeUndefined();
@@ -110,6 +133,71 @@ describe('createLocalApi requests', () => {
       `${BASE}/api/suggestions?journeyId=${JOURNEY}`,
       `${BASE}/api/suggestions?status=accepted&journeyId=${JOURNEY}`,
       `${BASE}/api/suggestions`,
+    ]);
+  });
+
+  it('puts the branch filters in the query', async () => {
+    const { fetch, sent } = recordingFetch();
+    const api = createLocalApi(BASE, fetch);
+    await api.listBranches({ status: 'pending' });
+    await api.listBranches({ journeyId: JOURNEY });
+    await api.listBranches({ status: 'shared', journeyId: JOURNEY });
+    await api.listBranches({});
+    expect(sent.map((request) => request.url)).toStrictEqual([
+      `${BASE}/api/branches?status=pending`,
+      `${BASE}/api/branches?journeyId=${JOURNEY}`,
+      `${BASE}/api/branches?status=shared&journeyId=${JOURNEY}`,
+      `${BASE}/api/branches`,
+    ]);
+  });
+
+  it('records a branch as a JSON POST with exactly the body given, for either form', async () => {
+    const answer = {
+      branch: { id: 'B' },
+      ids: { $assess: '01JABCDEFGHJKMNPQRSTVWXYZ1' },
+      lines: ["Add the stage 'Assess'"],
+      reviewUrl: `${BASE}/my-step?branch=B`,
+    };
+    const { fetch, sent } = recordingFetch(() => json(200, answer));
+    const api = createLocalApi(BASE, fetch);
+    const told: RecordBranchRequest = {
+      client: 'claude-desktop',
+      journeyId: JOURNEY,
+      authorRole: 'Ward nurse',
+      account: { text: 'We phone the family the day before.', stageId: JOURNEY },
+      commands: RECORD_BODY.commands,
+    };
+
+    const first = await api.recordBranch(RECORD_BODY);
+    const second = await api.recordBranch(told);
+
+    expect(first).toStrictEqual({ ok: true, value: answer });
+    expect(second).toStrictEqual({ ok: true, value: answer });
+    expect(sent.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
+      `POST ${BASE}/api/branches/record`,
+      `POST ${BASE}/api/branches/record`,
+    ]);
+    for (const request of sent) {
+      expect(request.headers).toStrictEqual({
+        accept: 'application/json',
+        'content-type': 'application/json',
+      });
+    }
+    expect(JSON.parse(sent[0]?.body ?? '')).toStrictEqual(RECORD_BODY);
+    expect(JSON.parse(sent[1]?.body ?? '')).toStrictEqual(told);
+  });
+
+  it('asks for the gaps of the journey it is given, escaping the id', async () => {
+    const { fetch, sent } = recordingFetch(() => json(200, { versionId: null, gaps: [] }));
+    const api = createLocalApi(BASE, fetch);
+
+    const result = await api.gaps(JOURNEY);
+    await api.gaps('a/b?c');
+
+    expect(result).toStrictEqual({ ok: true, value: { versionId: null, gaps: [] } });
+    expect(sent.map((request) => request.url)).toStrictEqual([
+      `${BASE}/api/journeys/${JOURNEY}/gaps`,
+      `${BASE}/api/journeys/a%2Fb%3Fc/gaps`,
     ]);
   });
 
@@ -146,7 +234,8 @@ describe('createLocalApi requests', () => {
     const api = createLocalApi(BASE, fetch);
     await callEverything(api);
     await api.listSuggestions({ status: 'pending', journeyId: JOURNEY });
-    expect(sent).toHaveLength(5);
+    await api.listBranches({ status: 'pending', journeyId: JOURNEY });
+    expect(sent).toHaveLength(9);
     for (const request of sent) {
       expect(Object.keys(request.headers)).not.toContain('origin');
     }
@@ -195,11 +284,15 @@ describe('createLocalApi against a real loopback server', () => {
       'GET /api/state',
       'GET /api/suggestions',
       'POST /api/suggestions',
+      'GET /api/branches',
+      'POST /api/branches/record',
+      `GET /api/journeys/${JOURNEY}/gaps`,
     ]);
     for (const { headers } of seen) {
       expect(headers.origin).toBeUndefined();
     }
     expect(seen[3]?.headers['content-type']).toBe('application/json');
+    expect(seen[5]?.headers['content-type']).toBe('application/json');
   });
 });
 
@@ -222,6 +315,9 @@ describe('createLocalApi errors', () => {
     expect(await api.state()).toStrictEqual(network);
     expect(await api.listSuggestions()).toStrictEqual(network);
     expect(await api.fileSuggestion(FILE_BODY)).toStrictEqual(network);
+    expect(await api.listBranches()).toStrictEqual(network);
+    expect(await api.recordBranch(RECORD_BODY)).toStrictEqual(network);
+    expect(await api.gaps(JOURNEY)).toStrictEqual(network);
   });
 
   it('gives NETWORK when fetch throws instead of rejecting', async () => {
@@ -336,6 +432,35 @@ describe('createLocalApi errors', () => {
         status: 422,
         code: 'INVALID_SUGGESTION',
         message: 'The suggestion has 2 problems, so nothing was filed. Fix them and send it again.',
+        issues,
+      },
+    });
+  });
+
+  it("passes the server's branch issues through as they are", async () => {
+    const issues = [
+      {
+        index: 0,
+        path: 'element.stageId',
+        code: 'UNKNOWN_PLACEHOLDER',
+        message: 'Command 1 (addElement "Check"), element.stageId: "$return" isn\'t defined.',
+      },
+    ];
+    const { fetch } = recordingFetch(() =>
+      json(422, {
+        error: {
+          code: 'INVALID_BRANCH',
+          message: 'The branch has 1 problem, so nothing was recorded. Fix it and send it again.',
+          issues,
+        },
+      }),
+    );
+    expect(await createLocalApi(BASE, fetch).recordBranch(RECORD_BODY)).toStrictEqual({
+      ok: false,
+      error: {
+        status: 422,
+        code: 'INVALID_BRANCH',
+        message: 'The branch has 1 problem, so nothing was recorded. Fix it and send it again.',
         issues,
       },
     });

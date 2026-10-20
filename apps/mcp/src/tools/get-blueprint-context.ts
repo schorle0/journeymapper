@@ -1,12 +1,22 @@
-import { blueprintContext, IdSchema } from '@journeymapper/model';
-import type { BlueprintContext, ContextFocus } from '@journeymapper/model';
+import { blueprintContext, IdSchema, officialVersion } from '@journeymapper/model';
+import type {
+  BlueprintContext,
+  BlueprintContextInput,
+  ContextFocus,
+  Id,
+  JourneySnapshot,
+  WorkspaceState,
+} from '@journeymapper/model';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
 import { apiErrorResult, toolError, toolResult } from '../format.js';
 import type { ToolDefinition } from './index.js';
 
-// `get_blueprint_context` (MCP-CONTRACT 7.5): the blueprint as plain JSON, from the model's
-// `blueprintContext` with the MCP process's clock, at the depth Claude asks for. It only reads.
+// `get_blueprint_context` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5): the blueprint as plain JSON, from
+// the model's `blueprintContext` with the MCP process's clock, at the depth Claude asks for. It
+// reads the journey's draft, or with `version: 'official'` its official version, which is what a
+// branch is written against (B49). It only reads.
 
 const inputSchema = z.strictObject({
   depth: z
@@ -49,10 +59,24 @@ const inputSchema = z.strictObject({
         'that element, and a journey all of them. Links stay when at least one end is kept.',
     ),
   version: z
-    .literal('draft')
+    .enum(['draft', 'official'], { error: 'must be draft or official' })
     .default('draft')
-    .describe('Which version to read. Only the draft can be read so far, so leave this out.'),
+    .describe(
+      'Which version of the journey to read. draft (the default) is the working blueprint ' +
+        "people edit. official is the journey's official version, as it was released: read it " +
+        'before you record a branch, because a branch is written against it and takes its ids ' +
+        'from it. A journey with no official version answers that it has none. At depth 0 the ' +
+        'version makes no difference.',
+    ),
 });
+
+/** The error when a journey has no official version to read (the code is `NO_VERSION`). */
+export function noVersionMessage(journeyName: string): string {
+  return (
+    `"${journeyName}" has no official version yet. ` +
+    'Ask the person to release version 1 in My step.'
+  );
+}
 
 /** Counts a noun in plain words: `1 stage`, `5 stages`. */
 function counted(count: number, noun: string): string {
@@ -94,9 +118,14 @@ function focusNote(context: BlueprintContext, focus: ContextFocus | undefined): 
 /**
  * The sentence before the result: `The service overview: 2 services.` at depth 0, otherwise
  * `'Hospital discharge' at depth 2: 5 stages, 6 lanes, 27 elements.`, counting what the context
- * includes, then the focus if there was one.
+ * includes, then the focus if there was one. For an official version, `officialNumber` adds it:
+ * `'Hospital discharge' at depth 2, official version 1: 5 stages, ...`.
  */
-export function contextSentence(context: BlueprintContext, focus?: ContextFocus): string {
+export function contextSentence(
+  context: BlueprintContext,
+  focus?: ContextFocus,
+  officialNumber?: number,
+): string {
   const note = focusNote(context, focus);
   if (context.depth === 0) {
     return `The service overview: ${counted(context.services.length, 'service')}.${note}`;
@@ -104,7 +133,66 @@ export function contextSentence(context: BlueprintContext, focus?: ContextFocus)
   const stages = counted(context.stages.length, 'stage');
   const lanes = counted(context.lanes.length, 'lane');
   const elements = counted(context.elements.length, 'element');
-  return `'${context.journey.name}' at depth ${context.depth}: ${stages}, ${lanes}, ${elements}.${note}`;
+  const which = officialNumber === undefined ? '' : `, official version ${officialNumber}`;
+  return `'${context.journey.name}' at depth ${context.depth}${which}: ${stages}, ${lanes}, ${elements}.${note}`;
+}
+
+/** `state` with the draft of journey `journeyId` replaced by `draft`. */
+function withDraft(state: WorkspaceState, journeyId: Id, draft: JourneySnapshot): WorkspaceState {
+  const journey = state.journeys[journeyId];
+  return journey === undefined
+    ? state
+    : { ...state, journeys: { ...state.journeys, [journeyId]: { ...journey, draft } } };
+}
+
+/**
+ * `state` as the official versions show it: every journey that has one has its draft replaced
+ * by the official version's snapshot. Used only to find which journey a call is about, so that a
+ * stage, lane or element that exists only in the official version (the draft has moved on) still
+ * finds its journey.
+ */
+function withOfficialDrafts(state: WorkspaceState): WorkspaceState {
+  return Object.keys(state.journeys).reduce((shown, journeyId) => {
+    const official = officialVersion(state, journeyId);
+    return official === undefined ? shown : withDraft(shown, journeyId, official.snapshot);
+  }, state);
+}
+
+/**
+ * The context of a journey's official version (`input.depth` 1 to 4; depth 0 has no journey and
+ * is never read here): the model's `blueprintContext` on a state whose journey draft is replaced
+ * by the official version's snapshot, saying `version: 'official'`. A journey with no official
+ * version is `NO_VERSION`; the model's own plain messages answer an id that isn't found.
+ */
+function officialContext(
+  state: WorkspaceState,
+  input: BlueprintContextInput,
+  now: string,
+): CallToolResult {
+  // Which journey is it? Ask about a state that shows every official version, so the journey is
+  // found by what its official version holds, and an unknown id gets the model's own message.
+  const probe = blueprintContext(withOfficialDrafts(state), input, now);
+  if (!probe.ok) {
+    return toolError(probe.error.message);
+  }
+  if (probe.context.depth === 0) {
+    throw new Error('The official version was asked for at depth 0, which has no journey.');
+  }
+  const { id, name } = probe.context.journey;
+  const official = officialVersion(state, id);
+  if (official === undefined) {
+    return toolError(noVersionMessage(name));
+  }
+
+  // Only this journey shows its official version; every other journey stays as it is.
+  const result = blueprintContext(withDraft(state, id, official.snapshot), input, now);
+  if (!result.ok) {
+    return toolError(result.error.message);
+  }
+  return toolResult(contextSentence(result.context, input.focus, official.number), {
+    ...result.context,
+    version: 'official',
+  });
 }
 
 export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
@@ -115,20 +203,27 @@ export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
     'the cells, with the links between them, all with ids and names. The depth sets how much ' +
     'comes back: 0 is the overview of every service, 1 the journey as a grid, 2 adds owners, ' +
     'agents, freshness, outcomes and purpose, 3 adds descriptions, evidence and metrics, and 4 ' +
-    'adds detail pages and child journeys. It reads the draft. ' +
+    'adds detail pages and child journeys. It reads the draft, or with version official the ' +
+    "journey's official version, which is what a branch is written against. " +
     'Get the journey id from list_journeys first. Before you suggest changes to a journey, ' +
-    'read it here at depth 2, so you build on what is there. For a big journey, give a focus on ' +
+    'read it here at depth 2, so you build on what is there. Before you record a branch, read ' +
+    'the official version at depth 2 and take every id from it. For a big journey, give a focus on ' +
     'one stage, lane or element to read just that part, and use get_element_detail for one ' +
     "element's detail pages. The ids in the result are the ones to use in your suggestions; " +
     'never guess one. It only reads: nothing changes.',
   inputSchema,
   annotations: { readOnlyHint: true, openWorldHint: false },
-  async handler({ depth, journeyId, focus }, ctx) {
+  async handler({ depth, journeyId, focus, version }, ctx) {
     const answer = await ctx.api.state();
     if (!answer.ok) {
       return apiErrorResult(answer.error);
     }
-    const result = blueprintContext(answer.value.state, { depth, journeyId, focus }, ctx.now());
+    const input: BlueprintContextInput = { depth, journeyId, focus };
+    // Depth 0 is the overview of every service: there is no journey whose version could differ.
+    if (version === 'official' && depth !== 0) {
+      return officialContext(answer.value.state, input, ctx.now());
+    }
+    const result = blueprintContext(answer.value.state, input, ctx.now());
     if (!result.ok) {
       return toolError(result.error.message);
     }

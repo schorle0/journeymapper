@@ -1,4 +1,6 @@
 import type {
+  Branch,
+  GapView,
   Id,
   LintIssue,
   Suggestion,
@@ -7,10 +9,12 @@ import type {
 } from '@journeymapper/model';
 
 // The MCP server's one client to the local journeymapper server (MCP-CONTRACT 7.3 and section 6,
-// part 1). It knows exactly four requests: GET /api/health, GET /api/state, GET /api/suggestions
-// and POST /api/suggestions. It sends JSON and never an `Origin` header, so the server's
-// accept and reject routes, which need the app's Origin (5.4), always refuse it. It never throws:
-// every failure comes back as an `ApiResult` error in plain words.
+// part 1; BRANCH-CONTRACT 5). It knows exactly seven requests: GET /api/health, GET /api/state,
+// GET /api/suggestions, POST /api/suggestions, GET /api/branches, POST /api/branches/record and
+// GET /api/journeys/:id/gaps. It sends JSON and never an `Origin` header, so the server's accept
+// and reject routes for suggestions (5.4) and every branch route but recording (save, share,
+// adjust, discard) always refuse it. It never throws: every failure comes back as an `ApiResult`
+// error in plain words.
 //
 // This is the only file in `apps/mcp/src` that calls `fetch`; a test checks.
 
@@ -24,7 +28,10 @@ export interface ApiError {
   code: string;
   message: string;
   index?: number;
-  /** Every problem with a suggestion, from a `422 INVALID_SUGGESTION` (MCP-CONTRACT 5.2). */
+  /**
+   * Every problem with a suggestion or a branch, from a `422 INVALID_SUGGESTION` (MCP-CONTRACT
+   * 5.2) or a `422 INVALID_BRANCH` (BRANCH-CONTRACT 4).
+   */
   issues?: SuggestionIssue[];
 }
 
@@ -74,12 +81,60 @@ export interface SuggestionQuery {
   journeyId?: Id;
 }
 
-/** The four requests the MCP server can make, and the address it makes them to. */
+/** What `listBranches` can filter on. */
+export interface BranchQuery {
+  status?: Branch['status'];
+  journeyId?: Id;
+}
+
+/** `GET /api/branches`: the branches the local user may see, newest first, with their rev. */
+export interface BranchListResponse {
+  rev: number;
+  branches: Branch[];
+}
+
+/**
+ * The body of `POST /api/branches/record` (BRANCH-CONTRACT 4): the commands for a branch that
+ * exists (a pending or draft one), or for a new branch with the journey, role and account it is
+ * about. `commands` are draft commands, checked by the server's `resolveDraft`.
+ */
+export type RecordBranchRequest =
+  | { client: string; branchId: Id; commands: unknown[] }
+  | {
+      client: string;
+      journeyId: Id;
+      authorRole: string;
+      account: { text: string; stageId?: Id };
+      commands: unknown[];
+    };
+
+/** The `200` answer to `POST /api/branches/record`. */
+export interface RecordBranchResponse {
+  branch: Branch;
+  /** Placeholder (with its `$`) → the id it got. */
+  ids: Record<string, Id>;
+  /** One readable line per command, in order. */
+  lines: string[];
+  /** Where the author reviews the branch in the app. */
+  reviewUrl: string;
+}
+
+/** `GET /api/journeys/:id/gaps`: the gaps on the official version, empty without one. */
+export interface GapsResponse {
+  /** The official version's id, or null when the journey has none. */
+  versionId: Id | null;
+  gaps: GapView[];
+}
+
+/** The seven requests the MCP server can make, and the address it makes them to. */
 export interface LocalApi {
   health(): Promise<ApiResult<HealthResponse>>;
   state(): Promise<ApiResult<StateResponse>>;
   listSuggestions(query?: SuggestionQuery): Promise<ApiResult<SuggestionListResponse>>;
   fileSuggestion(body: FileSuggestionRequest): Promise<ApiResult<FileSuggestionResponse>>;
+  listBranches(query?: BranchQuery): Promise<ApiResult<BranchListResponse>>;
+  recordBranch(body: RecordBranchRequest): Promise<ApiResult<RecordBranchResponse>>;
+  gaps(journeyId: Id): Promise<ApiResult<GapsResponse>>;
   /** The local server's address, without a trailing slash. */
   readonly baseUrl: string;
 }
@@ -253,5 +308,22 @@ export function createLocalApi(
       );
     },
     fileSuggestion: (body) => request<FileSuggestionResponse>('POST', '/api/suggestions', body),
+    listBranches(query = {}) {
+      const params = new URLSearchParams();
+      if (query.status !== undefined) {
+        params.set('status', query.status);
+      }
+      if (query.journeyId !== undefined) {
+        params.set('journeyId', query.journeyId);
+      }
+      const search = params.toString();
+      return request<BranchListResponse>(
+        'GET',
+        search === '' ? '/api/branches' : `/api/branches?${search}`,
+      );
+    },
+    recordBranch: (body) => request<RecordBranchResponse>('POST', '/api/branches/record', body),
+    gaps: (journeyId) =>
+      request<GapsResponse>('GET', `/api/journeys/${encodeURIComponent(journeyId)}/gaps`),
   };
 }

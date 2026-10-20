@@ -105,7 +105,15 @@ export interface CanvasProps {
    * two canvases side by side each get their own (BRANCH-CONTRACT 6.5).
    */
   idPrefix?: string;
+  /**
+   * The canvas region's accessible name; "Blueprint canvas" by default. Two canvases side by side
+   * each get their own, so no two regions on the page share a name (BRANCH-CONTRACT 6.5).
+   */
+  label?: string;
 }
+
+/** The canvas region's name when the parent gives none. */
+export const CANVAS_LABEL = 'Blueprint canvas';
 
 /** What the canvas says when Enter is pressed on a blank new-element title (8.4). */
 const BLANK_TITLE = 'Give the element a title.';
@@ -388,6 +396,7 @@ export function Canvas({
   marks = NO_MARKS,
   marksContext = 'suggestion',
   idPrefix = '',
+  label = CANVAS_LABEL,
 }: CanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const helpId = prefixedDomId(idPrefix, useId());
@@ -1100,7 +1109,7 @@ export function Canvas({
       ref={viewportRef}
       className="jm-canvas"
       role="region"
-      aria-label="Blueprint canvas"
+      aria-label={label}
       aria-describedby={layout === null ? undefined : helpId}
       // A region can't carry aria-readonly, so the grid does (levels 1 to 3), and the description
       // says it in words at every level.

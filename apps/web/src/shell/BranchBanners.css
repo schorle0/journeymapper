@@ -1,0 +1,63 @@
+/* The banners while a branch is on the grid (BRANCH-CONTRACT 6.6), across the top of the canvas
+   area, styled like the suggestion preview's: the accent's soft background and rule mark them,
+   and the words say what is shown. Text on the soft accent is well over 4.5:1. Nothing here
+   moves, so there is nothing for prefers-reduced-motion to turn off. */
+.jm-branch-banner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2) var(--jm-space-3);
+  padding: var(--jm-space-2) var(--jm-space-4);
+  border-bottom: 1px solid var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+  color: var(--jm-color-text);
+}
+
+.jm-branch-banner__icon {
+  flex: none;
+  color: var(--jm-color-accent);
+}
+
+.jm-branch-banner__text {
+  flex: 1 1 16em;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jm-branch-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2) var(--jm-space-3);
+}
+
+.jm-branch-banner__toggle {
+  display: flex;
+}
+
+/* The two halves of the toggle meet, and the one that is on looks pressed, which aria-pressed
+   says in words. */
+.jm-branch-banner__toggle > .jm-tool-button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.jm-branch-banner__toggle > .jm-tool-button + .jm-tool-button {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.jm-branch-banner__toggle > .jm-tool-button[aria-pressed='true'] {
+  position: relative;
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent);
+  color: var(--jm-color-on-accent);
+}
+
+.jm-branch-banner__toggle > .jm-tool-button[aria-pressed='true']:hover {
+  background: var(--jm-color-accent);
+}

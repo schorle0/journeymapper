@@ -280,7 +280,7 @@ Server version `0.3.0`. The MCP rule (MCP-CONTRACT 6) now reads: a command that 
 | `list_pending_accounts` | `journeyId?` | `{ accounts: [{ branchId, journeyId, journeyName, authorRole, stageId?, stageName?, text, createdAt, baseVersion: { id, number } }] }` |
 | `record_branch` | `branchId`, or `journeyId` + `authorRole` + `account: { text, stageId? }`; `commands` (1 to 500 draft commands) | `{ branchId, journeyId, journeyName, status: 'draft', lines: [{ line, text }], ids, reviewUrl }`, sentence `Recorded a draft branch with 8 changes for 'Frailty pathway'. The author reviews it in My step before saving or sharing: <reviewUrl>` |
 | `list_gaps` | `journeyId` | the gaps route's result, with stage names, titles and roles |
-| `get_blueprint_context` | gains `version: 'draft' \| 'official'` (default `draft`) | for `official`, the context of the journey's official version; `NO_VERSION` when it has none |
+| `get_blueprint_context` | gains `version: 'draft' \| 'official'` (default `draft`) | for `official`, the context of the journey's official version, with `version: 'official'` on the result; `NO_VERSION` when it has none; depth 0 ignores `version` |
 | `list_journeys` | unchanged | each journey gains `officialVersion: { id, number, releasedAt } \| null` and `pendingAccounts` |
 
 - `record_branch` advertises `DraftCommandSchema` for `commands` and checks only the envelope, like `suggest_changes`. Its description says the commands are against the branch's **official version**, not the draft, so Claude reads `get_blueprint_context` with `version: 'official'` first.
