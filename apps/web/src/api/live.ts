@@ -1,8 +1,9 @@
-import type { BranchEvent, ChangeEvent, SuggestionEvent } from './types';
+import type { BranchEvent, ChangeEvent, FlowEvent, SuggestionEvent } from './types';
 
-// The live connection (contract 3.5 and 6.4, MCP contract 5.3 and 8.1, and branches contract 4
-// and 6.1): one EventSource on /api/events. The events are only a nudge (B22): `hello`, `change`,
-// `suggestion` and `branch` carry a seq or a rev, never state, and the store refetches.
+// The live connection (contract 3.5 and 6.4, MCP contract 5.3 and 8.1, branches contract 4 and
+// 6.1, and decisions contract 4.4 and 6.1): one EventSource on /api/events. The events are only a
+// nudge (B22): `hello`, `change`, `suggestion`, `branch` and `flow` carry a seq or a rev, never
+// state, and the store refetches.
 // The browser reconnects by itself after a dropped connection.
 
 /** How far the connection has got. */
@@ -96,6 +97,10 @@ function toBranchEvent(data: unknown): BranchEvent | undefined {
   };
 }
 
+function toFlowEvent(data: unknown): FlowEvent | undefined {
+  return isRecord(data) && typeof data.rev === 'number' ? { rev: data.rev } : undefined;
+}
+
 /**
  * Opens the connection and reports what arrives. An event whose data is malformed is ignored.
  * `source` makes the EventSource (tests pass a fake). The returned function closes it, and no
@@ -107,6 +112,7 @@ export function subscribeLive(
     onChange(event: ChangeEvent): void;
     onSuggestion(event: SuggestionEvent): void;
     onBranch(event: BranchEvent): void;
+    onFlow(event: FlowEvent): void;
     onStatus(status: LiveStatus): void;
   },
   source: (url: string) => EventSource = (url) => new EventSource(url),
@@ -149,6 +155,13 @@ export function subscribeLive(
     const branch = toBranchEvent(parseData(event));
     if (active && branch !== undefined) {
       handlers.onBranch(branch);
+    }
+  });
+
+  eventSource.addEventListener('flow', (event) => {
+    const flow = toFlowEvent(parseData(event));
+    if (active && flow !== undefined) {
+      handlers.onFlow(flow);
     }
   });
 

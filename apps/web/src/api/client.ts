@@ -1,11 +1,19 @@
 import type {
   AnyCommand,
+  BoardData,
+  BoardMetric,
+  BoardNarrative,
   Branch,
   Command,
+  Decision,
+  GapLabel,
   GapView,
   Id,
+  Investigation,
   LogEntry,
+  Proposal,
   Suggestion,
+  Version,
 } from '@journeymapper/model';
 
 import type {
@@ -13,11 +21,23 @@ import type {
   ApiError,
   ApiIssue,
   ApiResult,
+  BoardResponse,
   BranchResponse,
   BranchesQuery,
   BranchesResponse,
+  ClearNarrativeResponse,
+  DecideInput,
+  DecideResponse,
+  DecisionResponse,
   DiscardResponse,
+  EditProposalPatch,
+  EditProposalResponse,
+  FileProposalResponse,
+  FileReleaseProposalInput,
+  FlowResponse,
   GapsResponse,
+  InvestigationInput,
+  InvestigationResponse,
   RejectResponse,
   SaveAccountInput,
   StateResponse,
@@ -28,10 +48,10 @@ import type {
 } from './types';
 
 // A typed client for the local server's HTTP API (contract 3.4 and 6.4, MCP contract 5 and 8.1,
-// and branches contract 4 and 6.1). URLs are relative, so every call goes to the app's own
-// origin and nowhere else. No function throws: a failed call is an `ApiResult` with an
-// `ApiError`, and a server's error keeps its own message because the app shows it to the user
-// as it is (8.7).
+// branches contract 4 and 6.1, and decisions contract 4 and 6.1). URLs are relative, so every
+// call goes to the app's own origin and nowhere else. No function throws: a failed call is an
+// `ApiResult` with an `ApiError`, and a server's error keeps its own message because the app
+// shows it to the user as it is (8.7).
 
 /** The words for a call that got no response at all. */
 const NETWORK_MESSAGE = "Can't reach the local server. Start it with pnpm dev.";
@@ -61,6 +81,20 @@ export interface ApiClient {
   discardBranch: (id: Id) => Promise<ApiResult<DiscardResponse>>;
   releaseVersion: (journeyId: Id, note?: string) => Promise<ApiResult<WriteResponse>>;
   fetchGaps: (journeyId: Id) => Promise<ApiResult<GapsResponse>>;
+  fetchFlow: (journeyId?: Id) => Promise<ApiResult<FlowResponse>>;
+  fileReleaseProposal: (
+    input: FileReleaseProposalInput,
+  ) => Promise<ApiResult<FileProposalResponse>>;
+  editProposal: (id: Id, patch: EditProposalPatch) => Promise<ApiResult<EditProposalResponse>>;
+  decideProposal: (id: Id, input: DecideInput) => Promise<ApiResult<DecideResponse>>;
+  fetchDecision: (id: Id) => Promise<ApiResult<DecisionResponse>>;
+  openInvestigation: (input: InvestigationInput) => Promise<ApiResult<InvestigationResponse>>;
+  setInvestigationStatus: (
+    id: Id,
+    status: Investigation['status'],
+  ) => Promise<ApiResult<InvestigationResponse>>;
+  clearNarrative: (journeyId: Id) => Promise<ApiResult<ClearNarrativeResponse>>;
+  fetchBoard: (journeyId: Id) => Promise<ApiResult<BoardResponse>>;
 }
 
 // --- Checking a response -----------------------------------------------------------------------
@@ -151,6 +185,11 @@ function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
+/** A field that is optional in the model: left out, or a string. */
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === 'string';
+}
+
 function isBranch(value: unknown): value is Branch {
   return (
     isRecord(value) &&
@@ -197,7 +236,9 @@ function isGapView(value: unknown): value is GapView {
     typeof value.stageName === 'string' &&
     typeof value.title === 'string' &&
     isStringList(value.roles) &&
-    typeof value.reachedThreshold === 'boolean'
+    typeof value.reachedThreshold === 'boolean' &&
+    (value.proposalIds === undefined || isStringList(value.proposalIds)) &&
+    isOptionalString(value.label)
   );
 }
 
@@ -208,6 +249,216 @@ function isGapsResponse(body: unknown): body is GapsResponse {
     Array.isArray(body.gaps) &&
     body.gaps.every(isGapView)
   );
+}
+
+const PROPOSAL_STATUSES: readonly unknown[] = ['open', 'decided'];
+const DECISION_OUTCOMES: readonly unknown[] = ['merge', 'decline', 'investigate'];
+const DECISION_LOOPS: readonly unknown[] = ['single', 'double', 'triple'];
+const INVESTIGATION_STATUSES: readonly unknown[] = ['open', 'reporting', 'closed'];
+const PROPOSAL_STATES: readonly unknown[] = ['waiting', 'investigating', 'merged', 'declined'];
+const HEALTH_STATUSES: readonly unknown[] = ['on-target', 'off-target', 'unknown'];
+
+function isProposal(value: unknown): value is Proposal {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.journeyId === 'string' &&
+    typeof value.baseVersionId === 'string' &&
+    typeof value.title === 'string' &&
+    isRecord(value.source) &&
+    Array.isArray(value.commands) &&
+    typeof value.rationale === 'string' &&
+    isStringList(value.evidenceIds) &&
+    isRecord(value.impact) &&
+    PROPOSAL_STATUSES.includes(value.status) &&
+    typeof value.createdAt === 'string'
+  );
+}
+
+function isDecision(value: unknown): value is Decision {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.proposalId === 'string' &&
+    DECISION_OUTCOMES.includes(value.outcome) &&
+    typeof value.rationale === 'string' &&
+    isStringList(value.decidedBy) &&
+    DECISION_LOOPS.includes(value.loop) &&
+    typeof value.decidedAt === 'string' &&
+    isOptionalString(value.versionId) &&
+    isOptionalString(value.investigationId)
+  );
+}
+
+function isInvestigation(value: unknown): value is Investigation {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.journeyId === 'string' &&
+    isOptionalString(value.gapId) &&
+    isOptionalString(value.elementId) &&
+    typeof value.hypothesis === 'string' &&
+    typeof value.ownerRole === 'string' &&
+    INVESTIGATION_STATUSES.includes(value.status) &&
+    isOptionalString(value.dueAt) &&
+    typeof value.openedAt === 'string'
+  );
+}
+
+function isVersion(value: unknown): value is Version {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.journeyId === 'string' &&
+    typeof value.number === 'number' &&
+    isRecord(value.snapshot) &&
+    typeof value.note === 'string' &&
+    isOptionalString(value.decisionId) &&
+    typeof value.releasedAt === 'string'
+  );
+}
+
+function isBoardNarrative(value: unknown): value is BoardNarrative {
+  return (
+    isRecord(value) &&
+    typeof value.journeyId === 'string' &&
+    typeof value.text === 'string' &&
+    isRecord(value.author) &&
+    typeof value.writtenAt === 'string'
+  );
+}
+
+function isGapLabel(value: unknown): value is GapLabel {
+  return (
+    isRecord(value) &&
+    typeof value.gapId === 'string' &&
+    typeof value.journeyId === 'string' &&
+    typeof value.label === 'string' &&
+    isRecord(value.author) &&
+    typeof value.labelledAt === 'string'
+  );
+}
+
+function isFlowResponse(body: unknown): body is FlowResponse {
+  return (
+    isRecord(body) &&
+    typeof body.rev === 'number' &&
+    Array.isArray(body.proposals) &&
+    body.proposals.every(isProposal) &&
+    Array.isArray(body.decisions) &&
+    body.decisions.every(isDecision) &&
+    Array.isArray(body.investigations) &&
+    body.investigations.every(isInvestigation) &&
+    Array.isArray(body.narratives) &&
+    body.narratives.every(isBoardNarrative) &&
+    Array.isArray(body.gapLabels) &&
+    body.gapLabels.every(isGapLabel)
+  );
+}
+
+function isFileProposalResponse(body: unknown): body is FileProposalResponse {
+  return (
+    isRecord(body) &&
+    isProposal(body.proposal) &&
+    isRecord(body.ids) &&
+    isStringList(body.lines) &&
+    typeof body.reviewUrl === 'string'
+  );
+}
+
+function isEditProposalResponse(body: unknown): body is EditProposalResponse {
+  return (
+    isRecord(body) &&
+    isProposal(body.proposal) &&
+    Array.isArray(body.removed) &&
+    body.removed.every((line) => typeof line === 'number')
+  );
+}
+
+/** The parts a decision and a decide answer share: the decision, its proposal and what it made. */
+function hasDecisionParts(body: Record<string, unknown>): boolean {
+  return (
+    isDecision(body.decision) &&
+    isProposal(body.proposal) &&
+    (body.version === undefined || isVersion(body.version)) &&
+    (body.investigation === undefined || isInvestigation(body.investigation))
+  );
+}
+
+function isDecisionResponse(body: unknown): body is DecisionResponse {
+  return isRecord(body) && hasDecisionParts(body);
+}
+
+function isDecideResponse(body: unknown): body is DecideResponse {
+  return (
+    isRecord(body) &&
+    hasDecisionParts(body) &&
+    Array.isArray(body.writes) &&
+    body.writes.every(isWriteResponse)
+  );
+}
+
+function isInvestigationResponse(body: unknown): body is InvestigationResponse {
+  return isRecord(body) && isInvestigation(body.investigation);
+}
+
+function isClearNarrativeResponse(body: unknown): body is ClearNarrativeResponse {
+  return isRecord(body);
+}
+
+function isBoardMetric(value: unknown): value is BoardMetric {
+  return (
+    isRecord(value) &&
+    typeof value.metricId === 'string' &&
+    typeof value.name === 'string' &&
+    typeof value.unit === 'string' &&
+    typeof value.synthetic === 'boolean' &&
+    typeof value.outcome === 'string' &&
+    typeof value.stageName === 'string' &&
+    HEALTH_STATUSES.includes(value.status)
+  );
+}
+
+function isBoardData(value: unknown): value is BoardData {
+  return (
+    isRecord(value) &&
+    isRecord(value.journey) &&
+    typeof value.journey.id === 'string' &&
+    typeof value.journey.name === 'string' &&
+    typeof value.journey.serviceName === 'string' &&
+    (value.official === null ||
+      (isRecord(value.official) &&
+        typeof value.official.id === 'string' &&
+        typeof value.official.number === 'number' &&
+        typeof value.official.releasedAt === 'string')) &&
+    (value.narrative === null || isBoardNarrative(value.narrative)) &&
+    isRecord(value.metrics) &&
+    Array.isArray(value.metrics.person) &&
+    value.metrics.person.every(isBoardMetric) &&
+    Array.isArray(value.metrics.business) &&
+    value.metrics.business.every(isBoardMetric) &&
+    Array.isArray(value.gaps) &&
+    value.gaps.every(isGapView) &&
+    typeof value.gapCount === 'number' &&
+    Array.isArray(value.investigations) &&
+    value.investigations.every(isInvestigation) &&
+    Array.isArray(value.waiting) &&
+    value.waiting.every(
+      (item) => isRecord(item) && isProposal(item.proposal) && PROPOSAL_STATES.includes(item.state),
+    ) &&
+    Array.isArray(value.lastDecisions) &&
+    value.lastDecisions.every(
+      (item) =>
+        isRecord(item) &&
+        isDecision(item.decision) &&
+        typeof item.proposalTitle === 'string' &&
+        (item.versionNumber === undefined || typeof item.versionNumber === 'number'),
+    )
+  );
+}
+
+function isBoardResponse(body: unknown): body is BoardResponse {
+  return isRecord(body) && isBoardData(body.board);
 }
 
 interface HistoryBody {
@@ -325,6 +576,47 @@ function branchPath(id: Id, rest: string): string {
   return `/api/branches/${encodeURIComponent(id)}/${rest}`;
 }
 
+function proposalPath(id: Id, rest: string): string {
+  return `/api/proposals/${encodeURIComponent(id)}/${rest}`;
+}
+
+function investigationPath(id: Id, rest: string): string {
+  return `/api/investigations/${encodeURIComponent(id)}/${rest}`;
+}
+
+/**
+ * A decide body with only the keys its outcome has (decisions contract 3.2), because the server
+ * refuses any other key. An optional field that is undefined is left out.
+ */
+function decideBody(input: DecideInput): DecideInput {
+  const { rationale, loop } = input;
+  switch (input.outcome) {
+    case 'merge':
+      return {
+        outcome: 'merge',
+        rationale,
+        loop,
+        ...(input.note === undefined ? {} : { note: input.note }),
+      };
+    case 'decline':
+      return { outcome: 'decline', rationale, loop };
+    case 'investigate': {
+      const { hypothesis, ownerRole, dueAt, elementId } = input.investigation;
+      return {
+        outcome: 'investigate',
+        rationale,
+        loop,
+        investigation: {
+          hypothesis,
+          ownerRole,
+          ...(dueAt === undefined ? {} : { dueAt }),
+          ...(elementId === undefined ? {} : { elementId }),
+        },
+      };
+    }
+  }
+}
+
 /**
  * A client that sends its requests with `fetchFn`, which defaults to the browser's `fetch`
  * (looked up on each call, so a replaced global is picked up).
@@ -414,6 +706,47 @@ export function createClient(fetchFn?: FetchLike): ApiClient {
       post(journeyPath(journeyId, 'versions'), isWriteResponse, note === undefined ? {} : { note }),
     fetchGaps: (journeyId) =>
       call(doFetch, journeyPath(journeyId, 'gaps'), { method: 'GET' }, isGapsResponse),
+    fetchFlow: (journeyId) => {
+      const params = new URLSearchParams();
+      if (journeyId !== undefined) {
+        params.set('journeyId', journeyId);
+      }
+      const queryText = params.toString();
+      const path = '/api/flow' + (queryText === '' ? '' : `?${queryText}`);
+      return call(doFetch, path, { method: 'GET' }, isFlowResponse);
+    },
+    fileReleaseProposal: ({ journeyId, title, rationale }) =>
+      post('/api/proposals', isFileProposalResponse, { journeyId, title, rationale }),
+    editProposal: (id, { title, rationale, removeLines }) =>
+      post(proposalPath(id, 'edit'), isEditProposalResponse, {
+        ...(title === undefined ? {} : { title }),
+        ...(rationale === undefined ? {} : { rationale }),
+        ...(removeLines === undefined ? {} : { removeLines }),
+      }),
+    decideProposal: (id, input) =>
+      post(proposalPath(id, 'decide'), isDecideResponse, decideBody(input)),
+    fetchDecision: (id) =>
+      call(
+        doFetch,
+        `/api/decisions/${encodeURIComponent(id)}`,
+        { method: 'GET' },
+        isDecisionResponse,
+      ),
+    openInvestigation: ({ journeyId, gapId, elementId, hypothesis, ownerRole, dueAt }) =>
+      post('/api/investigations', isInvestigationResponse, {
+        journeyId,
+        ...(gapId === undefined ? {} : { gapId }),
+        ...(elementId === undefined ? {} : { elementId }),
+        hypothesis,
+        ownerRole,
+        ...(dueAt === undefined ? {} : { dueAt }),
+      }),
+    setInvestigationStatus: (id, status) =>
+      post(investigationPath(id, 'status'), isInvestigationResponse, { status }),
+    clearNarrative: (journeyId) =>
+      post(journeyPath(journeyId, 'narrative/clear'), isClearNarrativeResponse, {}),
+    fetchBoard: (journeyId) =>
+      call(doFetch, journeyPath(journeyId, 'board'), { method: 'GET' }, isBoardResponse),
   };
 }
 
@@ -538,4 +871,80 @@ export function releaseVersion(journeyId: Id, note?: string): Promise<ApiResult<
 /** `GET /api/journeys/:journeyId/gaps`: the gaps the shared branches make on the official version. */
 export function fetchGaps(journeyId: Id): Promise<ApiResult<GapsResponse>> {
   return defaultClient.fetchGaps(journeyId);
+}
+
+/**
+ * `GET /api/flow`: the decision flow, with the store's flow rev. `journeyId` narrows it to one
+ * journey's, and is sent only when given.
+ */
+export function fetchFlow(journeyId?: Id): Promise<ApiResult<FlowResponse>> {
+  return defaultClient.fetchFlow(journeyId);
+}
+
+/**
+ * `POST /api/proposals`: files a person's proposal to release the draft. Only the app may do
+ * this; the server refuses a request with no `Origin`.
+ */
+export function fileReleaseProposal(
+  input: FileReleaseProposalInput,
+): Promise<ApiResult<FileProposalResponse>> {
+  return defaultClient.fileReleaseProposal(input);
+}
+
+/**
+ * `POST /api/proposals/:id/edit`: changes an open proposal's title or rationale, or removes lines
+ * (and the lines that need them). Only the app may do this.
+ */
+export function editProposal(
+  id: Id,
+  patch: EditProposalPatch,
+): Promise<ApiResult<EditProposalResponse>> {
+  return defaultClient.editProposal(id, patch);
+}
+
+/**
+ * `POST /api/proposals/:id/decide`: merges, declines or investigates, as the person. Only the app
+ * may do this; a merge releases the next version.
+ */
+export function decideProposal(id: Id, input: DecideInput): Promise<ApiResult<DecideResponse>> {
+  return defaultClient.decideProposal(id, input);
+}
+
+/**
+ * `GET /api/decisions/:id`: a decision with its proposal, and the version it released or the
+ * investigation it opened.
+ */
+export function fetchDecision(id: Id): Promise<ApiResult<DecisionResponse>> {
+  return defaultClient.fetchDecision(id);
+}
+
+/**
+ * `POST /api/investigations`: opens an investigation on a gap or an element. Only the app may do
+ * this.
+ */
+export function openInvestigation(
+  input: InvestigationInput,
+): Promise<ApiResult<InvestigationResponse>> {
+  return defaultClient.openInvestigation(input);
+}
+
+/** `POST /api/investigations/:id/status`: moves an investigation to reporting or closed. */
+export function setInvestigationStatus(
+  id: Id,
+  status: Investigation['status'],
+): Promise<ApiResult<InvestigationResponse>> {
+  return defaultClient.setInvestigationStatus(id, status);
+}
+
+/**
+ * `POST /api/journeys/:journeyId/narrative/clear`: removes the journey's board summary. Only the
+ * app may do this.
+ */
+export function clearNarrative(journeyId: Id): Promise<ApiResult<ClearNarrativeResponse>> {
+  return defaultClient.clearNarrative(journeyId);
+}
+
+/** `GET /api/journeys/:journeyId/board`: everything the journey's board page shows. */
+export function fetchBoard(journeyId: Id): Promise<ApiResult<BoardResponse>> {
+  return defaultClient.fetchBoard(journeyId);
 }

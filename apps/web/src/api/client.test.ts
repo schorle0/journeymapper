@@ -1,11 +1,19 @@
-import { emptyWorkspace } from '@journeymapper/model';
+import { emptySnapshot, emptyWorkspace } from '@journeymapper/model';
 import type {
   AnyCommand,
+  BoardData,
+  BoardMetric,
+  BoardNarrative,
   Branch,
   Command,
+  Decision,
+  GapLabel,
   GapView,
+  Investigation,
   LogEntry,
+  Proposal,
   Suggestion,
+  Version,
 } from '@journeymapper/model';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,14 +21,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acceptSuggestion,
   appendBranchCommands,
+  clearNarrative,
   createClient,
+  decideProposal,
   discardBranch,
+  editProposal,
+  fetchBoard,
   fetchBranches,
+  fetchDecision,
+  fetchFlow,
   fetchGaps,
   fetchHistory,
   fetchState,
   fetchSuggestions,
   fetchUndoState,
+  fileReleaseProposal,
+  openInvestigation,
   postCommands,
   postRedo,
   postUndo,
@@ -28,11 +44,12 @@ import {
   releaseVersion,
   saveAccount,
   saveBranch,
+  setInvestigationStatus,
   shareBranch,
   undoBranch,
 } from './client';
 import type { FetchLike } from './client';
-import type { ApiResult } from './types';
+import type { ApiResult, DecideInput, InvestigationInput } from './types';
 
 // A fake `fetch` answers each test's request, and the test reads back what was sent.
 
@@ -128,6 +145,241 @@ const BRANCH_ISSUES = [
     message: 'Command 2 (addElement "Call"), element.stageId: there is no stage 01NOPE.',
   },
   { index: null, path: '', code: 'EMPTY', message: 'The branch has no commands.' },
+];
+
+// The decision flow's records, as the server sends them (decisions contract 2.1 and 4).
+const PROPOSAL: Proposal = {
+  id: '01PROPOSAL',
+  journeyId: JOURNEY,
+  baseVersionId: '01VERSION',
+  title: 'Call the pharmacy before discharge',
+  source: { kind: 'branches', branchIds: ['01BRANCH', '01OTHERBRANCH'] },
+  commands: [{ type: 'renameStage', stageId: 'S1', name: 'Arrival' }],
+  rationale: 'Two roles say the pharmacy call is missing.',
+  evidenceIds: ['01EVIDENCE'],
+  impact: {
+    stagesTouched: ['01STAGE'],
+    elementsTouched: [],
+    rolesTouched: ['Community nurse'],
+    agentsTouched: [],
+    outcomesTouched: [],
+    lintAfter: [],
+    conflicts: [],
+  },
+  status: 'open',
+  createdAt: '2026-10-19T12:00:00.000Z',
+};
+const DECISION: Decision = {
+  id: '01DECISION',
+  proposalId: PROPOSAL.id,
+  outcome: 'merge',
+  rationale: 'The call belongs before discharge.',
+  decidedBy: ['local'],
+  loop: 'double',
+  decidedAt: '2026-10-20T09:00:00.000Z',
+  versionId: '01VERSION2',
+};
+const INVESTIGATION: Investigation = {
+  id: '01INVESTIGATION',
+  journeyId: JOURNEY,
+  gapId: '01GAP',
+  elementId: '01E1',
+  hypothesis: 'The pharmacy call is skipped when the discharge is late in the day.',
+  ownerRole: 'Community nurse',
+  status: 'open',
+  dueAt: '2026-11-01T00:00:00.000Z',
+  openedAt: '2026-10-19T12:00:00.000Z',
+};
+const VERSION: Version = {
+  id: '01VERSION2',
+  journeyId: JOURNEY,
+  number: 2,
+  snapshot: emptySnapshot({
+    id: JOURNEY,
+    serviceId: '01SERVICE',
+    name: 'Frailty pathway',
+    stageIds: [],
+    laneIds: [],
+    gapThreshold: 3,
+  }),
+  note: 'Pharmacy call added',
+  decisionId: DECISION.id,
+  releasedAt: '2026-10-20T09:00:00.000Z',
+};
+const NARRATIVE: BoardNarrative = {
+  journeyId: JOURNEY,
+  text: 'Medicines checks are slower than the target.',
+  author: { kind: 'assistant', client: 'claude-code' },
+  writtenAt: '2026-10-20T08:00:00.000Z',
+};
+const GAP_LABEL: GapLabel = {
+  gapId: '01GAP',
+  journeyId: JOURNEY,
+  label: 'Medicines',
+  author: { kind: 'assistant', client: 'claude-code' },
+  labelledAt: '2026-10-20T08:00:00.000Z',
+};
+const FLOW = {
+  rev: 12,
+  proposals: [PROPOSAL],
+  decisions: [DECISION],
+  investigations: [INVESTIGATION],
+  narratives: [NARRATIVE],
+  gapLabels: [GAP_LABEL],
+};
+const BOARD_METRIC: BoardMetric = {
+  metricId: '01METRIC',
+  name: 'Days to a medicines check',
+  unit: 'days',
+  synthetic: true,
+  outcome: 'People get their medicines checked soon after they come home',
+  stageName: 'Return home',
+  status: 'off-target',
+  latest: { at: '2026-10-19T00:00:00.000Z', value: 6 },
+  threshold: { op: '<', value: 3 },
+};
+// A metric with no data point and no target yet.
+const BOARD_METRIC_PLAIN: BoardMetric = {
+  metricId: '01METRIC2',
+  name: 'Calls answered',
+  unit: 'calls',
+  synthetic: false,
+  outcome: 'People reach the service',
+  stageName: 'Access care',
+  status: 'unknown',
+};
+const BOARD: BoardData = {
+  journey: { id: JOURNEY, name: 'Frailty pathway', serviceName: 'Community care' },
+  official: { id: '01VERSION2', number: 2, releasedAt: '2026-10-20T09:00:00.000Z' },
+  narrative: NARRATIVE,
+  metrics: { person: [BOARD_METRIC], business: [] },
+  gaps: [{ ...GAP_VIEW, proposalIds: [PROPOSAL.id], label: 'Medicines' }],
+  gapCount: 4,
+  investigations: [INVESTIGATION],
+  waiting: [{ proposal: PROPOSAL, state: 'waiting' }],
+  lastDecisions: [{ decision: DECISION, proposalTitle: PROPOSAL.title, versionNumber: 2 }],
+};
+// What the app sends to file, edit and decide on proposals and to open investigations.
+const RELEASE_PROPOSAL = {
+  journeyId: JOURNEY,
+  title: 'Release the draft changes',
+  rationale: 'The draft is ready for the next version.',
+};
+const MERGE = {
+  outcome: 'merge',
+  rationale: 'The call belongs before discharge.',
+  loop: 'double',
+  note: 'Pharmacy call added',
+} satisfies DecideInput;
+const DECLINE = {
+  outcome: 'decline',
+  rationale: 'The hospital already does this.',
+  loop: 'single',
+} satisfies DecideInput;
+const INVESTIGATE = {
+  outcome: 'investigate',
+  rationale: 'We need to see how often it is skipped first.',
+  loop: 'triple',
+  investigation: {
+    hypothesis: 'It is skipped late in the day.',
+    ownerRole: 'Community nurse',
+    dueAt: '2026-11-01T00:00:00.000Z',
+    elementId: '01E1',
+  },
+} satisfies DecideInput;
+const OPEN_INVESTIGATION = {
+  journeyId: JOURNEY,
+  gapId: '01GAP',
+  elementId: '01E1',
+  hypothesis: 'The pharmacy call is skipped when the discharge is late in the day.',
+  ownerRole: 'Community nurse',
+  dueAt: '2026-11-01T00:00:00.000Z',
+};
+const PROPOSAL_ISSUES = [
+  {
+    index: 0,
+    path: 'commands',
+    code: 'NOT_FOUND',
+    message: 'Command 1 (renameStage), stageId: there is no stage S1.',
+  },
+  { index: null, path: '', code: 'EMPTY', message: 'The proposal has no commands.' },
+];
+
+// Records with one wrong field each, which no call accepts in place of a real one.
+const WRONG_PROPOSALS: unknown[] = [
+  null,
+  'P',
+  {},
+  { ...PROPOSAL, id: 7 },
+  { ...PROPOSAL, journeyId: undefined },
+  { ...PROPOSAL, baseVersionId: undefined },
+  { ...PROPOSAL, title: 4 },
+  { ...PROPOSAL, source: 'branches' },
+  { ...PROPOSAL, commands: {} },
+  { ...PROPOSAL, rationale: undefined },
+  { ...PROPOSAL, evidenceIds: 'E' },
+  { ...PROPOSAL, evidenceIds: [1] },
+  { ...PROPOSAL, impact: null },
+  { ...PROPOSAL, status: 'merged' },
+  { ...PROPOSAL, createdAt: 3 },
+];
+const WRONG_DECISIONS: unknown[] = [
+  null,
+  'D',
+  {},
+  { ...DECISION, id: 7 },
+  { ...DECISION, proposalId: undefined },
+  { ...DECISION, outcome: 'approve' },
+  { ...DECISION, rationale: undefined },
+  { ...DECISION, decidedBy: 'local' },
+  { ...DECISION, decidedBy: [7] },
+  { ...DECISION, loop: 'quadruple' },
+  { ...DECISION, decidedAt: 3 },
+  { ...DECISION, versionId: 7 },
+  { ...DECISION, investigationId: 7 },
+];
+const WRONG_INVESTIGATIONS: unknown[] = [
+  null,
+  'I',
+  {},
+  { ...INVESTIGATION, id: 7 },
+  { ...INVESTIGATION, journeyId: undefined },
+  { ...INVESTIGATION, gapId: 7 },
+  { ...INVESTIGATION, elementId: 7 },
+  { ...INVESTIGATION, hypothesis: undefined },
+  { ...INVESTIGATION, ownerRole: 4 },
+  { ...INVESTIGATION, status: 'done' },
+  { ...INVESTIGATION, dueAt: 7 },
+  { ...INVESTIGATION, openedAt: 3 },
+];
+const WRONG_VERSIONS: unknown[] = [
+  {},
+  'V',
+  { ...VERSION, id: 7 },
+  { ...VERSION, journeyId: undefined },
+  { ...VERSION, number: '2' },
+  { ...VERSION, snapshot: null },
+  { ...VERSION, note: undefined },
+  { ...VERSION, decisionId: 7 },
+  { ...VERSION, releasedAt: 3 },
+];
+const WRONG_NARRATIVES: unknown[] = [
+  'N',
+  {},
+  { ...NARRATIVE, journeyId: undefined },
+  { ...NARRATIVE, text: 3 },
+  { ...NARRATIVE, author: 'claude' },
+  { ...NARRATIVE, writtenAt: 3 },
+];
+const WRONG_GAP_LABELS: unknown[] = [
+  null,
+  'L',
+  {},
+  { ...GAP_LABEL, gapId: 7 },
+  { ...GAP_LABEL, journeyId: undefined },
+  { ...GAP_LABEL, label: 3 },
+  { ...GAP_LABEL, author: 'claude' },
+  { ...GAP_LABEL, labelledAt: 3 },
 ];
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -948,6 +1200,32 @@ describe('fetchGaps', () => {
     expect(result).toStrictEqual({ ok: true, value: body });
   });
 
+  it('accepts a gap with the proposals behind it and a label, which the board also lists', async () => {
+    const labelled: GapView = { ...GAP_VIEW, proposalIds: ['01PROPOSAL'], label: 'Medicines' };
+    const body = { versionId: '01VERSION', gaps: [labelled, GAP_VIEW] };
+
+    const result = await createClient(answering(jsonResponse(body))).fetchGaps(JOURNEY);
+
+    expect(result).toStrictEqual({ ok: true, value: body });
+  });
+
+  it('is BAD_RESPONSE when a gap’s proposals are not a list of ids or its label is not text', async () => {
+    const wrong = [
+      { ...GAP_VIEW, proposalIds: '01PROPOSAL' },
+      { ...GAP_VIEW, proposalIds: [7] },
+      { ...GAP_VIEW, proposalIds: null },
+      { ...GAP_VIEW, label: 7 },
+      { ...GAP_VIEW, label: null },
+    ];
+    for (const gap of wrong) {
+      expect(
+        await createClient(
+          answering(jsonResponse({ versionId: '01VERSION', gaps: [gap] })),
+        ).fetchGaps(JOURNEY),
+      ).toStrictEqual(unreadable());
+    }
+  });
+
   it('encodes the journey id in the path', async () => {
     const fake = answering(jsonResponse({ versionId: null, gaps: [] }));
 
@@ -986,6 +1264,1004 @@ describe('fetchGaps', () => {
         ok: false,
         error: { status: 200, code: 'BAD_RESPONSE', message: BAD_RESPONSE_MESSAGE },
       });
+    }
+  });
+});
+
+/** A value as it reads back from JSON: a field that is undefined is gone. */
+function onTheWire(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value)) as unknown;
+}
+
+/** What a call gives for a body the app can't read, answered with `status`. */
+function unreadable(status = 200) {
+  return { ok: false, error: { status, code: 'BAD_RESPONSE', message: BAD_RESPONSE_MESSAGE } };
+}
+
+describe('fetchFlow', () => {
+  it('gets /api/flow with no query when it is given no journey', async () => {
+    const fake = answering(jsonResponse(FLOW));
+
+    const result = await createClient(fake).fetchFlow();
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/flow');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(result).toStrictEqual({ ok: true, value: FLOW });
+  });
+
+  it('sends journeyId as a query parameter when it is given one', async () => {
+    const fake = answering(jsonResponse(FLOW));
+
+    await createClient(fake).fetchFlow(JOURNEY);
+
+    expect(sentRequest(fake).url).toBe(`/api/flow?journeyId=${JOURNEY}`);
+  });
+
+  it('encodes the journey id so it cannot add parameters', async () => {
+    const fake = answering(jsonResponse(FLOW));
+
+    await createClient(fake).fetchFlow('a&x=1 b#c');
+
+    const query = new URL(sentRequest(fake).url, 'http://localhost').searchParams;
+    expect(query.get('journeyId')).toBe('a&x=1 b#c');
+    expect([...query.keys()]).toEqual(['journeyId']);
+  });
+
+  it('returns the rev and every list in the server’s order', async () => {
+    const second = { ...PROPOSAL, id: '01SECOND', source: { kind: 'assistant' } } as const;
+    const declined = { ...DECISION, id: '01DECLINED', outcome: 'decline' } as const;
+    const body = {
+      ...FLOW,
+      proposals: [second, PROPOSAL],
+      decisions: [declined, DECISION],
+      gapLabels: [GAP_LABEL, { ...GAP_LABEL, gapId: '01GAP2' }],
+    };
+
+    const result = await createClient(answering(jsonResponse(body))).fetchFlow();
+
+    expect(result).toStrictEqual({ ok: true, value: body });
+  });
+
+  it('accepts an empty flow, and records with none of their optional fields', async () => {
+    const empty = {
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    };
+    const decided: Decision = { ...DECISION, versionId: undefined, outcome: 'decline' };
+    const bare: Investigation = {
+      id: '01BARE',
+      journeyId: JOURNEY,
+      hypothesis: 'It is skipped.',
+      ownerRole: 'GP',
+      status: 'reporting',
+      openedAt: '2026-10-19T12:00:00.000Z',
+    };
+    const person: Proposal = { ...PROPOSAL, source: { kind: 'person', userId: 'local' } };
+    const sparse = {
+      ...FLOW,
+      proposals: [person],
+      decisions: [decided],
+      investigations: [bare],
+    };
+
+    expect(await createClient(answering(jsonResponse(empty))).fetchFlow()).toStrictEqual({
+      ok: true,
+      value: empty,
+    });
+    expect(await createClient(answering(jsonResponse(sparse))).fetchFlow()).toStrictEqual({
+      ok: true,
+      value: onTheWire(sparse),
+    });
+  });
+
+  it('is BAD_RESPONSE when the body is not a rev and five lists of records', async () => {
+    const lists = {
+      proposals: WRONG_PROPOSALS,
+      decisions: WRONG_DECISIONS,
+      investigations: WRONG_INVESTIGATIONS,
+      narratives: WRONG_NARRATIVES,
+      gapLabels: WRONG_GAP_LABELS,
+    };
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      { ...FLOW, rev: '12' },
+      { ...FLOW, rev: null },
+      { ...FLOW, rev: undefined },
+    ];
+    for (const [key, bad] of Object.entries(lists)) {
+      wrong.push({ ...FLOW, [key]: undefined }, { ...FLOW, [key]: {} }, { ...FLOW, [key]: 'none' });
+      for (const record of bad) {
+        wrong.push({ ...FLOW, [key]: [record] });
+        wrong.push({ ...FLOW, [key]: [...FLOW[key as keyof typeof lists], record] });
+      }
+    }
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).fetchFlow()).toStrictEqual(
+        unreadable(),
+      );
+    }
+  });
+});
+
+describe('fileReleaseProposal', () => {
+  const FILED = {
+    proposal: { ...PROPOSAL, source: { kind: 'person', userId: 'local' } },
+    ids: {},
+    lines: [],
+    reviewUrl: 'http://127.0.0.1:4280/?proposal=01PROPOSAL',
+  };
+
+  it('posts the journey, the title and the rationale as JSON to /api/proposals and returns the 201', async () => {
+    const fake = answering(jsonResponse(FILED, 201));
+
+    const result = await createClient(fake).fileReleaseProposal(RELEASE_PROPOSAL);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/proposals');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual(RELEASE_PROPOSAL);
+    expect(result).toStrictEqual({ ok: true, value: FILED });
+  });
+
+  it('sends only those three fields, whatever else the input object holds: a body with a client is Claude’s', async () => {
+    const fake = answering(jsonResponse(FILED, 201));
+    const crowded = {
+      ...RELEASE_PROPOSAL,
+      client: 'claude-code',
+      source: { kind: 'assistant' },
+      commands: [],
+    };
+
+    await createClient(fake).fileReleaseProposal(crowded);
+
+    const sent = JSON.parse(sentRequest(fake).init.body as string) as Record<string, unknown>;
+    expect(sent).toStrictEqual(RELEASE_PROPOSAL);
+    expect('client' in sent).toBe(false);
+  });
+
+  it('returns a proposal that has lines and ids from Claude’s commands', async () => {
+    const body = {
+      ...FILED,
+      ids: { $stage: '01NEW' },
+      lines: ["Add the stage 'Check-in'", "Rename the stage 'Access care' to 'Arrival'"],
+    };
+
+    const result = await createClient(answering(jsonResponse(body, 201))).fileReleaseProposal(
+      RELEASE_PROPOSAL,
+    );
+
+    expect(result).toStrictEqual({ ok: true, value: body });
+  });
+
+  it('passes a 403, a 409 NO_VERSION, a 409 NOTHING_TO_RELEASE and a 422 with issues through in the server’s words', async () => {
+    const forbidden = {
+      error: {
+        code: 'FORBIDDEN',
+        message:
+          'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+      },
+    };
+    const noVersion = {
+      error: {
+        code: 'NO_VERSION',
+        message: '"Frailty pathway" has no official version yet. Release version 1 first.',
+      },
+    };
+    const nothing = {
+      error: {
+        code: 'NOTHING_TO_RELEASE',
+        message: 'The draft is the same as version 2, so there is nothing to propose.',
+      },
+    };
+    const invalid = {
+      error: {
+        code: 'INVALID_PROPOSAL',
+        message: 'The proposal has 2 problems, so nothing was filed. Fix them and send it again.',
+        issues: PROPOSAL_ISSUES,
+      },
+    };
+    const call = (body: unknown, status: number) =>
+      createClient(answering(jsonResponse(body, status))).fileReleaseProposal(RELEASE_PROPOSAL);
+
+    expect(await call(forbidden, 403)).toStrictEqual({
+      ok: false,
+      error: { status: 403, ...forbidden.error },
+    });
+    expect(await call(noVersion, 409)).toStrictEqual({
+      ok: false,
+      error: { status: 409, ...noVersion.error },
+    });
+    expect(await call(nothing, 409)).toStrictEqual({
+      ok: false,
+      error: { status: 409, ...nothing.error },
+    });
+    expect(await call(invalid, 422)).toStrictEqual({
+      ok: false,
+      error: { status: 422, ...invalid.error },
+    });
+  });
+
+  it('is BAD_RESPONSE when the body is not a proposal with its ids, lines and link', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      FILED.proposal,
+      { ...FILED, proposal: undefined },
+      { ...FILED, ids: undefined },
+      { ...FILED, ids: [] },
+      { ...FILED, lines: undefined },
+      { ...FILED, lines: [1] },
+      { ...FILED, lines: 'one' },
+      { ...FILED, reviewUrl: undefined },
+      { ...FILED, reviewUrl: 7 },
+      ...WRONG_PROPOSALS.map((proposal) => ({ ...FILED, proposal })),
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body, 201))).fileReleaseProposal(
+          RELEASE_PROPOSAL,
+        ),
+      ).toStrictEqual(unreadable(201));
+    }
+  });
+});
+
+describe('editProposal', () => {
+  const EDITED = { proposal: PROPOSAL, removed: [1, 2] };
+
+  it('posts the patch as JSON to the proposal’s edit route and returns the proposal and the removed lines', async () => {
+    const fake = answering(jsonResponse(EDITED));
+    const patch = { title: 'A clearer title', rationale: 'A clearer reason.', removeLines: [1] };
+
+    const result = await createClient(fake).editProposal('01PROPOSAL', patch);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/proposals/01PROPOSAL/edit');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual(patch);
+    expect(result).toStrictEqual({ ok: true, value: EDITED });
+  });
+
+  it('sends only the keys it is given: each one alone, and an empty patch as an empty object', async () => {
+    const patches = [
+      { title: 'Only the title' },
+      { rationale: 'Only the reason.' },
+      { removeLines: [0, 3] },
+      {},
+    ];
+    for (const patch of patches) {
+      const fake = answering(jsonResponse(EDITED));
+
+      await createClient(fake).editProposal('P', patch);
+
+      expect(JSON.parse(sentRequest(fake).init.body as string)).toStrictEqual(patch);
+    }
+  });
+
+  it('leaves out a key that is undefined, and any key it does not know', async () => {
+    const fake = answering(jsonResponse(EDITED));
+    const crowded = { title: 'T', rationale: undefined, removeLines: undefined, status: 'decided' };
+
+    await createClient(fake).editProposal('P', crowded);
+
+    const sent = JSON.parse(sentRequest(fake).init.body as string) as Record<string, unknown>;
+    expect(sent).toStrictEqual({ title: 'T' });
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse(EDITED));
+
+    await createClient(fake).editProposal('a/b c', { title: 'T' });
+
+    expect(sentRequest(fake).url).toBe('/api/proposals/a%2Fb%20c/edit');
+  });
+
+  it('passes a 409 NOT_OPEN, a 422 with issues and a 403 through in the server’s words', async () => {
+    const notOpen = { error: { code: 'NOT_OPEN', message: 'This proposal was already decided.' } };
+    const invalid = {
+      error: {
+        code: 'INVALID_PROPOSAL',
+        message: 'Give the proposal a title.',
+        issues: PROPOSAL_ISSUES,
+      },
+    };
+    const forbidden = {
+      error: {
+        code: 'FORBIDDEN',
+        message:
+          'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+      },
+    };
+    const call = (body: unknown, status: number) =>
+      createClient(answering(jsonResponse(body, status))).editProposal('P', { title: ' ' });
+
+    expect(await call(notOpen, 409)).toStrictEqual({
+      ok: false,
+      error: { status: 409, ...notOpen.error },
+    });
+    expect(await call(invalid, 422)).toStrictEqual({
+      ok: false,
+      error: { status: 422, ...invalid.error },
+    });
+    expect(await call(forbidden, 403)).toStrictEqual({
+      ok: false,
+      error: { status: 403, ...forbidden.error },
+    });
+  });
+
+  it('is BAD_RESPONSE when the body is not a proposal and the removed lines', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      PROPOSAL,
+      { proposal: PROPOSAL },
+      { removed: [] },
+      { ...EDITED, removed: {} },
+      { ...EDITED, removed: ['1'] },
+      { ...EDITED, removed: [1, null] },
+      ...WRONG_PROPOSALS.map((proposal) => ({ ...EDITED, proposal })),
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body))).editProposal('P', { title: 'T' }),
+      ).toStrictEqual(unreadable());
+    }
+  });
+});
+
+describe('decideProposal', () => {
+  const MERGED = {
+    decision: DECISION,
+    proposal: { ...PROPOSAL, status: 'decided' },
+    version: VERSION,
+    writes: [WRITE_RESPONSE, { ...WRITE_RESPONSE, seq: 8, journeyId: null, undo: null }],
+  };
+  const DECLINED = {
+    decision: { ...DECISION, outcome: 'decline', versionId: undefined },
+    proposal: { ...PROPOSAL, status: 'decided' },
+    writes: [],
+  };
+  const INVESTIGATING = {
+    decision: {
+      ...DECISION,
+      outcome: 'investigate',
+      versionId: undefined,
+      investigationId: '01INVESTIGATION',
+    },
+    proposal: PROPOSAL,
+    investigation: INVESTIGATION,
+    writes: [],
+  };
+
+  async function bodySentFor(input: DecideInput): Promise<unknown> {
+    const fake = answering(jsonResponse(MERGED));
+    await createClient(fake).decideProposal('01PROPOSAL', input);
+    return JSON.parse(sentRequest(fake).init.body as string);
+  }
+
+  it('posts a merge as JSON to the proposal’s decide route and returns the decision, the version and every write', async () => {
+    const fake = answering(jsonResponse(MERGED));
+
+    const result = await createClient(fake).decideProposal('01PROPOSAL', MERGE);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/proposals/01PROPOSAL/decide');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual(MERGE);
+    expect(result).toStrictEqual({ ok: true, value: onTheWire(MERGED) });
+  });
+
+  it('leaves the note out of a merge that has none', async () => {
+    const withoutNote = {
+      outcome: 'merge',
+      rationale: MERGE.rationale,
+      loop: 'double',
+    } satisfies DecideInput;
+
+    const sent = (await bodySentFor(withoutNote)) as Record<string, unknown>;
+
+    expect(sent).toStrictEqual({
+      outcome: 'merge',
+      rationale: MERGE.rationale,
+      loop: 'double',
+    });
+    expect('note' in sent).toBe(false);
+    expect(await bodySentFor({ ...withoutNote, note: undefined })).toStrictEqual(sent);
+  });
+
+  it('posts a decline with an outcome, a rationale and a loop, and returns no version and no writes', async () => {
+    const fake = answering(jsonResponse(DECLINED));
+
+    const result = await createClient(fake).decideProposal('01PROPOSAL', DECLINE);
+
+    expect(JSON.parse(sentRequest(fake).init.body as string)).toStrictEqual(DECLINE);
+    expect(result).toStrictEqual({ ok: true, value: onTheWire(DECLINED) });
+  });
+
+  it('posts an investigation with its hypothesis, owner role, due date and element, and returns the investigation it opened', async () => {
+    const fake = answering(jsonResponse(INVESTIGATING));
+
+    const result = await createClient(fake).decideProposal('01PROPOSAL', INVESTIGATE);
+
+    expect(JSON.parse(sentRequest(fake).init.body as string)).toStrictEqual(INVESTIGATE);
+    expect(result).toStrictEqual({ ok: true, value: onTheWire(INVESTIGATING) });
+  });
+
+  it('leaves out the due date and the element of an investigation that has none', async () => {
+    const plain = {
+      outcome: 'investigate',
+      rationale: 'We need to see first.',
+      loop: 'single',
+      investigation: { hypothesis: 'It is skipped.', ownerRole: 'GP' },
+    } satisfies DecideInput;
+    const undefinedFields = {
+      ...plain,
+      investigation: { ...plain.investigation, dueAt: undefined, elementId: undefined },
+    } satisfies DecideInput;
+    const withElement = {
+      ...plain,
+      investigation: { ...plain.investigation, elementId: '01E1' },
+    } satisfies DecideInput;
+
+    expect(await bodySentFor(plain)).toStrictEqual(plain);
+    expect(await bodySentFor(undefinedFields)).toStrictEqual(plain);
+    expect(await bodySentFor(withElement)).toStrictEqual(withElement);
+  });
+
+  it('sends only the keys of its outcome, whatever else the input object holds', async () => {
+    const crowdedMerge = {
+      ...MERGE,
+      investigation: { hypothesis: 'x', ownerRole: 'y' },
+      client: 'c',
+    };
+    const crowdedDecline = {
+      ...DECLINE,
+      note: 'a note',
+      investigation: { hypothesis: 'x', ownerRole: 'y' },
+    };
+    const crowdedInvestigate = {
+      ...INVESTIGATE,
+      note: 'a note',
+      investigation: { ...INVESTIGATE.investigation, status: 'closed' },
+    };
+
+    expect(await bodySentFor(crowdedMerge)).toStrictEqual(MERGE);
+    expect(await bodySentFor(crowdedDecline)).toStrictEqual(DECLINE);
+    expect(await bodySentFor(crowdedInvestigate)).toStrictEqual(INVESTIGATE);
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse(MERGED));
+
+    await createClient(fake).decideProposal('a/b c', DECLINE);
+
+    expect(sentRequest(fake).url).toBe('/api/proposals/a%2Fb%20c/decide');
+  });
+
+  it('passes a 409 CONFLICTS, NOTHING_TO_RELEASE and NOT_OPEN, a 403 and a 422 through in the server’s words', async () => {
+    const errors = [
+      [
+        409,
+        'CONFLICTS',
+        'Resolve the 2 conflicts first: remove the lines that conflict, or change the draft so they apply.',
+      ],
+      [
+        409,
+        'NOTHING_TO_RELEASE',
+        'Nothing to release: with this proposal the draft is the same as version 2.',
+      ],
+      [409, 'NOT_OPEN', 'This proposal was already decided.'],
+      [
+        403,
+        'FORBIDDEN',
+        'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+      ],
+      [422, 'INVALID_COMMAND', 'Write why you decided this.'],
+      [422, 'NOT_FOUND', 'There is no proposal with the id 01PROPOSAL.'],
+    ] as const;
+    for (const [status, code, message] of errors) {
+      const fake = answering(jsonResponse({ error: { code, message } }, status));
+
+      expect(await createClient(fake).decideProposal('01PROPOSAL', MERGE)).toStrictEqual({
+        ok: false,
+        error: { status, code, message },
+      });
+    }
+  });
+
+  it('passes the issues of an investigation through as the server sent them', async () => {
+    const error = {
+      code: 'INVALID_COMMAND',
+      message: 'Give the investigation a hypothesis.',
+      issues: PROPOSAL_ISSUES,
+    };
+
+    const result = await createClient(answering(jsonResponse({ error }, 422))).decideProposal(
+      'P',
+      INVESTIGATE,
+    );
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 422, ...error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not a decision, its proposal, what it made and its writes', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      { decision: DECISION, proposal: PROPOSAL },
+      { decision: DECISION, writes: [] },
+      { proposal: PROPOSAL, writes: [] },
+      { ...MERGED, writes: {} },
+      { ...MERGED, writes: [{}] },
+      { ...MERGED, writes: [WRITE_RESPONSE, null] },
+      { ...MERGED, version: null },
+      { ...MERGED, version: {} },
+      { ...MERGED, investigation: null },
+      { ...MERGED, investigation: {} },
+      ...WRONG_DECISIONS.map((decision) => ({ ...MERGED, decision })),
+      ...WRONG_PROPOSALS.map((proposal) => ({ ...MERGED, proposal })),
+      ...WRONG_VERSIONS.map((version) => ({ ...MERGED, version })),
+      ...WRONG_INVESTIGATIONS.map((investigation) => ({ ...MERGED, investigation })),
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body))).decideProposal('P', MERGE),
+      ).toStrictEqual(unreadable());
+    }
+  });
+});
+
+describe('fetchDecision', () => {
+  const FOUND = {
+    decision: DECISION,
+    proposal: { ...PROPOSAL, status: 'decided' },
+    version: VERSION,
+  };
+
+  it('gets the decision with its proposal and the version it released', async () => {
+    const fake = answering(jsonResponse(FOUND));
+
+    const result = await createClient(fake).fetchDecision('01DECISION');
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/decisions/01DECISION');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(result).toStrictEqual({ ok: true, value: FOUND });
+  });
+
+  it('returns the investigation an investigate decision opened, and no version', async () => {
+    const body = {
+      decision: { ...DECISION, outcome: 'investigate', versionId: undefined },
+      proposal: PROPOSAL,
+      investigation: INVESTIGATION,
+    };
+
+    const result = await createClient(answering(jsonResponse(body))).fetchDecision('D');
+
+    expect(result).toStrictEqual({ ok: true, value: onTheWire(body) });
+  });
+
+  it('accepts a decision that made nothing, as a decline does', async () => {
+    const body = { decision: DECISION, proposal: PROPOSAL };
+
+    const result = await createClient(answering(jsonResponse(body))).fetchDecision('D');
+
+    expect(result).toStrictEqual({ ok: true, value: body });
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse(FOUND));
+
+    await createClient(fake).fetchDecision('a/b c');
+
+    expect(sentRequest(fake).url).toBe('/api/decisions/a%2Fb%20c');
+  });
+
+  it('passes a 404 through in the server’s words', async () => {
+    const error = { code: 'NOT_FOUND', message: 'There is no decision with the id D.' };
+
+    const result = await createClient(answering(jsonResponse({ error }, 404))).fetchDecision('D');
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 404, ...error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not a decision and its proposal', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      DECISION,
+      { decision: DECISION },
+      { proposal: PROPOSAL },
+      { ...FOUND, version: null },
+      { ...FOUND, investigation: 'none' },
+      ...WRONG_DECISIONS.map((decision) => ({ ...FOUND, decision })),
+      ...WRONG_PROPOSALS.map((proposal) => ({ ...FOUND, proposal })),
+      ...WRONG_VERSIONS.map((version) => ({ ...FOUND, version })),
+    ];
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).fetchDecision('D')).toStrictEqual(
+        unreadable(),
+      );
+    }
+  });
+});
+
+describe('openInvestigation', () => {
+  const OPENED = { investigation: INVESTIGATION };
+
+  it('posts the investigation as JSON to /api/investigations and returns it from the 201', async () => {
+    const fake = answering(jsonResponse(OPENED, 201));
+
+    const result = await createClient(fake).openInvestigation(OPEN_INVESTIGATION);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/investigations');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual(OPEN_INVESTIGATION);
+    expect(result).toStrictEqual({ ok: true, value: OPENED });
+  });
+
+  it('leaves out the gap, the element and the due date when it has none', async () => {
+    const onGap: InvestigationInput = {
+      journeyId: JOURNEY,
+      gapId: '01GAP',
+      hypothesis: 'h',
+      ownerRole: 'r',
+    };
+    const onElement: InvestigationInput = {
+      journeyId: JOURNEY,
+      elementId: '01E1',
+      hypothesis: 'h',
+      ownerRole: 'r',
+    };
+    const undefinedFields: InvestigationInput = {
+      ...onElement,
+      gapId: undefined,
+      dueAt: undefined,
+    };
+    for (const input of [onGap, onElement, undefinedFields]) {
+      const fake = answering(jsonResponse(OPENED, 201));
+
+      await createClient(fake).openInvestigation(input);
+
+      const sent = JSON.parse(sentRequest(fake).init.body as string) as Record<string, unknown>;
+      expect(sent).toStrictEqual(input === undefinedFields ? onElement : input);
+    }
+  });
+
+  it('sends only the fields of an investigation, whatever else the input object holds', async () => {
+    const fake = answering(jsonResponse(OPENED, 201));
+    const crowded = { ...OPEN_INVESTIGATION, status: 'closed', id: '01X', openedAt: 'now' };
+
+    await createClient(fake).openInvestigation(crowded);
+
+    expect(JSON.parse(sentRequest(fake).init.body as string)).toStrictEqual(OPEN_INVESTIGATION);
+  });
+
+  it('passes a 403, a 422 and a 404 through in the server’s words', async () => {
+    const errors = [
+      [
+        403,
+        'FORBIDDEN',
+        'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+      ],
+      [422, 'INVALID_COMMAND', 'Say which gap or element the investigation is about.'],
+      [404, 'NOT_FOUND', 'There is no gap with the id 01GAP in "Frailty pathway" now.'],
+    ] as const;
+    for (const [status, code, message] of errors) {
+      const fake = answering(jsonResponse({ error: { code, message } }, status));
+
+      expect(await createClient(fake).openInvestigation(OPEN_INVESTIGATION)).toStrictEqual({
+        ok: false,
+        error: { status, code, message },
+      });
+    }
+  });
+
+  it('is BAD_RESPONSE when the body is not an investigation', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      INVESTIGATION,
+      { investigation: null },
+      ...WRONG_INVESTIGATIONS.map((investigation) => ({ investigation })),
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body, 201))).openInvestigation(
+          OPEN_INVESTIGATION,
+        ),
+      ).toStrictEqual(unreadable(201));
+    }
+  });
+});
+
+describe('setInvestigationStatus', () => {
+  const CHANGED = { investigation: { ...INVESTIGATION, status: 'reporting' } };
+
+  it('posts { status } as JSON to the investigation’s status route and returns the investigation', async () => {
+    const fake = answering(jsonResponse(CHANGED));
+
+    const result = await createClient(fake).setInvestigationStatus('01INVESTIGATION', 'reporting');
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/investigations/01INVESTIGATION/status');
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual({ status: 'reporting' });
+    expect(result).toStrictEqual({ ok: true, value: CHANGED });
+  });
+
+  it('sends the status it is given, as the server checks it', async () => {
+    for (const status of ['open', 'reporting', 'closed'] as const) {
+      const fake = answering(jsonResponse(CHANGED));
+
+      await createClient(fake).setInvestigationStatus('I', status);
+
+      expect(JSON.parse(sentRequest(fake).init.body as string)).toStrictEqual({ status });
+    }
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse(CHANGED));
+
+    await createClient(fake).setInvestigationStatus('a/b c', 'closed');
+
+    expect(sentRequest(fake).url).toBe('/api/investigations/a%2Fb%20c/status');
+  });
+
+  it('passes a 409 WRONG_STATUS and a 403 through in the server’s words', async () => {
+    const closed = { error: { code: 'WRONG_STATUS', message: 'This investigation is closed.' } };
+    const forbidden = {
+      error: {
+        code: 'FORBIDDEN',
+        message:
+          'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+      },
+    };
+
+    expect(
+      await createClient(answering(jsonResponse(closed, 409))).setInvestigationStatus('I', 'open'),
+    ).toStrictEqual({ ok: false, error: { status: 409, ...closed.error } });
+    expect(
+      await createClient(answering(jsonResponse(forbidden, 403))).setInvestigationStatus(
+        'I',
+        'open',
+      ),
+    ).toStrictEqual({ ok: false, error: { status: 403, ...forbidden.error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not an investigation', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      INVESTIGATION,
+      { investigation: {} },
+      ...WRONG_INVESTIGATIONS.map((investigation) => ({ investigation })),
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body))).setInvestigationStatus('I', 'closed'),
+      ).toStrictEqual(unreadable());
+    }
+  });
+});
+
+describe('clearNarrative', () => {
+  it('posts an empty JSON object to the journey’s narrative clear route and returns the empty object', async () => {
+    const fake = answering(jsonResponse({}));
+
+    const result = await createClient(fake).clearNarrative(JOURNEY);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe(`/api/journeys/${JOURNEY}/narrative/clear`);
+    expect(init.method).toBe('POST');
+    expect(headersOf(init).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toStrictEqual({});
+    expect(result).toStrictEqual({ ok: true, value: {} });
+  });
+
+  it('encodes the journey id in the path', async () => {
+    const fake = answering(jsonResponse({}));
+
+    await createClient(fake).clearNarrative('a/b c');
+
+    expect(sentRequest(fake).url).toBe('/api/journeys/a%2Fb%20c/narrative/clear');
+  });
+
+  it('passes a 403 and a 422 through in the server’s words', async () => {
+    const forbidden = {
+      error: { code: 'FORBIDDEN', message: 'The board summary is removed in the app.' },
+    };
+    const missing = {
+      error: { code: 'NOT_FOUND', message: '"Frailty pathway" has no board summary.' },
+    };
+
+    expect(
+      await createClient(answering(jsonResponse(forbidden, 403))).clearNarrative(JOURNEY),
+    ).toStrictEqual({ ok: false, error: { status: 403, ...forbidden.error } });
+    expect(
+      await createClient(answering(jsonResponse(missing, 422))).clearNarrative(JOURNEY),
+    ).toStrictEqual({ ok: false, error: { status: 422, ...missing.error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not an object', async () => {
+    for (const body of [[], null, 'ok', 3]) {
+      expect(
+        await createClient(answering(jsonResponse(body))).clearNarrative(JOURNEY),
+      ).toStrictEqual(unreadable());
+    }
+  });
+});
+
+describe('fetchBoard', () => {
+  it('gets the journey’s board and returns it whole', async () => {
+    const fake = answering(jsonResponse({ board: BOARD }));
+
+    const result = await createClient(fake).fetchBoard(JOURNEY);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe(`/api/journeys/${JOURNEY}/board`);
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(result).toStrictEqual({ ok: true, value: { board: BOARD } });
+  });
+
+  it('accepts a journey with no official version, no summary and nothing on it', async () => {
+    const bare: BoardData = {
+      journey: BOARD.journey,
+      official: null,
+      narrative: null,
+      metrics: { person: [], business: [] },
+      gaps: [],
+      gapCount: 0,
+      investigations: [],
+      waiting: [],
+      lastDecisions: [],
+    };
+
+    const result = await createClient(answering(jsonResponse({ board: bare }))).fetchBoard(JOURNEY);
+
+    expect(result).toStrictEqual({ ok: true, value: { board: bare } });
+  });
+
+  it('accepts a metric with no data point and no target, and a decision that made no version', async () => {
+    const declined = { decision: { ...DECISION, outcome: 'decline' }, proposalTitle: 'Title' };
+    const board = {
+      ...BOARD,
+      metrics: { person: [BOARD_METRIC_PLAIN], business: [BOARD_METRIC_PLAIN] },
+      lastDecisions: [declined],
+    };
+
+    const result = await createClient(answering(jsonResponse({ board }))).fetchBoard(JOURNEY);
+
+    expect(result).toStrictEqual({ ok: true, value: { board } });
+  });
+
+  it('encodes the journey id in the path', async () => {
+    const fake = answering(jsonResponse({ board: BOARD }));
+
+    await createClient(fake).fetchBoard('a/b c');
+
+    expect(sentRequest(fake).url).toBe('/api/journeys/a%2Fb%20c/board');
+  });
+
+  it('passes a 422 NOT_FOUND through in the server’s words', async () => {
+    const error = { code: 'NOT_FOUND', message: 'There is no journey with the id J.' };
+
+    const result = await createClient(answering(jsonResponse({ error }, 422))).fetchBoard('J');
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 422, ...error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not a board', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      BOARD,
+      { board: null },
+      { board: {} },
+      { board: { ...BOARD, journey: null } },
+      { board: { ...BOARD, journey: { ...BOARD.journey, id: 7 } } },
+      { board: { ...BOARD, journey: { ...BOARD.journey, name: undefined } } },
+      { board: { ...BOARD, journey: { ...BOARD.journey, serviceName: undefined } } },
+      { board: { ...BOARD, official: undefined } },
+      { board: { ...BOARD, official: {} } },
+      { board: { ...BOARD, official: { ...BOARD.official, id: 7 } } },
+      { board: { ...BOARD, official: { ...BOARD.official, number: '2' } } },
+      { board: { ...BOARD, official: { ...BOARD.official, releasedAt: 3 } } },
+      { board: { ...BOARD, narrative: undefined } },
+      { board: { ...BOARD, narrative: {} } },
+      { board: { ...BOARD, metrics: null } },
+      { board: { ...BOARD, metrics: { business: [] } } },
+      { board: { ...BOARD, metrics: { person: [] } } },
+      { board: { ...BOARD, metrics: { person: {}, business: [] } } },
+      { board: { ...BOARD, metrics: { person: [], business: {} } } },
+      { board: { ...BOARD, metrics: { person: [{}], business: [] } } },
+      { board: { ...BOARD, metrics: { person: [], business: [null] } } },
+      {
+        board: { ...BOARD, metrics: { person: [{ ...BOARD_METRIC, metricId: 7 }], business: [] } },
+      },
+      { board: { ...BOARD, metrics: { person: [{ ...BOARD_METRIC, name: 3 }], business: [] } } },
+      { board: { ...BOARD, metrics: { person: [{ ...BOARD_METRIC, unit: 3 }], business: [] } } },
+      {
+        board: {
+          ...BOARD,
+          metrics: { person: [{ ...BOARD_METRIC, synthetic: 'yes' }], business: [] },
+        },
+      },
+      { board: { ...BOARD, metrics: { person: [{ ...BOARD_METRIC, outcome: 3 }], business: [] } } },
+      {
+        board: { ...BOARD, metrics: { person: [{ ...BOARD_METRIC, stageName: 3 }], business: [] } },
+      },
+      {
+        board: {
+          ...BOARD,
+          metrics: { person: [{ ...BOARD_METRIC, status: 'fine' }], business: [] },
+        },
+      },
+      { board: { ...BOARD, gaps: {} } },
+      { board: { ...BOARD, gaps: [{}] } },
+      { board: { ...BOARD, gaps: [GAP_VIEW.gap] } },
+      { board: { ...BOARD, gapCount: '4' } },
+      { board: { ...BOARD, gapCount: undefined } },
+      { board: { ...BOARD, investigations: {} } },
+      { board: { ...BOARD, investigations: [{}] } },
+      { board: { ...BOARD, waiting: {} } },
+      { board: { ...BOARD, waiting: [{}] } },
+      { board: { ...BOARD, waiting: [PROPOSAL] } },
+      { board: { ...BOARD, waiting: [{ proposal: PROPOSAL, state: 'done' }] } },
+      { board: { ...BOARD, waiting: [{ proposal: {}, state: 'waiting' }] } },
+      { board: { ...BOARD, waiting: [{ proposal: PROPOSAL }] } },
+      { board: { ...BOARD, lastDecisions: {} } },
+      { board: { ...BOARD, lastDecisions: [{}] } },
+      { board: { ...BOARD, lastDecisions: [{ decision: DECISION }] } },
+      { board: { ...BOARD, lastDecisions: [{ decision: {}, proposalTitle: 'T' }] } },
+      { board: { ...BOARD, lastDecisions: [{ decision: DECISION, proposalTitle: 3 }] } },
+      {
+        board: {
+          ...BOARD,
+          lastDecisions: [{ decision: DECISION, proposalTitle: 'T', versionNumber: '2' }],
+        },
+      },
+      ...WRONG_NARRATIVES.map((narrative) => ({ board: { ...BOARD, narrative } })),
+      ...WRONG_INVESTIGATIONS.map((item) => ({ board: { ...BOARD, investigations: [item] } })),
+      ...WRONG_PROPOSALS.map((proposal) => ({
+        board: { ...BOARD, waiting: [{ proposal, state: 'waiting' }] },
+      })),
+    ];
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).fetchBoard(JOURNEY)).toStrictEqual(
+        unreadable(),
+      );
     }
   });
 });
@@ -1192,6 +2468,48 @@ describe('a server error', () => {
     expect(await makeClient().discardBranch('B')).toStrictEqual(expected);
     expect(await makeClient().releaseVersion(JOURNEY, 'Version 1')).toStrictEqual(expected);
     expect(await makeClient().fetchGaps(JOURNEY)).toStrictEqual(expected);
+    expect(await makeClient().fetchFlow(JOURNEY)).toStrictEqual(expected);
+    expect(await makeClient().fileReleaseProposal(RELEASE_PROPOSAL)).toStrictEqual(expected);
+    expect(await makeClient().editProposal('P', { title: 'T' })).toStrictEqual(expected);
+    expect(await makeClient().decideProposal('P', MERGE)).toStrictEqual(expected);
+    expect(await makeClient().fetchDecision('D')).toStrictEqual(expected);
+    expect(await makeClient().openInvestigation(OPEN_INVESTIGATION)).toStrictEqual(expected);
+    expect(await makeClient().setInvestigationStatus('I', 'closed')).toStrictEqual(expected);
+    expect(await makeClient().clearNarrative(JOURNEY)).toStrictEqual(expected);
+    expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(expected);
+  });
+
+  it('passes the issues of a proposal through as the server sent them, from the calls that file and edit one', async () => {
+    const error = {
+      code: 'INVALID_PROPOSAL',
+      message: 'The proposal has 2 problems, so nothing was filed. Fix them and send it again.',
+      index: 0,
+      issues: PROPOSAL_ISSUES,
+    };
+    const makeClient = () => createClient(answering(jsonResponse({ error }, 422)));
+
+    expect(await makeClient().fileReleaseProposal(RELEASE_PROPOSAL)).toStrictEqual({
+      ok: false,
+      error: { status: 422, ...error },
+    });
+    expect(await makeClient().editProposal('P', { removeLines: [0] })).toStrictEqual({
+      ok: false,
+      error: { status: 422, ...error },
+    });
+  });
+
+  it('keeps a proposal error but leaves out issues that are not a list of issues', async () => {
+    const notIssues = ['none', {}, 7, null, [null], [{}], [{ ...PROPOSAL_ISSUES[0], index: '1' }]];
+    for (const issues of notIssues) {
+      const fake = answering(
+        jsonResponse({ error: { code: 'INVALID_PROPOSAL', message: 'm', issues } }, 422),
+      );
+
+      expect(await createClient(fake).fileReleaseProposal(RELEASE_PROPOSAL)).toStrictEqual({
+        ok: false,
+        error: { status: 422, code: 'INVALID_PROPOSAL', message: 'm' },
+      });
+    }
   });
 });
 
@@ -1224,6 +2542,15 @@ describe('no response at all', () => {
     expect(await client.discardBranch('B')).toStrictEqual(NETWORK_FAILURE);
     expect(await client.releaseVersion(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchGaps(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchFlow()).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fileReleaseProposal(RELEASE_PROPOSAL)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.editProposal('P', { title: 'T' })).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.decideProposal('P', MERGE)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchDecision('D')).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.openInvestigation(OPEN_INVESTIGATION)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.setInvestigationStatus('I', 'open')).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.clearNarrative(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchBoard(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
   });
 
   it('is NETWORK when fetch throws before it returns a promise', async () => {
@@ -1264,6 +2591,25 @@ describe('no response at all', () => {
     expect(await makeClient().discardBranch('B')).toStrictEqual(unreachable);
     expect(await makeClient().releaseVersion(JOURNEY)).toStrictEqual(unreachable);
     expect(await makeClient().fetchGaps(JOURNEY)).toStrictEqual(unreachable);
+  });
+
+  it('is NETWORK, keeping the status, when a proxy answers a 5xx that is not JSON to a decision call', async () => {
+    const page = '<html><body>Bad gateway</body></html>';
+    const unreachable = {
+      ok: false,
+      error: { status: 502, code: 'NETWORK', message: NETWORK_MESSAGE },
+    };
+    const makeClient = () => createClient(answering(new Response(page, { status: 502 })));
+
+    expect(await makeClient().fetchFlow()).toStrictEqual(unreachable);
+    expect(await makeClient().fileReleaseProposal(RELEASE_PROPOSAL)).toStrictEqual(unreachable);
+    expect(await makeClient().editProposal('P', { title: 'T' })).toStrictEqual(unreachable);
+    expect(await makeClient().decideProposal('P', MERGE)).toStrictEqual(unreachable);
+    expect(await makeClient().fetchDecision('D')).toStrictEqual(unreachable);
+    expect(await makeClient().openInvestigation(OPEN_INVESTIGATION)).toStrictEqual(unreachable);
+    expect(await makeClient().setInvestigationStatus('I', 'open')).toStrictEqual(unreachable);
+    expect(await makeClient().clearNarrative(JOURNEY)).toStrictEqual(unreachable);
+    expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(unreachable);
   });
 
   it('is NETWORK when the connection drops while the body is read', async () => {
@@ -1498,6 +2844,78 @@ describe('the default client', () => {
     ]);
   });
 
+  it('exports the nine decision calls', async () => {
+    const calls: { url: string; method: string | undefined; body: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchLike>().mockImplementation((url, init) => {
+        calls.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+        });
+        return Promise.resolve(jsonResponse(null, 418));
+      }),
+    );
+
+    await fetchFlow(JOURNEY);
+    await fileReleaseProposal(RELEASE_PROPOSAL);
+    await editProposal('P1', { title: 'T', removeLines: [1] });
+    await decideProposal('P1', DECLINE);
+    await fetchDecision('D1');
+    await openInvestigation(OPEN_INVESTIGATION);
+    await setInvestigationStatus('I1', 'reporting');
+    await clearNarrative(JOURNEY);
+    await fetchBoard(JOURNEY);
+
+    expect(calls).toStrictEqual([
+      { url: `/api/flow?journeyId=${JOURNEY}`, method: 'GET', body: undefined },
+      { url: '/api/proposals', method: 'POST', body: RELEASE_PROPOSAL },
+      {
+        url: '/api/proposals/P1/edit',
+        method: 'POST',
+        body: { title: 'T', removeLines: [1] },
+      },
+      { url: '/api/proposals/P1/decide', method: 'POST', body: DECLINE },
+      { url: '/api/decisions/D1', method: 'GET', body: undefined },
+      { url: '/api/investigations', method: 'POST', body: OPEN_INVESTIGATION },
+      { url: '/api/investigations/I1/status', method: 'POST', body: { status: 'reporting' } },
+      { url: `/api/journeys/${JOURNEY}/narrative/clear`, method: 'POST', body: {} },
+      { url: `/api/journeys/${JOURNEY}/board`, method: 'GET', body: undefined },
+    ]);
+  });
+
+  it('keeps the decision calls on its own origin whatever the id or query holds', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchLike>().mockImplementation((url) => {
+        urls.push(url);
+        return Promise.resolve(jsonResponse(null, 500));
+      }),
+    );
+
+    await fetchFlow('http://evil.example/x');
+    await editProposal('//evil.example', { title: 'T' });
+    await decideProposal('../../state', DECLINE);
+    await fetchDecision('http://evil.example/x');
+    await setInvestigationStatus('..', 'closed');
+    await clearNarrative('//evil.example');
+    await fetchBoard('../../state');
+
+    expect(urls).toHaveLength(7);
+    for (const url of urls) {
+      expect(url.startsWith('/api/')).toBe(true);
+      expect(new URL(url, 'http://app.test').origin).toBe('http://app.test');
+    }
+    expect(new URL(urls[2] ?? '', 'http://app.test').pathname).toBe(
+      '/api/proposals/..%2F..%2Fstate/decide',
+    );
+    expect(new URL(urls[6] ?? '', 'http://app.test').pathname).toBe(
+      '/api/journeys/..%2F..%2Fstate/board',
+    );
+  });
+
   it('keeps the branch, version and gap calls on its own origin whatever the id or query holds', async () => {
     const urls: string[] = [];
     vi.stubGlobal(
@@ -1725,6 +3143,79 @@ describe('never throwing', () => {
             await makeClient().discardBranch('B'),
             await makeClient().releaseVersion(JOURNEY, 'Version 1'),
             await makeClient().fetchGaps(JOURNEY),
+          ];
+
+          for (const result of results) {
+            if (result.ok) {
+              expect(status).toBeLessThan(300);
+            } else {
+              expect(result.error.status).toBe(status);
+              expect(result.error.code).toBeTypeOf('string');
+              expect(result.error.message).toBeTypeOf('string');
+              for (const issue of result.error.issues ?? []) {
+                expect(issue.message).toBeTypeOf('string');
+                expect(issue.path).toBeTypeOf('string');
+                expect(issue.code).toBeTypeOf('string');
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+
+  it('gives a result from the decision calls for any status and any body', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom(...STATUSES),
+        fc.oneof(
+          fc.string(),
+          fc.json(),
+          fc
+            .record({
+              rev: fc.nat(),
+              proposals: fc.array(fc.jsonValue(), { maxLength: 3 }),
+              decisions: fc.array(fc.jsonValue(), { maxLength: 3 }),
+              investigations: fc.array(fc.jsonValue(), { maxLength: 3 }),
+              narratives: fc.array(fc.jsonValue(), { maxLength: 3 }),
+              gapLabels: fc.array(fc.jsonValue(), { maxLength: 3 }),
+            })
+            .map((body) => JSON.stringify(body)),
+          fc
+            .record({
+              decision: fc.jsonValue(),
+              proposal: fc.jsonValue(),
+              version: fc.jsonValue(),
+              investigation: fc.jsonValue(),
+              writes: fc.array(fc.jsonValue(), { maxLength: 3 }),
+            })
+            .map((body) => JSON.stringify(body)),
+          fc.record({ board: fc.jsonValue() }).map((body) => JSON.stringify(body)),
+          fc
+            .record({
+              error: fc.record({
+                code: fc.string(),
+                message: fc.string(),
+                index: fc.option(fc.nat(), { nil: undefined }),
+                issues: fc.option(fc.array(fc.jsonValue(), { maxLength: 3 }), { nil: undefined }),
+              }),
+            })
+            .map((body) => JSON.stringify(body)),
+        ),
+        async (status, text) => {
+          const makeClient = () =>
+            createClient(() => Promise.resolve(new Response(text, { status })));
+          const results: ApiResult<unknown>[] = [
+            await makeClient().fetchFlow(JOURNEY),
+            await makeClient().fileReleaseProposal(RELEASE_PROPOSAL),
+            await makeClient().editProposal('P', { title: 'T' }),
+            await makeClient().decideProposal('P', INVESTIGATE),
+            await makeClient().fetchDecision('D'),
+            await makeClient().openInvestigation(OPEN_INVESTIGATION),
+            await makeClient().setInvestigationStatus('I', 'closed'),
+            await makeClient().clearNarrative(JOURNEY),
+            await makeClient().fetchBoard(JOURNEY),
           ];
 
           for (const result of results) {

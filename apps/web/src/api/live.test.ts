@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeLive } from './live';
 import type { LiveStatus } from './live';
-import type { BranchEvent, ChangeEvent, SuggestionEvent } from './types';
+import type { BranchEvent, ChangeEvent, FlowEvent, SuggestionEvent } from './types';
 
 // The browser's EventSource isn't in jsdom, so these tests drive a fake that keeps the
 // listeners it is given and lets a test fire events at them.
@@ -43,6 +43,7 @@ interface Setup {
   changes: ChangeEvent[];
   suggestions: SuggestionEvent[];
   branches: BranchEvent[];
+  flows: FlowEvent[];
   statuses: LiveStatus[];
   unsubscribe: () => void;
 }
@@ -52,6 +53,7 @@ function setup(): Setup {
   const changes: ChangeEvent[] = [];
   const suggestions: SuggestionEvent[] = [];
   const branches: BranchEvent[] = [];
+  const flows: FlowEvent[] = [];
   const statuses: LiveStatus[] = [];
   const made: FakeEventSource[] = [];
   const makeSource = (url: string): EventSource => {
@@ -65,6 +67,7 @@ function setup(): Setup {
       onChange: (event) => changes.push(event),
       onSuggestion: (event) => suggestions.push(event),
       onBranch: (event) => branches.push(event),
+      onFlow: (event) => flows.push(event),
       onStatus: (status) => statuses.push(status),
     },
     makeSource,
@@ -73,7 +76,7 @@ function setup(): Setup {
   if (fake === undefined) {
     throw new Error('subscribeLive never made an EventSource.');
   }
-  return { fake, makeSource, hellos, changes, suggestions, branches, statuses, unsubscribe };
+  return { fake, makeSource, hellos, changes, suggestions, branches, flows, statuses, unsubscribe };
 }
 
 afterEach(() => {
@@ -93,6 +96,7 @@ describe('subscribeLive', () => {
         onChange: vi.fn(),
         onSuggestion: vi.fn(),
         onBranch: vi.fn(),
+        onFlow: vi.fn(),
         onStatus: (s) => statuses.push(s),
       },
       makeSource,
@@ -118,6 +122,7 @@ describe('subscribeLive', () => {
       onChange: vi.fn(),
       onSuggestion: vi.fn(),
       onBranch: vi.fn(),
+      onFlow: vi.fn(),
       onStatus: vi.fn(),
     });
 
@@ -361,6 +366,76 @@ describe('subscribeLive', () => {
     ]);
   });
 
+  it('reports flow with its rev, and nothing else', () => {
+    const { fake, hellos, changes, suggestions, branches, flows } = setup();
+
+    fake.emit('flow', '{"rev":12}');
+    fake.emit('flow', '{"rev":13}');
+    fake.emit('flow', '{"rev":0}');
+
+    expect(flows).toStrictEqual([{ rev: 12 }, { rev: 13 }, { rev: 0 }]);
+    expect(hellos).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(suggestions).toEqual([]);
+    expect(branches).toEqual([]);
+  });
+
+  it('passes on only the rev of a flow event, whatever else the data holds', () => {
+    const { fake, flows } = setup();
+
+    fake.emit('flow', '{"rev":12,"id":"P1","journeyId":"J","proposals":[{"big":true}]}');
+
+    expect(flows).toStrictEqual([{ rev: 12 }]);
+  });
+
+  it('keeps flow events apart from the other kinds, whatever their data holds', () => {
+    const { fake, suggestions, branches, flows } = setup();
+
+    fake.emit('flow', '{"rev":2,"id":"B","journeyId":"J","status":"shared"}');
+    fake.emit('branch', '{"rev":2}');
+    fake.emit('suggestion', '{"rev":2}');
+
+    expect(flows).toStrictEqual([{ rev: 2 }]);
+    expect(branches).toEqual([]);
+    expect(suggestions).toEqual([]);
+  });
+
+  it('ignores flow events whose data is malformed', () => {
+    const { fake, hellos, changes, suggestions, branches, flows, statuses } = setup();
+
+    fake.emit('flow', 'not json');
+    fake.emit('flow', '');
+    fake.emit('flow', '{oops');
+    fake.emit('flow', '{}');
+    fake.emit('flow', 'null');
+    fake.emit('flow', '"flow"');
+    fake.emit('flow', '12');
+    fake.emit('flow', '[12]');
+    fake.emit('flow', '{"rev":"12"}');
+    fake.emit('flow', '{"rev":null}');
+    fake.emit('flow', '{"rev":[12]}');
+    fake.emit('flow', '{"revision":12}');
+    fake.emit('flow');
+
+    expect(flows).toEqual([]);
+    expect(branches).toEqual([]);
+    expect(suggestions).toEqual([]);
+    expect(hellos).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(statuses).toEqual(['connecting']);
+  });
+
+  it('carries on after a malformed flow event', () => {
+    const { fake, flows } = setup();
+
+    fake.emit('flow', 'not json');
+    fake.emit('flow', '{"rev":1}');
+    fake.emit('flow', '{"rev":"2"}');
+    fake.emit('flow', '{"rev":3}');
+
+    expect(flows).toEqual([{ rev: 1 }, { rev: 3 }]);
+  });
+
   it('goes from connecting to open', () => {
     const { fake, statuses } = setup();
 
@@ -430,6 +505,17 @@ describe('subscribeLive', () => {
 
     expect(fake.closeCalls).toBe(1);
     expect(branches).toEqual([{ rev: 1, id: 'B', journeyId: 'J', status: 'draft' }]);
+  });
+
+  it('calls no flow handler after it is unsubscribed', () => {
+    const { fake, flows, unsubscribe } = setup();
+    fake.emit('flow', '{"rev":1}');
+
+    unsubscribe();
+    fake.emit('flow', '{"rev":2}');
+
+    expect(fake.closeCalls).toBe(1);
+    expect(flows).toEqual([{ rev: 1 }]);
   });
 
   it('can be unsubscribed twice', () => {

@@ -70,6 +70,15 @@ export function createMyStepStore(
     pending: 0,
     suggestions: { status: 'ready', rev: 0, pending: [] },
     branches: { status: 'ready', rev: 1, list: sortNewest([...branches]) },
+    flow: {
+      status: 'ready',
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    },
     ...initial,
   };
   const listeners = new Set<() => void>();
@@ -175,6 +184,13 @@ export function createMyStepStore(
     rejectSuggestion: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
     appendBranchCommands: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
     undoBranch: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
+    refreshFlow: () => Promise.resolve(),
+    fileReleaseProposal: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
+    editProposal: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
+    decideProposal: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
+    openInvestigation: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
+    setInvestigationStatus: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
+    clearNarrative: () => Promise.resolve(refusal(422, 'INVALID_COMMAND', 'Not here.')),
 
     saveAccount(input) {
       fake.calls.saveAccount.push(input);

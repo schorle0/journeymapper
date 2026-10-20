@@ -34,7 +34,8 @@ import type { WorkspaceStore, WorkspaceView } from '../state/workspace';
 // A workspace store for the shell's tests: no server, no timers. It holds no test framework code
 // and imports no seed, so the app's own type-check (which leaves out *.test files) compiles it.
 // Writes, decisions on suggestions and changes to branches are done as the server does them, and
-// each resolves once the view is fresh, as the real store's do.
+// each resolves once the view is fresh, as the real store's do. The decision flow is empty, and
+// its actions are refused: the shell's tests don't make decisions.
 
 /** Answers a write. */
 export type WriteAnswer = (
@@ -229,6 +230,15 @@ export function createFakeStore(
     pending: 0,
     suggestions: { status: 'ready', rev: 0, pending: [] },
     branches: { status: 'ready', rev: 0, list: [] },
+    flow: {
+      status: 'ready',
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    },
     ...initial,
   };
   const listeners = new Set<() => void>();
@@ -680,6 +690,13 @@ export function createFakeStore(
       fake.calls.releaseVersion.push(note === undefined ? { journeyId } : { journeyId, note });
       return Promise.resolve(fake.answerRelease(journeyId, note));
     },
+    refreshFlow: () => Promise.resolve(),
+    fileReleaseProposal: () => Promise.resolve(refused('Not here.')),
+    editProposal: () => Promise.resolve(refused('Not here.')),
+    decideProposal: () => Promise.resolve(refused('Not here.')),
+    openInvestigation: () => Promise.resolve(refused('Not here.')),
+    setInvestigationStatus: () => Promise.resolve(refused('Not here.')),
+    clearNarrative: () => Promise.resolve(refused('Not here.')),
   };
   return fake;
 }

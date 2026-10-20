@@ -1,8 +1,13 @@
 import type {
   AnyCommand,
+  BoardNarrative,
   Branch,
   Command,
+  Decision,
+  GapLabel,
   Id,
+  Investigation,
+  Proposal,
   Suggestion,
   WorkspaceState,
 } from '@journeymapper/model';
@@ -10,13 +15,21 @@ import type {
 import {
   acceptSuggestion,
   appendBranchCommands,
+  clearNarrative,
+  decideProposal,
   discardBranch,
+  editProposal,
+  fetchBoard,
   fetchBranches,
+  fetchDecision,
+  fetchFlow,
   fetchGaps,
   fetchHistory,
   fetchState,
   fetchSuggestions,
   fetchUndoState,
+  fileReleaseProposal,
+  openInvestigation,
   postCommands,
   postRedo,
   postUndo,
@@ -24,6 +37,7 @@ import {
   releaseVersion,
   saveAccount,
   saveBranch,
+  setInvestigationStatus,
   shareBranch,
   undoBranch,
 } from '../api/client';
@@ -36,7 +50,17 @@ import type {
   ApiResult,
   BranchesResponse,
   BranchResponse,
+  ClearNarrativeResponse,
+  DecideInput,
+  DecideResponse,
   DiscardResponse,
+  EditProposalPatch,
+  EditProposalResponse,
+  FileProposalResponse,
+  FileReleaseProposalInput,
+  FlowResponse,
+  InvestigationInput,
+  InvestigationResponse,
   RejectResponse,
   SaveAccountInput,
   SuggestionsResponse,
@@ -44,11 +68,12 @@ import type {
   WriteResponse,
 } from '../api/types';
 
-// The workspace store (contract 6.4, MCP contract 8.1, and branches contract 6.1): the server's
-// state, the pending suggestions and the branches, kept fresh. The server tells the app that
-// something changed and the app fetches again (B22), so there is no patching and nothing to get
-// out of step. The store is plain TypeScript; `useWorkspace` wires it to React. Gaps aren't
-// stored: the views compute them with the model from the state and the shared branches.
+// The workspace store (contract 6.4, MCP contract 8.1, branches contract 6.1, and decisions
+// contract 6.1): the server's state, the pending suggestions, the branches and the decision flow,
+// kept fresh. The server tells the app that something changed and the app fetches again (B22), so
+// there is no patching and nothing to get out of step. The store is plain TypeScript;
+// `useWorkspace` wires it to React. Gaps and the board aren't stored: the views compute them with
+// the model from the state, the shared branches and the flow.
 
 /** Everything a component can read about the workspace. */
 export interface WorkspaceView {
@@ -76,6 +101,19 @@ export interface WorkspaceView {
     status: 'loading' | 'ready' | 'error';
     rev: number;
     list: Branch[];
+  };
+  /**
+   * The decision flow for every journey, with the rev it was read at: proposals, decisions,
+   * investigations, board summaries and gap labels.
+   */
+  flow: {
+    status: 'loading' | 'ready' | 'error';
+    rev: number;
+    proposals: Proposal[];
+    decisions: Decision[];
+    investigations: Investigation[];
+    narratives: BoardNarrative[];
+    gapLabels: GapLabel[];
   };
 }
 
@@ -112,6 +150,23 @@ export interface WorkspaceStore {
   discardBranch(id: Id): Promise<ApiResult<DiscardResponse>>;
   /** Releases version 1 of a journey; resolves once the state and the branches are fresh. */
   releaseVersion(journeyId: Id, note?: string): Promise<ApiResult<WriteResponse>>;
+  /** Fetches the decision flow again; asks made during a fetch coalesce in the same way. */
+  refreshFlow(): Promise<void>;
+  /** Files a person's proposal to release the draft; resolves once the flow is fresh. */
+  fileReleaseProposal(input: FileReleaseProposalInput): Promise<ApiResult<FileProposalResponse>>;
+  /** Changes an open proposal; resolves once the flow is fresh. */
+  editProposal(id: Id, patch: EditProposalPatch): Promise<ApiResult<EditProposalResponse>>;
+  /** Decides on a proposal; resolves once the flow, the state and the branches are fresh. */
+  decideProposal(id: Id, input: DecideInput): Promise<ApiResult<DecideResponse>>;
+  /** Opens an investigation; resolves once the flow is fresh. */
+  openInvestigation(input: InvestigationInput): Promise<ApiResult<InvestigationResponse>>;
+  /** Moves an investigation to reporting or closed; resolves once the flow is fresh. */
+  setInvestigationStatus(
+    id: Id,
+    status: Investigation['status'],
+  ): Promise<ApiResult<InvestigationResponse>>;
+  /** Removes a journey's board summary; resolves once the flow is fresh. */
+  clearNarrative(journeyId: Id): Promise<ApiResult<ClearNarrativeResponse>>;
   clearError(): void;
 }
 
@@ -139,6 +194,15 @@ const DEFAULT_DEPS: ApiDeps = {
   discardBranch,
   releaseVersion,
   fetchGaps,
+  fetchFlow,
+  fileReleaseProposal,
+  editProposal,
+  decideProposal,
+  fetchDecision,
+  openInvestigation,
+  setInvestigationStatus,
+  clearNarrative,
+  fetchBoard,
   subscribeLive,
 };
 
@@ -172,6 +236,15 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     pending: 0,
     suggestions: { status: 'loading', rev: 0, pending: [] },
     branches: { status: 'loading', rev: 0, list: [] },
+    flow: {
+      status: 'loading',
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    },
   };
   const listeners = new Set<() => void>();
 
@@ -187,10 +260,14 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
   let acceptAnyRev = false;
   /** The same for the branches, which have a rev of their own. */
   let acceptAnyBranchRev = false;
+  /** The same for the decision flow, whose rev is its own again. */
+  let acceptAnyFlowRev = false;
   /** The error the last failed list fetch put in `lastError`, so a good answer can take it back. */
   let suggestionsError: ApiError | null = null;
   /** The same for the branches list. */
   let branchesError: ApiError | null = null;
+  /** The same for the decision flow. */
+  let flowError: ApiError | null = null;
 
   // Journeys whose undo state is kept fresh: asked for, or already stored from a write.
   const tracked = new Set<Id>();
@@ -343,10 +420,66 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     update({ branches: nextBranches(result.value), ...clearOwnBranchesError() });
   }
 
+  /** The flow view after a response, keeping the old object when nothing in it differs. */
+  function nextFlow(value: FlowResponse): WorkspaceView['flow'] {
+    const current = view.flow;
+    if (
+      current.status === 'ready' &&
+      current.rev === value.rev &&
+      sameItems(current.proposals, value.proposals) &&
+      sameItems(current.decisions, value.decisions) &&
+      sameItems(current.investigations, value.investigations) &&
+      sameItems(current.narratives, value.narratives) &&
+      sameItems(current.gapLabels, value.gapLabels)
+    ) {
+      return current;
+    }
+    return {
+      status: 'ready',
+      rev: value.rev,
+      proposals: value.proposals,
+      decisions: value.decisions,
+      investigations: value.investigations,
+      narratives: value.narratives,
+      gapLabels: value.gapLabels,
+    };
+  }
+
+  /** Like `clearOwnError`, for the error the last failed flow fetch left. */
+  function clearOwnFlowError(): Partial<WorkspaceView> {
+    const own = flowError;
+    flowError = null;
+    return own !== null && view.lastError === own ? { lastError: null } : {};
+  }
+
+  async function fetchFlowOnce(gen: number): Promise<void> {
+    const result = await api.fetchFlow();
+    if (gen !== generation) {
+      return;
+    }
+    if (!result.ok) {
+      // A failure after a success keeps the flow on screen; before one, there is nothing to show.
+      const { flow } = view;
+      flowError = result.error;
+      update({
+        flow: flow.status === 'loading' ? { ...flow, status: 'error' } : flow,
+        lastError: result.error,
+      });
+      return;
+    }
+    // The server answered, but a response older than what is shown must not roll it back.
+    if (result.value.rev < view.flow.rev && !acceptAnyFlowRev) {
+      update(clearOwnFlowError());
+      return;
+    }
+    acceptAnyFlowRev = false;
+    update({ flow: nextFlow(result.value), ...clearOwnFlowError() });
+  }
+
   /**
    * One chain of refetches around `fetchOnce`. `inFlight` is the running chain, and `again`
    * records that something asked for a refresh while a fetch was in flight. The state, the
-   * suggestions and the branches each have a chain, so they coalesce on their own.
+   * suggestions, the branches and the flow each have a chain, so they coalesce on their own.
    */
   function createRefreshChain(fetchOnce: (gen: number) => Promise<void>): {
     refresh: () => Promise<void>;
@@ -398,9 +531,11 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
   const stateChain = createRefreshChain(fetchOnce);
   const suggestionsChain = createRefreshChain(fetchSuggestionsOnce);
   const branchesChain = createRefreshChain(fetchBranchesOnce);
+  const flowChain = createRefreshChain(fetchFlowOnce);
   const refresh = stateChain.refresh;
   const refreshSuggestions = suggestionsChain.refresh;
   const refreshBranches = branchesChain.refresh;
+  const refreshFlow = flowChain.refresh;
 
   async function loadUndoState(journeyId: Id): Promise<void> {
     const gen = generation;
@@ -485,6 +620,11 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     return changeThenRefetch(request, refreshBranches);
   }
 
+  /** Runs a change to the decision flow: on success it refetches the flow before it resolves. */
+  function changeFlow<T>(request: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+    return changeThenRefetch(request, refreshFlow);
+  }
+
   function start(): void {
     if (started) {
       return;
@@ -511,6 +651,9 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
         // The branches have a rev of their own, and a hello carries none of them either.
         acceptAnyBranchRev = true;
         void refreshBranches();
+        // And the decision flow's rev is its own, so it is fetched again, and taken as it is.
+        acceptAnyFlowRev = true;
+        void refreshFlow();
       },
       onChange(event) {
         if (gen !== generation) {
@@ -533,6 +676,11 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
           void refreshBranches();
         }
       },
+      onFlow(event) {
+        if (gen === generation && event.rev > view.flow.rev) {
+          void refreshFlow();
+        }
+      },
       onStatus(live) {
         if (gen === generation) {
           update({ live });
@@ -542,6 +690,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     void refresh();
     void refreshSuggestions();
     void refreshBranches();
+    void refreshFlow();
   }
 
   function stop(): void {
@@ -550,6 +699,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     stateChain.reset();
     suggestionsChain.reset();
     branchesChain.reset();
+    flowChain.reset();
     if (unsubscribeLive !== null) {
       unsubscribeLive();
       unsubscribeLive = null;
@@ -574,6 +724,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     refresh,
     refreshSuggestions,
     refreshBranches,
+    refreshFlow,
     send: (journeyId, commands) => write(() => api.postCommands(journeyId, commands)),
     undo: (journeyId) => write(() => api.postUndo(journeyId)),
     redo: (journeyId) => write(() => api.postRedo(journeyId)),
@@ -592,6 +743,19 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
         () => api.releaseVersion(journeyId, note),
         () => Promise.all([refresh(), refreshBranches()]),
       ),
+    fileReleaseProposal: (input) => changeFlow(() => api.fileReleaseProposal(input)),
+    editProposal: (id, patch) => changeFlow(() => api.editProposal(id, patch)),
+    // A merge changes the state and the branches as well, and a decline the branches, so all
+    // three are fetched again whatever the outcome.
+    decideProposal: (id, input) =>
+      changeThenRefetch(
+        () => api.decideProposal(id, input),
+        () => Promise.all([refreshFlow(), refresh(), refreshBranches()]),
+      ),
+    openInvestigation: (input) => changeFlow(() => api.openInvestigation(input)),
+    setInvestigationStatus: (id, status) =>
+      changeFlow(() => api.setInvestigationStatus(id, status)),
+    clearNarrative: (journeyId) => changeFlow(() => api.clearNarrative(journeyId)),
     clearError: () => {
       update({ lastError: null });
     },

@@ -1,9 +1,15 @@
 import { emptyWorkspace } from '@journeymapper/model';
-import type { Branch, Suggestion } from '@journeymapper/model';
+import type { Branch, Investigation, Suggestion } from '@journeymapper/model';
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ApiResult, BranchesResponse, StateResponse, SuggestionsResponse } from '../api/types';
+import type {
+  ApiResult,
+  BranchesResponse,
+  FlowResponse,
+  StateResponse,
+  SuggestionsResponse,
+} from '../api/types';
 import { useWorkspace } from './use-workspace';
 import { createWorkspaceStore } from './workspace';
 import type { ApiDeps, WorkspaceStore } from './workspace';
@@ -43,11 +49,29 @@ const SHARED: Branch = {
   createdAt: '2026-10-19T12:00:00.000Z',
 };
 
+const OPEN_INVESTIGATION: Investigation = {
+  id: '01INVESTIGATION',
+  journeyId: '01JOURNEY',
+  gapId: '01GAP',
+  hypothesis: 'The pharmacy call is skipped when the discharge is late in the day.',
+  ownerRole: 'Community nurse',
+  status: 'open',
+  openedAt: '2026-10-19T12:00:00.000Z',
+};
+
 function makeStore(
   seq = 3,
   fetched: Promise<ApiResult<StateResponse>> | null = null,
   suggestions: SuggestionsResponse = { rev: 0, suggestions: [] },
   branches: BranchesResponse = { rev: 0, branches: [] },
+  flow: FlowResponse = {
+    rev: 0,
+    proposals: [],
+    decisions: [],
+    investigations: [],
+    narratives: [],
+    gapLabels: [],
+  },
 ) {
   let handlers: LiveHandlers | null = null;
   const store = createWorkspaceStore({
@@ -56,6 +80,7 @@ function makeStore(
     // Without these the store would ask the real fetch for the lists.
     fetchSuggestions: () => Promise.resolve({ ok: true, value: suggestions }),
     fetchBranches: () => Promise.resolve({ ok: true, value: branches }),
+    fetchFlow: () => Promise.resolve({ ok: true, value: flow }),
     subscribeLive: (given) => {
       handlers = given;
       given.onStatus('connecting');
@@ -150,6 +175,35 @@ describe('useWorkspace', () => {
     expect(screen.getByText('branches ready at 4: 01BRANCH')).toBeInTheDocument();
   });
 
+  it('shows the decision flow, and updates when it arrives', async () => {
+    const { store } = makeStore(3, null, undefined, undefined, {
+      rev: 6,
+      proposals: [],
+      decisions: [],
+      investigations: [OPEN_INVESTIGATION],
+      narratives: [],
+      gapLabels: [],
+    });
+    function Flow({ target }: { target: WorkspaceStore }) {
+      const view = useWorkspace(target);
+      const { status, rev, investigations } = view.flow;
+      return (
+        <p>
+          flow {status} at {rev}: {investigations.map((item) => item.id).join(',')}
+        </p>
+      );
+    }
+    render(<Flow target={store} />);
+    expect(screen.getByText('flow loading at 0:')).toBeInTheDocument();
+
+    await act(async () => {
+      store.start();
+      await settle();
+    });
+
+    expect(screen.getByText('flow ready at 6: 01INVESTIGATION')).toBeInTheDocument();
+  });
+
   it('shows a failed first fetch', async () => {
     const { store } = makeStore(
       0,
@@ -182,6 +236,7 @@ describe('useWorkspace', () => {
     await act(async () => {
       live().onHello(3);
       live().onChange({ seq: 3, journeyId: null, kind: 'do' });
+      live().onFlow({ rev: 0 });
       live().onStatus('connecting');
       store.clearError();
       await settle();

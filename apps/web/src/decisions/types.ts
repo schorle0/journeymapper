@@ -1,7 +1,6 @@
 import type {
   BoardNarrative,
   Decision,
-  Id,
   GapLabel,
   Investigation,
   Proposal,
@@ -22,23 +21,6 @@ export interface FlowData {
   gapLabels: readonly GapLabel[];
 }
 
-/** What deciding on a proposal sends (DECISION-CONTRACT 3.2). */
-export type DecideInput =
-  | { outcome: 'merge'; rationale: string; loop: Decision['loop']; note?: string }
-  | { outcome: 'decline'; rationale: string; loop: Decision['loop'] }
-  | {
-      outcome: 'investigate';
-      rationale: string;
-      loop: Decision['loop'];
-      investigation: { hypothesis: string; ownerRole: string; dueAt?: string; elementId?: Id };
-    };
-
-/** What opening an investigation sends (DECISION-CONTRACT 3.2). */
-export interface InvestigationInput {
-  journeyId: Id;
-  gapId?: Id;
-  elementId?: Id;
-  hypothesis: string;
-  ownerRole: string;
-  dueAt?: string;
-}
+// What deciding on a proposal and opening an investigation send (DECISION-CONTRACT 3.2): the data
+// layer's own types, so the forms and the requests can't drift apart.
+export type { DecideInput, InvestigationInput } from '../api/types';

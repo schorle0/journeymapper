@@ -1,5 +1,16 @@
 import { emptyWorkspace } from '@journeymapper/model';
-import type { AnyCommand, Branch, Command, Suggestion, WorkspaceState } from '@journeymapper/model';
+import type {
+  AnyCommand,
+  BoardNarrative,
+  Branch,
+  Command,
+  Decision,
+  GapLabel,
+  Investigation,
+  Proposal,
+  Suggestion,
+  WorkspaceState,
+} from '@journeymapper/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FetchLike } from '../api/client';
@@ -9,7 +20,14 @@ import type {
   ApiResult,
   BranchesResponse,
   BranchResponse,
+  ClearNarrativeResponse,
+  DecideInput,
+  DecideResponse,
   DiscardResponse,
+  EditProposalResponse,
+  FileProposalResponse,
+  FlowResponse,
+  InvestigationResponse,
   RejectResponse,
   StateResponse,
   SuggestionsResponse,
@@ -95,6 +113,95 @@ function branchesAt(rev: number, branches: Branch[] = []): BranchesResponse {
   return { rev, branches };
 }
 
+function makeProposal(id: string, overrides: Partial<Proposal> = {}): Proposal {
+  return {
+    id,
+    journeyId: JOURNEY,
+    baseVersionId: '01VERSION',
+    title: 'Call the pharmacy before discharge',
+    source: { kind: 'branches', branchIds: ['01B1', '01B2', '01B3'] },
+    commands: [],
+    rationale: 'Three roles say the pharmacy call is missing.',
+    evidenceIds: [],
+    impact: {
+      stagesTouched: [],
+      elementsTouched: [],
+      rolesTouched: [],
+      agentsTouched: [],
+      outcomesTouched: [],
+      lintAfter: [],
+      conflicts: [],
+    },
+    status: 'open',
+    createdAt: '2026-10-19T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeDecision(id: string, overrides: Partial<Decision> = {}): Decision {
+  return {
+    id,
+    proposalId: '01P1',
+    outcome: 'merge',
+    rationale: 'The call belongs before discharge.',
+    decidedBy: ['local'],
+    loop: 'double',
+    decidedAt: '2026-10-20T09:00:00.000Z',
+    versionId: '01V2',
+    ...overrides,
+  };
+}
+
+function makeInvestigation(id: string, overrides: Partial<Investigation> = {}): Investigation {
+  return {
+    id,
+    journeyId: JOURNEY,
+    gapId: '01GAP',
+    hypothesis: 'The pharmacy call is skipped when the discharge is late in the day.',
+    ownerRole: 'Community nurse',
+    status: 'open',
+    openedAt: '2026-10-19T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeNarrative(journeyId: string, overrides: Partial<BoardNarrative> = {}): BoardNarrative {
+  return {
+    journeyId,
+    text: 'Medicines checks are slower than the target.',
+    author: { kind: 'assistant', client: 'claude-code' },
+    writtenAt: '2026-10-20T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeGapLabel(gapId: string, overrides: Partial<GapLabel> = {}): GapLabel {
+  return {
+    gapId,
+    journeyId: JOURNEY,
+    label: 'Medicines',
+    author: { kind: 'assistant', client: 'claude-code' },
+    labelledAt: '2026-10-20T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+/** What `GET /api/flow` holds besides its rev. */
+type FlowParts = Partial<Omit<FlowResponse, 'rev'>>;
+
+/** The answer to `GET /api/flow`, at `rev`. */
+function flowAt(rev: number, parts: FlowParts = {}): FlowResponse {
+  return {
+    rev,
+    proposals: [],
+    decisions: [],
+    investigations: [],
+    narratives: [],
+    gapLabels: [],
+    ...parts,
+  };
+}
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve: (value: T) => void = () => undefined;
   const promise = new Promise<T>((done) => {
@@ -128,6 +235,13 @@ function setup() {
   const shareBranch = vi.fn<ApiDeps['shareBranch']>();
   const discardBranch = vi.fn<ApiDeps['discardBranch']>();
   const releaseVersion = vi.fn<ApiDeps['releaseVersion']>();
+  const fetchFlow = vi.fn<ApiDeps['fetchFlow']>().mockResolvedValue(ok(flowAt(0)));
+  const fileReleaseProposal = vi.fn<ApiDeps['fileReleaseProposal']>();
+  const editProposal = vi.fn<ApiDeps['editProposal']>();
+  const decideProposal = vi.fn<ApiDeps['decideProposal']>();
+  const openInvestigation = vi.fn<ApiDeps['openInvestigation']>();
+  const setInvestigationStatus = vi.fn<ApiDeps['setInvestigationStatus']>();
+  const clearNarrative = vi.fn<ApiDeps['clearNarrative']>();
   const subscribeLive = vi.fn<ApiDeps['subscribeLive']>((given) => {
     handlers = given;
     given.onStatus('connecting');
@@ -150,6 +264,13 @@ function setup() {
     shareBranch,
     discardBranch,
     releaseVersion,
+    fetchFlow,
+    fileReleaseProposal,
+    editProposal,
+    decideProposal,
+    openInvestigation,
+    setInvestigationStatus,
+    clearNarrative,
     subscribeLive,
   });
   /** What the live connection would deliver; fails if the store hasn't subscribed. */
@@ -177,6 +298,13 @@ function setup() {
     shareBranch,
     discardBranch,
     releaseVersion,
+    fetchFlow,
+    fileReleaseProposal,
+    editProposal,
+    decideProposal,
+    openInvestigation,
+    setInvestigationStatus,
+    clearNarrative,
     subscribeLive,
     unsubscribe,
     live,
@@ -193,6 +321,7 @@ async function readyAt(seq: number, state: WorkspaceState = emptyWorkspace()) {
   harness.fetchState.mockClear();
   harness.fetchSuggestions.mockClear();
   harness.fetchBranches.mockClear();
+  harness.fetchFlow.mockClear();
   return harness;
 }
 
@@ -207,6 +336,7 @@ async function readyWithSuggestions(rev: number, suggestions: Suggestion[] = [])
   harness.fetchState.mockClear();
   harness.fetchSuggestions.mockClear();
   harness.fetchBranches.mockClear();
+  harness.fetchFlow.mockClear();
   return harness;
 }
 
@@ -221,6 +351,22 @@ async function readyWithBranches(rev: number, branches: Branch[] = []) {
   harness.fetchState.mockClear();
   harness.fetchSuggestions.mockClear();
   harness.fetchBranches.mockClear();
+  harness.fetchFlow.mockClear();
+  return harness;
+}
+
+/** A store that has started and shown its first state and its first flow, at `rev`. */
+async function readyWithFlow(rev: number, parts: FlowParts = {}) {
+  const harness = setup();
+  harness.fetchFlow.mockResolvedValueOnce(ok(flowAt(rev, parts)));
+  harness.store.start();
+  await settle();
+  expect(harness.store.get().status).toBe('ready');
+  expect(harness.store.get().flow).toEqual({ status: 'ready', ...flowAt(rev, parts) });
+  harness.fetchState.mockClear();
+  harness.fetchSuggestions.mockClear();
+  harness.fetchBranches.mockClear();
+  harness.fetchFlow.mockClear();
   return harness;
 }
 
@@ -242,6 +388,15 @@ describe('starting', () => {
       pending: 0,
       suggestions: { status: 'loading', rev: 0, pending: [] },
       branches: { status: 'loading', rev: 0, list: [] },
+      flow: {
+        status: 'loading',
+        rev: 0,
+        proposals: [],
+        decisions: [],
+        investigations: [],
+        narratives: [],
+        gapLabels: [],
+      },
     });
     expect(fetchState).not.toHaveBeenCalled();
     expect(subscribeLive).not.toHaveBeenCalled();
@@ -257,6 +412,12 @@ describe('starting', () => {
     const { fetchBranches } = setup();
 
     expect(fetchBranches).not.toHaveBeenCalled();
+  });
+
+  it('fetches nothing about the decision flow until start()', () => {
+    const { fetchFlow } = setup();
+
+    expect(fetchFlow).not.toHaveBeenCalled();
   });
 
   it('fetches the state and subscribes to the live connection', () => {
@@ -2695,6 +2856,1218 @@ describe('releasing a version', () => {
   });
 });
 
+describe('the decision flow', () => {
+  const PROPOSAL = makeProposal('01P1');
+  const OTHER_PROPOSAL = makeProposal('01P2', { source: { kind: 'assistant' } });
+  const DECISION = makeDecision('01D1');
+  const INVESTIGATION = makeInvestigation('01I1');
+  const NARRATIVE = makeNarrative(JOURNEY);
+  const LABEL = makeGapLabel('01GAP');
+  const WHOLE: FlowParts = {
+    proposals: [PROPOSAL, OTHER_PROPOSAL],
+    decisions: [DECISION],
+    investigations: [INVESTIGATION],
+    narratives: [NARRATIVE],
+    gapLabels: [LABEL],
+  };
+
+  it('fetches the whole flow on start, with no filter, and shows it once it arrives', async () => {
+    const { store, fetchFlow } = setup();
+    const first = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(first.promise);
+
+    store.start();
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    expect(fetchFlow).toHaveBeenCalledWith();
+    expect(store.get().flow).toEqual({
+      status: 'loading',
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    });
+    first.resolve(ok(flowAt(3, WHOLE)));
+    await settle();
+
+    expect(store.get().flow).toEqual({ status: 'ready', rev: 3, ...WHOLE });
+    expect(store.get().flow.proposals[0]).toBe(PROPOSAL);
+    expect(store.get().flow.decisions[0]).toBe(DECISION);
+    expect(store.get().flow.investigations[0]).toBe(INVESTIGATION);
+    expect(store.get().flow.narratives[0]).toBe(NARRATIVE);
+    expect(store.get().flow.gapLabels[0]).toBe(LABEL);
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('keeps the state, the suggestions, the branches and the flow apart: none waits for or changes another', async () => {
+    const { store, fetchState, fetchSuggestions, fetchBranches, fetchFlow } = setup();
+    const state = deferred<ApiResult<StateResponse>>();
+    fetchState.mockReturnValueOnce(state.promise);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(6, [makeSuggestion('01S')])));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(1, [makeBranch('01ONE')])));
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(9, WHOLE)));
+
+    store.start();
+    await settle();
+    expect(store.get()).toMatchObject({ status: 'loading', seq: 0 });
+    expect(store.get().flow).toEqual({ status: 'ready', rev: 9, ...WHOLE });
+    expect(store.get().branches.rev).toBe(1);
+    expect(store.get().suggestions.rev).toBe(6);
+
+    state.resolve(ok(stateAt(8)));
+    await settle();
+    expect(store.get()).toMatchObject({ status: 'ready', seq: 8 });
+    expect(store.get().flow).toEqual({ status: 'ready', rev: 9, ...WHOLE });
+  });
+
+  it('becomes error when the first fetch fails, with the error in lastError', async () => {
+    const { store, fetchFlow } = setup();
+    const error = fail({ status: 0, code: 'NETWORK', message: "Can't reach the local server." });
+    fetchFlow.mockResolvedValueOnce(error);
+
+    store.start();
+    await settle();
+
+    expect(store.get().flow).toEqual({
+      status: 'error',
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    });
+    expect(store.get().lastError).toEqual(error.error);
+    // The others are fetched on their own: a failed flow doesn't spoil them.
+    expect(store.get().status).toBe('ready');
+    expect(store.get().suggestions.status).toBe('ready');
+    expect(store.get().branches.status).toBe('ready');
+  });
+
+  it('recovers from error with the next successful fetch, and clears lastError', async () => {
+    const { store, fetchFlow } = setup();
+    fetchFlow.mockResolvedValueOnce(fail({ status: 500, code: 'INTERNAL' }));
+    store.start();
+    await settle();
+    expect(store.get().flow.status).toBe('error');
+
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(2, WHOLE)));
+    await store.refreshFlow();
+
+    expect(store.get().flow).toEqual({ status: 'ready', rev: 2, ...WHOLE });
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('does not hide a failed state fetch behind a flow that loaded', async () => {
+    const { store, fetchState, fetchFlow } = setup();
+    const error = fail({ status: 500, code: 'INTERNAL', message: 'Something broke.' });
+    fetchState.mockResolvedValueOnce(error);
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(1, WHOLE)));
+
+    store.start();
+    await settle();
+
+    expect(store.get()).toMatchObject({ status: 'error' });
+    expect(store.get().flow.status).toBe('ready');
+    expect(store.get().lastError).toEqual(error.error);
+    // Nor does a later good answer from the flow take the state's error back.
+    await store.refreshFlow();
+    expect(store.get().lastError).toEqual(error.error);
+  });
+
+  it('does not hide a failed write behind a flow that loads', async () => {
+    const { store, postCommands } = await readyWithFlow(1, WHOLE);
+    postCommands.mockResolvedValueOnce(fail({ code: 'NOT_FOUND', message: 'There is no stage.' }));
+    await store.send(JOURNEY, COMMANDS);
+
+    await store.refreshFlow();
+
+    expect(store.get().lastError?.code).toBe('NOT_FOUND');
+  });
+
+  it('keeps its error and the branches’ apart: a good answer from one takes back only its own', async () => {
+    const { store, fetchBranches, fetchFlow } = setup();
+    fetchBranches.mockResolvedValueOnce(fail({ status: 500, code: 'BRANCHES_DOWN' }));
+    store.start();
+    await settle();
+    expect(store.get().lastError?.code).toBe('BRANCHES_DOWN');
+
+    // The flow loads fine, and must not clear the branches' error.
+    await store.refreshFlow();
+    expect(store.get().lastError?.code).toBe('BRANCHES_DOWN');
+
+    // And a failed flow fetch replaces it; the branches loading then must not clear that.
+    fetchFlow.mockResolvedValueOnce(fail({ status: 500, code: 'FLOW_DOWN' }));
+    await store.refreshFlow();
+    expect(store.get().lastError?.code).toBe('FLOW_DOWN');
+    await store.refreshBranches();
+    expect(store.get().lastError?.code).toBe('FLOW_DOWN');
+    await store.refreshFlow();
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('stays error, as the same object, while the fetches keep failing', async () => {
+    const { store, fetchFlow } = setup();
+    fetchFlow.mockResolvedValue(fail({ status: 0, code: 'NETWORK' }));
+    store.start();
+    await settle();
+    const { flow } = store.get();
+
+    await store.refreshFlow();
+
+    expect(store.get().flow).toBe(flow);
+    expect(store.get().flow.status).toBe('error');
+  });
+
+  it('keeps ready and the flow when a later fetch fails, and sets lastError', async () => {
+    const { store, fetchFlow } = await readyWithFlow(4, WHOLE);
+    const shown = store.get().flow;
+    const error = fail({ status: 500, code: 'INTERNAL', message: 'Something broke.' });
+    fetchFlow.mockResolvedValueOnce(error);
+
+    await store.refreshFlow();
+
+    expect(store.get().flow).toBe(shown);
+    expect(store.get().flow.status).toBe('ready');
+    expect(store.get().lastError).toEqual(error.error);
+  });
+
+  it('refetches on every hello, whether or not its seq matches the state’s', async () => {
+    const { fetchState, fetchSuggestions, fetchBranches, fetchFlow, live } = await readyWithFlow(4);
+
+    live().onHello(0);
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    expect(fetchFlow).toHaveBeenLastCalledWith();
+    // The state's seq is 0, the same as the hello's: only the lists are fetched again.
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+
+    live().onHello(12);
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+  });
+
+  it('refetches on a flow event with a rev above the current one', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(4);
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(5, { proposals: [PROPOSAL] })));
+
+    live().onFlow({ rev: 5 });
+    await settle();
+
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    expect(fetchFlow).toHaveBeenCalledWith();
+    expect(store.get().flow).toEqual({
+      status: 'ready',
+      ...flowAt(5, { proposals: [PROPOSAL] }),
+    });
+  });
+
+  it('does not refetch on a flow event with a rev equal to or below the current one', async () => {
+    const { fetchFlow, live } = await readyWithFlow(4, WHOLE);
+
+    live().onFlow({ rev: 4 });
+    live().onFlow({ rev: 2 });
+    live().onFlow({ rev: 0 });
+    await settle();
+
+    expect(fetchFlow).not.toHaveBeenCalled();
+  });
+
+  it('fetches only the flow for a flow event', async () => {
+    const { fetchState, fetchSuggestions, fetchBranches, fetchFlow, live } = await readyWithFlow(4);
+
+    live().onFlow({ rev: 5 });
+    await settle();
+
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+    expect(fetchBranches).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch the flow for a suggestion event, a branch event or a change', async () => {
+    const { fetchFlow, live } = await readyWithFlow(4);
+
+    live().onSuggestion({ rev: 9, id: 'S', journeyId: JOURNEY, status: 'pending' });
+    live().onBranch({ rev: 9, id: 'B', journeyId: JOURNEY, status: 'shared' });
+    live().onChange({ seq: 9, journeyId: null, kind: 'do' });
+    await settle();
+
+    expect(fetchFlow).not.toHaveBeenCalled();
+  });
+
+  it('coalesces any number of triggers during one fetch into exactly one more', async () => {
+    const { store, fetchFlow, live } = setup();
+    const first = deferred<ApiResult<FlowResponse>>();
+    const second = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    store.start();
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    for (const rev of [1, 2, 3]) {
+      live().onFlow({ rev });
+    }
+    live().onHello(0);
+    void store.refreshFlow();
+    void store.refreshFlow();
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+
+    first.resolve(ok(flowAt(1, { proposals: [PROPOSAL] })));
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+
+    second.resolve(ok(flowAt(3, WHOLE)));
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+    expect(store.get().flow).toEqual({ status: 'ready', rev: 3, ...WHOLE });
+  });
+
+  it('makes exactly one more fetch for three triggers, and nothing for none', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(0);
+    const first = deferred<ApiResult<FlowResponse>>();
+    const second = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    void store.refreshFlow();
+    live().onFlow({ rev: 1 });
+    live().onFlow({ rev: 2 });
+    live().onFlow({ rev: 3 });
+    first.resolve(ok(flowAt(1)));
+    await settle();
+    second.resolve(ok(flowAt(3)));
+    await settle();
+
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+    expect(store.get().flow.rev).toBe(3);
+  });
+
+  it('starts another extra fetch for triggers that arrive during the extra one', async () => {
+    const { store, fetchFlow, live } = setup();
+    const first = deferred<ApiResult<FlowResponse>>();
+    const second = deferred<ApiResult<FlowResponse>>();
+    const third = deferred<ApiResult<FlowResponse>>();
+    fetchFlow
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    store.start();
+    live().onFlow({ rev: 1 });
+
+    first.resolve(ok(flowAt(1)));
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+    live().onFlow({ rev: 2 });
+    live().onFlow({ rev: 3 });
+    second.resolve(ok(flowAt(1)));
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(3);
+
+    third.resolve(ok(flowAt(3)));
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(3);
+    expect(store.get().flow.rev).toBe(3);
+  });
+
+  it('resolves a refresh asked for during a fetch only after the extra fetch', async () => {
+    const { store, fetchFlow } = setup();
+    const first = deferred<ApiResult<FlowResponse>>();
+    const second = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    store.start();
+    let done = false;
+    void store.refreshFlow().then(() => {
+      done = true;
+    });
+
+    first.resolve(ok(flowAt(1)));
+    await settle();
+    expect(done).toBe(false);
+
+    second.resolve(ok(flowAt(2)));
+    await settle();
+    expect(done).toBe(true);
+  });
+
+  it('fetches again for a trigger once the chain has finished', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(1);
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(2)));
+    live().onFlow({ rev: 2 });
+    await settle();
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+
+    live().onFlow({ rev: 3 });
+    await settle();
+
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+    expect(store.get().flow.status).toBe('ready');
+  });
+
+  it('coalesces the state, the suggestions, the branches and the flow apart: one of each for a burst of triggers', async () => {
+    const { store, fetchState, fetchSuggestions, fetchBranches, fetchFlow, live } = setup();
+    const stateFirst = deferred<ApiResult<StateResponse>>();
+    const listFirst = deferred<ApiResult<SuggestionsResponse>>();
+    const branchesFirst = deferred<ApiResult<BranchesResponse>>();
+    const flowFirst = deferred<ApiResult<FlowResponse>>();
+    fetchState.mockReturnValueOnce(stateFirst.promise);
+    fetchSuggestions.mockReturnValueOnce(listFirst.promise);
+    fetchBranches.mockReturnValueOnce(branchesFirst.promise);
+    fetchFlow.mockReturnValueOnce(flowFirst.promise);
+    store.start();
+
+    live().onHello(9);
+    live().onChange({ seq: 1, journeyId: null, kind: 'do' });
+    live().onSuggestion({ rev: 1, id: 'S1', journeyId: JOURNEY, status: 'pending' });
+    live().onBranch({ rev: 1, id: 'B1', journeyId: JOURNEY, status: 'draft' });
+    live().onFlow({ rev: 1 });
+    stateFirst.resolve(ok(stateAt(1)));
+    listFirst.resolve(ok(pendingAt(1)));
+    branchesFirst.resolve(ok(branchesAt(1)));
+    flowFirst.resolve(ok(flowAt(1)));
+    await settle();
+
+    expect(fetchState).toHaveBeenCalledTimes(2);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a response whose rev is below the current one', async () => {
+    const { store, fetchFlow } = await readyWithFlow(7, WHOLE);
+    const view = store.get();
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(5, { proposals: [] })));
+
+    await store.refreshFlow();
+
+    expect(store.get().flow).toEqual({ status: 'ready', rev: 7, ...WHOLE });
+    expect(store.get()).toBe(view);
+  });
+
+  it('clears an old error when it drops an older response, as the state does', async () => {
+    const { store, fetchFlow } = await readyWithFlow(7, WHOLE);
+    fetchFlow.mockResolvedValueOnce(fail({ status: 500, code: 'INTERNAL' }));
+    await store.refreshFlow();
+    expect(store.get().lastError).not.toBeNull();
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(5)));
+
+    await store.refreshFlow();
+
+    expect(store.get().lastError).toBeNull();
+    expect(store.get().flow.rev).toBe(7);
+  });
+
+  it('takes a response with the same rev, and a newer one', async () => {
+    const { store, fetchFlow } = await readyWithFlow(7, WHOLE);
+
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(7, { proposals: [OTHER_PROPOSAL] })));
+    await store.refreshFlow();
+    expect(store.get().flow).toEqual({
+      status: 'ready',
+      ...flowAt(7, { proposals: [OTHER_PROPOSAL] }),
+    });
+
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(8)));
+    await store.refreshFlow();
+    expect(store.get().flow).toEqual({ status: 'ready', ...flowAt(8) });
+  });
+
+  it('takes the server’s flow after a hello even when its rev is lower, as its tables may have been reset', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(7, WHOLE);
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(2, { proposals: [OTHER_PROPOSAL] })));
+
+    live().onHello(0);
+    await settle();
+
+    expect(store.get().flow).toEqual({
+      status: 'ready',
+      ...flowAt(2, { proposals: [OTHER_PROPOSAL] }),
+    });
+    // Only that one response: a later one older than what is shown is dropped again.
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(1, WHOLE)));
+    await store.refreshFlow();
+    expect(store.get().flow.rev).toBe(2);
+    expect(store.get().flow.proposals).toEqual([OTHER_PROPOSAL]);
+  });
+
+  it('lets a hello reset the rule only once, not for every response after it', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(7);
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(3)));
+    live().onHello(0);
+    await settle();
+    expect(store.get().flow.rev).toBe(3);
+
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(2)));
+    await store.refreshFlow();
+
+    expect(store.get().flow.rev).toBe(3);
+  });
+
+  it('keeps the flow’s reset rule apart from the branches’ and the suggestions’', async () => {
+    const { store, fetchSuggestions, fetchBranches, fetchFlow, live } = await readyWithFlow(7);
+    // A hello lets every list take a lower rev; each rule is used up by its own list's answer.
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(0)));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(0)));
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(2, { proposals: [OTHER_PROPOSAL] })));
+    live().onHello(0);
+    await settle();
+    expect(store.get().flow.rev).toBe(2);
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(0)));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(0)));
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(1, WHOLE)));
+    await store.refreshSuggestions();
+    await store.refreshBranches();
+    await store.refreshFlow();
+
+    expect(store.get().flow.rev).toBe(2);
+    expect(store.get().flow.proposals).toEqual([OTHER_PROPOSAL]);
+  });
+
+  it('stays the same object when a refetch finds exactly what it already holds', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(4, WHOLE);
+    const view = store.get();
+    const calls: number[] = [];
+    store.subscribe(() => calls.push(1));
+    // New objects with the same content, as a second fetch over the wire would give.
+    fetchFlow.mockResolvedValue(ok(structuredClone(flowAt(4, WHOLE))));
+
+    await store.refreshFlow();
+    live().onHello(0);
+    await settle();
+
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+    expect(store.get()).toBe(view);
+    expect(store.get().flow.proposals[0]).toBe(PROPOSAL);
+    expect(calls).toEqual([]);
+  });
+
+  it('is a new object when the rev or any of the five lists changes, and only then', async () => {
+    const { store, fetchFlow } = await readyWithFlow(4, WHOLE);
+    const before = store.get();
+
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(5, WHOLE)));
+    await store.refreshFlow();
+    const afterRev = store.get();
+    expect(afterRev).not.toBe(before);
+    expect(afterRev.flow.rev).toBe(5);
+
+    // Each list on its own, at the same rev as before.
+    const changes: [string, FlowParts, (view: typeof afterRev) => unknown][] = [
+      [
+        'proposals',
+        { ...WHOLE, proposals: [{ ...PROPOSAL, status: 'decided' }, OTHER_PROPOSAL] },
+        (view) => view.flow.proposals[0]?.status,
+      ],
+      [
+        'decisions',
+        { ...WHOLE, decisions: [{ ...DECISION, outcome: 'decline' }] },
+        (view) => view.flow.decisions[0]?.outcome,
+      ],
+      [
+        'investigations',
+        { ...WHOLE, investigations: [{ ...INVESTIGATION, status: 'closed' }] },
+        (view) => view.flow.investigations[0]?.status,
+      ],
+      [
+        'narratives',
+        { ...WHOLE, narratives: [{ ...NARRATIVE, text: 'Rewritten.' }] },
+        (view) => view.flow.narratives[0]?.text,
+      ],
+      [
+        'gapLabels',
+        { ...WHOLE, gapLabels: [{ ...LABEL, label: 'Handover' }] },
+        (view) => view.flow.gapLabels[0]?.label,
+      ],
+    ];
+    for (const [name, parts, read] of changes) {
+      const { store: other, fetchFlow: fetchOther } = await readyWithFlow(5, WHOLE);
+      const shown = other.get();
+      fetchOther.mockResolvedValueOnce(ok(flowAt(5, parts)));
+      await other.refreshFlow();
+      expect(other.get(), name).not.toBe(shown);
+      expect(read(other.get()), name).not.toBe(read(shown));
+    }
+    expect(before.flow.proposals[0]).toBe(PROPOSAL);
+  });
+
+  it('is a new object when a list loses an item or gains one', async () => {
+    const { store, fetchFlow } = await readyWithFlow(4, WHOLE);
+    const before = store.get();
+
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(4, { ...WHOLE, gapLabels: [] })));
+    await store.refreshFlow();
+
+    expect(store.get()).not.toBe(before);
+    expect(store.get().flow.gapLabels).toEqual([]);
+  });
+
+  it('tells subscribers when the flow changes', async () => {
+    const { store, fetchFlow, live } = await readyWithFlow(0);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    fetchFlow.mockResolvedValueOnce(ok(flowAt(1, { proposals: [PROPOSAL] })));
+
+    live().onFlow({ rev: 1 });
+    await settle();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a response that arrives after the store was stopped', async () => {
+    const { store, fetchFlow } = setup();
+    const late = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(late.promise);
+    store.start();
+
+    store.stop();
+    const stoppedView = store.get();
+    late.resolve(ok(flowAt(9, WHOLE)));
+    await settle();
+
+    expect(store.get()).toBe(stoppedView);
+    expect(store.get().flow.status).toBe('loading');
+  });
+
+  it('ignores a failed response that arrives after the store was stopped', async () => {
+    const { store, fetchFlow } = setup();
+    const late = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(late.promise);
+    store.start();
+
+    store.stop();
+    late.resolve(fail({ status: 0, code: 'NETWORK' }));
+    await settle();
+
+    expect(store.get().flow.status).toBe('loading');
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('does not start the extra fetch it had queued when stopped', async () => {
+    const { store, fetchFlow, live } = setup();
+    const first = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(first.promise);
+    store.start();
+    live().onFlow({ rev: 1 });
+
+    store.stop();
+    first.resolve(ok(flowAt(1)));
+    await settle();
+
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches again after a stop and a start, and ignores the first start’s late response', async () => {
+    const { store, fetchFlow } = setup();
+    const first = deferred<ApiResult<FlowResponse>>();
+    const second = deferred<ApiResult<FlowResponse>>();
+    fetchFlow.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    store.start();
+    store.stop();
+    store.start();
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+
+    first.resolve(ok(flowAt(3, { proposals: [PROPOSAL] })));
+    await settle();
+    expect(store.get().flow.status).toBe('loading');
+    second.resolve(ok(flowAt(8, { proposals: [OTHER_PROPOSAL] })));
+    await settle();
+
+    expect(store.get().flow).toEqual({
+      status: 'ready',
+      ...flowAt(8, { proposals: [OTHER_PROPOSAL] }),
+    });
+    expect(fetchFlow).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * The tests every change to the decision flow passes, which mirror the changes to branches:
+ * pending while in flight, the flow (and only it) refetched before it resolves, `lastError` on
+ * failure.
+ */
+function describeFlowAction<T>(name: string, spec: BranchActionSpec<T>): void {
+  describe(name, () => {
+    const ONE = makeProposal('01P1');
+    const TWO = makeProposal('01P2', { status: 'decided' });
+
+    it('counts as pending while it is in flight', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const reply = deferred<ApiResult<T>>();
+      spec.dep(harness).mockReturnValueOnce(reply.promise);
+      const pendingCounts: number[] = [];
+      harness.store.subscribe(() => pendingCounts.push(harness.store.get().pending));
+
+      const running = spec.run(harness.store);
+      expect(harness.store.get().pending).toBe(1);
+      reply.resolve(ok(spec.success));
+      await running;
+
+      expect(harness.store.get().pending).toBe(0);
+      expect(pendingCounts[0]).toBe(1);
+      expect(pendingCounts.at(-1)).toBe(0);
+    });
+
+    it('sends its arguments to the server once and returns the result as it is', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const reply = ok(spec.success);
+      spec.dep(harness).mockResolvedValueOnce(reply);
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(reply);
+      expect(spec.dep(harness)).toHaveBeenCalledTimes(1);
+      expect(spec.dep(harness)).toHaveBeenCalledWith(...spec.args);
+    });
+
+    it('refetches the flow, and only it, after a success, and shows what it holds', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+      harness.fetchFlow.mockResolvedValueOnce(ok(flowAt(2, { proposals: [TWO, ONE] })));
+
+      await spec.run(harness.store);
+
+      expect(harness.fetchFlow).toHaveBeenCalledTimes(1);
+      expect(harness.fetchFlow).toHaveBeenCalledWith();
+      expect(harness.fetchState).not.toHaveBeenCalled();
+      expect(harness.fetchSuggestions).not.toHaveBeenCalled();
+      expect(harness.fetchBranches).not.toHaveBeenCalled();
+      expect(harness.store.get()).toMatchObject({ pending: 0, lastError: null });
+      expect(harness.store.get().flow).toEqual({
+        status: 'ready',
+        ...flowAt(2, { proposals: [TWO, ONE] }),
+      });
+    });
+
+    it('resolves only once the flow has been fetched again', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const refetch = deferred<ApiResult<FlowResponse>>();
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+      harness.fetchFlow.mockReturnValueOnce(refetch.promise);
+      let resolved = false;
+
+      const running = spec.run(harness.store).then((result) => {
+        resolved = true;
+        return result;
+      });
+      await settle();
+      // The request is done, and so is the pending count; the caller still waits for the flow.
+      expect(harness.store.get().pending).toBe(0);
+      expect(harness.fetchFlow).toHaveBeenCalledTimes(1);
+      expect(resolved).toBe(false);
+
+      refetch.resolve(ok(flowAt(2, { proposals: [TWO] })));
+      await running;
+      expect(resolved).toBe(true);
+      expect(harness.store.get().flow.rev).toBe(2);
+    });
+
+    it('waits for the extra fetch when an event arrived during the one it asked for', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const first = deferred<ApiResult<FlowResponse>>();
+      const second = deferred<ApiResult<FlowResponse>>();
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+      harness.fetchFlow.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      let resolved = false;
+
+      const running = spec.run(harness.store).then(() => {
+        resolved = true;
+      });
+      await settle();
+      harness.live().onFlow({ rev: 3 });
+      first.resolve(ok(flowAt(2)));
+      await settle();
+      expect(harness.fetchFlow).toHaveBeenCalledTimes(2);
+      expect(resolved).toBe(false);
+
+      second.resolve(ok(flowAt(3)));
+      await running;
+      expect(resolved).toBe(true);
+    });
+
+    it('clears lastError on success', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      spec.dep(harness).mockResolvedValueOnce(fail());
+      await spec.run(harness.store);
+      expect(harness.store.get().lastError).not.toBeNull();
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+
+      await spec.run(harness.store);
+
+      expect(harness.store.get().lastError).toBeNull();
+    });
+
+    it('sets lastError on failure, with the issues, returns the result and fetches nothing', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const failure = fail({
+        status: 422,
+        code: 'INVALID_PROPOSAL',
+        message: 'The proposal has 1 problem, so nothing was filed. Fix it and send it again.',
+        issues: [{ index: 0, path: 'title', code: 'EMPTY', message: 'Give the proposal a title.' }],
+      });
+      spec.dep(harness).mockResolvedValueOnce(failure);
+      const shown = harness.store.get().flow;
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(failure);
+      expect(harness.store.get().lastError).toEqual(failure.error);
+      expect(harness.store.get()).toMatchObject({ pending: 0, status: 'ready', seq: 0 });
+      expect(harness.store.get().flow).toBe(shown);
+      expect(harness.fetchState).not.toHaveBeenCalled();
+      expect(harness.fetchSuggestions).not.toHaveBeenCalled();
+      expect(harness.fetchBranches).not.toHaveBeenCalled();
+      expect(harness.fetchFlow).not.toHaveBeenCalled();
+    });
+
+    it('sets lastError on a refusal that the app alone may make, and on one that is no longer open', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const forbidden = fail({
+        status: 403,
+        code: 'FORBIDDEN',
+        message:
+          'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+      });
+      const notOpen = fail({
+        status: 409,
+        code: 'NOT_OPEN',
+        message: 'This proposal was already decided.',
+      });
+
+      spec.dep(harness).mockResolvedValueOnce(forbidden);
+      expect(await spec.run(harness.store)).toBe(forbidden);
+      expect(harness.store.get().lastError).toEqual(forbidden.error);
+
+      spec.dep(harness).mockResolvedValueOnce(notOpen);
+      expect(await spec.run(harness.store)).toBe(notOpen);
+      expect(harness.store.get().lastError).toEqual(notOpen.error);
+      expect(harness.store.get().pending).toBe(0);
+      expect(harness.fetchFlow).not.toHaveBeenCalled();
+    });
+
+    it('records a network failure the same way', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const failure = fail({
+        status: 0,
+        code: 'NETWORK',
+        message: "Can't reach the local server.",
+      });
+      spec.dep(harness).mockResolvedValueOnce(failure);
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(failure);
+      expect(harness.store.get().lastError?.code).toBe('NETWORK');
+      expect(harness.store.get().pending).toBe(0);
+    });
+
+    it('still returns the result when the fetch after a success fails', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const reply = ok(spec.success);
+      spec.dep(harness).mockResolvedValueOnce(reply);
+      harness.fetchFlow.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(reply);
+      expect(harness.store.get().lastError?.code).toBe('NETWORK');
+      expect(harness.store.get().flow).toEqual({
+        status: 'ready',
+        ...flowAt(1, { proposals: [ONE] }),
+      });
+      expect(harness.store.get().pending).toBe(0);
+    });
+
+    it('ignores a response that arrives after the store was stopped, but still returns it and settles pending', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const reply = deferred<ApiResult<T>>();
+      spec.dep(harness).mockReturnValueOnce(reply.promise);
+      const running = spec.run(harness.store);
+      expect(harness.store.get().pending).toBe(1);
+
+      harness.store.stop();
+      const response = ok(spec.success);
+      reply.resolve(response);
+      const result = await running;
+
+      expect(result).toBe(response);
+      expect(harness.store.get().pending).toBe(0);
+      expect(harness.fetchFlow).not.toHaveBeenCalled();
+      expect(harness.fetchState).not.toHaveBeenCalled();
+    });
+
+    it('ignores a failed response that arrives after the store was stopped', async () => {
+      const harness = await readyWithFlow(1, { proposals: [ONE] });
+      const reply = deferred<ApiResult<T>>();
+      spec.dep(harness).mockReturnValueOnce(reply.promise);
+      const running = spec.run(harness.store);
+
+      harness.store.stop();
+      reply.resolve(fail());
+      await running;
+
+      expect(harness.store.get().lastError).toBeNull();
+      expect(harness.store.get().pending).toBe(0);
+    });
+  });
+}
+
+describe('changing the decision flow', () => {
+  const FILED: FileProposalResponse = {
+    proposal: makeProposal('01P9', { source: { kind: 'person', userId: 'local' } }),
+    ids: {},
+    lines: [],
+    reviewUrl: 'http://127.0.0.1:4280/?proposal=01P9',
+  };
+  const EDITED: EditProposalResponse = { proposal: makeProposal('01P1'), removed: [1, 2] };
+  const OPENED: InvestigationResponse = { investigation: makeInvestigation('01I9') };
+  const CLOSED: InvestigationResponse = {
+    investigation: makeInvestigation('01I1', { status: 'closed' }),
+  };
+  const RELEASE = { journeyId: JOURNEY, title: 'Release the draft changes', rationale: 'Ready.' };
+  const INVESTIGATE = {
+    journeyId: JOURNEY,
+    gapId: '01GAP',
+    hypothesis: 'The call is skipped late in the day.',
+    ownerRole: 'Community nurse',
+  };
+
+  describeFlowAction<FileProposalResponse>('fileReleaseProposal', {
+    dep: (harness) => harness.fileReleaseProposal,
+    run: (store) => store.fileReleaseProposal(RELEASE),
+    args: [RELEASE],
+    success: FILED,
+  });
+  describeFlowAction<EditProposalResponse>('editProposal', {
+    dep: (harness) => harness.editProposal,
+    run: (store) => store.editProposal('01P1', { title: 'A new title', removeLines: [1] }),
+    args: ['01P1', { title: 'A new title', removeLines: [1] }],
+    success: EDITED,
+  });
+  describeFlowAction<InvestigationResponse>('openInvestigation', {
+    dep: (harness) => harness.openInvestigation,
+    run: (store) => store.openInvestigation(INVESTIGATE),
+    args: [INVESTIGATE],
+    success: OPENED,
+  });
+  describeFlowAction<InvestigationResponse>('setInvestigationStatus', {
+    dep: (harness) => harness.setInvestigationStatus,
+    run: (store) => store.setInvestigationStatus('01I1', 'closed'),
+    args: ['01I1', 'closed'],
+    success: CLOSED,
+  });
+  describeFlowAction<ClearNarrativeResponse>('clearNarrative', {
+    dep: (harness) => harness.clearNarrative,
+    run: (store) => store.clearNarrative(JOURNEY),
+    args: [JOURNEY],
+    success: {},
+  });
+
+  it('counts overlapping flow changes, branch changes, decisions and sends alike', async () => {
+    const { store, fileReleaseProposal, openInvestigation, shareBranch, postCommands } =
+      await readyWithFlow(1);
+    const filed = deferred<ApiResult<FileProposalResponse>>();
+    const opened = deferred<ApiResult<InvestigationResponse>>();
+    const shared = deferred<ApiResult<BranchResponse>>();
+    const sent = deferred<ApiResult<WriteResponse>>();
+    fileReleaseProposal.mockReturnValueOnce(filed.promise);
+    openInvestigation.mockReturnValueOnce(opened.promise);
+    shareBranch.mockReturnValueOnce(shared.promise);
+    postCommands.mockReturnValueOnce(sent.promise);
+
+    const filing = store.fileReleaseProposal(RELEASE);
+    const opening = store.openInvestigation(INVESTIGATE);
+    const sharing = store.shareBranch('01ONE');
+    const sending = store.send(JOURNEY, COMMANDS);
+    expect(store.get().pending).toBe(4);
+    filed.resolve(ok(FILED));
+    await filing;
+    expect(store.get().pending).toBe(3);
+    opened.resolve(ok(OPENED));
+    await opening;
+    expect(store.get().pending).toBe(2);
+    shared.resolve(ok({ branch: makeBranch('01ONE', { status: 'shared' }) }));
+    await sharing;
+    expect(store.get().pending).toBe(1);
+    sent.resolve(ok(written(7, JOURNEY, CAN_UNDO)));
+    await sending;
+
+    expect(store.get().pending).toBe(0);
+  });
+});
+
+describe('deciding on a proposal', () => {
+  const MERGE: DecideInput = {
+    outcome: 'merge',
+    rationale: 'The pharmacy call belongs before discharge.',
+    loop: 'double',
+    note: 'Pharmacy call added',
+  };
+  const DECLINE: DecideInput = {
+    outcome: 'decline',
+    rationale: 'The hospital already does this.',
+    loop: 'single',
+  };
+  const INVESTIGATE: DecideInput = {
+    outcome: 'investigate',
+    rationale: 'We need to see how often it is skipped first.',
+    loop: 'triple',
+    investigation: { hypothesis: 'It is skipped late in the day.', ownerRole: 'Community nurse' },
+  };
+  const MERGED: DecideResponse = {
+    decision: makeDecision('01D2'),
+    proposal: makeProposal('01P1', { status: 'decided' }),
+    writes: [written(7, JOURNEY, CAN_UNDO), written(8, null, null)],
+  };
+  const DECLINED: DecideResponse = {
+    decision: makeDecision('01D3', { outcome: 'decline', versionId: undefined }),
+    proposal: makeProposal('01P1', { status: 'decided' }),
+    writes: [],
+  };
+
+  it('counts as pending while it is in flight', async () => {
+    const { store, decideProposal } = await readyWithFlow(1);
+    const reply = deferred<ApiResult<DecideResponse>>();
+    decideProposal.mockReturnValueOnce(reply.promise);
+    const pendingCounts: number[] = [];
+    store.subscribe(() => pendingCounts.push(store.get().pending));
+
+    const deciding = store.decideProposal('01P1', MERGE);
+    expect(store.get().pending).toBe(1);
+    reply.resolve(ok(MERGED));
+    await deciding;
+
+    expect(store.get().pending).toBe(0);
+    expect(pendingCounts[0]).toBe(1);
+    expect(pendingCounts.at(-1)).toBe(0);
+  });
+
+  it('sends the id and the input of each outcome to the server and returns the result as it is', async () => {
+    const { store, decideProposal } = await readyWithFlow(1);
+    const merged = ok(MERGED);
+    const declined = ok(DECLINED);
+    decideProposal.mockResolvedValue(merged);
+
+    expect(await store.decideProposal('01P1', MERGE)).toBe(merged);
+    expect(decideProposal).toHaveBeenLastCalledWith('01P1', MERGE);
+    decideProposal.mockResolvedValue(declined);
+    expect(await store.decideProposal('01P2', DECLINE)).toBe(declined);
+    expect(decideProposal).toHaveBeenLastCalledWith('01P2', DECLINE);
+    expect(await store.decideProposal('01P3', INVESTIGATE)).toBe(declined);
+    expect(decideProposal).toHaveBeenLastCalledWith('01P3', INVESTIGATE);
+    expect(decideProposal).toHaveBeenCalledTimes(3);
+  });
+
+  it('refetches the flow, the state and the branches, in that order, and not the suggestions', async () => {
+    const { store, decideProposal, fetchState, fetchSuggestions, fetchBranches, fetchFlow } =
+      await readyWithFlow(1);
+    const afterMerge = emptyWorkspace();
+    const proposal = makeProposal('01P1', { status: 'decided' });
+    const order: string[] = [];
+    decideProposal.mockResolvedValueOnce(ok(MERGED));
+    fetchFlow.mockImplementationOnce(() => {
+      order.push('flow');
+      return Promise.resolve(
+        ok(flowAt(2, { proposals: [proposal], decisions: [MERGED.decision] })),
+      );
+    });
+    fetchState.mockImplementationOnce(() => {
+      order.push('state');
+      return Promise.resolve(ok(stateAt(8, afterMerge)));
+    });
+    fetchBranches.mockImplementationOnce(() => {
+      order.push('branches');
+      return Promise.resolve(ok(branchesAt(2, [makeBranch('01ONE', { status: 'merged' })])));
+    });
+
+    await store.decideProposal('01P1', MERGE);
+
+    expect(order).toEqual(['flow', 'state', 'branches']);
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+    expect(store.get()).toMatchObject({ seq: 8, pending: 0, lastError: null });
+    expect(store.get().state).toBe(afterMerge);
+    expect(store.get().flow).toEqual({
+      status: 'ready',
+      ...flowAt(2, { proposals: [proposal], decisions: [MERGED.decision] }),
+    });
+    expect(store.get().branches.list[0]?.status).toBe('merged');
+  });
+
+  it.each([
+    ['a decline', DECLINE, DECLINED],
+    ['an investigation', INVESTIGATE, DECLINED],
+  ] as const)('refetches all three after %s as well', async (_name, input, reply) => {
+    const { store, decideProposal, fetchState, fetchBranches, fetchFlow } = await readyWithFlow(1);
+    decideProposal.mockResolvedValueOnce(ok(reply));
+
+    await store.decideProposal('01P1', input);
+
+    expect(fetchFlow).toHaveBeenCalledTimes(1);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['flow', 'state', 'branches'] as const)(
+    'does not resolve until the %s has been fetched again as well',
+    async (late) => {
+      const { store, decideProposal, fetchState, fetchBranches, fetchFlow } =
+        await readyWithFlow(1);
+      const flowRefetch = deferred<ApiResult<FlowResponse>>();
+      const stateRefetch = deferred<ApiResult<StateResponse>>();
+      const branchesRefetch = deferred<ApiResult<BranchesResponse>>();
+      decideProposal.mockResolvedValueOnce(ok(MERGED));
+      fetchFlow.mockReturnValueOnce(flowRefetch.promise);
+      fetchState.mockReturnValueOnce(stateRefetch.promise);
+      fetchBranches.mockReturnValueOnce(branchesRefetch.promise);
+      const answer = {
+        flow: () => {
+          flowRefetch.resolve(ok(flowAt(2)));
+        },
+        state: () => {
+          stateRefetch.resolve(ok(stateAt(8)));
+        },
+        branches: () => {
+          branchesRefetch.resolve(ok(branchesAt(2)));
+        },
+      };
+      let resolved = false;
+
+      const deciding = store.decideProposal('01P1', MERGE).then((result) => {
+        resolved = true;
+        return result;
+      });
+      await settle();
+      // The decision is done, and so is the pending count; the caller still waits for all three.
+      expect(store.get().pending).toBe(0);
+      expect(fetchFlow).toHaveBeenCalledTimes(1);
+      expect(fetchState).toHaveBeenCalledTimes(1);
+      expect(fetchBranches).toHaveBeenCalledTimes(1);
+      expect(resolved).toBe(false);
+
+      for (const name of ['flow', 'state', 'branches'] as const) {
+        if (name !== late) {
+          answer[name]();
+        }
+      }
+      await settle();
+      expect(resolved).toBe(false);
+
+      answer[late]();
+      await deciding;
+      expect(resolved).toBe(true);
+      expect(store.get()).toMatchObject({ seq: 8 });
+      expect(store.get().flow.rev).toBe(2);
+      expect(store.get().branches.rev).toBe(2);
+    },
+  );
+
+  it('clears lastError on success', async () => {
+    const { store, decideProposal } = await readyWithFlow(1);
+    decideProposal.mockResolvedValueOnce(fail());
+    await store.decideProposal('01P1', MERGE);
+    expect(store.get().lastError).not.toBeNull();
+    decideProposal.mockResolvedValueOnce(ok(MERGED));
+
+    await store.decideProposal('01P1', MERGE);
+
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it.each([
+    [
+      'CONFLICTS',
+      409,
+      'Resolve the 2 conflicts first: remove the lines that conflict, or change the draft so they apply.',
+    ],
+    [
+      'NOTHING_TO_RELEASE',
+      409,
+      'Nothing to release: with this proposal the draft is the same as version 2.',
+    ],
+    ['NOT_OPEN', 409, 'This proposal was already decided.'],
+    [
+      'FORBIDDEN',
+      403,
+      'Decisions are made in the app. Open http://127.0.0.1:4280/ and use the Decisions panel.',
+    ],
+    ['INVALID_COMMAND', 422, 'Write why you decided this.'],
+  ])(
+    'sets lastError on a %s refusal, returns the result and fetches nothing',
+    async (code, status, message) => {
+      const { store, decideProposal, fetchState, fetchSuggestions, fetchBranches, fetchFlow } =
+        await readyWithFlow(1);
+      const failure = fail({ status, code, message });
+      decideProposal.mockResolvedValueOnce(failure);
+      const shown = store.get().flow;
+
+      const result = await store.decideProposal('01P1', MERGE);
+
+      expect(result).toBe(failure);
+      expect(store.get().lastError).toEqual(failure.error);
+      expect(store.get()).toMatchObject({ pending: 0, status: 'ready', seq: 0 });
+      expect(store.get().flow).toBe(shown);
+      expect(fetchState).not.toHaveBeenCalled();
+      expect(fetchSuggestions).not.toHaveBeenCalled();
+      expect(fetchBranches).not.toHaveBeenCalled();
+      expect(fetchFlow).not.toHaveBeenCalled();
+    },
+  );
+
+  it('records a network failure the same way', async () => {
+    const { store, decideProposal } = await readyWithFlow(1);
+    const failure = fail({ status: 0, code: 'NETWORK', message: "Can't reach the local server." });
+    decideProposal.mockResolvedValueOnce(failure);
+
+    const result = await store.decideProposal('01P1', MERGE);
+
+    expect(result).toBe(failure);
+    expect(store.get().lastError?.code).toBe('NETWORK');
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('still returns the result when the fetches after a success fail', async () => {
+    const { store, decideProposal, fetchState, fetchBranches, fetchFlow } = await readyWithFlow(1);
+    const decided = ok(MERGED);
+    decideProposal.mockResolvedValueOnce(decided);
+    fetchFlow.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+    fetchState.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+    fetchBranches.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+
+    const result = await store.decideProposal('01P1', MERGE);
+
+    expect(result).toBe(decided);
+    expect(store.get().lastError?.code).toBe('NETWORK');
+    expect(store.get().flow.status).toBe('ready');
+    expect(store.get().branches.status).toBe('ready');
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('ignores a response that arrives after the store was stopped, but still returns it and settles pending', async () => {
+    const { store, decideProposal, fetchState, fetchBranches, fetchFlow } = await readyWithFlow(1);
+    const reply = deferred<ApiResult<DecideResponse>>();
+    decideProposal.mockReturnValueOnce(reply.promise);
+    const deciding = store.decideProposal('01P1', MERGE);
+    expect(store.get().pending).toBe(1);
+
+    store.stop();
+    const response = ok(MERGED);
+    reply.resolve(response);
+    const result = await deciding;
+
+    expect(result).toBe(response);
+    expect(store.get().pending).toBe(0);
+    expect(fetchFlow).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchBranches).not.toHaveBeenCalled();
+  });
+});
+
 describe('the view', () => {
   it('is the same object until something changes', async () => {
     const { store, live } = await readyAt(5);
@@ -2705,6 +4078,7 @@ describe('the view', () => {
     live().onChange({ seq: 5, journeyId: null, kind: 'do' });
     live().onSuggestion({ rev: 0, id: 'S', journeyId: JOURNEY, status: 'pending' });
     live().onBranch({ rev: 0, id: 'B', journeyId: JOURNEY, status: 'pending' });
+    live().onFlow({ rev: 0 });
     live().onStatus('connecting');
     store.clearError();
     await settle();
@@ -2902,7 +4276,8 @@ describe('stopping', () => {
   });
 
   it('ignores a live event after it', async () => {
-    const { store, fetchState, fetchSuggestions, fetchBranches, live } = await readyAt(5);
+    const { store, fetchState, fetchSuggestions, fetchBranches, fetchFlow, live } =
+      await readyAt(5);
     const handlers = live();
 
     store.stop();
@@ -2910,12 +4285,14 @@ describe('stopping', () => {
     handlers.onHello(9);
     handlers.onSuggestion({ rev: 9, id: 'S', journeyId: JOURNEY, status: 'pending' });
     handlers.onBranch({ rev: 9, id: 'B', journeyId: JOURNEY, status: 'shared' });
+    handlers.onFlow({ rev: 9 });
     handlers.onStatus('open');
     await settle();
 
     expect(fetchState).not.toHaveBeenCalled();
     expect(fetchSuggestions).not.toHaveBeenCalled();
     expect(fetchBranches).not.toHaveBeenCalled();
+    expect(fetchFlow).not.toHaveBeenCalled();
     expect(store.get().live).toBe('closed');
   });
 
@@ -2956,7 +4333,9 @@ describe('the default dependencies', () => {
           ? pendingAt(2)
           : url.startsWith('/api/branches')
             ? branchesAt(3)
-            : stateAt(4);
+            : url.startsWith('/api/flow')
+              ? flowAt(5)
+              : stateAt(4);
         return Promise.resolve(
           new Response(JSON.stringify(body), {
             status: 200,
@@ -2987,10 +4366,16 @@ describe('the default dependencies', () => {
     store.start();
     await settle();
 
-    expect(requests).toEqual(['/api/state', '/api/suggestions?status=pending', '/api/branches']);
+    expect(requests).toEqual([
+      '/api/state',
+      '/api/suggestions?status=pending',
+      '/api/branches',
+      '/api/flow',
+    ]);
     expect(store.get()).toMatchObject({ status: 'ready', seq: 4, lastError: null });
     expect(store.get().suggestions).toEqual({ status: 'ready', rev: 2, pending: [] });
     expect(store.get().branches).toEqual({ status: 'ready', rev: 3, list: [] });
+    expect(store.get().flow).toEqual({ status: 'ready', ...flowAt(5) });
     expect(sources.map((source) => source.url)).toEqual(['/api/events']);
     store.stop();
     expect(sources[0]?.closed).toBe(true);
