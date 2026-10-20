@@ -1,4 +1,4 @@
-import type { Branch, Command, GapView, Id, WorkspaceState } from '@journeymapper/model';
+import type { Branch, Command, GapExtras, GapView, Id, WorkspaceState } from '@journeymapper/model';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
@@ -11,7 +11,12 @@ import {
   overlayMarks,
   sharedCount,
 } from '../branches/index.js';
-import type { BranchDisplay, BranchesPanelProps, BranchesTab } from '../branches/index.js';
+import type {
+  BranchDisplay,
+  BranchesPanelProps,
+  BranchesTab,
+  JourneyGaps,
+} from '../branches/index.js';
 import {
   ADJUST_FALLBACK_TEXT,
   branchName,
@@ -29,7 +34,7 @@ import {
 import { entityDomId } from '../canvas/index.js';
 import type { CanvasMarks, CanvasSendResult, SideBySidePane } from '../canvas/index.js';
 import type { WorkspaceStore, WorkspaceView } from '../state/workspace.js';
-import { goTo, parseUrl, reconcile, select, setViewport } from '../view/index.js';
+import { goTo, parseUrl, reconcile, setViewport } from '../view/index.js';
 import type { UrlView, ViewState } from '../view/index.js';
 import { parseBranch, parseSuggestion } from '../view/url.js';
 import type { BranchMode, UrlBranch } from '../view/url.js';
@@ -37,6 +42,7 @@ import type { AdjustBannerProps, OverlayBannerProps } from './BranchBanners.js';
 import type { Report } from './use-review.js';
 import type { UrlBranchSync } from './use-url-sync.js';
 import type { SetView } from './use-view.js';
+import { elementView, journeyView, stageView } from './view-targets.js';
 
 // Branches on the grid (BRANCH-CONTRACT 6.3 to 6.7): the Branches panel in the side panel's place,
 // and the three ways a branch is shown. The overlay draws any visible branch over its version on a
@@ -247,6 +253,11 @@ export interface BranchesOptions {
   report: Report;
   /** The canvas area, measured to fit a branch once the banner is in place. */
   main: RefObject<HTMLElement | null>;
+  /**
+   * The open proposals and the gap labels (DECISION-CONTRACT 2.6), so each gap says which
+   * proposal it is in and how it is labelled; none by default.
+   */
+  extras?: GapExtras;
 }
 
 /** The banner above the canvas while a branch is on the grid. */
@@ -266,6 +277,14 @@ export interface ShareDialog {
 export interface BranchesHandle {
   /** How the branch on the grid is shown, once it can be drawn; `null` with none. */
   kind: BranchMode | null;
+  /**
+   * The view the person had before the branch came on the grid, and the workspace it was made
+   * against; `null` with no branch on the grid. Another mode opening from the Branches panel
+   * remembers this one, so closing it goes back to where the person was.
+   */
+  remembered: { view: ViewState; state: WorkspaceState } | null;
+  /** Every journey's gaps on its official version, with `extras`: the Branches panel's list. */
+  gaps: readonly JourneyGaps[];
   /** The marks on the single canvas: the overlay's, or the branch's own while adjusting. */
   marks: CanvasMarks | undefined;
   /** Side by side's two panes, while side by side. */
@@ -296,55 +315,6 @@ export interface BranchesHandle {
   canUndo: boolean;
   undo: () => void;
   shareDialog: ShareDialog;
-}
-
-/** The view at a journey's level 1, fitted (`goTo`), in `state`; the view as it is otherwise. */
-function journeyView(view: ViewState, state: WorkspaceState, journeyId: Id): ViewState {
-  const journey = state.journeys[journeyId]?.draft.journey;
-  return journey === undefined
-    ? view
-    : goTo(view, state, 1, {
-        serviceId: journey.serviceId,
-        journeyId: journey.id,
-        stageId: null,
-        elementId: null,
-      });
-}
-
-/** The view at an element at level 3, selected, in `state`. */
-function elementView(
-  view: ViewState,
-  state: WorkspaceState,
-  journeyId: Id,
-  elementId: Id,
-): ViewState {
-  const snapshot = state.journeys[journeyId]?.draft;
-  const element = snapshot?.elements[elementId];
-  if (snapshot === undefined || element === undefined) {
-    return journeyView(view, state, journeyId);
-  }
-  const next = goTo(view, state, 3, {
-    serviceId: snapshot.journey.serviceId,
-    journeyId,
-    stageId: element.stageId,
-    elementId,
-  });
-  return select(next, state, { kind: 'element', elementId });
-}
-
-/** The view at a stage at level 2, the stage selected, in `state`. */
-function stageView(view: ViewState, state: WorkspaceState, journeyId: Id, stageId: Id): ViewState {
-  const snapshot = state.journeys[journeyId]?.draft;
-  if (snapshot?.stages[stageId] === undefined) {
-    return journeyView(view, state, journeyId);
-  }
-  const next = goTo(view, state, 2, {
-    serviceId: snapshot.journey.serviceId,
-    journeyId,
-    stageId,
-    elementId: null,
-  });
-  return select(next, state, { kind: 'stage', stageId });
 }
 
 /** Where a branch opens: its journey at level 1, an element at level 3, or a stage at level 2. */
@@ -408,7 +378,7 @@ function sendResult(
  *   it, falls back with a message.
  */
 export function useBranches(modes: BranchModes, options: BranchesOptions): BranchesHandle {
-  const { store, state, branches, view, setView, report, main } = options;
+  const { store, state, branches, view, setView, report, main, extras } = options;
   const { panel, setPanel, branch, built } = modes;
   const panelId = useId();
   const bannerId = useId();
@@ -417,7 +387,7 @@ export function useBranches(modes: BranchModes, options: BranchesOptions): Branc
   const { mode } = panel;
   const display = built?.ok === true ? built.display : null;
   const kind = display === null ? null : (mode?.kind ?? null);
-  const gaps = useMemo(() => allGaps(state, branches.list), [state, branches.list]);
+  const gaps = useMemo(() => allGaps(state, branches.list, extras), [state, branches.list, extras]);
 
   /** The freshest workspace the server holds, for work that runs after a request. */
   const currentState = (): WorkspaceState => store.get().state ?? state;
@@ -864,6 +834,8 @@ export function useBranches(modes: BranchModes, options: BranchesOptions): Branc
 
   return {
     kind,
+    remembered: mode === null ? null : { view: mode.remembered.view, state: mode.remembered.state },
+    gaps,
     marks,
     side,
     adjusting,

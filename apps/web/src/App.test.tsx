@@ -1009,3 +1009,154 @@ describe('App: the grid and My step', () => {
     expect(myStepHeading()).not.toBeInTheDocument();
   });
 });
+
+// --- The board (DECISION-CONTRACT 6.8, 6.9) ----------------------------------------------------
+
+describe('App: the board', () => {
+  const NOW = '2026-10-20T12:00:00.000Z';
+  const medicines = draftOf(MEDICINES);
+  const narrative = {
+    journeyId: MEDICINES,
+    text: 'The checklist is now part of the official map.',
+    author: { kind: 'assistant' as const, client: 'claude-code' },
+    writtenAt: NOW,
+  };
+
+  /** The app opened on a path, with a flow holding the medicines journey's board summary. */
+  async function openAt(path: string, view: Partial<WorkspaceView> = {}) {
+    window.history.replaceState(null, '', path);
+    const store = createFakeStore(workspace, {
+      flow: {
+        status: 'ready',
+        rev: 1,
+        proposals: [],
+        decisions: [],
+        investigations: [],
+        narratives: [narrative],
+        gapLabels: [],
+      },
+      ...view,
+    });
+    const result = render(<App store={store} now={() => NOW} />);
+    await flush();
+    return { ...result, store, user: userEvent.setup() };
+  }
+
+  function boardHeading(): HTMLElement | null {
+    return screen.queryByRole('heading', { level: 1, name: /Board$/ });
+  }
+
+  it('shows the board of the journey the URL names, from the store’s workspace and flow', async () => {
+    for (const path of [`/board?journey=${MEDICINES}`, `/board/?journey=${MEDICINES}`]) {
+      const { store, unmount } = await openAt(path);
+      expect(boardHeading()).toHaveTextContent(`${medicines.journey.name} Board`);
+      expect(screen.getByText(narrative.text)).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Blueprint canvas' })).not.toBeInTheDocument();
+      expect(document.title).toBe('Board · journeymapper');
+      expect(store.calls.start).toBe(1);
+      unmount();
+    }
+  });
+
+  it('shows the first journey without one, or for one that isn’t there', async () => {
+    const { unmount } = await openAt('/board');
+    expect(boardHeading()).toHaveTextContent(`${draft.journey.name} Board`);
+    unmount();
+    await openAt('/board?journey=01M3TC5H00ZZZZZZZZZZZZZZZZ');
+    expect(boardHeading()).toHaveTextContent(`${draft.journey.name} Board`);
+  });
+
+  it('says it is loading, can’t reach the server or has nothing to show, as the grid does', async () => {
+    const loading = await openAt('/board', { state: null, status: 'loading' });
+    expect(screen.getByRole('status')).toHaveTextContent('Loading…');
+    loading.unmount();
+
+    const failed = await openAt('/board', { state: null, status: 'error', live: 'connecting' });
+    expect(screen.getByRole('alert')).toHaveTextContent("Can't reach the local server.");
+    failed.unmount();
+
+    await openAt('/board', { state: emptyWorkspace() });
+    expect(screen.getByRole('main')).toHaveTextContent('No services yet.');
+  });
+
+  it('puts the journey the select picks in the URL in place', async () => {
+    const { user } = await openAt(`/board?journey=${FRAILTY}`);
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Journey' }), MEDICINES);
+
+    expect(window.location.pathname).toBe('/board');
+    expect(window.location.search).toBe(`?journey=${MEDICINES}`);
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(boardHeading()).toHaveTextContent(`${medicines.journey.name} Board`);
+  });
+
+  it('removes the summary through the store, after asking', async () => {
+    const { store, user } = await openAt(`/board?journey=${MEDICINES}`);
+
+    await user.click(screen.getByRole('button', { name: 'Remove summary' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove summary' }),
+    );
+    await flush();
+
+    expect(store.calls.clearNarrative).toStrictEqual([MEDICINES]);
+    expect(
+      screen.getByText('No summary yet. Ask Claude to write the board summary.'),
+    ).toBeInTheDocument();
+  });
+
+  it('is linked from the grid’s top bar, for the focus journey, and goes there in place', async () => {
+    window.history.replaceState(null, '', `/${urlAt(0)}`);
+    const store = createFakeStore(workspace);
+    render(<App store={store} now={() => NOW} />);
+    await flush();
+    const user = userEvent.setup();
+    const link = () => within(screen.getByRole('banner')).getByRole('link', { name: 'Board' });
+    expect(link()).toHaveAttribute('href', '/board');
+
+    act(() => {
+      window.history.pushState(null, '', `/${urlAt(1, { journey: MEDICINES })}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(link()).toHaveAttribute('href', `/board?journey=${MEDICINES}`);
+
+    await user.click(link());
+    await flush();
+
+    expect(window.location.pathname).toBe('/board');
+    expect(window.location.search).toBe(`?journey=${MEDICINES}`);
+    expect(boardHeading()).toHaveTextContent(`${medicines.journey.name} Board`);
+    // The same store, still running.
+    expect(store.calls.start).toBe(1);
+    expect(store.calls.stop).toBe(0);
+
+    // And back to the grid with Working grid, in place, at the journey's level 1.
+    await user.click(screen.getByRole('link', { name: 'Working grid' }));
+    await flush();
+
+    expect(window.location.pathname).toBe('/');
+    expect(screen.getByRole('region', { name: 'Blueprint canvas' })).toBeInTheDocument();
+    expect(window.location.search).toBe(urlAt(1, { journey: MEDICINES }));
+    expect(store.calls.start).toBe(1);
+  });
+
+  it('follows Back from the grid to the board', async () => {
+    const { user } = await openAt(`/board?journey=${MEDICINES}`);
+    await user.click(screen.getByRole('link', { name: 'Working grid' }));
+    await flush();
+    expect(screen.getByRole('region', { name: 'Blueprint canvas' })).toBeInTheDocument();
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/board');
+    });
+    await flush();
+
+    expect(boardHeading()).toHaveTextContent(`${medicines.journey.name} Board`);
+  });
+});

@@ -1,3 +1,5 @@
+import { formatDate } from '../format';
+import { RELEASE_LABEL, releasedText, releaseQuestion, RELEASING_LABEL } from '../mystep/words';
 import type { Level } from '../view';
 
 // The shell's words (docs/APP-CONTRACT.md 9.1 and 6.2): plain English, UK spelling, sentence
@@ -51,9 +53,10 @@ export function pageTitle(journeyName: string | null): string {
 /** What the side panel's send answers when it shows no journey to send to. */
 export const NO_JOURNEY_TEXT = 'Choose a journey first.';
 
-/** The links between the app's two pages (BRANCH-CONTRACT 6.7). */
+/** The links between the app's pages (BRANCH-CONTRACT 6.7, DECISION-CONTRACT 6.9). */
 export const MY_STEP_LINK = 'My step';
 export const WORKING_GRID_LINK = 'Working grid';
+export const BOARD_LINK = 'Board';
 
 // --- Suggestions (MCP contract 8.5) ------------------------------------------------------------
 
@@ -98,3 +101,90 @@ export const HANDLED_ELSEWHERE_TEXT = 'This suggestion was handled elsewhere.';
 
 /** When a link opens a suggestion that is no longer waiting. */
 export const ALREADY_HANDLED_TEXT = 'That suggestion has already been handled.';
+
+// --- Decisions (DECISION-CONTRACT 6.2 to 6.9) ---------------------------------------------------
+
+/** The top bar's button that opens and closes the Decisions panel. */
+export const DECISIONS_BUTTON_LABEL = 'Decisions';
+
+/** The Decisions button's name: "Decisions, 2 waiting", or just "Decisions" at 0. */
+export function decisionsButtonName(waiting: number): string {
+  return waiting > 0 ? `${DECISIONS_BUTTON_LABEL}, ${waiting} waiting` : DECISIONS_BUTTON_LABEL;
+}
+
+/** "Version 2". */
+export function versionName(number: number): string {
+  return `Version ${number}`;
+}
+
+/** The draft, as a compare's heading names it. */
+export const THE_DRAFT = 'The draft';
+
+/** Proposal mode's banner: "Showing version 3 as it would be with this proposal." */
+export function proposalBannerText(nextVersion: number): string {
+  return `Showing version ${nextVersion} as it would be with this proposal.`;
+}
+
+/** Proposal mode side by side: the right-hand pane's heading. */
+export function proposalPaneHeading(nextVersion: number): string {
+  return `Version ${nextVersion} with this proposal`;
+}
+
+/**
+ * Compare mode's banner: "Comparing version 2 with version 3.", or "Comparing version 2 with the
+ * draft." when `to` is `null`.
+ */
+export function compareBannerText(from: number, to: number | null): string {
+  return to === null
+    ? `Comparing version ${from} with the draft.`
+    : `Comparing version ${from} with version ${to}.`;
+}
+
+/** The names of the banners' overlay or side-by-side toggles. */
+export const PROPOSAL_TOGGLE_LABEL = 'Show the proposal';
+export const COMPARE_TOGGLE_LABEL = 'Show the versions';
+
+/** When a link opens a proposal that was decided: its last decision opens instead. */
+export const PROPOSAL_DECIDED_TEXT = 'That proposal has already been decided.';
+
+/** When a link opens a proposal that isn't there. */
+export const PROPOSAL_MISSING_TEXT = "That proposal doesn't exist.";
+
+/** When the proposal on the grid was decided somewhere else, such as another tab. */
+export const DECIDED_ELSEWHERE_TEXT = 'This proposal was decided elsewhere.';
+
+/** When a link opens a decision that isn't there. */
+export const DECISION_MISSING_TEXT = "That decision doesn't exist.";
+
+/** When a link compares versions that aren't there, or aren't of one journey. */
+export const COMPARE_MISSING_TEXT = "Those versions can't be compared.";
+
+// --- The official line (DECISION-CONTRACT 6.7) ------------------------------------------------
+
+/** The line's name, as a region above the grid. */
+export const OFFICIAL_LINE_LABEL = 'Official version';
+
+/** "Official: version 2, released 20 Oct 2026." */
+export function officialText(number: number, releasedAt: string): string {
+  return `Official: version ${number}, released ${formatDate(releasedAt)}.`;
+}
+
+/** "The draft has 3 changes not released yet.", "The draft has 1 change not released yet." */
+export function unreleasedText(count: number): string {
+  return `The draft has ${count} ${count === 1 ? 'change' : 'changes'} not released yet.`;
+}
+
+/** "The draft matches version 2." */
+export function draftMatchesText(number: number): string {
+  return `The draft matches version ${number}.`;
+}
+
+export const NO_OFFICIAL_TEXT = 'No official version yet.';
+export const SHOW_CHANGES_LABEL = 'Show changes';
+export const PROPOSE_RELEASE_LABEL = 'Propose release';
+
+// Releasing version 1 asks first, in My step's words (BRANCH-CONTRACT 6.2), so both say the same.
+export const RELEASE_FIRST_LABEL = RELEASE_LABEL;
+export const RELEASING_FIRST_LABEL = RELEASING_LABEL;
+export const releaseFirstQuestion = releaseQuestion;
+export const releasedFirstText = releasedText;

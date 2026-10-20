@@ -4,6 +4,8 @@ import { BranchesButton } from './BranchesButton';
 import type { BranchesButtonProps } from './BranchesButton';
 import { Breadcrumb } from './Breadcrumb';
 import type { Crumb } from './crumbs';
+import { DecisionsButton } from './DecisionsButton';
+import type { DecisionsButtonProps } from './DecisionsButton';
 import type { ExportFormat } from './export-journey';
 import { LiveStatus } from './LiveStatus';
 import { PageLink } from './PageLink';
@@ -12,7 +14,7 @@ import type { Navigate } from './route';
 import { SuggestionsButton } from './SuggestionsButton';
 import type { SuggestionsButtonProps } from './SuggestionsButton';
 import { ToolButton } from './ToolButton';
-import { APP_NAME, MY_STEP_LINK } from './words';
+import { APP_NAME, BOARD_LINK, MY_STEP_LINK } from './words';
 import './TopBar.css';
 
 export interface TopBarProps {
@@ -31,16 +33,21 @@ export interface TopBarProps {
   suggestions: SuggestionsButtonProps;
   /** The Branches button, beside Suggestions (BRANCH-CONTRACT 6.3). */
   branches: BranchesButtonProps;
-  /** Goes to My step in place; without it, the link loads the page. */
+  /** The Decisions button, beside Branches (DECISION-CONTRACT 6.2). */
+  decisions: DecisionsButtonProps;
+  /** Where the `Board` link goes: the focus journey's board, or the board (DECISION-CONTRACT 6.9). */
+  boardHref: string;
+  /** Goes to My step or the board in place; without it, the links load the page. */
   onNavigate?: Navigate;
   live: LiveConnection;
 }
 
 /**
  * The bar across the top (docs/APP-CONTRACT.md 9.1, MCP contract 8.5, BRANCH-CONTRACT 6.3 and
- * 6.7): the breadcrumb, Undo and Redo for the journey in focus, the export buttons, the
- * Suggestions and Branches buttons, the link to My step and the live status. The page's heading
- * is here too, for screen readers; the breadcrumb already says where you are.
+ * 6.7, DECISION-CONTRACT 6.2 and 6.9): the breadcrumb, Undo and Redo for the journey in focus,
+ * the export buttons, the Suggestions, Branches and Decisions buttons, the links to My step and
+ * the board, and the live status. The page's heading is here too, for screen readers; the
+ * breadcrumb already says where you are.
  */
 export function TopBar({
   crumbs,
@@ -54,6 +61,8 @@ export function TopBar({
   onExport,
   suggestions,
   branches,
+  decisions,
+  boardHref,
   onNavigate,
   live,
 }: TopBarProps) {
@@ -96,8 +105,12 @@ export function TopBar({
         )}
         <SuggestionsButton {...suggestions} />
         <BranchesButton {...branches} />
+        <DecisionsButton {...decisions} />
         <PageLink href={MY_STEP_PATH} onNavigate={onNavigate}>
           {MY_STEP_LINK}
+        </PageLink>
+        <PageLink href={boardHref} onNavigate={onNavigate}>
+          {BOARD_LINK}
         </PageLink>
         <LiveStatus live={live} />
       </div>

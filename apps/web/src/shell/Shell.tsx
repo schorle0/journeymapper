@@ -1,11 +1,12 @@
 import { LOCAL_USER, newId } from '@journeymapper/model';
-import type { Command, Id, LayoutEntity, WorkspaceState } from '@journeymapper/model';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Command, GapExtras, Id, LayoutEntity, WorkspaceState } from '@journeymapper/model';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ApiResult, BranchResponse, WriteResponse } from '../api/types';
 import { BranchesPanel } from '../branches';
 import { Canvas, entityDomId, SideBySide } from '../canvas';
-import type { CanvasSendResult } from '../canvas';
+import type { CanvasSendResult, JourneyCounts } from '../canvas';
+import { DecisionsPanel, DecisionView, ProposalView } from '../decisions';
 import { describeRemoval } from '../editing/removal';
 import { loadFontCss } from '../export';
 import { ConfirmDialog, panelJourneyId, SidePanel } from '../panel';
@@ -14,19 +15,25 @@ import type { WorkspaceStore, WorkspaceView } from '../state/workspace';
 import { SuggestionInbox, SuggestionReview } from '../suggestions';
 import { formatUrl, goTo, select } from '../view';
 import type { Level } from '../view';
+import { DRAFT_KEY } from '../view/url';
 import { Announcer } from './Announcer';
 import { AdjustBanner, OverlayBanner } from './BranchBanners';
 import { focusCrumbs, focusJourneyName } from './crumbs';
+import { DecisionBanner } from './DecisionBanners';
 import { errorMessage, exportJourney } from './export-journey';
 import type { ExportFormat } from './export-journey';
+import { OfficialLine } from './OfficialLine';
 import { ReviewBanner } from './ReviewBanner';
+import { boardHref } from './route';
 import type { Navigate } from './route';
 import { StatusArea } from './StatusArea';
 import type { StatusMessage } from './StatusArea';
 import { TopBar } from './TopBar';
 import { useBranches, useBranchModes } from './use-branches';
+import { useDecisionModes, useDecisions } from './use-decisions';
 import { NO_HISTORY, useElementHistory } from './use-element-history';
 import { useNow } from './use-now';
+import { draftChanges, useLineFit, useOfficialLine } from './use-official-line';
 import { useReview } from './use-review';
 import type { Report } from './use-review';
 import { useUndoKeys } from './use-undo-keys';
@@ -39,8 +46,10 @@ export interface ShellProps {
   workspace: WorkspaceView;
   /** The workspace state, which the app only shows once it holds a service. */
   state: WorkspaceState;
-  /** Goes to My step in place; without it, the top bar's link loads the page. */
+  /** Goes to My step or the board in place; without it, the top bar's links load the page. */
   onNavigate?: Navigate;
+  /** The clock: the time now as an ISO date and time. The system's by default; tests fix it. */
+  now?: () => string;
 }
 
 /** A deletion waiting for the person to confirm it (8.5). */
@@ -79,17 +88,21 @@ function focusSelection(area: HTMLElement | null, selection: LayoutEntity | null
 
 /**
  * The working app once the workspace has loaded (docs/APP-CONTRACT.md 9.1, MCP contract 8.5,
- * BRANCH-CONTRACT 6.3 to 6.7): the top bar, the status area, the canvas and the side panel, wired
- * to the store, the view model, the URL, the confirmation dialog, history and export; the
- * Suggestions panel, which stands in the side panel's place, with review mode, which previews a
- * suggestion on the canvas; and the Branches panel, which stands there too, with the overlay,
- * side by side and adjusting, which show a branch on the grid. One of the two panels is open at a
- * time. It decides nothing about zoom, selection or layout itself: those come from the view
- * model, the canvas and the panel.
+ * BRANCH-CONTRACT 6.3 to 6.7, DECISION-CONTRACT 6.2 to 6.9): the top bar, the status area, the
+ * canvas and the side panel, wired to the store, the view model, the URL, the confirmation
+ * dialog, history and export; the Suggestions panel, which stands in the side panel's place, with
+ * review mode, which previews a suggestion on the canvas; the Branches panel, which stands there
+ * too, with the overlay, side by side and adjusting, which show a branch on the grid; and the
+ * Decisions panel, with proposal, decision and compare modes, which show a next version or two
+ * versions on the grid, and the official line above the plain grid. One of the three panels is
+ * open at a time, and one mode is on the grid. It decides nothing about zoom, selection or layout
+ * itself: those come from the view model, the canvas and the panel.
  */
-export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
+export function Shell({ store, workspace, state, onNavigate, now: clock }: ShellProps) {
   const main = useRef<HTMLElement>(null);
-  const now = useNow();
+  const systemNow = useNow();
+  const now = clock?.() ?? systemNow;
+  const { flow } = workspace;
 
   /** The freshest state, for work that runs after a send has brought a newer one. */
   const currentState = useCallback(() => store.get().state ?? state, [store, state]);
@@ -109,20 +122,28 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
     setMessages((before) => ({ ...before, list: before.list.filter((item) => item.id !== id) }));
   }, []);
 
-  // --- The view, the URL, suggestions under review (MCP contract 8.5) and branches on the grid
-  // (BRANCH-CONTRACT 6.6). What a branch shows is known before the view, which runs against it.
+  // --- The view, the URL, suggestions under review (MCP contract 8.5), branches on the grid
+  // (BRANCH-CONTRACT 6.6) and the decision flow's modes (DECISION-CONTRACT 6.9). What a branch or
+  // a decision mode shows is known before the view, which runs against it.
 
   const modes = useBranchModes({ store, state, branches: workspace.branches });
+  const decisionModes = useDecisionModes({ store, state, flow, now });
   const review = useReview({
     store,
     state,
     suggestions: workspace.suggestions,
     report,
     main,
-    alternate: modes.shown,
+    alternate: modes.shown ?? decisionModes.shown,
     branchUrl: modes.url,
+    decisionUrl: decisionModes.url,
   });
   const { view, setView, start, shown, reviewing } = review;
+  // Each gap says which open proposal it is in and how it is labelled (DECISION-CONTRACT 2.6).
+  const extras = useMemo<GapExtras>(
+    () => ({ proposals: flow.proposals, labels: flow.gapLabels }),
+    [flow.proposals, flow.gapLabels],
+  );
   const branches = useBranches(modes, {
     store,
     state,
@@ -131,10 +152,35 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
     setView,
     report,
     main,
+    extras,
   });
   const adjusting = branches.adjusting;
   // The overlay and side by side are read-only, like a preview.
   const overlaying = branches.kind === 'overlay' || branches.kind === 'side';
+
+  const focusJourneyId = view !== null && view.level > 0 ? view.focus.journeyId : null;
+  // The focus journey's official version and what its draft holds beyond it (DECISION-CONTRACT
+  // 6.7), from the workspace itself whatever the grid shows.
+  const changes = useMemo(() => draftChanges(state, focusJourneyId), [state, focusJourneyId]);
+  const gapViews = useMemo(() => branches.gaps.flatMap((entry) => entry.views), [branches.gaps]);
+  const decisions = useDecisions(decisionModes, {
+    store,
+    state,
+    flow,
+    branches: workspace.branches,
+    view,
+    setView,
+    report,
+    main,
+    now,
+    gaps: gapViews,
+    focusJourneyId,
+    hasUnreleased: changes.count > 0,
+  });
+  // A proposal's next version, a decision's version and a compare are read-only, like a preview.
+  const comparing = decisions.displayed;
+  // The plain grid: the workspace as it is, with no mode drawing over it.
+  const plain = !reviewing && branches.kind === null && !comparing;
 
   // The view is made once the canvas area has a size, before the first paint, so it opens fitted.
   useLayoutEffect(() => {
@@ -147,10 +193,11 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
 
   // --- The focus journey, undo and redo (8.1) ---
 
-  const focusJourneyId = view !== null && view.level > 0 ? view.focus.journeyId : null;
   // A preview has nothing to undo: what it shows isn't written yet. Nor has a branch on the grid
-  // anything in the draft's undo: adjusting undoes the branch's last change, and has no redo.
-  const undoJourneyId = reviewing || overlaying || adjusting !== null ? null : focusJourneyId;
+  // anything in the draft's undo: adjusting undoes the branch's last change, and has no redo. A
+  // proposal or a compare shows versions, which never change.
+  const undoJourneyId =
+    reviewing || overlaying || comparing || adjusting !== null ? null : focusJourneyId;
   useEffect(() => {
     if (undoJourneyId !== null) {
       void store.loadUndoState(undoJourneyId);
@@ -201,7 +248,7 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
   const focusAfterSeq = useRef<number | null>(null);
 
   const requestDelete = (entity: LayoutEntity) => {
-    if (view === null || reviewing || overlaying) {
+    if (view === null || reviewing || overlaying || comparing) {
       return;
     }
     const journeyId = panelJourneyId(view.selection, view.focus.journeyId);
@@ -265,8 +312,87 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
     focusSelection(main.current, view.selection);
   });
 
+  // --- One panel in the side panel's place, and one mode on the grid, at a time ---
+
+  const { panel } = review;
+  /** Closes the panels other than `keep`, with any mode they hold on the grid. */
+  const closeOthers = (keep: 'suggestions' | 'branches' | 'decisions') => {
+    if (keep !== 'suggestions' && panel !== null) {
+      review.toggle();
+    }
+    if (keep !== 'branches') {
+      branches.closeAll();
+    }
+    if (keep !== 'decisions') {
+      decisions.closeAll();
+    }
+  };
+  const toggleSuggestions = () => {
+    if (panel === null) {
+      closeOthers('suggestions');
+    }
+    review.toggle();
+  };
+  const toggleBranches = () => {
+    if (panel !== null) {
+      review.toggle();
+    }
+    if (branches.panel === null) {
+      decisions.closeAll();
+    }
+    branches.toggle();
+  };
+  const toggleDecisions = () => {
+    if (decisions.panel === null) {
+      closeOthers('decisions');
+    }
+    decisions.toggle();
+  };
+  /** A proposal opened from a gap in the Branches panel: it takes the panel's place and the grid. */
+  const openProposalFromBranches = (id: Id) => {
+    const base = branches.remembered;
+    branches.closeAll();
+    decisions.openProposal(id, base);
+  };
+
+  // --- The official line (DECISION-CONTRACT 6.7) ---
+
+  const official = useOfficialLine({
+    store,
+    state,
+    journeyId: focusJourneyId,
+    changes,
+    // Levels 1 to 3: at level 0 no journey is in focus, and there is no line.
+    shown: plain,
+    report,
+    onShowChanges: (officialId) => {
+      closeOthers('decisions');
+      decisions.compare(officialId, DRAFT_KEY);
+    },
+    onProposeRelease: () => {
+      closeOthers('decisions');
+      decisions.openTab('waiting', 'release');
+    },
+  });
+  const side = branches.side ?? decisions.side;
+  useLineFit({
+    view,
+    setView,
+    state: shown,
+    main,
+    lineShown: official.line !== null,
+    plain,
+    enabled: side === null,
+  });
+
   useUndoKeys({
-    enabled: !dialogOpen && !reviewing && !overlaying && !branches.shareDialog.open,
+    enabled:
+      !dialogOpen &&
+      !reviewing &&
+      !overlaying &&
+      !comparing &&
+      !branches.shareDialog.open &&
+      !official.dialog.open,
     onUndo: () => {
       undoOrRedo('undo');
     },
@@ -295,9 +421,10 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
   const exportingNow = useRef(false);
 
   // Export saves what the canvas shows, so while reviewing it saves the preview; with a branch on
-  // the grid it saves the branch as it is, without the overlay's ghosts.
+  // the grid it saves the branch as it is, without the overlay's ghosts; with a proposal or a
+  // compare, the version that comes after, also without them.
   const runExport = (format: ExportFormat) => {
-    const source = branches.exportState ?? review.shownState();
+    const source = branches.exportState ?? decisions.exportState ?? review.shownState();
     const draft = focusJourneyId === null ? undefined : source.journeys[focusJourneyId]?.draft;
     if (draft === undefined || exportingNow.current) {
       return;
@@ -343,11 +470,12 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
   // The first slot holds the level 3 element, else the selected one; the second only a selected
   // element that differs. So zooming into the selected card, or selecting around the open card,
   // keeps each element in the slot it was in, and nothing is fetched twice. A preview has no
-  // history of its own, so nothing is fetched while reviewing, nor while a branch is on the grid.
+  // history of its own, so nothing is fetched while reviewing, nor while a branch, a proposal or
+  // a compare is on the grid.
   const firstId = expandedElementId ?? selectedElementId;
   const firstJourney = expandedElementId === null ? panelJourney : (view?.focus.journeyId ?? null);
   const secondId = selectedElementId === firstId ? null : selectedElementId;
-  const noHistory = reviewing || branches.kind !== null;
+  const noHistory = reviewing || branches.kind !== null || comparing;
   const firstHistory = useElementHistory(noHistory ? null : firstJourney, firstId, workspace.seq);
   const secondHistory = useElementHistory(noHistory ? null : panelJourney, secondId, workspace.seq);
   const expandedHistory = expandedElementId === null ? NO_HISTORY : firstHistory;
@@ -409,31 +537,46 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
     });
   }
 
-  const { panel } = review;
-  const { banner, side } = branches;
+  const { banner } = branches;
   const branchesPanel = branches.panel;
+  const decisionsPanel = decisions.panel;
+  const decisionBanner = decisions.banner;
+  const line = official.line;
   // A branch's own journey can change while it is adjusted; the canvas reads anything else.
   const readOnly =
     reviewing ||
     overlaying ||
+    comparing ||
     (adjusting !== null &&
       view !== null &&
       view.level > 0 &&
       focusJourneyId !== adjusting.journeyId);
 
-  /** One panel in the side panel's place at a time: opening one closes the other. */
-  const toggleSuggestions = () => {
-    if (panel === null) {
-      branches.closeAll();
+  // --- What the decision flow puts on the plain grid (DECISION-CONTRACT 6.6, 6.9) ---
+
+  // The elements with an open or reporting investigation, marked on the plain grid only.
+  const investigated = useMemo(() => {
+    const ids = new Set<Id>();
+    for (const investigation of flow.investigations) {
+      if (investigation.status !== 'closed' && investigation.elementId !== undefined) {
+        ids.add(investigation.elementId);
+      }
     }
-    review.toggle();
-  };
-  const toggleBranches = () => {
-    if (panel !== null) {
-      review.toggle();
+    return ids;
+  }, [flow.investigations]);
+  // Level 0's counts: each journey's gaps and the proposals waiting on it.
+  const counts = useMemo(() => {
+    const found = new Map<Id, JourneyCounts>();
+    for (const journeyId of Object.keys(state.journeys)) {
+      found.set(journeyId, {
+        gaps: branches.gaps.find((entry) => entry.journeyId === journeyId)?.views.length ?? 0,
+        waiting: flow.proposals.filter(
+          (proposal) => proposal.status === 'open' && proposal.journeyId === journeyId,
+        ).length,
+      });
     }
-    branches.toggle();
-  };
+    return found;
+  }, [state.journeys, branches.gaps, flow.proposals]);
 
   return (
     <div className="jm-app">
@@ -467,6 +610,14 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
           onToggle: toggleBranches,
           ref: branches.button,
         }}
+        decisions={{
+          waiting: decisions.waiting,
+          open: decisionsPanel !== null,
+          panelId: decisions.panelId,
+          onToggle: toggleDecisions,
+          ref: decisions.button,
+        }}
+        boardHref={boardHref(focusJourneyId)}
         onNavigate={onNavigate}
         live={workspace.live}
       />
@@ -475,12 +626,16 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
         <main
           ref={main}
           className={
-            reviewing || banner !== null ? 'jm-app__main jm-app__main--reviewing' : 'jm-app__main'
+            reviewing || banner !== null || decisionBanner !== null || line !== null
+              ? 'jm-app__main jm-app__main--reviewing'
+              : 'jm-app__main'
           }
         >
+          {line !== null && <OfficialLine {...line} />}
           {reviewing && <ReviewBanner onClose={review.closePreview} />}
           {banner?.kind === 'overlay' && <OverlayBanner {...banner.props} />}
           {banner?.kind === 'adjust' && <AdjustBanner {...banner.props} />}
+          {decisionBanner !== null && <DecisionBanner {...decisionBanner} />}
           {view !== null && side !== null && (
             <SideBySide
               official={side.official}
@@ -489,6 +644,9 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
               setView={setView}
               now={now}
               expandedHistory={expandedHistory}
+              marksContext={
+                branches.side === null ? (decisions.marksContext ?? 'branch') : 'branch'
+              }
             />
           )}
           {view !== null && side === null && (
@@ -503,13 +661,17 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
               onError={report}
               expandedHistory={expandedHistory}
               readOnly={readOnly}
-              marks={review.marks ?? branches.marks}
-              marksContext={branches.kind === null ? 'suggestion' : 'branch'}
+              marks={review.marks ?? branches.marks ?? decisions.marks}
+              marksContext={
+                branches.kind === null ? (decisions.marksContext ?? 'suggestion') : 'branch'
+              }
+              investigations={plain ? investigated : undefined}
+              counts={counts}
             />
           )}
         </main>
         {/* There from the first render, so the canvas area is measured beside it. The
-            Suggestions panel or the Branches panel takes its place, at the same width, while it
+            Suggestions, Branches or Decisions panel takes its place, at the same width, while it
             is open. */}
         {panel !== null && (
           <div id={review.panelId} className="jm-app__suggestions">
@@ -523,10 +685,26 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
         )}
         {panel === null && branchesPanel !== null && (
           <div id={branches.panelId} className="jm-app__suggestions">
-            <BranchesPanel {...branchesPanel} />
+            <BranchesPanel
+              {...branchesPanel}
+              onOpenProposal={openProposalFromBranches}
+              onOpenInvestigation={decisions.openInvestigation}
+            />
           </div>
         )}
-        {panel === null && branchesPanel === null && (
+        {panel === null && branchesPanel === null && decisionsPanel !== null && (
+          <div id={decisions.panelId} className="jm-app__suggestions">
+            {decisionsPanel.kind === 'list' && <DecisionsPanel {...decisionsPanel.props} />}
+            {/* Another proposal or decision starts afresh: no form or message carries over. */}
+            {decisionsPanel.kind === 'proposal' && (
+              <ProposalView key={decisionsPanel.props.proposal.id} {...decisionsPanel.props} />
+            )}
+            {decisionsPanel.kind === 'decision' && (
+              <DecisionView key={decisionsPanel.props.decision.id} {...decisionsPanel.props} />
+            )}
+          </div>
+        )}
+        {panel === null && branchesPanel === null && decisionsPanel === null && (
           // While a branch is adjusted, the panel shows and changes the branch's state.
           <SidePanel
             state={adjusting === null ? state : shown}
@@ -541,13 +719,20 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
             newId={newId}
             actor={LOCAL_USER}
             gaps={
-              view?.level === 3 && adjusting === null
+              view?.level === 3 && plain
                 ? {
                     gaps: branches.gapsFor(view.focus.journeyId),
                     onOpenBranch: branches.openAtElement,
                   }
                 : undefined
             }
+            {...(view?.level === 3 && plain
+              ? {
+                  investigations: flow.investigations,
+                  onSetInvestigationStatus: decisions.setInvestigationStatus,
+                  onSelectInvestigation: decisions.selectInvestigation,
+                }
+              : {})}
           />
         )}
       </div>
@@ -563,6 +748,7 @@ export function Shell({ store, workspace, state, onNavigate }: ShellProps) {
         onCancel={cancelDelete}
       />
       <ConfirmDialog {...branches.shareDialog} />
+      <ConfirmDialog {...official.dialog} />
     </div>
   );
 }

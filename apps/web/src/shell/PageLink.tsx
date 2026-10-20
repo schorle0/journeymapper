@@ -17,9 +17,10 @@ function isPlainClick(event: ReactMouseEvent<HTMLAnchorElement>): boolean {
 }
 
 /**
- * A link to the app's other page (BRANCH-CONTRACT 6.7): `My step` from the grid, `Working grid`
- * from My step. A real link, so it can be opened in a new tab and works without script; a plain
- * click goes there in place, keeping the store and the live connection.
+ * A link to another page of the app (BRANCH-CONTRACT 6.7, DECISION-CONTRACT 6.9): `My step` and
+ * `Board` from the grid, `Working grid` from My step. A real link, so it can be opened in a new
+ * tab and works without script; a plain click goes there in place, keeping the store and the live
+ * connection.
  */
 export function PageLink({ href, onNavigate, children }: PageLinkProps) {
   return (

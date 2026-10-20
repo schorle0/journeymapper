@@ -1,0 +1,35 @@
+/* The official line (DECISION-CONTRACT 6.7): a quiet strip across the top of the canvas area, on
+   the surface colour under a thin rule in the accent, so it reads as a fact about the grid rather
+   than a banner over it. Its words are the text colour, well over 4.5:1, and the version is in
+   semibold, so nothing leans on the accent alone. Nothing here moves. */
+.jm-official-line {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-1) var(--jm-space-3);
+  min-height: 40px;
+  padding: var(--jm-space-1) var(--jm-space-4);
+  border-top: 2px solid var(--jm-color-accent);
+  border-bottom: 1px solid var(--jm-color-border);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+}
+
+.jm-official-line__text {
+  flex: 1 1 20em;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-official-line__version {
+  font-weight: 600;
+}
+
+.jm-official-line__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}

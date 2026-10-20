@@ -8,7 +8,9 @@ import type { ViewState } from './view-state';
 // string, for example "?level=2&service=…&journey=…&stage=…". Only the keys the level uses, and
 // only ids that are ULIDs, in both directions. While a suggestion's review is open, `suggestion`
 // follows the level keys (MCP contract 8.5); while a branch is shown, `branch` comes after them,
-// then `compare=side` for side by side or `mode=adjust` for adjusting (BRANCH-CONTRACT 6.7).
+// then `compare=side` for side by side or `mode=adjust` for adjusting (BRANCH-CONTRACT 6.7). The
+// decision flow's modes come last (DECISION-CONTRACT 6.9): `proposal=<id>`, `decision=<id>`, or
+// `from=<versionId>&to=<versionId or draft>`, each followed by `compare=side` for side by side.
 
 /** The level and focus a URL names. Ids the level doesn't use are left out. */
 export interface UrlView {
@@ -122,24 +124,88 @@ export function parseBranch(search: string): UrlBranch | null {
   return { branchId, mode: params.get('compare') === 'side' ? 'side' : 'overlay' };
 }
 
-/** What the grid's URL says beyond the level and focus: an open review, or a branch shown. */
+/** What `to` says to compare a version with the journey's draft. */
+export const DRAFT_KEY = 'draft';
+
+/** How a proposal, a decision's version or a compare is drawn: on one canvas, or side by side. */
+export type CompareView = 'overlay' | 'side';
+
+/**
+ * A mode of the decision flow on the grid (DECISION-CONTRACT 6.9): a proposal's next version, a
+ * decision (whose version is compared with the one before when it merged), or two versions
+ * compared, the second of which may be the draft: `to` is a version's id or `DRAFT_KEY`.
+ */
+export type UrlDecisionMode =
+  | { kind: 'proposal'; proposalId: Id; shown: CompareView }
+  | { kind: 'decision'; decisionId: Id; shown: CompareView }
+  | { kind: 'compare'; fromId: Id; to: Id; shown: CompareView };
+
+/**
+ * The decision mode a query string opens: `proposal=<id>`, else `decision=<id>`, else
+ * `from=<versionId>&to=<versionId or draft>`, the first that is there with ULIDs (and `draft`
+ * for `to`), drawn side by side with `compare=side` and on one canvas otherwise. `null` when
+ * none is. The first value of a repeated key counts.
+ */
+export function parseDecisionMode(search: string): UrlDecisionMode | null {
+  const params = new URLSearchParams(search);
+  const shown: CompareView = params.get('compare') === 'side' ? 'side' : 'overlay';
+  const proposalId = params.get('proposal');
+  if (proposalId !== null && isId(proposalId)) {
+    return { kind: 'proposal', proposalId, shown };
+  }
+  const decisionId = params.get('decision');
+  if (decisionId !== null && isId(decisionId)) {
+    return { kind: 'decision', decisionId, shown };
+  }
+  const fromId = params.get('from');
+  const to = params.get('to');
+  if (fromId !== null && isId(fromId) && to !== null && (to === DRAFT_KEY || isId(to))) {
+    return { kind: 'compare', fromId, to, shown };
+  }
+  return null;
+}
+
+/** A decision mode's keys, without the leading "&"; empty when an id isn't a ULID. */
+function decisionKeys(mode: UrlDecisionMode): string {
+  const side = mode.shown === 'side' ? '&compare=side' : '';
+  switch (mode.kind) {
+    case 'proposal':
+      return isId(mode.proposalId) ? `proposal=${mode.proposalId}${side}` : '';
+    case 'decision':
+      return isId(mode.decisionId) ? `decision=${mode.decisionId}${side}` : '';
+    case 'compare':
+      return isId(mode.fromId) && (mode.to === DRAFT_KEY || isId(mode.to))
+        ? `from=${mode.fromId}&to=${mode.to}${side}`
+        : '';
+  }
+}
+
+/**
+ * What the grid's URL says beyond the level and focus: an open review, a branch shown, or a mode
+ * of the decision flow. The shell shows one at a time.
+ */
 export interface UrlModes {
   suggestionId?: Id | null;
   branch?: UrlBranch | null;
+  decision?: UrlDecisionMode | null;
 }
 
 /**
  * The grid's whole query string: the view's level and focus as `formatUrl` writes them, then
  * `suggestion=<id>` while a review is open, then `branch=<id>` while a branch is shown, followed
- * by `compare=side` side by side or `mode=adjust` while adjusting. Ids that aren't ULIDs are left
- * out with their keys; with no modes it is exactly `formatUrl`'s.
+ * by `compare=side` side by side or `mode=adjust` while adjusting, then the decision mode's keys
+ * (`proposal=<id>`, `decision=<id>` or `from=<id>&to=<id or draft>`, then `compare=side` side by
+ * side). Ids that aren't ULIDs are left out with their keys; with no modes it is exactly
+ * `formatUrl`'s.
  */
 export function formatShellUrl(view: ViewState, modes: UrlModes = {}): string {
-  const url = formatReviewUrl(view, modes.suggestionId ?? null);
+  let url = formatReviewUrl(view, modes.suggestionId ?? null);
   const branch = modes.branch ?? null;
-  if (branch === null || !isId(branch.branchId)) {
-    return url;
+  if (branch !== null && isId(branch.branchId)) {
+    const extra = { overlay: '', side: '&compare=side', adjust: '&mode=adjust' }[branch.mode];
+    url = `${url}&branch=${branch.branchId}${extra}`;
   }
-  const extra = { overlay: '', side: '&compare=side', adjust: '&mode=adjust' }[branch.mode];
-  return `${url}&branch=${branch.branchId}${extra}`;
+  const decision = modes.decision ?? null;
+  const keys = decision === null ? '' : decisionKeys(decision);
+  return keys === '' ? url : `${url}&${keys}`;
 }

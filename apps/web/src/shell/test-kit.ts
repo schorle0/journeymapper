@@ -2,19 +2,27 @@ import {
   applyAll,
   applyToWorkspace,
   branchSnapshot,
+  computeImpact,
+  diffSnapshots,
   emptySnapshot,
+  isEmptyDiff,
   LOCAL_USER,
   newId,
   officialVersion,
   previewSuggestion,
+  proposalReview,
+  removeProposalLines,
 } from '@journeymapper/model';
 import type {
   Actor,
   AnyCommand,
   Branch,
   Command,
+  Decision,
   Id,
+  Investigation,
   JourneySnapshot,
+  Proposal,
   Suggestion,
   WorkspaceState,
 } from '@journeymapper/model';
@@ -23,19 +31,28 @@ import type {
   AcceptResponse,
   ApiResult,
   BranchResponse,
+  ClearNarrativeResponse,
+  DecideInput,
+  DecideResponse,
   DiscardResponse,
+  EditProposalPatch,
+  EditProposalResponse,
+  FileProposalResponse,
+  FileReleaseProposalInput,
+  InvestigationInput,
+  InvestigationResponse,
   RejectResponse,
   SaveAccountInput,
   UndoState,
   WriteResponse,
 } from '../api/types';
+import { gapsOf } from '../branches/modes';
 import type { WorkspaceStore, WorkspaceView } from '../state/workspace';
 
 // A workspace store for the shell's tests: no server, no timers. It holds no test framework code
 // and imports no seed, so the app's own type-check (which leaves out *.test files) compiles it.
-// Writes, decisions on suggestions and changes to branches are done as the server does them, and
-// each resolves once the view is fresh, as the real store's do. The decision flow is empty, and
-// its actions are refused: the shell's tests don't make decisions.
+// Writes, decisions on suggestions, changes to branches and the decision flow's actions are done
+// as the server does them, and each resolves once the view is fresh, as the real store's do.
 
 /** Answers a write. */
 export type WriteAnswer = (
@@ -81,11 +98,47 @@ export type ReleaseAnswer = (
   note?: string,
 ) => ApiResult<WriteResponse> | Promise<ApiResult<WriteResponse>>;
 
+/** Answers filing a person's proposal to release the draft. */
+export type FileReleaseAnswer = (
+  input: FileReleaseProposalInput,
+) => ApiResult<FileProposalResponse> | Promise<ApiResult<FileProposalResponse>>;
+
+/** Answers editing a proposal. */
+export type EditProposalAnswer = (
+  id: Id,
+  patch: EditProposalPatch,
+) => ApiResult<EditProposalResponse> | Promise<ApiResult<EditProposalResponse>>;
+
+/** Answers deciding on a proposal. */
+export type DecideAnswer = (
+  id: Id,
+  input: DecideInput,
+) => ApiResult<DecideResponse> | Promise<ApiResult<DecideResponse>>;
+
+/** Answers opening an investigation. */
+export type OpenInvestigationAnswer = (
+  input: InvestigationInput,
+) => ApiResult<InvestigationResponse> | Promise<ApiResult<InvestigationResponse>>;
+
+/** Answers moving an investigation to a new status. */
+export type InvestigationStatusAnswer = (
+  id: Id,
+  status: Investigation['status'],
+) => ApiResult<InvestigationResponse> | Promise<ApiResult<InvestigationResponse>>;
+
+/** Answers removing a journey's board summary. */
+export type ClearNarrativeAnswer = (
+  journeyId: Id,
+) => ApiResult<ClearNarrativeResponse> | Promise<ApiResult<ClearNarrativeResponse>>;
+
 /** What the fake store needs beyond the view: a clock and fresh ids, for what it creates. */
 export interface FakeStoreOptions {
-  /** When a saved account or a release says it happened; the system clock by default. */
+  /**
+   * When a saved account, a release, a proposal, a decision or an investigation says it
+   * happened; the system clock by default.
+   */
   now?: () => string;
-  /** A fresh id for a saved account or a released version; `newId` by default. */
+  /** A fresh id for anything it creates; `newId` by default. */
   newId?: () => Id;
 }
 
@@ -113,6 +166,13 @@ export interface FakeStore extends WorkspaceStore {
     shareBranch: Id[];
     discardBranch: Id[];
     releaseVersion: { journeyId: Id; note?: string }[];
+    refreshFlow: number;
+    fileReleaseProposal: FileReleaseProposalInput[];
+    editProposal: { id: Id; patch: EditProposalPatch }[];
+    decideProposal: { id: Id; input: DecideInput }[];
+    openInvestigation: InvestigationInput[];
+    setInvestigationStatus: { id: Id; status: Investigation['status'] }[];
+    clearNarrative: Id[];
   };
   /** What `send` answers; by default it applies the commands and moves the seq on. */
   answerSend: WriteAnswer;
@@ -139,6 +199,20 @@ export interface FakeStore extends WorkspaceStore {
   answerShareBranch: BranchAnswer;
   answerDiscardBranch: DiscardAnswer;
   answerRelease: ReleaseAnswer;
+  /**
+   * What the decision flow's actions answer. By default each does what the server's store does
+   * (DECISION-CONTRACT 3.2, 3.3): it refuses what the store refuses, with its codes, and
+   * otherwise changes the flow (moving its rev on), and for a merge the state and the branches,
+   * before it resolves. A merge applies the proposal's commands to the draft and releases the next
+   * version with the decision's id; a decline closes the proposal; an investigation opens one and
+   * keeps the proposal open.
+   */
+  answerFileRelease: FileReleaseAnswer;
+  answerEditProposal: EditProposalAnswer;
+  answerDecide: DecideAnswer;
+  answerOpenInvestigation: OpenInvestigationAnswer;
+  answerInvestigationStatus: InvestigationStatusAnswer;
+  answerClearNarrative: ClearNarrativeAnswer;
 }
 
 /** A failed write with the server's message. */
@@ -206,12 +280,30 @@ const STATUS_FROM: Record<'private' | 'shared', ReadonlySet<Branch['status']>> =
 /** A branch found for a change, or the server's refusal. */
 type Found = { ok: true; branch: Branch } | { ok: false; refusal: ApiResult<never> };
 
+// --- The decision flow, as the server's store refuses it (DECISION-CONTRACT 3.2) ---------------
+
+const ALREADY_DECIDED = 'This proposal was already decided.';
+
+/** A proposal found for a change, or the server's refusal. */
+type FoundProposal = { ok: true; proposal: Proposal } | { ok: false; refusal: ApiResult<never> };
+
+/** The status a source's branches take when a proposal is merged or declined. */
+function withBranchStatus(
+  branches: readonly Branch[],
+  proposal: Proposal,
+  status: Branch['status'],
+): Branch[] {
+  const ids = proposal.source.kind === 'branches' ? new Set(proposal.source.branchIds) : null;
+  return branches.map((branch) => (ids?.has(branch.id) === true ? { ...branch, status } : branch));
+}
+
 /**
  * A fake store on a workspace view: ready with `state` unless `initial` says otherwise. `send`
  * applies commands with the model, as the server would, and refreshes the view before it
- * resolves, as the real store does. Suggestions are ready and none are waiting, and the branch
- * list is ready and empty, unless `initial` says otherwise. The branch actions change the list
- * as the server would; only the local user's own branches can change.
+ * resolves, as the real store does. Suggestions are ready and none are waiting, the branch list
+ * is ready and empty, and the decision flow is ready and empty, unless `initial` says otherwise.
+ * The branch actions change the list as the server would; only the local user's own branches can
+ * change. The decision flow's actions change the flow as the server would.
  */
 export function createFakeStore(
   state: WorkspaceState | null,
@@ -561,6 +653,360 @@ export function createFakeStore(
     return written(null, 'do', result.state, { canUndo: false, canRedo: false });
   };
 
+  // --- The decision flow ---
+
+  /** The flow with these lists replaced, its rev moved on, as a refetch after a write gives it. */
+  const flowWith = (
+    patch: Partial<Omit<WorkspaceView['flow'], 'status' | 'rev'>>,
+  ): WorkspaceView['flow'] => ({
+    ...view.flow,
+    ...patch,
+    status: 'ready',
+    rev: view.flow.rev + 1,
+  });
+
+  /** The proposal with this id, if it is still open; or the server's refusal. */
+  const openProposal = (id: Id): FoundProposal => {
+    const proposal = view.flow.proposals.find((item) => item.id === id);
+    if (proposal === undefined) {
+      const message = `There is no proposal with the id ${id}. Check the id and try again.`;
+      return { ok: false, refusal: refused(message, 'NOT_FOUND') };
+    }
+    if (proposal.status !== 'open') {
+      return { ok: false, refusal: refused(ALREADY_DECIDED, 'NOT_OPEN', 409) };
+    }
+    return { ok: true, proposal };
+  };
+
+  /** The proposal in the flow replaced by `proposal`. */
+  const replaced = (proposal: Proposal): Proposal[] =>
+    view.flow.proposals.map((item) => (item.id === proposal.id ? proposal : item));
+
+  /** Files a person's proposal to release the draft (B59), as the server does. */
+  const fileRelease: FileReleaseAnswer = (input) => {
+    const current = view.state;
+    const journey = current === null ? undefined : current.journeys[input.journeyId];
+    if (current === null || journey === undefined) {
+      const message = `There is no journey with the id ${input.journeyId}. Check the id and try again.`;
+      return refused(message, 'NOT_FOUND');
+    }
+    const name = journey.draft.journey.name;
+    const official = officialVersion(current, input.journeyId);
+    if (official === undefined) {
+      const message = `"${name}" has no official version yet. Release version 1 first.`;
+      return refused(message, 'NO_VERSION', 409);
+    }
+    if (input.title.trim() === '' || input.rationale.trim() === '') {
+      return refused('Give the proposal a title and a rationale.', 'INVALID_PROPOSAL');
+    }
+    if (isEmptyDiff(diffSnapshots(official.snapshot, journey.draft))) {
+      const message = `The draft is the same as version ${official.number}, so there is nothing to propose.`;
+      return refused(message, 'NOTHING_TO_RELEASE', 409);
+    }
+    const at = clock();
+    const proposal: Proposal = {
+      id: freshId(),
+      journeyId: input.journeyId,
+      baseVersionId: official.id,
+      title: input.title.trim(),
+      source: { kind: 'person', userId: LOCAL_USER.userId },
+      commands: [],
+      rationale: input.rationale.trim(),
+      evidenceIds: [],
+      impact: computeImpact({
+        draft: journey.draft,
+        base: official.snapshot,
+        commands: [],
+        evidence: journey.records.evidence,
+        now: at,
+      }).summary,
+      status: 'open',
+      createdAt: at,
+    };
+    set({ flow: flowWith({ proposals: [proposal, ...view.flow.proposals] }) });
+    return {
+      ok: true,
+      value: { proposal, ids: {}, lines: [], reviewUrl: `/?proposal=${proposal.id}` },
+    };
+  };
+
+  /** Changes an open proposal's title and rationale, and removes lines with what needs them. */
+  const editProposal: EditProposalAnswer = (id, patch) => {
+    const found = openProposal(id);
+    if (!found.ok) {
+      return found.refusal;
+    }
+    const { proposal } = found;
+    const current = view.state;
+    const base = current === null ? undefined : current.versions[proposal.baseVersionId];
+    const journey = current === null ? undefined : current.journeys[proposal.journeyId];
+    if (current === null || base === undefined || journey === undefined) {
+      return refused('The version this proposal was written against is gone.', 'NOT_FOUND');
+    }
+    if (
+      patch.title === undefined &&
+      patch.rationale === undefined &&
+      patch.removeLines === undefined
+    ) {
+      return refused('Change the title, the rationale or the lines.');
+    }
+    if (patch.title?.trim() === '' || patch.rationale?.trim() === '') {
+      return refused('Give the proposal a title and a rationale.', 'INVALID_PROPOSAL');
+    }
+    const remove = patch.removeLines ?? [];
+    if (
+      patch.removeLines !== undefined &&
+      (remove.length === 0 ||
+        new Set(remove).size !== remove.length ||
+        remove.some(
+          (line) => !Number.isInteger(line) || line < 0 || line >= proposal.commands.length,
+        ))
+    ) {
+      return refused('Choose lines of the proposal to remove, each once.');
+    }
+    const { commands, removed } =
+      remove.length === 0
+        ? { commands: proposal.commands, removed: [] }
+        : removeProposalLines(base.snapshot, proposal.commands, remove);
+    const changed: Proposal = {
+      ...proposal,
+      title: patch.title?.trim() ?? proposal.title,
+      rationale: patch.rationale?.trim() ?? proposal.rationale,
+      commands,
+      impact: computeImpact({
+        draft: journey.draft,
+        base: base.snapshot,
+        commands,
+        evidence: journey.records.evidence,
+        now: clock(),
+      }).summary,
+    };
+    set({ flow: flowWith({ proposals: replaced(changed) }) });
+    return { ok: true, value: { proposal: changed, removed } };
+  };
+
+  /** Decides on a proposal as the server's store does (DECISION-CONTRACT 3.3). */
+  const decide: DecideAnswer = (id, input) => {
+    const found = openProposal(id);
+    if (!found.ok) {
+      return found.refusal;
+    }
+    const { proposal } = found;
+    const current = view.state;
+    if (current === null) {
+      return refused('There is no workspace.');
+    }
+    if (input.rationale.trim() === '') {
+      return refused('Write why you decided this.');
+    }
+    const at = clock();
+    const base = {
+      proposalId: proposal.id,
+      rationale: input.rationale.trim(),
+      decidedBy: [LOCAL_USER.userId],
+      loop: input.loop,
+      decidedAt: at,
+    };
+    if (input.outcome === 'merge') {
+      const reviewed = proposalReview(current, proposal, at);
+      if (!reviewed.ok) {
+        const { code, message } = reviewed.error;
+        return refused(message, code, code === 'NO_VERSION' ? 409 : 422);
+      }
+      const { review } = reviewed;
+      if (review.blocked !== null) {
+        const code = review.impact.conflicts.length > 0 ? 'CONFLICTS' : 'NOTHING_TO_RELEASE';
+        return refused(review.blocked, code, 409);
+      }
+      const decisionId = freshId();
+      const versionId = freshId();
+      let next = current;
+      let seq = view.seq;
+      const writes: WriteResponse[] = [];
+      if (proposal.commands.length > 0) {
+        const applied = applyToWorkspace(next, proposal.journeyId, proposal.commands, LOCAL_USER);
+        if (!applied.ok) {
+          return refused(applied.error.message, applied.error.code);
+        }
+        next = applied.state;
+        seq += 1;
+        const undo: UndoState = { canUndo: true, canRedo: false };
+        writes.push({
+          seq,
+          journeyId: proposal.journeyId,
+          kind: 'do',
+          events: applied.events,
+          undo,
+        });
+      }
+      const note = input.note?.trim() ?? '';
+      const released = applyToWorkspace(
+        next,
+        null,
+        [
+          {
+            type: 'releaseVersion',
+            version: {
+              id: versionId,
+              journeyId: proposal.journeyId,
+              number: review.nextVersion,
+              note: note === '' ? proposal.title : note,
+              releasedAt: at,
+              decisionId,
+            },
+          },
+        ],
+        LOCAL_USER,
+      );
+      if (!released.ok) {
+        return refused(released.error.message, released.error.code);
+      }
+      next = released.state;
+      seq += 1;
+      writes.push({ seq, journeyId: null, kind: 'do', events: released.events, undo: null });
+      const version = next.versions[versionId];
+      if (version === undefined) {
+        return refused('The version was not released.');
+      }
+      const decision: Decision = { id: decisionId, outcome: 'merge', ...base, versionId };
+      const closed: Proposal = { ...proposal, status: 'decided' };
+      set({
+        seq,
+        state: next,
+        flow: flowWith({
+          proposals: replaced(closed),
+          decisions: [decision, ...view.flow.decisions],
+        }),
+        branches: {
+          status: 'ready',
+          rev: view.branches.rev + 1,
+          list: withBranchStatus(view.branches.list, proposal, 'merged'),
+        },
+      });
+      return { ok: true, value: { decision, proposal: closed, version, writes } };
+    }
+    if (input.outcome === 'decline') {
+      const decision: Decision = { id: freshId(), outcome: 'decline', ...base };
+      const closed: Proposal = { ...proposal, status: 'decided' };
+      set({
+        flow: flowWith({
+          proposals: replaced(closed),
+          decisions: [decision, ...view.flow.decisions],
+        }),
+        branches: {
+          status: 'ready',
+          rev: view.branches.rev + 1,
+          list: withBranchStatus(view.branches.list, proposal, 'declined'),
+        },
+      });
+      return { ok: true, value: { decision, proposal: closed, writes: [] } };
+    }
+    const { hypothesis, ownerRole, dueAt, elementId } = input.investigation;
+    if (hypothesis.trim() === '' || ownerRole.trim() === '') {
+      return refused('Give the hypothesis and the role that owns the investigation.');
+    }
+    const decisionId = freshId();
+    const investigation: Investigation = {
+      id: freshId(),
+      journeyId: proposal.journeyId,
+      ...(elementId === undefined ? {} : { elementId }),
+      hypothesis: hypothesis.trim(),
+      ownerRole: ownerRole.trim(),
+      status: 'open',
+      ...(dueAt === undefined ? {} : { dueAt }),
+      openedAt: at,
+    };
+    const decision: Decision = {
+      id: decisionId,
+      outcome: 'investigate',
+      ...base,
+      investigationId: investigation.id,
+    };
+    set({
+      flow: flowWith({
+        decisions: [decision, ...view.flow.decisions],
+        investigations: [investigation, ...view.flow.investigations],
+      }),
+    });
+    return { ok: true, value: { decision, proposal, investigation, writes: [] } };
+  };
+
+  /** Opens an investigation on a gap or an element, as the server's store does. */
+  const openInvestigation: OpenInvestigationAnswer = (input) => {
+    const current = view.state;
+    const journey = current === null ? undefined : current.journeys[input.journeyId];
+    if (current === null || journey === undefined) {
+      const message = `There is no journey with the id ${input.journeyId}. Check the id and try again.`;
+      return refused(message, 'NOT_FOUND');
+    }
+    if (input.gapId === undefined && input.elementId === undefined) {
+      return refused('Name the gap or the step the investigation is about.');
+    }
+    const gap =
+      input.gapId === undefined
+        ? undefined
+        : gapsOf(current, view.branches.list, input.journeyId)?.views.find(
+            (item) => item.gap.id === input.gapId,
+          )?.gap;
+    if (input.gapId !== undefined && gap === undefined) {
+      const message = `There is no gap with the id ${input.gapId} in "${journey.draft.journey.name}" now.`;
+      return refused(message, 'NOT_FOUND');
+    }
+    if (input.hypothesis.trim() === '' || input.ownerRole.trim() === '') {
+      return refused('Give the hypothesis and the role that owns the investigation.');
+    }
+    const elementId = input.elementId ?? gap?.elementId;
+    const investigation: Investigation = {
+      id: freshId(),
+      journeyId: input.journeyId,
+      ...(input.gapId === undefined ? {} : { gapId: input.gapId }),
+      ...(elementId === undefined ? {} : { elementId }),
+      hypothesis: input.hypothesis.trim(),
+      ownerRole: input.ownerRole.trim(),
+      status: 'open',
+      ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
+      openedAt: clock(),
+    };
+    set({ flow: flowWith({ investigations: [investigation, ...view.flow.investigations] }) });
+    return { ok: true, value: { investigation } };
+  };
+
+  /** Moves an investigation on: never from closed, never to the status it has. */
+  const investigationStatus: InvestigationStatusAnswer = (id, status) => {
+    const investigation = view.flow.investigations.find((item) => item.id === id);
+    if (investigation === undefined) {
+      const message = `There is no investigation with the id ${id}. Check the id and try again.`;
+      return refused(message, 'NOT_FOUND');
+    }
+    if (investigation.status === 'closed') {
+      return refused('This investigation is closed.', 'WRONG_STATUS', 409);
+    }
+    if (investigation.status === status) {
+      return refused(`This investigation is already ${status}.`, 'WRONG_STATUS', 409);
+    }
+    const changed: Investigation = { ...investigation, status };
+    set({
+      flow: flowWith({
+        investigations: view.flow.investigations.map((item) => (item.id === id ? changed : item)),
+      }),
+    });
+    return { ok: true, value: { investigation: changed } };
+  };
+
+  /** Removes a journey's board summary. */
+  const clearNarrative: ClearNarrativeAnswer = (journeyId) => {
+    if (!view.flow.narratives.some((narrative) => narrative.journeyId === journeyId)) {
+      const name = view.state?.journeys[journeyId]?.draft.journey.name ?? journeyId;
+      return refused(`"${name}" has no board summary.`, 'NOT_FOUND');
+    }
+    set({
+      flow: flowWith({
+        narratives: view.flow.narratives.filter((narrative) => narrative.journeyId !== journeyId),
+      }),
+    });
+    return { ok: true, value: {} };
+  };
+
   const fake: FakeStore = {
     calls: {
       send: [],
@@ -582,6 +1028,13 @@ export function createFakeStore(
       shareBranch: [],
       discardBranch: [],
       releaseVersion: [],
+      refreshFlow: 0,
+      fileReleaseProposal: [],
+      editProposal: [],
+      decideProposal: [],
+      openInvestigation: [],
+      setInvestigationStatus: [],
+      clearNarrative: [],
     },
     answerSend: (journeyId, commands) => {
       const current = view.state;
@@ -605,6 +1058,12 @@ export function createFakeStore(
     answerShareBranch: setStatus('shared'),
     answerDiscardBranch: discard,
     answerRelease: release,
+    answerFileRelease: fileRelease,
+    answerEditProposal: editProposal,
+    answerDecide: decide,
+    answerOpenInvestigation: openInvestigation,
+    answerInvestigationStatus: investigationStatus,
+    answerClearNarrative: clearNarrative,
     get: () => view,
     subscribe(listener) {
       const entry = (): void => {
@@ -690,13 +1149,34 @@ export function createFakeStore(
       fake.calls.releaseVersion.push(note === undefined ? { journeyId } : { journeyId, note });
       return Promise.resolve(fake.answerRelease(journeyId, note));
     },
-    refreshFlow: () => Promise.resolve(),
-    fileReleaseProposal: () => Promise.resolve(refused('Not here.')),
-    editProposal: () => Promise.resolve(refused('Not here.')),
-    decideProposal: () => Promise.resolve(refused('Not here.')),
-    openInvestigation: () => Promise.resolve(refused('Not here.')),
-    setInvestigationStatus: () => Promise.resolve(refused('Not here.')),
-    clearNarrative: () => Promise.resolve(refused('Not here.')),
+    refreshFlow() {
+      fake.calls.refreshFlow += 1;
+      return Promise.resolve();
+    },
+    fileReleaseProposal(input) {
+      fake.calls.fileReleaseProposal.push(input);
+      return Promise.resolve(fake.answerFileRelease(input));
+    },
+    editProposal(id, patch) {
+      fake.calls.editProposal.push({ id, patch });
+      return Promise.resolve(fake.answerEditProposal(id, patch));
+    },
+    decideProposal(id, input) {
+      fake.calls.decideProposal.push({ id, input });
+      return Promise.resolve(fake.answerDecide(id, input));
+    },
+    openInvestigation(input) {
+      fake.calls.openInvestigation.push(input);
+      return Promise.resolve(fake.answerOpenInvestigation(input));
+    },
+    setInvestigationStatus(id, status) {
+      fake.calls.setInvestigationStatus.push({ id, status });
+      return Promise.resolve(fake.answerInvestigationStatus(id, status));
+    },
+    clearNarrative(journeyId) {
+      fake.calls.clearNarrative.push(journeyId);
+      return Promise.resolve(fake.answerClearNarrative(journeyId));
+    },
   };
   return fake;
 }

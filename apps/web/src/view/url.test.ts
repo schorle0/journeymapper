@@ -2,13 +2,22 @@ import { describe, expect, it } from 'vitest';
 
 import { formatUrl, parseUrl } from './index';
 import type { Focus, Level, ViewState } from './index';
-import { formatReviewUrl, formatShellUrl, parseBranch, parseSuggestion } from './url';
-import type { BranchMode, UrlBranch } from './url';
+import {
+  DRAFT_KEY,
+  formatReviewUrl,
+  formatShellUrl,
+  parseBranch,
+  parseDecisionMode,
+  parseSuggestion,
+} from './url';
+import type { BranchMode, UrlBranch, UrlDecisionMode } from './url';
 
 // The view in the URL (contract 7.5): keys in the contract's order, only those the level uses,
 // ULIDs only, and bad levels falling back to level 0. While a review is open, `suggestion`
 // follows the level keys (MCP contract 8.5); while a branch is shown, `branch` follows them and
-// the `suggestion` key, then `compare=side` or `mode=adjust` (BRANCH-CONTRACT 6.7).
+// the `suggestion` key, then `compare=side` or `mode=adjust` (BRANCH-CONTRACT 6.7); a decision
+// mode's keys come last: `proposal`, `decision`, or `from` and `to`, then `compare=side`
+// (DECISION-CONTRACT 6.9).
 
 const SERVICE = '01M3TC5H00F0Q4SNSVWKEDY76B';
 const JOURNEY = '01M3TC5H00GGTRT5TN1R9TZ3V5';
@@ -339,5 +348,187 @@ describe('formatShellUrl', () => {
     expect(parseUrl(link)).toStrictEqual({ level: 1, serviceId: SERVICE, journeyId: JOURNEY });
     expect(parseBranch(link)).toStrictEqual({ branchId: BRANCH, mode: 'adjust' });
     expect(formatShellUrl(viewOf(1, focus), { branch: parseBranch(link) })).toBe(link);
+  });
+});
+
+describe('parseDecisionMode', () => {
+  const PROPOSAL = '01M3TC5H00PR0P0SA1ZZZZZZZZ';
+  const DECISION = '01M3TC5H00DEC1S10NZZZZZZZZ';
+  const FROM = '01M3TC5H00VERS10N1ZZZZZZZZ';
+  const TO = '01M3TC5H00VERS10N2ZZZZZZZZ';
+
+  it('reads a proposal, a decision or a compare, wherever the keys stand', () => {
+    expect(parseDecisionMode(`?level=1&${FULL}&proposal=${PROPOSAL}`)).toStrictEqual({
+      kind: 'proposal',
+      proposalId: PROPOSAL,
+      shown: 'overlay',
+    });
+    expect(parseDecisionMode(`decision=${DECISION}&level=0`)).toStrictEqual({
+      kind: 'decision',
+      decisionId: DECISION,
+      shown: 'overlay',
+    });
+    expect(parseDecisionMode(`?to=${TO}&level=1&from=${FROM}`)).toStrictEqual({
+      kind: 'compare',
+      fromId: FROM,
+      to: TO,
+      shown: 'overlay',
+    });
+    expect(parseDecisionMode(`?from=${FROM}&to=draft`)).toStrictEqual({
+      kind: 'compare',
+      fromId: FROM,
+      to: DRAFT_KEY,
+      shown: 'overlay',
+    });
+  });
+
+  it('shows side by side with `compare=side`, and on one canvas for anything else', () => {
+    expect(parseDecisionMode(`?proposal=${PROPOSAL}&compare=side`)).toMatchObject({
+      shown: 'side',
+    });
+    expect(parseDecisionMode(`?decision=${DECISION}&compare=side`)).toMatchObject({
+      shown: 'side',
+    });
+    expect(parseDecisionMode(`?from=${FROM}&to=${TO}&compare=side`)).toMatchObject({
+      shown: 'side',
+    });
+    expect(parseDecisionMode(`?proposal=${PROPOSAL}&compare=sideways`)).toMatchObject({
+      shown: 'overlay',
+    });
+  });
+
+  it('takes one mode, in the URL’s order: a proposal, then a decision, then a compare', () => {
+    const all = `?from=${FROM}&to=${TO}&decision=${DECISION}&proposal=${PROPOSAL}`;
+    expect(parseDecisionMode(all)).toMatchObject({ kind: 'proposal' });
+    expect(parseDecisionMode(`?from=${FROM}&to=${TO}&decision=${DECISION}`)).toMatchObject({
+      kind: 'decision',
+    });
+    // A bad id is no key at all, so the next mode counts.
+    expect(parseDecisionMode(`?proposal=nope&decision=${DECISION}`)).toMatchObject({
+      kind: 'decision',
+    });
+  });
+
+  it('is null without the keys, for ids that are not ULIDs, or a compare missing a side', () => {
+    expect(parseDecisionMode(`?level=1&${FULL}`)).toBeNull();
+    expect(parseDecisionMode('?proposal=not-an-id')).toBeNull();
+    expect(parseDecisionMode('?decision=')).toBeNull();
+    expect(parseDecisionMode(`?from=${FROM}`)).toBeNull();
+    expect(parseDecisionMode(`?to=${TO}`)).toBeNull();
+    expect(parseDecisionMode(`?from=draft&to=${TO}`)).toBeNull();
+    expect(parseDecisionMode(`?from=${FROM}&to=the-draft`)).toBeNull();
+  });
+
+  it('takes the first value of a repeated key', () => {
+    expect(parseDecisionMode(`?proposal=${PROPOSAL}&proposal=${DECISION}`)).toMatchObject({
+      proposalId: PROPOSAL,
+    });
+    expect(parseDecisionMode(`?from=${FROM}&to=draft&to=${TO}`)).toMatchObject({
+      to: DRAFT_KEY,
+    });
+  });
+
+  it('leaves parseUrl, parseSuggestion and parseBranch alone', () => {
+    const url = `?level=1&service=${SERVICE}&journey=${JOURNEY}&from=${FROM}&to=${TO}&compare=side`;
+    expect(parseUrl(url)).toStrictEqual({ level: 1, serviceId: SERVICE, journeyId: JOURNEY });
+    expect(parseSuggestion(url)).toBeNull();
+    expect(parseBranch(url)).toBeNull();
+  });
+});
+
+describe('formatShellUrl with a decision mode', () => {
+  const PROPOSAL = '01M3TC5H00PR0P0SA1ZZZZZZZZ';
+  const DECISION = '01M3TC5H00DEC1S10NZZZZZZZZ';
+  const FROM = '01M3TC5H00VERS10N1ZZZZZZZZ';
+  const TO = '01M3TC5H00VERS10N2ZZZZZZZZ';
+  const focus = { serviceId: SERVICE, journeyId: JOURNEY, stageId: STAGE, elementId: ELEMENT };
+  const LEVEL_1 = `?level=1&service=${SERVICE}&journey=${JOURNEY}`;
+
+  it('writes the mode’s keys after the level keys, then `compare=side`', () => {
+    const view = viewOf(1, focus);
+    expect(
+      formatShellUrl(view, {
+        decision: { kind: 'proposal', proposalId: PROPOSAL, shown: 'overlay' },
+      }),
+    ).toBe(`${LEVEL_1}&proposal=${PROPOSAL}`);
+    expect(
+      formatShellUrl(view, { decision: { kind: 'proposal', proposalId: PROPOSAL, shown: 'side' } }),
+    ).toBe(`${LEVEL_1}&proposal=${PROPOSAL}&compare=side`);
+    expect(
+      formatShellUrl(view, { decision: { kind: 'decision', decisionId: DECISION, shown: 'side' } }),
+    ).toBe(`${LEVEL_1}&decision=${DECISION}&compare=side`);
+    expect(
+      formatShellUrl(viewOf(3, focus), {
+        decision: { kind: 'compare', fromId: FROM, to: TO, shown: 'overlay' },
+      }),
+    ).toBe(`?level=3&${FULL}&from=${FROM}&to=${TO}`);
+    expect(
+      formatShellUrl(view, {
+        decision: { kind: 'compare', fromId: FROM, to: DRAFT_KEY, shown: 'side' },
+      }),
+    ).toBe(`${LEVEL_1}&from=${FROM}&to=draft&compare=side`);
+  });
+
+  it('writes the modes in the contract’s order: suggestion, branch, then the decision mode', () => {
+    expect(
+      formatShellUrl(viewOf(1, focus), {
+        suggestionId: '01M3TC5H00QWERTYZXCVBNMASD',
+        branch: { branchId: '01M3TC5H00BRANCHZZZZZZZZZZ', mode: 'overlay' },
+        decision: { kind: 'decision', decisionId: DECISION, shown: 'overlay' },
+      }),
+    ).toBe(
+      `${LEVEL_1}&suggestion=01M3TC5H00QWERTYZXCVBNMASD&branch=01M3TC5H00BRANCHZZZZZZZZZZ` +
+        `&decision=${DECISION}`,
+    );
+  });
+
+  it('leaves out a mode whose ids are not ULIDs, and is formatUrl’s with none', () => {
+    const view = viewOf(2, focus);
+    expect(formatShellUrl(view, { decision: null })).toBe(formatUrl(view));
+    expect(
+      formatShellUrl(view, { decision: { kind: 'proposal', proposalId: 'nope', shown: 'side' } }),
+    ).toBe(formatUrl(view));
+    expect(
+      formatShellUrl(view, { decision: { kind: 'decision', decisionId: '', shown: 'overlay' } }),
+    ).toBe(formatUrl(view));
+    expect(
+      formatShellUrl(view, {
+        decision: { kind: 'compare', fromId: FROM, to: 'the-draft', shown: 'overlay' },
+      }),
+    ).toBe(formatUrl(view));
+    expect(
+      formatShellUrl(view, {
+        decision: { kind: 'compare', fromId: 'draft', to: TO, shown: 'overlay' },
+      }),
+    ).toBe(formatUrl(view));
+  });
+
+  const modes: UrlDecisionMode[] = [
+    { kind: 'proposal', proposalId: PROPOSAL, shown: 'overlay' },
+    { kind: 'proposal', proposalId: PROPOSAL, shown: 'side' },
+    { kind: 'decision', decisionId: DECISION, shown: 'overlay' },
+    { kind: 'decision', decisionId: DECISION, shown: 'side' },
+    { kind: 'compare', fromId: FROM, to: TO, shown: 'overlay' },
+    { kind: 'compare', fromId: FROM, to: DRAFT_KEY, shown: 'side' },
+  ];
+  it.each(modes)('round-trips $kind $shown through parseDecisionMode and parseUrl', (mode) => {
+    for (const level of [0, 1, 2, 3] as const) {
+      const view = viewOf(level, focus);
+      const url = formatShellUrl(view, { decision: mode });
+      expect(parseDecisionMode(url)).toStrictEqual(mode);
+      expect(parseUrl(url)).toStrictEqual(parseUrl(formatUrl(view)));
+      expect(parseBranch(url)).toBeNull();
+      expect(formatShellUrl(view, { decision: parseDecisionMode(url) })).toBe(url);
+    }
+  });
+
+  it('keeps the board’s links as they are', () => {
+    // DECISION-CONTRACT 6.8: the board links to `/?proposal=<id>` and `/?decision=<id>`.
+    expect(parseDecisionMode(`?proposal=${PROPOSAL}`)).toStrictEqual({
+      kind: 'proposal',
+      proposalId: PROPOSAL,
+      shown: 'overlay',
+    });
+    expect(parseDecisionMode(`?decision=${DECISION}`)).toMatchObject({ decisionId: DECISION });
   });
 });

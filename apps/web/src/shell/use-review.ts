@@ -15,7 +15,7 @@ import { goTo, reconcile, setViewport } from '../view';
 import type { ViewState } from '../view';
 import { parseSuggestion } from '../view/url';
 import { useUrlSync } from './use-url-sync';
-import type { UrlBranchSync } from './use-url-sync';
+import type { UrlBranchSync, UrlDecisionSync } from './use-url-sync';
 import { useView } from './use-view';
 import type { SetView } from './use-view';
 import { acceptedText, ALREADY_HANDLED_TEXT, HANDLED_ELSEWHERE_TEXT, REJECTED_TEXT } from './words';
@@ -81,13 +81,15 @@ export interface ReviewOptions {
   /** The canvas area, measured to fit the preview once the banner is in place. */
   main: RefObject<HTMLElement | null>;
   /**
-   * What the canvas shows instead of the workspace while a branch is on the grid
-   * (BRANCH-CONTRACT 6.6): the view runs against it as it does against a preview. A branch and a
-   * review are never open together.
+   * What the canvas shows instead of the workspace while a branch or a decision mode is on the
+   * grid (BRANCH-CONTRACT 6.6, DECISION-CONTRACT 6.9): the view runs against it as it does
+   * against a preview. A review, a branch and a decision mode are never open together.
    */
   alternate?: WorkspaceState | null;
   /** The branch on the grid, for the URL; none by default. */
   branchUrl?: UrlBranchSync;
+  /** The decision mode on the grid, for the URL (DECISION-CONTRACT 6.9); none by default. */
+  decisionUrl?: UrlDecisionSync;
 }
 
 export interface ReviewHandle {
@@ -212,6 +214,7 @@ export function useReview({
   main,
   alternate = null,
   branchUrl,
+  decisionUrl,
 }: ReviewOptions): ReviewHandle {
   const [panel, setPanel] = useState<PanelState>(() => ({
     open: false,
@@ -453,6 +456,7 @@ export function useReview({
       },
     },
     branchUrl,
+    decisionUrl,
   );
 
   // --- Focus and fit, once a change is on screen ---

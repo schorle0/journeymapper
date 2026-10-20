@@ -1,6 +1,12 @@
-import { applyAll, LOCAL_USER, officialVersion } from '@journeymapper/model';
-import type { Branch, Command, Version } from '@journeymapper/model';
-import { seedId } from '@journeymapper/seed';
+import {
+  applyAll,
+  computeImpact,
+  journeyVersions,
+  LOCAL_USER,
+  officialVersion,
+} from '@journeymapper/model';
+import type { Branch, Command, Proposal, Version, WorkspaceState } from '@journeymapper/model';
+import { buildFrailtySeed, createSeedContext, seedId } from '@journeymapper/seed';
 import { describe, expect, it } from 'vitest';
 
 import { branchByRole, branchKitId, ownBranch } from '../branches/test-kit.js';
@@ -8,9 +14,9 @@ import { renameStageCommand } from '../editing/commands.js';
 import { SEED_NOW, seedBranches, seedWorkspace } from '../test/seed-state.js';
 import { createFakeStore } from './test-kit.js';
 
-// The shell's fake store, for the branch actions (BRANCH-CONTRACT 3.2 and 6.1): it changes the
-// branch list as the server does, before it resolves, and refuses what the server refuses, in
-// the server's words and codes.
+// The shell's fake store, for the branch actions (BRANCH-CONTRACT 3.2 and 6.1) and the decision
+// flow's (DECISION-CONTRACT 3.2, 3.3, 6.1): it changes the branch list and the flow as the server
+// does, before it resolves, and refuses what the server refuses, with the server's codes.
 
 const workspace = seedWorkspace(SEED_NOW);
 const seeded = seedBranches(SEED_NOW);
@@ -287,5 +293,283 @@ describe('the fake store: accounts and versions', () => {
     ]);
     // Another journey's version is its own.
     expect(officialVersion(store.get().state ?? workspace, MEDICINES)).toBeDefined();
+  });
+});
+
+// --- The decision flow ---------------------------------------------------------------------------
+
+describe('the fake store: the decision flow', () => {
+  const NOW = '2026-10-20T12:00:00.000Z';
+  const plan = buildFrailtySeed(createSeedContext(SEED_NOW));
+  const open = plan.flow.openProposal;
+  const claude: Proposal = {
+    id: open.id,
+    journeyId: FRAILTY,
+    baseVersionId: version.id,
+    title: open.title,
+    source: { kind: 'assistant' },
+    commands: open.commands,
+    rationale: open.rationale,
+    evidenceIds: open.evidenceIds,
+    impact: computeImpact({
+      draft: version.snapshot,
+      base: version.snapshot,
+      commands: open.commands,
+      evidence: {},
+      now: NOW,
+    }).summary,
+    status: 'open',
+    createdAt: NOW,
+  };
+  const nurse = branchByRole(seeded, 'Community nurse');
+  const fromBranches: Proposal = {
+    ...claude,
+    id: branchKitId(70),
+    source: { kind: 'branches', branchIds: [nurse.id] },
+    commands: [],
+  };
+
+  /** A store holding these proposals, with a fixed clock and fixed new ids. */
+  function flowStore(proposals: Proposal[], state: WorkspaceState = workspace) {
+    let next = 80;
+    return createFakeStore(
+      state,
+      {
+        branches: { status: 'ready', rev: 3, list: seeded },
+        flow: {
+          status: 'ready',
+          rev: 7,
+          proposals,
+          decisions: [],
+          investigations: [],
+          narratives: [],
+          gapLabels: [],
+        },
+      },
+      {
+        now: () => NOW,
+        newId: () => {
+          next += 1;
+          return branchKitId(next);
+        },
+      },
+    );
+  }
+
+  it('starts empty and ready, and records each action', async () => {
+    const store = createFakeStore(workspace);
+    expect(store.get().flow).toStrictEqual({
+      status: 'ready',
+      rev: 0,
+      proposals: [],
+      decisions: [],
+      investigations: [],
+      narratives: [],
+      gapLabels: [],
+    });
+    await store.refreshFlow();
+    expect(store.calls.refreshFlow).toBe(1);
+  });
+
+  it('merges as the server does: the draft gets the lines, version 2 its decision, the flow moves on', async () => {
+    const store = flowStore([claude]);
+
+    const result = await store.decideProposal(claude.id, {
+      outcome: 'merge',
+      rationale: ' Agreed. ',
+      loop: 'double',
+    });
+
+    if (!result.ok) throw new Error(result.error.message);
+    const { decision, version: released, proposal, writes } = result.value;
+    expect(decision).toStrictEqual({
+      id: branchKitId(81),
+      proposalId: claude.id,
+      outcome: 'merge',
+      rationale: 'Agreed.',
+      decidedBy: [LOCAL_USER.userId],
+      loop: 'double',
+      decidedAt: NOW,
+      versionId: branchKitId(82),
+    });
+    expect(proposal.status).toBe('decided');
+    expect(writes).toHaveLength(2);
+    const state = store.get().state ?? workspace;
+    const after = applyAll(version.snapshot, claude.commands, LOCAL_USER);
+    if (!after.ok) throw new Error(after.error.message);
+    expect(state.journeys[FRAILTY]?.draft).toStrictEqual(after.snapshot);
+    expect(released).toMatchObject({ number: 2, note: claude.title, decisionId: decision.id });
+    expect(journeyVersions(state, FRAILTY).map((item) => item.number)).toStrictEqual([1, 2]);
+    expect(store.get().flow.rev).toBe(8);
+    expect(store.get().flow.decisions).toStrictEqual([decision]);
+    expect(store.calls.decideProposal).toStrictEqual([
+      { id: claude.id, input: { outcome: 'merge', rationale: ' Agreed. ', loop: 'double' } },
+    ]);
+
+    // Decided, it can't be decided again.
+    const again = await store.decideProposal(claude.id, {
+      outcome: 'decline',
+      rationale: 'No.',
+      loop: 'single',
+    });
+    expect(!again.ok && again.error).toMatchObject({ status: 409, code: 'NOT_OPEN' });
+  });
+
+  it('refuses a merge with nothing to release, in the review’s words', async () => {
+    const store = flowStore([{ ...claude, commands: [] }]);
+
+    const result = await store.decideProposal(claude.id, {
+      outcome: 'merge',
+      rationale: 'Agreed.',
+      loop: 'single',
+    });
+
+    expect(!result.ok && result.error).toMatchObject({
+      status: 409,
+      code: 'NOTHING_TO_RELEASE',
+      message: 'Nothing to release: with this proposal the draft is the same as version 1.',
+    });
+    expect(store.get().flow.rev).toBe(7);
+  });
+
+  it('declines, closing the proposal and its branches', async () => {
+    const store = flowStore([fromBranches]);
+
+    const result = await store.decideProposal(fromBranches.id, {
+      outcome: 'decline',
+      rationale: 'Not now.',
+      loop: 'single',
+    });
+
+    expect(result.ok && result.value.decision.outcome).toBe('decline');
+    expect(store.get().flow.proposals[0]?.status).toBe('decided');
+    expect(store.get().branches.list.find((item) => item.id === nurse.id)?.status).toBe('declined');
+    expect(store.get().state).toBe(workspace);
+  });
+
+  it('investigates, keeping the proposal open, and opens investigations on a gap', async () => {
+    const store = flowStore([claude]);
+
+    const decided = await store.decideProposal(claude.id, {
+      outcome: 'investigate',
+      rationale: 'Ask first.',
+      loop: 'single',
+      investigation: { hypothesis: 'It is fine.', ownerRole: 'Duty nurse' },
+    });
+
+    expect(decided.ok && decided.value.investigation).toMatchObject({
+      journeyId: FRAILTY,
+      hypothesis: 'It is fine.',
+      ownerRole: 'Duty nurse',
+      status: 'open',
+      openedAt: NOW,
+    });
+    expect(store.get().flow.proposals[0]?.status).toBe('open');
+
+    const gap = plan.flow.investigation;
+    const opened = await store.openInvestigation({
+      journeyId: FRAILTY,
+      gapId: gap.gapId,
+      hypothesis: 'Later.',
+      ownerRole: 'Pharmacist',
+    });
+    // With only a gap, the investigation is on the gap's element.
+    expect(opened.ok && opened.value.investigation).toMatchObject({
+      gapId: gap.gapId,
+      elementId: gap.elementId,
+    });
+    const nowhere = await store.openInvestigation({
+      journeyId: FRAILTY,
+      gapId: branchKitId(99),
+      hypothesis: 'Later.',
+      ownerRole: 'Pharmacist',
+    });
+    expect(!nowhere.ok && nowhere.error.code).toBe('NOT_FOUND');
+    expect(store.calls.openInvestigation).toHaveLength(2);
+  });
+
+  it('moves investigations on, never from closed or to the same status', async () => {
+    const store = flowStore([]);
+    const opened = await store.openInvestigation({
+      journeyId: FRAILTY,
+      elementId: Object.keys(version.snapshot.elements)[0] ?? '',
+      hypothesis: 'Later.',
+      ownerRole: 'Pharmacist',
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const { id } = opened.value.investigation;
+
+    expect((await store.setInvestigationStatus(id, 'reporting')).ok).toBe(true);
+    const same = await store.setInvestigationStatus(id, 'reporting');
+    expect(!same.ok && same.error).toMatchObject({
+      code: 'WRONG_STATUS',
+      message: 'This investigation is already reporting.',
+    });
+    expect((await store.setInvestigationStatus(id, 'closed')).ok).toBe(true);
+    const closed = await store.setInvestigationStatus(id, 'open');
+    expect(!closed.ok && closed.error.message).toBe('This investigation is closed.');
+    expect(store.calls.setInvestigationStatus).toHaveLength(4);
+  });
+
+  it('files a person’s release only when the draft differs, and edits an open proposal', async () => {
+    const store = flowStore([claude]);
+    const nothing = await store.fileReleaseProposal({
+      journeyId: FRAILTY,
+      title: 'Release',
+      rationale: 'Ready.',
+    });
+    expect(!nothing.ok && nothing.error.code).toBe('NOTHING_TO_RELEASE');
+
+    await store.send(FRAILTY, [rename]);
+    const filed = await store.fileReleaseProposal({
+      journeyId: FRAILTY,
+      title: ' Release ',
+      rationale: 'Ready.',
+    });
+    expect(filed.ok && filed.value.proposal).toMatchObject({
+      title: 'Release',
+      source: { kind: 'person', userId: LOCAL_USER.userId },
+      commands: [],
+      baseVersionId: version.id,
+      status: 'open',
+      createdAt: NOW,
+    });
+    expect(store.get().flow.proposals).toHaveLength(2);
+
+    const edited = await store.editProposal(claude.id, { title: 'Sign off', removeLines: [0] });
+    expect(edited.ok && edited.value.removed).toStrictEqual([0]);
+    expect(store.get().flow.proposals.find((item) => item.id === claude.id)).toMatchObject({
+      title: 'Sign off',
+      commands: [],
+    });
+    const bad = await store.editProposal(claude.id, { removeLines: [3] });
+    expect(bad.ok).toBe(false);
+  });
+
+  it('removes a board summary once, and says when there is none', async () => {
+    const store = createFakeStore(workspace, {
+      flow: {
+        status: 'ready',
+        rev: 1,
+        proposals: [],
+        decisions: [],
+        investigations: [],
+        narratives: [
+          {
+            journeyId: FRAILTY,
+            text: 'A summary.',
+            author: { kind: 'assistant', client: 'claude-code' },
+            writtenAt: SEED_NOW,
+          },
+        ],
+        gapLabels: [],
+      },
+    });
+
+    expect((await store.clearNarrative(FRAILTY)).ok).toBe(true);
+    expect(store.get().flow.narratives).toStrictEqual([]);
+    const again = await store.clearNarrative(FRAILTY);
+    expect(!again.ok && again.error.code).toBe('NOT_FOUND');
+    expect(store.calls.clearNarrative).toStrictEqual([FRAILTY, FRAILTY]);
   });
 });

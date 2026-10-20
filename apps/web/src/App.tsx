@@ -1,20 +1,23 @@
+import type { Id, WorkspaceState } from '@journeymapper/model';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { BoardPage } from './board';
 import { MyStep } from './mystep';
-import { pageOf, usePath } from './shell/route';
+import { boardHref, boardJourneyId, pageOf, usePath } from './shell/route';
 import type { Navigate } from './shell/route';
 import { Shell } from './shell/Shell';
+import { useNow } from './shell/use-now';
 import { APP_NAME, LOADING_TEXT, NO_SERVICES_TEXT, UNREACHABLE_TEXT } from './shell/words';
 import { useWorkspace } from './state/use-workspace';
 import { createWorkspaceStore } from './state/workspace';
-import type { WorkspaceStore } from './state/workspace';
+import type { WorkspaceStore, WorkspaceView } from './state/workspace';
 import './App.css';
 
 export interface AppProps {
   /** The workspace store; by default one of the app's own, on the local server. */
   store?: WorkspaceStore;
-  /** My step's clock; the system's by default. Tests fix it. */
+  /** The clock for My step, the grid and the board; the system's by default. Tests fix it. */
   now?: () => string;
 }
 
@@ -42,10 +45,16 @@ function WithCommand({ words }: { words: { before: string; command: string; afte
 }
 
 /**
- * The working grid at `/` (docs/APP-CONTRACT.md 9.1): "Loading…" until the first load, a message
- * when the server can't be reached or holds no service yet, and otherwise the shell.
+ * A page that needs the workspace (docs/APP-CONTRACT.md 9.1): "Loading…" until the first load, a
+ * message when the server can't be reached or holds no service yet, and otherwise the page.
  */
-function Grid({ store, onNavigate }: { store: WorkspaceStore; onNavigate: Navigate }) {
+function Loaded({
+  store,
+  children,
+}: {
+  store: WorkspaceStore;
+  children: (workspace: WorkspaceView, state: WorkspaceState) => ReactNode;
+}) {
   const workspace = useWorkspace(store);
   if (workspace.status === 'loading') {
     return <Screen role="status">{LOADING_TEXT}</Screen>;
@@ -64,23 +73,70 @@ function Grid({ store, onNavigate }: { store: WorkspaceStore; onNavigate: Naviga
       </Screen>
     );
   }
+  return children(workspace, workspace.state);
+}
+
+/**
+ * The board at `/board?journey=<id>` (DECISION-CONTRACT 6.8, B65): the board page on the store's
+ * workspace, visible branches and decision flow. The journey select puts the journey in the URL
+ * in place, without a history entry, so Back and Forward only ever reach the board from another
+ * page, which opens it afresh from its URL; links into the grid go there in place.
+ */
+function Board({
+  store,
+  onNavigate,
+  now,
+}: {
+  store: WorkspaceStore;
+  onNavigate: Navigate;
+  now: string;
+}) {
+  const [journeyId, setJourneyId] = useState(() => boardJourneyId(window.location.search));
+
+  const selectJourney = (id: Id) => {
+    window.history.replaceState(window.history.state, '', boardHref(id));
+    setJourneyId(id);
+  };
+
   return (
-    <Shell store={store} workspace={workspace} state={workspace.state} onNavigate={onNavigate} />
+    <Loaded store={store}>
+      {(workspace, state) => (
+        <BoardPage
+          state={state}
+          branches={workspace.branches.list}
+          flow={workspace.flow}
+          status={workspace.flow.status}
+          journeyId={journeyId}
+          now={now}
+          onSelectJourney={selectJourney}
+          onRemoveSummary={(id) =>
+            store
+              .clearNarrative(id)
+              .then((result) =>
+                result.ok ? { ok: true } : { ok: false, message: result.error.message },
+              )
+          }
+          onNavigate={onNavigate}
+        />
+      )}
+    </Loaded>
   );
 }
 
 /**
- * The app (docs/APP-CONTRACT.md 9.1, BRANCH-CONTRACT 6.7): loads the workspace from the local
- * server and keeps it live while it is open, and shows one of its two pages by the path alone:
- * the working grid at `/`, and My step at `/my-step`, which says for itself when it is loading or
- * can't reach the server. Each page's top bar links to the other; the grid's goes there in place,
- * keeping the store and its live connection, and Back comes home the same way.
+ * The app (docs/APP-CONTRACT.md 9.1, BRANCH-CONTRACT 6.7, DECISION-CONTRACT 6.9): loads the
+ * workspace from the local server and keeps it live while it is open, and shows one of its three
+ * pages by the path alone: the working grid at `/`, My step at `/my-step`, which says for itself
+ * when it is loading or can't reach the server, and the board at `/board`. The grid's top bar
+ * links to the other two and each links back; the links go there in place, keeping the store and
+ * its live connection, and Back comes home the same way.
  */
 export function App({ store: given, now }: AppProps) {
   // Made once and used only when no store is given; making a store fetches nothing.
   const [ownStore] = useState(() => createWorkspaceStore());
   const store = given ?? ownStore;
   const { pathname, navigate } = usePath();
+  const systemNow = useNow();
 
   useEffect(() => {
     store.start();
@@ -100,8 +156,24 @@ export function App({ store: given, now }: AppProps) {
     }
   }, [store, retry]);
 
-  if (pageOf(pathname) === 'my-step') {
+  const page = pageOf(pathname);
+  if (page === 'my-step') {
     return <MyStep store={store} now={now} />;
   }
-  return <Grid store={store} onNavigate={navigate} />;
+  if (page === 'board') {
+    return <Board store={store} onNavigate={navigate} now={now?.() ?? systemNow} />;
+  }
+  return (
+    <Loaded store={store}>
+      {(workspace, state) => (
+        <Shell
+          store={store}
+          workspace={workspace}
+          state={state}
+          onNavigate={navigate}
+          {...(now === undefined ? {} : { now })}
+        />
+      )}
+    </Loaded>
+  );
 }
