@@ -156,6 +156,15 @@ describe('focusableMarks', () => {
     expect(focusableMarks(entity, other, entity, '').attributes.tabIndex).toBe(-1);
     expect(focusableMarks(entity, other, entity, '').selected).toBe(true);
   });
+
+  it('puts the canvas’s prefix before the id and the layer’s suffix after it', () => {
+    expect(focusableMarks(entity, null, null, '', 'branch-').attributes.id).toBe(
+      'branch-jm-stage-s1',
+    );
+    expect(focusableMarks(entity, null, null, '-out', 'official-').attributes.id).toBe(
+      'official-jm-stage-s1-out',
+    );
+  });
 });
 
 describe('classNames', () => {

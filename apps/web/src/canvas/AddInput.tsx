@@ -1,9 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
+import { prefixedDomId } from './dom-ids';
+
 export interface AddInputProps {
   /** Where the input sits, in the level's world pixels: the insertion line's x, y and width. */
   box: { x: number; y: number; width: number };
+  /** The canvas's prefix for every DOM id it writes; none by default. */
+  idPrefix?: string;
   /** The message to show next to the input, or `null`. */
   error: string | null;
   /** While the new element is being sent. */
@@ -21,10 +25,18 @@ export interface AddInputProps {
  * the insertion point, so it zooms and pans with the grid. It takes focus when it opens and
  * handles its own keys: Enter submits and Esc cancels. A message shows under it in an alert.
  */
-export function AddInput({ box, error, busy, onSubmit, onCancel, onLeave }: AddInputProps) {
+export function AddInput({
+  box,
+  idPrefix = '',
+  error,
+  busy,
+  onSubmit,
+  onCancel,
+  onLeave,
+}: AddInputProps) {
   const [title, setTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const id = useId();
+  const id = prefixedDomId(idPrefix, useId());
   const inputId = `${id}-input`;
   const errorId = `${id}-error`;
 

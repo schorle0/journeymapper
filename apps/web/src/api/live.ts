@@ -1,8 +1,8 @@
-import type { ChangeEvent, SuggestionEvent } from './types';
+import type { BranchEvent, ChangeEvent, SuggestionEvent } from './types';
 
-// The live connection (contract 3.5 and 6.4, and MCP contract 5.3 and 8.1): one EventSource on
-// /api/events. The events are only a nudge (B22): `hello`, `change` and `suggestion` carry a seq
-// or a rev, never state, and the store refetches.
+// The live connection (contract 3.5 and 6.4, MCP contract 5.3 and 8.1, and branches contract 4
+// and 6.1): one EventSource on /api/events. The events are only a nudge (B22): `hello`, `change`,
+// `suggestion` and `branch` carry a seq or a rev, never state, and the store refetches.
 // The browser reconnects by itself after a dropped connection.
 
 /** How far the connection has got. */
@@ -15,6 +15,18 @@ const EVENTS_URL = '/api/events';
 const CLOSED = 2;
 
 const SUGGESTION_STATUSES: readonly unknown[] = ['pending', 'accepted', 'partly', 'rejected'];
+
+// A branch's statuses, and `discarded` for one that was deleted (branches contract 4).
+const BRANCH_STATUSES: readonly unknown[] = [
+  'pending',
+  'draft',
+  'private',
+  'shared',
+  'proposed',
+  'merged',
+  'declined',
+  'discarded',
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -66,6 +78,24 @@ function toSuggestionEvent(data: unknown): SuggestionEvent | undefined {
   };
 }
 
+function toBranchEvent(data: unknown): BranchEvent | undefined {
+  if (
+    !isRecord(data) ||
+    typeof data.rev !== 'number' ||
+    typeof data.id !== 'string' ||
+    typeof data.journeyId !== 'string' ||
+    !BRANCH_STATUSES.includes(data.status)
+  ) {
+    return undefined;
+  }
+  return {
+    rev: data.rev,
+    id: data.id,
+    journeyId: data.journeyId,
+    status: data.status as BranchEvent['status'],
+  };
+}
+
 /**
  * Opens the connection and reports what arrives. An event whose data is malformed is ignored.
  * `source` makes the EventSource (tests pass a fake). The returned function closes it, and no
@@ -76,6 +106,7 @@ export function subscribeLive(
     onHello(seq: number): void;
     onChange(event: ChangeEvent): void;
     onSuggestion(event: SuggestionEvent): void;
+    onBranch(event: BranchEvent): void;
     onStatus(status: LiveStatus): void;
   },
   source: (url: string) => EventSource = (url) => new EventSource(url),
@@ -111,6 +142,13 @@ export function subscribeLive(
     const suggestion = toSuggestionEvent(parseData(event));
     if (active && suggestion !== undefined) {
       handlers.onSuggestion(suggestion);
+    }
+  });
+
+  eventSource.addEventListener('branch', (event) => {
+    const branch = toBranchEvent(parseData(event));
+    if (active && branch !== undefined) {
+      handlers.onBranch(branch);
     }
   });
 

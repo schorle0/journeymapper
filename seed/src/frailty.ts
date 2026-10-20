@@ -10,7 +10,8 @@ import type {
   RecordCommand,
 } from '@journeymapper/model';
 
-import type { ExpectedLint, SeedContext, SeedJourney, SeedPlan } from './plan.js';
+import { buildFrailtyBranches } from './branches.js';
+import type { ExpectedLint, SeedContext, SeedJourney, SeedPlan, SeedVersion } from './plan.js';
 
 // The "Frailty pathway (demo)" seed: one service, the main journey with its purpose, and a small
 // child journey for medication reconciliation. Everything here is made up. Numbers appear only in
@@ -83,6 +84,8 @@ const SERVICE_AUDIENCE =
   'Older people living with frailty, their families and the carers who support them.';
 const FRAILTY_JOURNEY_NAME = 'Frailty pathway, end to end (demo)';
 const MEDICINES_JOURNEY_NAME = 'Medication reconciliation (demo)';
+
+const VERSION_NOTE = 'Version 1 (demo)';
 
 const FEED_SOURCE = 'Demo CSV feed';
 const MONTHS_OF_METRICS = 12;
@@ -1040,6 +1043,11 @@ function buildMedicinesJourney(ctx: SeedContext, serviceId: Id, journeyId: Id): 
   };
 }
 
+/** The version the loader releases for a journey once its commands have run. */
+function versionOneOf(ctx: SeedContext, journey: SeedJourney): SeedVersion {
+  return { journeyKey: journey.key, id: ctx.id(`version.${journey.key}.1`), note: VERSION_NOTE };
+}
+
 /**
  * The frailty pathway demo as a plan of typed commands. Pure: the same context always gives the
  * same plan, and the ids never depend on the clock.
@@ -1047,12 +1055,19 @@ function buildMedicinesJourney(ctx: SeedContext, serviceId: Id, journeyId: Id): 
 export function buildFrailtySeed(ctx: SeedContext): SeedPlan {
   const serviceId = ctx.id('service.frailty');
   const medicinesJourneyId = ctx.id('journey.medicines');
+  const frailty = buildFrailtyJourney(
+    ctx,
+    serviceId,
+    ctx.id('journey.frailty'),
+    medicinesJourneyId,
+  );
+  const medicines = buildMedicinesJourney(ctx, serviceId, medicinesJourneyId);
+  const frailtyVersion = versionOneOf(ctx, frailty);
   return {
     service: { id: serviceId, name: SERVICE_NAME, audience: SERVICE_AUDIENCE },
-    journeys: [
-      buildFrailtyJourney(ctx, serviceId, ctx.id('journey.frailty'), medicinesJourneyId),
-      buildMedicinesJourney(ctx, serviceId, medicinesJourneyId),
-    ],
+    journeys: [frailty, medicines],
     expectedLint: FRAILTY_EXPECTED_LINT.map((expected) => ({ ...expected })),
+    versions: [frailtyVersion, versionOneOf(ctx, medicines)],
+    ...buildFrailtyBranches(ctx, frailty.journey.id, frailtyVersion.id),
   };
 }

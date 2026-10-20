@@ -3,17 +3,20 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { LOCAL_USER } from '@journeymapper/model';
 import type { AnyCommand, Id, LogEntry, WorkspaceState } from '@journeymapper/model';
 
-import type { StoreResult, WriteResult } from '../store/index.js';
-import { param, undoStateOf, writeResponseOf } from './api.js';
-import type { ApiContext, ApiRequest, Handler } from './api.js';
+import { answerWrite, param, undoStateOf } from './api.js';
+import type { ApiContext, Handler } from './api.js';
 import { hasBody, readBodyText, readJsonBody, requireJsonContentType } from './body.js';
+import { branchHandlers } from './branches.js';
+import { gapHandlers } from './gaps.js';
 import { HttpError, sendJson } from './respond.js';
 import { suggestionHandlers } from './suggestions.js';
+import { versionHandlers } from './versions.js';
 
 // The JSON API (contract 3.4). The server writes as the local user and stamps the time with
 // its own clock: requests carry no actor (B21). After every successful write it announces the
 // new log entry to the live streams before it answers (3.5). The suggestion routes (MCP
-// contract 5.1) are in `suggestions.ts`.
+// contract 5.1) are in `suggestions.ts`; the M3 routes for versions, branches and gaps
+// (BRANCH-CONTRACT 4) are in `versions.ts`, `branches.ts` and `gaps.ts`.
 
 export type { ApiContext, UndoState, WriteResponse } from './api.js';
 
@@ -39,19 +42,6 @@ interface Route {
 }
 
 // --- Handlers ----------------------------------------------------------------------------------
-
-/**
- * Answers a store write: `422` with the model's code, message and index when it was rejected;
- * otherwise announces the new entry to the live streams, then sends the `WriteResponse`.
- */
-function answerWrite(request: ApiRequest, result: StoreResult<WriteResult>): void {
-  if (!result.ok) {
-    throw new HttpError(422, result.error.code, result.error.message, { index: result.index });
-  }
-  const { store, live } = request.context;
-  live.sync();
-  sendJson(request.res, 200, writeResponseOf(store, result.value));
-}
 
 /** Checks the body of `POST /api/commands` is `{ journeyId, commands }`, or throws `400`. */
 function parseCommandsBody(body: unknown): { journeyId: Id | null; commands: AnyCommand[] } {
@@ -192,6 +182,18 @@ const ROUTES: readonly Route[] = [
   { segments: ['suggestions', ':id'], get: suggestionHandlers.get },
   { segments: ['suggestions', ':id', 'accept'], post: suggestionHandlers.accept },
   { segments: ['suggestions', ':id', 'reject'], post: suggestionHandlers.reject },
+  { segments: ['journeys', ':journeyId', 'versions'], post: versionHandlers.release },
+  { segments: ['journeys', ':journeyId', 'gaps'], get: gapHandlers.list },
+  { segments: ['versions', ':id'], get: versionHandlers.get },
+  { segments: ['branches'], get: branchHandlers.list, post: branchHandlers.saveAccount },
+  // `record` comes before `:id`, so a POST to it isn't taken for a branch with that id.
+  { segments: ['branches', 'record'], post: branchHandlers.record },
+  { segments: ['branches', ':id'], get: branchHandlers.get },
+  { segments: ['branches', ':id', 'commands'], post: branchHandlers.appendCommands },
+  { segments: ['branches', ':id', 'undo'], post: branchHandlers.undo },
+  { segments: ['branches', ':id', 'save'], post: branchHandlers.save },
+  { segments: ['branches', ':id', 'share'], post: branchHandlers.share },
+  { segments: ['branches', ':id', 'discard'], post: branchHandlers.discard },
 ];
 
 // --- Routing -----------------------------------------------------------------------------------

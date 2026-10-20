@@ -255,3 +255,7 @@ The contract is [docs/BRANCH-CONTRACT.md](docs/BRANCH-CONTRACT.md). Product deci
 
 20 Oct 2026. `derivedId` uses a pure 128-bit FNV-1a hash rather than SHA-256, because the model runs in the browser without Node's crypto and only needs stable, well-spread ids, not secrecy.
 
+### B54. A prompt's hash covers its own text, not the guide inside it
+
+20 Oct 2026. Each MCP prompt embeds the modelling guide, so hashing the whole rendering made every guide change look like a prompt change. A prompt's recorded hash now covers its own rules and material, rendered for every combination of arguments that changes its wording; the guide keeps its own version and hash. `map_document` stays at version 1 because its own text is byte-identical.
+

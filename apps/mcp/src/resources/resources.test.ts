@@ -32,11 +32,13 @@ describe('resources/list', () => {
     expect(guide).toMatchObject({
       uri: GUIDE_URI,
       name: 'modelling-guide',
-      title: 'Modelling guide (v1)',
+      title: 'Modelling guide (v2)',
       mimeType: 'text/markdown',
     });
     // Written for Claude: it says to read the guide before writing anything.
-    expect(guide?.description).toContain('Read it before you write anything with suggest_changes.');
+    expect(guide?.description).toContain(
+      'Read it before you write anything with suggest_changes or record_branch.',
+    );
   });
 
   it('lists no resource templates', async () => {

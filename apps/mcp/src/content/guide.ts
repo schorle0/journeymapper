@@ -1,32 +1,35 @@
 import { CONTENT_VERSIONS } from './versions.js';
 
-// The modelling guide's text (MCP-CONTRACT 7.7): written for Claude, served as the resource
-// journeymapper://guide/modelling and embedded in both prompts, so Claude Code and Claude
-// Desktop get the same rules. Its heading and the resource's title take the version from
-// CONTENT_VERSIONS.
+// The modelling guide's text (MCP-CONTRACT 7.7, BRANCH-CONTRACT 5): written for Claude, served as
+// the resource journeymapper://guide/modelling and embedded in both prompts, so Claude Code and
+// Claude Desktop get the same rules. Its heading and the resource's title take the version from
+// CONTENT_VERSIONS. Version 2 adds the section "Branches" at the end.
 //
 // Changing any character changes the hash that content.test.ts checks: bump the version in
 // versions.ts and record the new hash in fixtures/content-hashes.json. The command table in
-// section 11 is checked against the model's draft schemas, and the worked example in section 12
-// and the error in section 13 against resolveDraft, so none of them can drift unnoticed.
+// section 11 is checked against the model's draft schemas, and the worked example in section 12,
+// the error in section 13 and the branch example in "Branches" against resolveDraft, so none of
+// them can drift unnoticed.
 
 const GUIDE_VERSION = CONTENT_VERSIONS['guide/modelling'];
 
 /** The modelling guide, as Markdown. */
 export const MODELLING_GUIDE = `# Modelling guide (v${GUIDE_VERSION})
 
-Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. Everything you write becomes a suggestion that a person reviews in the app, so write for someone who will approve or reject it line by line.
+Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. Everything you write becomes a suggestion or a branch that a person reviews in the app, so write for someone who will approve or reject it line by line.
 
 ## The tools
 
 - \`list_journeys\`: the services and journeys with their ids. Start here.
-- \`get_blueprint_context\`: a journey's draft as JSON. \`depth\` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence and metrics. Depth 4 adds detail pages and child journeys. \`focus\` narrows the elements to one stage, lane or element.
+- \`get_blueprint_context\`: a journey's draft as JSON. \`depth\` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence and metrics. Depth 4 adds detail pages and child journeys. \`focus\` narrows the elements to one stage, lane or element. \`version\` is \`"draft"\` (the default) or \`"official"\`, the journey's official version, which is what a branch is written against (see Branches).
 - \`get_element_detail\`: one element's detail pages and child journey.
 - \`lint_blueprint\`: the lint warnings for a journey's draft.
 - \`list_suggestions\`: the suggestions already filed and what became of them.
 - \`suggest_changes\`: files your draft commands as one suggestion.
+- \`list_pending_accounts\`: the accounts that people saved in My step and that wait for a branch.
+- \`record_branch\`: records your draft commands as a branch of a journey's official version.
 
-Every tool except \`suggest_changes\` only reads. Use ids exactly as the tools give them. Never make one up.
+Every tool except \`suggest_changes\` and \`record_branch\` only reads. Use ids exactly as the tools give them. Never make one up.
 
 ## 1. What a journey is here
 
@@ -266,4 +269,63 @@ When a command fails because a thing it needs failed to be made, the message end
 When the problem comes from the model's own rules (section 8), the message is the model's own, such as that a lane is an agent lane and what that needs. Do what it says.
 
 If a tool says it can't reach journeymapper, the local server isn't running. Tell the person what the message says to do. Don't retry in a loop.
+
+## Branches
+
+A branch records how one person says the work really goes. It is made of two things: a base version, which is the journey's official version when the branch began, and a list of commands. Its state is never stored. It is always the base version with the commands applied in order. So a branch holds only differences, and whatever its commands don't touch is exactly as the official version has it.
+
+A branch is private to its author until they share it. A shared branch shows the author's role and never their name. Shared branches are how journeymapper finds the places where several people say the work differs from the plan, so a branch should hold what its account says and nothing more.
+
+**Statuses.** A branch is in one of these, in words:
+
+- \`pending\`: waiting for you. The author saved an account in My step, and it has no commands yet.
+- \`draft\`: you have recorded its commands. The author reviews it in My step.
+- \`private\`: the author saved it. Only the author can see it.
+- \`shared\`: the author shared it. Other people can see it, with the author's role only.
+- \`proposed\`, \`merged\` and \`declined\`: later states, set by a decision about a shared branch.
+
+You record a branch while it is \`pending\` or \`draft\`. A branch in any other status answers \`WRONG_STATUS\`. You can't save, share or discard a branch, or change its status. The author does that in the app, in My step.
+
+**The tools.**
+
+- \`list_pending_accounts\` takes an optional \`journeyId\` and returns \`accounts\`. Each has \`branchId\`, \`journeyId\`, \`journeyName\`, \`authorRole\`, \`stageId\` and \`stageName\` (when the account names a stage), \`text\`, \`createdAt\` and \`baseVersion\` (\`{ id, number }\`).
+- \`get_blueprint_context\` with \`version: "official"\` reads the official version. It answers \`NO_VERSION\` when the journey has none.
+- \`record_branch\` takes \`commands\`, 1 to 500 draft commands, and says which branch they are for. For an account waiting in My step, send its \`branchId\`. For an account the person told you in the chat, send \`journeyId\`, \`authorRole\` and \`account: { text }\` instead, where \`text\` is the account word for word and \`authorRole\` is the author's role, as \`ownerRole\` is: a job, never a name. \`account\` can also hold \`stageId\`, the stage the account is about.
+
+**How \`record_branch\` differs from \`suggest_changes\`.**
+
+- **What it is checked against.** A suggestion is checked against the journey's draft. A branch is checked against its base version, the official version. So read the journey with \`version: "official"\` and take every id from that. The draft may have moved on, and an id that exists only in the draft means nothing to a branch.
+- **Where it lands.** A suggestion waits in the Suggestions panel until a person accepts some or all of its lines into the draft. A branch is recorded as a draft branch, and its author reviews it in My step: they preview it with the differences marked, adjust it by hand, save it privately and share it when they are ready. Nobody accepts a branch into the draft.
+- **What each is for.** Use \`suggest_changes\` to propose a change to the plan. Use \`record_branch\` to record how someone says the work really goes.
+- **What stays the same.** The commands are draft commands under the rules of section 10, so placeholders, left-out positions and freshness work as they do there. Put the whole branch in one call. Errors come back as in section 13, under the sentence \`The branch has N problems, so nothing was recorded. Fix them and send it again.\` (the code is \`INVALID_BRANCH\`).
+
+**What comes back.** \`branchId\`, \`journeyId\`, \`journeyName\`, \`status\` (always \`draft\`), \`lines\` (each command's line, as \`{ line, text }\`), \`ids\` (each placeholder and the id it got) and \`reviewUrl\`, the link to the branch in My step. Tell the person, for each branch, how many changes you recorded and what is in them, and give them the link. Say that the author saves it privately or shares it in My step.
+
+**Worked example.** An invented example that carries on from section 12. The journey "Repeat prescription" has an official version, and this account is waiting in My step. Its \`authorRole\` is "Pharmacy assistant".
+
+> I work the pharmacy counter. After I take a repeat request I check the person's name and date of birth against the record. The pharmacist doesn't pass the order on: I put it on the dispenser's screen myself. When the medicines are ready I text the person, so they don't come in and find them not ready.
+
+Don't copy its content. This \`record_branch\` call records the account as a branch with three differences from the official version: a new step to check the person's details, a step with a new title and owner role, and a new step to text the person.
+
+\`\`\`json
+{
+  "branchId": "<the branchId of the pending account, from list_pending_accounts>",
+  "commands": [
+    { "type": "addElement", "element": { "id": "$check", "stageId": "<id of the stage 'Ask for the repeat'>", "laneId": "<id of the lane 'Pharmacy counter'>", "type": "action", "title": "Check name and date of birth", "ownerRole": "Pharmacy assistant" } },
+    { "type": "linkElements", "link": { "from": "<id of the element 'Take the request'>", "to": "$check", "kind": "flow" } },
+    { "type": "updateElement", "elementId": "<id of the element 'Pass the order to the dispenser'>", "patch": { "title": "Put the order on the dispenser's screen", "ownerRole": "Pharmacy assistant" } },
+    { "type": "addElement", "element": { "id": "$text", "stageId": "<id of the stage 'Get the medicines'>", "laneId": "<id of the lane 'Pharmacy counter'>", "type": "touchpoint", "title": "Text the person when it is ready", "ownerRole": "Pharmacy assistant" } },
+    { "type": "linkElements", "link": { "from": "<id of the element 'Dispense the medicines'>", "to": "$text", "kind": "flow" } },
+    { "type": "linkElements", "link": { "from": "$text", "to": "<id of the element 'Collect the medicines'>", "kind": "flow" } }
+  ]
+}
+\`\`\`
+
+What to notice:
+
+- Only the differences are written. The account says nothing about the other steps, so no command touches them, and they stay as the official version has them.
+- The ids in angle brackets are stand-ins for ids of things that exist in the official version. In a real call they come from \`get_blueprint_context\` with \`version: "official"\`. Placeholders such as \`$check\` and \`$text\` stand for the steps the branch creates.
+- There is no \`journeyId\`, \`authorRole\` or \`account\`, because the account is already saved with its \`branchId\`. For an account told in the chat, send those three instead of \`branchId\`.
+- No \`slot\` is given, so each new step goes at the end of its cell. The step that was a handoff keeps its type. Only its title and owner role change.
+- Each owner role is the author's role, because the account says the author does those steps.
 `;

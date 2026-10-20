@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { FreshnessBadge } from '../../details';
 import { AUTHORITY_LABELS, ELEMENT_TYPE_LABELS } from '../../labels';
 import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
-import type { ReviewMark } from '../marks';
+import type { MarksContext, ReviewMark } from '../marks';
 import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
@@ -28,8 +28,13 @@ export interface CardProps {
   dragging: boolean;
   /** Level 3: shown inside the expanded card's body. */
   expandedBody?: ReactNode;
-  /** How a suggestion's preview marks the element (MCP contract 8.4); unmarked by default. */
+  /**
+   * How a suggestion's preview or a branch's overlay marks the element (MCP contract 8.4,
+   * BRANCH-CONTRACT 6.4); unmarked by default.
+   */
   review?: ReviewMark;
+  /** Whose marks they are, for the words they add to the name; a suggestion's by default. */
+  marksContext?: MarksContext;
 }
 
 /** "Care navigator", or "No owner" in muted text when the element has none. */
@@ -62,7 +67,13 @@ function TypeAndOwner({ element }: { element: Element }) {
  *
  * While a suggestion is previewed, a card it adds gets a 2px accent edge and a "New" tag, a card
  * it changes an accent dot and a "Changed" tag, and a card on the hovered line a thicker ring; the
- * name ends with ", suggested" or ", changed by the suggestion". The box never changes.
+ * name ends with ", suggested" or ", changed by the suggestion". A branch's overlay marks the same
+ * way, with ", added in this branch" and ", changed in this branch", and adds three marks of its
+ * own (BRANCH-CONTRACT 6.4): a card it removes is faded, its title struck through, with a
+ * "Removed" tag and ", removed"; a moved card has a "Moved" tag and ", moved"; and the ghost where
+ * a moved card was is faded inside a dashed edge, with a "Was here" tag. A ghost shows its title
+ * alone, is named "<title>, moved from here", and is never in the tab order (the grid sees to
+ * that), nor is its body when it is expanded. The box never changes.
  *
  * The compact card is a button named by its type and title, so the type never rests on colour.
  * The full card is a button named by its content, in the order it reads: the title, the type and
@@ -83,12 +94,17 @@ export function Card({
   dragging,
   expandedBody,
   review = NO_REVIEW_MARK,
+  marksContext = 'suggestion',
 }: CardProps) {
-  const stale = isStale(element.freshness, now);
-  const name =
-    `${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}` +
-    (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '') +
-    reviewNameText(review.mark);
+  // A ghost stands for a place, not an element: it shows the title alone, with no type, owner,
+  // freshness or links of its own.
+  const ghost = review.mark === 'ghost';
+  const stale = !ghost && isStale(element.freshness, now);
+  const name = ghost
+    ? element.title + reviewNameText('ghost')
+    : `${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}` +
+      (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '') +
+      reviewNameText(review.mark, marksContext);
   const style: CSSProperties = {
     left: box.rect.x - cellOrigin.x,
     top: box.rect.y - cellOrigin.y,
@@ -98,7 +114,7 @@ export function Card({
   const className = classNames(
     'jm-card',
     `jm-card--level-${level}`,
-    element.type === 'decision' && 'jm-card--decision',
+    element.type === 'decision' && !ghost && 'jm-card--decision',
     stale && 'jm-card--stale',
     box.expanded && 'jm-card--expanded',
     dimmed && 'jm-card--dimmed',
@@ -112,15 +128,20 @@ export function Card({
       <div {...attributes} className={className} style={style} role="group" aria-label={name}>
         <div className="jm-card__header">
           <span className="jm-card__title jm-clamp-2">{element.title}</span>
-          <TypeAndOwner element={element} />
-          <FreshnessBadge freshness={element.freshness} now={now} />
+          {!ghost && (
+            <>
+              <TypeAndOwner element={element} />
+              <FreshnessBadge freshness={element.freshness} now={now} />
+            </>
+          )}
         </div>
         <div
           className="jm-card__body"
           role="region"
           aria-label={`Details of ${element.title}`}
-          // A keyboard user can only scroll a region that takes focus.
-          tabIndex={0}
+          // A keyboard user can only scroll a region that takes focus. A ghost's body is out of
+          // the tab order, like the ghost itself (BRANCH-CONTRACT 6.4).
+          tabIndex={ghost ? -1 : 0}
         >
           {expandedBody}
         </div>
@@ -136,7 +157,7 @@ export function Card({
         {/* Decoration: the accessible name already says it is a decision, and that it is stale.
             The diamond is the decision's mark beside the accent bar, so colour isn't the only
             sign of it (contract 6.2). */}
-        {element.type === 'decision' && (
+        {element.type === 'decision' && !ghost && (
           <span className="jm-card__decision-mark" aria-hidden="true" />
         )}
         {stale && <span className="jm-card__stale-dot" aria-hidden="true" />}
@@ -148,17 +169,23 @@ export function Card({
   return (
     <div {...attributes} className={className} style={style} role="button">
       <span className="jm-card__title jm-clamp-2">{element.title}</span>
-      <TypeAndOwner element={element} />
-      {element.agent !== undefined && (
-        <span className="jm-card__agent jm-clamp-1">
-          {`Agent: ${element.agent.agentName} · ${AUTHORITY_LABELS[element.agent.authority]}`}
-        </span>
+      {!ghost && (
+        <>
+          <TypeAndOwner element={element} />
+          {element.agent !== undefined && (
+            <span className="jm-card__agent jm-clamp-1">
+              {`Agent: ${element.agent.agentName} · ${AUTHORITY_LABELS[element.agent.authority]}`}
+            </span>
+          )}
+          <FreshnessBadge freshness={element.freshness} now={now} />
+          {otherStageLinks > 0 && (
+            <span className="jm-card__links jm-clamp-1">
+              {otherStageLinksText(otherStageLinks)}
+            </span>
+          )}
+        </>
       )}
-      <FreshnessBadge freshness={element.freshness} now={now} />
-      {otherStageLinks > 0 && (
-        <span className="jm-card__links jm-clamp-1">{otherStageLinksText(otherStageLinks)}</span>
-      )}
-      <ReviewName mark={review.mark} />
+      <ReviewName mark={review.mark} context={marksContext} />
       <ReviewTag mark={review.mark} />
     </div>
   );

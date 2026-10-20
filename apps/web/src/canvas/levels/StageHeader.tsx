@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 
 import { OUTCOME_LEVEL_LABELS } from '../../labels';
 import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
-import type { ReviewMark } from '../marks';
+import type { MarksContext, ReviewMark } from '../marks';
 import { ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
@@ -23,8 +23,13 @@ export interface StageHeaderProps {
   gridRow: number;
   gridColumn: number;
   marks: ItemMarks;
-  /** How a suggestion's preview marks the stage (MCP contract 8.4); unmarked by default. */
+  /**
+   * How a suggestion's preview or a branch's overlay marks the stage (MCP contract 8.4,
+   * BRANCH-CONTRACT 6.4); unmarked by default.
+   */
   review?: ReviewMark;
+  /** Whose marks they are, for the words they add to the name; a suggestion's by default. */
+  marksContext?: MarksContext;
 }
 
 /**
@@ -34,7 +39,8 @@ export interface StageHeaderProps {
  *
  * While a suggestion is previewed, its marks show as for a card: a 2px accent edge and a "New" tag,
  * or a dot and a "Changed" tag, a thicker ring on the hovered line, and the words at the end of
- * the name ("Access care, suggested").
+ * the name ("Access care, suggested"). A branch's overlay adds "Removed" (faded, the name struck
+ * through, "Access care, removed") and "Moved" ("Access care, moved").
  */
 export function StageHeader({
   level,
@@ -44,6 +50,7 @@ export function StageHeader({
   gridColumn,
   marks,
   review = NO_REVIEW_MARK,
+  marksContext = 'suggestion',
 }: StageHeaderProps) {
   const style: CSSProperties = { gridRow, gridColumn };
   const intended = stage.intendedOutcome.trim();
@@ -60,7 +67,7 @@ export function StageHeader({
       )}
       style={style}
       role="columnheader"
-      aria-label={stage.name + reviewNameText(review.mark)}
+      aria-label={stage.name + reviewNameText(review.mark, marksContext)}
     >
       <span className="jm-stage-header__name jm-clamp-2">{stage.name}</span>
       {level !== 1 && (

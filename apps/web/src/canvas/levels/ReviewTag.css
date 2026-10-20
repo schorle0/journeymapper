@@ -1,4 +1,4 @@
-/* The tag on an item a suggestion adds or changes (MCP contract 8.4). It is placed absolutely in
+/* The tag on a marked item (MCP contract 8.4, BRANCH-CONTRACT 6.4). It is placed absolutely in
    the item's top right corner, so it takes no room in the item's flow and no box moves; the item's
    title leaves room for it (each item's own stylesheet says how much). A tag too wide for its item
    is clipped, like a title. Positioned after the item's text, it paints over it, never under. */
@@ -32,6 +32,27 @@
   color: var(--jm-color-accent);
 }
 
+/* A branch's overlay (BRANCH-CONTRACT 6.4). The tags keep full opacity on a faded item, so their
+   words keep their contrast. Removed: white on the muted text colour (7.5:1). */
+.jm-review-tag--removed {
+  background: var(--jm-color-text-muted);
+  color: var(--jm-color-surface);
+}
+
+/* Moved: the accent on white, inside a thin accent edge (6.4:1), so it reads apart from "New"
+   (filled) and "Changed" (tinted, with a dot). */
+.jm-review-tag--moved {
+  background: var(--jm-color-surface);
+  box-shadow: inset 0 0 0 1px var(--jm-color-accent);
+  color: var(--jm-color-accent);
+}
+
+/* Was here, on a ghost: the muted text colour on white (7.5:1). */
+.jm-review-tag--ghost {
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text-muted);
+}
+
 .jm-review-tag__dot {
   flex: none;
   width: 6px;
@@ -46,7 +67,8 @@
   text-overflow: ellipsis;
 }
 
-/* The word itself, "New" or "Changed", from the markup's `data-word` (see ReviewTag.tsx). */
+/* The word itself, "New", "Changed", "Removed", "Moved" or "Was here", from the markup's
+   `data-word` (see ReviewTag.tsx). */
 .jm-review-tag__word::after {
   content: attr(data-word);
 }

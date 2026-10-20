@@ -1,8 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { Id, LogEntry, Suggestion } from '@journeymapper/model';
+import type { Branch, Id, LogEntry, Suggestion } from '@journeymapper/model';
 
 import type { BlueprintStore } from '../store/index.js';
+import { visibleToLocalUser } from './visibility.js';
 
 // Live updates over server-sent events (contract 3.5, B22). The server tails its own log: it
 // remembers the last seq it announced, and announces every newer entry right after each write
@@ -12,6 +13,14 @@ import type { BlueprintStore } from '../store/index.js';
 // From M2 (MCP contract 5.3) it tails the suggestions table the same way, by its rev: in every
 // sync, after the log's `change` events, one `suggestion` event per suggestion written since
 // the last rev it announced, in rev order.
+//
+// From M3 (BRANCH-CONTRACT 4) it tails the branches the same way, after the suggestions: one
+// `branch` event per branch written or discarded since the last rev it announced, in rev order.
+// Written and discarded branches live in two tables that share one rev counter, so the two lists
+// are merged by rev. Private means private: an event goes out only for a branch the local user may
+// see (`visibleToLocalUser`), so the stream tells nothing about another person's private work.
+// The ids of the visible branches announced so far are kept, since a discard leaves nothing to
+// check but its id: it is announced only when the branch was visible before it went.
 
 /** How often to look for log entries written elsewhere, in milliseconds. */
 export const DEFAULT_POLL_MS = 250;
@@ -36,6 +45,16 @@ export interface SuggestionEvent {
   status: Suggestion['status'];
 }
 
+/** What a `branch` event says about one branch written: saved, recorded, changed or discarded. */
+export interface BranchEvent {
+  /** The branches' rev after this write; discards share the counter. */
+  rev: number;
+  id: Id;
+  journeyId: Id;
+  /** The branch's status after the write, or `discarded` when its row is gone. */
+  status: Branch['status'] | 'discarded';
+}
+
 /** One server-sent event, as written on the wire. */
 function frame(event: string, data: unknown, id?: number): string {
   const idLine = id === undefined ? '' : `id: ${id}\n`;
@@ -48,6 +67,9 @@ export class LiveUpdates {
   readonly #timers: NodeJS.Timeout[];
   #lastSeq: number;
   #lastRev: number;
+  #lastBranchRev: number;
+  /** The ids of the branches the local user can see, as far as the streams have been told. */
+  readonly #visibleBranches = new Set<Id>();
   /**
    * The last error a sync logged for each thing it reads, so a lasting problem is logged once,
    * not every poll.
@@ -59,6 +81,12 @@ export class LiveUpdates {
     this.#store = store;
     this.#lastSeq = store.readLog().at(-1)?.seq ?? 0;
     this.#lastRev = store.suggestionsRev();
+    this.#lastBranchRev = store.branchesRev();
+    for (const branch of store.listBranches()) {
+      if (visibleToLocalUser(branch)) {
+        this.#visibleBranches.add(branch.id);
+      }
+    }
     const poll = setInterval(() => {
       this.sync();
     }, timings.pollMs);
@@ -81,6 +109,11 @@ export class LiveUpdates {
     return this.#lastRev;
   }
 
+  /** The branches rev last announced: 0 when no branch was ever written. */
+  get lastBranchRev(): number {
+    return this.#lastBranchRev;
+  }
+
   /** How many event streams are open. */
   get clientCount(): number {
     return this.#clients.size;
@@ -89,8 +122,8 @@ export class LiveUpdates {
   /**
    * Reads the log after the last announced entry and announces each new entry in seq order,
    * then reads the suggestions written after the last announced rev and announces each in rev
-   * order. Returns the last seq. Never throws: a failed read is logged to stderr and tried again
-   * on the next sync.
+   * order, then does the same for the branches written or discarded. Returns the last seq. Never
+   * throws: a failed read is logged to stderr and tried again on the next sync.
    */
   sync(): number {
     if (this.#closed) {
@@ -124,6 +157,16 @@ export class LiveUpdates {
         };
         // No `id:` line: a reconnecting browser's Last-Event-ID stays the log's seq.
         this.#broadcast(frame('suggestion', written));
+      }
+    });
+    this.#attempt('the branches', () => {
+      for (const { event, branch } of this.#branchWritesSince(this.#lastBranchRev)) {
+        this.#lastBranchRev = event.rev;
+        if (!this.#shouldAnnounce(event.id, branch)) {
+          continue;
+        }
+        // No `id:` line, as for suggestions.
+        this.#broadcast(frame('branch', event));
       }
     });
     return this.#lastSeq;
@@ -161,6 +204,47 @@ export class LiveUpdates {
       res.end();
     }
     this.#clients.clear();
+  }
+
+  /**
+   * The branches written and discarded after `after`, merged in rev order; a discard has no
+   * `branch`. The newest rev is read first and nothing above it is returned, so a write that
+   * lands between the two reads is announced whole by the next sync, never skipped past.
+   */
+  #branchWritesSince(after: number): { event: BranchEvent; branch: Branch | undefined }[] {
+    const upTo = this.#store.branchesRev();
+    if (upTo <= after) {
+      return [];
+    }
+    const written = this.#store.branchesSince(after).map(({ rev, branch }) => ({
+      event: { rev, id: branch.id, journeyId: branch.journeyId, status: branch.status },
+      branch,
+    }));
+    const discarded = this.#store.discardedBranchesSince(after).map(({ rev, id, journeyId }) => ({
+      event: { rev, id, journeyId, status: 'discarded' as const },
+      branch: undefined,
+    }));
+    return [...written, ...discarded]
+      .filter(({ event }) => event.rev > after && event.rev <= upTo)
+      .sort((left, right) => left.event.rev - right.event.rev);
+  }
+
+  /**
+   * Whether the stream should tell of this write, keeping the record of visible ids up to date: a
+   * branch is announced when the local user may see it, which includes the write that makes
+   * another person's branch visible by sharing it; a discard (no `branch`) is announced only for
+   * an id that was visible.
+   */
+  #shouldAnnounce(id: Id, branch: Branch | undefined): boolean {
+    if (branch === undefined) {
+      return this.#visibleBranches.delete(id);
+    }
+    if (visibleToLocalUser(branch)) {
+      this.#visibleBranches.add(id);
+      return true;
+    }
+    this.#visibleBranches.delete(id);
+    return false;
   }
 
   /** Runs one read of a sync, logging a failure to stderr once until it next succeeds. */

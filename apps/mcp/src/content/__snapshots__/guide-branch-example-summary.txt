@@ -1,0 +1,6 @@
+Add 'Check name and date of birth' in Pharmacy counter, Ask for the repeat
+Link 'Take the request' to 'Check name and date of birth'
+Change 'Pass the order to the dispenser': rename it 'Put the order on the dispenser's screen'; set the owner role to 'Pharmacy assistant'
+Add the touchpoint 'Text the person when it is ready' in Pharmacy counter, Get the medicines
+Link 'Dispense the medicines' to 'Text the person when it is ready'
+Link 'Text the person when it is ready' to 'Collect the medicines'

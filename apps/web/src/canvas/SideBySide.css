@@ -1,0 +1,54 @@
+/* Side by side (BRANCH-CONTRACT 6.5): two panes, each a heading over a canvas that fills the rest.
+   Next to each other by default; stacked, the official version on top, below 900px wide. */
+.jm-side-by-side {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--jm-color-bg);
+}
+
+.jm-side-by-side--stacked {
+  flex-direction: column;
+}
+
+.jm-side-by-side__pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* A line between the panes: beside each other, or one above the other. */
+.jm-side-by-side__pane + .jm-side-by-side__pane {
+  border-left: 1px solid var(--jm-color-border-strong);
+}
+
+.jm-side-by-side--stacked .jm-side-by-side__pane + .jm-side-by-side__pane {
+  border-top: 1px solid var(--jm-color-border-strong);
+  border-left: 0;
+}
+
+.jm-side-by-side__heading {
+  flex: none;
+  margin: 0;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  overflow: hidden;
+  background: var(--jm-color-surface);
+  border-bottom: 1px solid var(--jm-color-border);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The canvas fills its box, so the box needs a size of its own. */
+.jm-side-by-side__canvas {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}

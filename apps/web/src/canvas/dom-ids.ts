@@ -1,21 +1,40 @@
 import type { LayoutEntity } from '@journeymapper/model';
 
-/** The DOM id of the element that shows an entity; unique on the page. */
-export function entityDomId(entity: LayoutEntity): string {
+// The DOM ids a canvas writes (contract 6.3 and 8.1). Every one of them starts with the canvas's
+// `idPrefix`: empty for the one canvas of the grid, so its ids are exactly the contract's, and
+// different for each canvas side by side (BRANCH-CONTRACT 6.5), which draw the same entities and
+// would otherwise write the same ids.
+
+/** Any id a canvas writes, with its prefix in front. */
+export function prefixedDomId(prefix: string, id: string): string {
+  return prefix + id;
+}
+
+/** The DOM id of the element that shows an entity; unique on the page for each prefix. */
+export function entityDomId(entity: LayoutEntity, prefix = ''): string {
   switch (entity.kind) {
     case 'journey':
-      return `jm-journey-${entity.journeyId}`;
+      return prefixedDomId(prefix, `jm-journey-${entity.journeyId}`);
     case 'segment':
-      return `jm-segment-${entity.journeyId}-${entity.stageId}`;
+      return prefixedDomId(prefix, `jm-segment-${entity.journeyId}-${entity.stageId}`);
     case 'stage':
-      return `jm-stage-${entity.stageId}`;
+      return prefixedDomId(prefix, `jm-stage-${entity.stageId}`);
     case 'lane':
-      return `jm-lane-${entity.laneId}`;
+      return prefixedDomId(prefix, `jm-lane-${entity.laneId}`);
     case 'cell':
-      return `jm-cell-${entity.stageId}-${entity.laneId}`;
+      return prefixedDomId(prefix, `jm-cell-${entity.stageId}-${entity.laneId}`);
     case 'element':
-      return `jm-element-${entity.elementId}`;
+      return prefixedDomId(prefix, `jm-element-${entity.elementId}`);
   }
+}
+
+/**
+ * The id of a connector layer's arrowhead marker, grey or accent: `jm-connector-arrow` and
+ * `jm-connector-arrow-accent`, with the canvas's prefix in front and the layer's suffix after (the
+ * fading layer of a cross-fade has its own).
+ */
+export function arrowheadDomId(accent: boolean, prefix = '', suffix = ''): string {
+  return prefixedDomId(prefix, `jm-connector-arrow${accent ? '-accent' : ''}${suffix}`);
 }
 
 /**

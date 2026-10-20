@@ -34,7 +34,7 @@ import {
 } from '../view';
 import type { Level, ViewState } from '../view';
 import { Canvas } from './Canvas';
-import type { CanvasMarks, CanvasProps, CanvasSendResult } from './Canvas';
+import type { CanvasMarks, CanvasProps, CanvasSendResult, MarksContext } from './Canvas';
 import { entityDomId } from './dom-ids';
 import { entityRect } from './geometry';
 import { centreOf } from './input';
@@ -407,8 +407,13 @@ afterEach(() => {
 // --- The tests ------------------------------------------------------------------------------
 
 describe('the public API', () => {
-  it('exports the canvas and its DOM ids', () => {
-    expect(Object.keys(canvas).sort()).toStrictEqual(['Canvas', 'entityDomId', 'sameEntity']);
+  it('exports the canvas, side by side and its DOM ids', () => {
+    expect(Object.keys(canvas).sort()).toStrictEqual([
+      'Canvas',
+      'SideBySide',
+      'entityDomId',
+      'sameEntity',
+    ]);
   });
 
   it('has the props of the brief', () => {
@@ -426,12 +431,19 @@ describe('the public API', () => {
       // MCP contract 8.4: the preview of a suggestion.
       readOnly?: boolean;
       marks?: CanvasMarks;
+      // BRANCH-CONTRACT 6.4 and 6.5: a branch's overlay, and two canvases side by side.
+      marksContext?: MarksContext;
+      idPrefix?: string;
     }>();
     expectTypeOf<CanvasMarks>().toEqualTypeOf<{
       added: ReadonlySet<Id>;
       changed: ReadonlySet<Id>;
       hovered: ReadonlySet<Id>;
+      removed?: ReadonlySet<Id>;
+      moved?: ReadonlySet<Id>;
+      ghosts?: ReadonlyMap<Id, Id>;
     }>();
+    expectTypeOf<MarksContext>().toEqualTypeOf<'suggestion' | 'branch'>();
     expectTypeOf<canvas.CanvasMarks>().toEqualTypeOf<CanvasMarks>();
   });
 });

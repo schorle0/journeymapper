@@ -7,6 +7,7 @@ import type { MockInstance } from 'vitest';
 
 import { seedWorkspace } from '../../test/seed-state';
 import { entityDomId } from '../dom-ids';
+import type { CanvasMarks, MarksContext } from '../marks';
 import { ServiceLevel } from './ServiceLevel';
 import type { ServiceLevelProps } from './ServiceLevel';
 import { HEALTH_WORDS } from './words';
@@ -417,6 +418,36 @@ describe('ServiceLevel idSuffix', () => {
   });
 });
 
+// Two canvases side by side each put their own prefix before every id (BRANCH-CONTRACT 6.5).
+describe('ServiceLevel idPrefix', () => {
+  it('puts the prefix before every id: rows and segments', () => {
+    const { container } = render(<ServiceLevel {...propsFor({ idPrefix: 'branch-' })} />);
+
+    const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+    expect(ids).toHaveLength(2 + 8);
+    for (const id of ids) {
+      expect(id.startsWith('branch-jm-')).toBe(true);
+    }
+    expect(document.getElementById(`branch-jm-journey-${FRAILTY}`)).toHaveAttribute(
+      'data-entity',
+      'journey',
+    );
+  });
+
+  it('keeps two canvases of the same service apart, and has no prefix by default', () => {
+    const { container } = render(
+      <>
+        <ServiceLevel {...propsFor()} />
+        <ServiceLevel {...propsFor({ idPrefix: 'branch-' })} />
+      </>,
+    );
+
+    const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(button(FRAILTY)).toHaveAttribute('id', `jm-journey-${FRAILTY}`);
+  });
+});
+
 describe('ServiceLevel with little in the service', () => {
   it('renders a journey with no stages and no lanes', () => {
     const medicines = state.journeys[MEDICINES];
@@ -592,6 +623,128 @@ describe('ServiceLevel marks', () => {
     const marked = render(<ServiceLevel {...propsFor({ marks })} />);
 
     expect(before.length).toBeGreaterThan(10);
+    expect(boxes(marked.container)).toStrictEqual(before);
+  });
+});
+
+// A branch's overlay on the journey rows (BRANCH-CONTRACT 6.4): removed and moved, and added and
+// changed in the branch's words when the context says so.
+describe('ServiceLevel overlay marks', () => {
+  const ADDED: Record<MarksContext, string> = {
+    suggestion: ', suggested',
+    branch: ', added in this branch',
+  };
+  const CHANGED: Record<MarksContext, string> = {
+    suggestion: ', changed by the suggestion',
+    branch: ', changed in this branch',
+  };
+  const overlay: CanvasMarks = {
+    added: new Set(),
+    changed: new Set(),
+    hovered: new Set(),
+    removed: new Set([FRAILTY]),
+    moved: new Set([MEDICINES]),
+    ghosts: new Map(),
+  };
+  const wordOf = (journeyId: Id): string | null | undefined =>
+    button(journeyId)
+      .querySelector(':scope > .jm-review-tag .jm-review-tag__word')
+      ?.getAttribute('data-word');
+
+  it('marks a removed row and a moved row, with their tags', () => {
+    render(<ServiceLevel {...propsFor({ marks: overlay })} />);
+
+    expect(row(FRAILTY)).toHaveAttribute('data-mark', 'removed');
+    expect(row(MEDICINES)).toHaveAttribute('data-mark', 'moved');
+    expect(wordOf(FRAILTY)).toBe('Removed');
+    expect(wordOf(MEDICINES)).toBe('Moved');
+    expect(button(FRAILTY).querySelector('.jm-review-tag')).toHaveAttribute('aria-hidden', 'true');
+    // The row carries the mark; the button keeps its own attributes.
+    expect(button(FRAILTY)).not.toHaveAttribute('data-mark');
+  });
+
+  it.each(['suggestion', 'branch'] as const)(
+    'ends the names of removed and moved rows the same for a %s',
+    (context) => {
+      render(<ServiceLevel {...propsFor({ marks: overlay, marksContext: context })} />);
+
+      expect(button(FRAILTY)).toHaveAccessibleName(
+        new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements, removed$`),
+      );
+      expect(button(MEDICINES)).toHaveAccessibleName(
+        new RegExp(`^${literal(MEDICINES_NAME)}.*${literal(FRAILTY_NAME)}, moved$`),
+      );
+      expect(within(button(FRAILTY)).getByText(', removed')).toHaveClass('jm-visually-hidden');
+    },
+  );
+
+  it.each(['suggestion', 'branch'] as const)(
+    'ends the names of added and changed rows in the words of a %s',
+    (context) => {
+      const marks: CanvasMarks = {
+        ...overlay,
+        added: new Set([FRAILTY]),
+        changed: new Set([MEDICINES]),
+        removed: new Set(),
+        moved: new Set(),
+      };
+      render(<ServiceLevel {...propsFor({ marks, marksContext: context })} />);
+
+      expect(button(FRAILTY)).toHaveAccessibleName(
+        new RegExp(`5 stages · 27 elements${literal(ADDED[context])}$`),
+      );
+      expect(button(MEDICINES)).toHaveAccessibleName(
+        new RegExp(`${literal(FRAILTY_NAME)}${literal(CHANGED[context])}$`),
+      );
+    },
+  );
+
+  it('applies the precedence added, removed, moved, changed', () => {
+    const { rerender } = render(
+      <ServiceLevel
+        {...propsFor({
+          marks: {
+            ...overlay,
+            added: new Set([FRAILTY]),
+            changed: new Set([FRAILTY, MEDICINES]),
+            removed: new Set([FRAILTY, MEDICINES]),
+            moved: new Set([FRAILTY, MEDICINES]),
+          },
+          marksContext: 'branch',
+        })}
+      />,
+    );
+    expect(row(FRAILTY)).toHaveAttribute('data-mark', 'added');
+    expect(button(FRAILTY)).toHaveAccessibleName(/, added in this branch$/);
+    expect(row(MEDICINES)).toHaveAttribute('data-mark', 'removed');
+
+    rerender(
+      <ServiceLevel
+        {...propsFor({
+          marks: { ...overlay, removed: new Set(), changed: new Set([MEDICINES]) },
+          marksContext: 'branch',
+        })}
+      />,
+    );
+    expect(row(MEDICINES)).toHaveAttribute('data-mark', 'moved');
+    expect(document.querySelectorAll('.jm-review-tag')).toHaveLength(1);
+  });
+
+  it('keeps every box where the layout puts it', () => {
+    const boxes = (root: ParentNode): (string | null)[] =>
+      [
+        ...root.querySelectorAll<HTMLElement>(
+          '.jm-level, .jm-service-row, .jm-service-name, .jm-service-strip, ' +
+            '.jm-service-segment, .jm-service-summary',
+        ),
+      ].map((item) => item.getAttribute('style'));
+    const plain = render(<ServiceLevel {...propsFor()} />);
+    const before = boxes(plain.container);
+    plain.unmount();
+    const marked = render(
+      <ServiceLevel {...propsFor({ marks: overlay, marksContext: 'branch' })} />,
+    );
+
     expect(boxes(marked.container)).toStrictEqual(before);
   });
 });

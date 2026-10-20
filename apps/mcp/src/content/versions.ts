@@ -6,8 +6,8 @@
 
 export const CONTENT_VERSIONS = {
   map_document: 1,
-  structure_account: 1,
-  'guide/modelling': 1,
+  structure_account: 2,
+  'guide/modelling': 2,
 } as const;
 
 /** The name of a versioned text: a prompt's name, or `guide/modelling`. */

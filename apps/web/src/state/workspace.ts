@@ -1,7 +1,18 @@
-import type { AnyCommand, Id, Suggestion, WorkspaceState } from '@journeymapper/model';
+import type {
+  AnyCommand,
+  Branch,
+  Command,
+  Id,
+  Suggestion,
+  WorkspaceState,
+} from '@journeymapper/model';
 
 import {
   acceptSuggestion,
+  appendBranchCommands,
+  discardBranch,
+  fetchBranches,
+  fetchGaps,
   fetchHistory,
   fetchState,
   fetchSuggestions,
@@ -10,6 +21,11 @@ import {
   postRedo,
   postUndo,
   rejectSuggestion,
+  releaseVersion,
+  saveAccount,
+  saveBranch,
+  shareBranch,
+  undoBranch,
 } from '../api/client';
 import type { ApiClient } from '../api/client';
 import { subscribeLive } from '../api/live';
@@ -18,16 +34,21 @@ import type {
   AcceptResponse,
   ApiError,
   ApiResult,
+  BranchesResponse,
+  BranchResponse,
+  DiscardResponse,
   RejectResponse,
+  SaveAccountInput,
   SuggestionsResponse,
   UndoState,
   WriteResponse,
 } from '../api/types';
 
-// The workspace store (contract 6.4, and MCP contract 8.1): the server's state and the pending
-// suggestions, kept fresh. The server tells the app that something changed and the app fetches
-// again (B22), so there is no patching and nothing to get out of step. The store is plain
-// TypeScript; `useWorkspace` wires it to React.
+// The workspace store (contract 6.4, MCP contract 8.1, and branches contract 6.1): the server's
+// state, the pending suggestions and the branches, kept fresh. The server tells the app that
+// something changed and the app fetches again (B22), so there is no patching and nothing to get
+// out of step. The store is plain TypeScript; `useWorkspace` wires it to React. Gaps aren't
+// stored: the views compute them with the model from the state and the shared branches.
 
 /** Everything a component can read about the workspace. */
 export interface WorkspaceView {
@@ -39,13 +60,22 @@ export interface WorkspaceView {
   undo: Record<Id, UndoState>;
   /** The latest failed request; cleared by the next success. */
   lastError: ApiError | null;
-  /** Writes in flight, including accepting and rejecting suggestions. */
+  /** Writes in flight, including deciding on suggestions and changing branches. */
   pending: number;
   /** The suggestions waiting for a person, newest first, with the rev they were read at. */
   suggestions: {
     status: 'loading' | 'ready' | 'error';
     rev: number;
     pending: Suggestion[];
+  };
+  /**
+   * The branches the local user may see, in every status, newest first, with the rev they were
+   * read at.
+   */
+  branches: {
+    status: 'loading' | 'ready' | 'error';
+    rev: number;
+    list: Branch[];
   };
 }
 
@@ -58,6 +88,8 @@ export interface WorkspaceStore {
   refresh(): Promise<void>;
   /** Fetches the pending suggestions again; like `refresh`, asks made during a fetch coalesce. */
   refreshSuggestions(): Promise<void>;
+  /** Fetches the branches again; asks made during a fetch coalesce in the same way. */
+  refreshBranches(): Promise<void>;
   send(journeyId: Id | null, commands: AnyCommand[]): Promise<ApiResult<WriteResponse>>;
   undo(journeyId: Id): Promise<ApiResult<WriteResponse>>;
   redo(journeyId: Id): Promise<ApiResult<WriteResponse>>;
@@ -66,6 +98,20 @@ export interface WorkspaceStore {
   acceptSuggestion(id: Id, lines: number[]): Promise<ApiResult<AcceptResponse>>;
   /** Rejects a suggestion; resolves once the state and list are fresh. */
   rejectSuggestion(id: Id): Promise<ApiResult<RejectResponse>>;
+  /** Saves an account as a pending branch; resolves once the branches are fresh. */
+  saveAccount(input: SaveAccountInput): Promise<ApiResult<BranchResponse>>;
+  /** Adds commands to the person's own branch; resolves once the branches are fresh. */
+  appendBranchCommands(id: Id, commands: Command[]): Promise<ApiResult<BranchResponse>>;
+  /** Takes the last command off the person's own branch; resolves once the branches are fresh. */
+  undoBranch(id: Id): Promise<ApiResult<BranchResponse>>;
+  /** Saves a draft branch privately; resolves once the branches are fresh. */
+  saveBranch(id: Id): Promise<ApiResult<BranchResponse>>;
+  /** Shares a branch; resolves once the branches are fresh. */
+  shareBranch(id: Id): Promise<ApiResult<BranchResponse>>;
+  /** Discards a branch; resolves once the branches are fresh. */
+  discardBranch(id: Id): Promise<ApiResult<DiscardResponse>>;
+  /** Releases version 1 of a journey; resolves once the state and the branches are fresh. */
+  releaseVersion(journeyId: Id, note?: string): Promise<ApiResult<WriteResponse>>;
   clearError(): void;
 }
 
@@ -84,6 +130,15 @@ const DEFAULT_DEPS: ApiDeps = {
   fetchSuggestions,
   acceptSuggestion,
   rejectSuggestion,
+  fetchBranches,
+  saveAccount,
+  appendBranchCommands,
+  undoBranch,
+  saveBranch,
+  shareBranch,
+  discardBranch,
+  releaseVersion,
+  fetchGaps,
   subscribeLive,
 };
 
@@ -91,8 +146,8 @@ function sameUndoState(a: UndoState, b: UndoState): boolean {
   return a.canUndo === b.canUndo && a.canRedo === b.canRedo;
 }
 
-/** Whether two lists hold the same suggestions: the server's JSON, so equal text is equal. */
-function sameSuggestions(a: readonly Suggestion[], b: readonly Suggestion[]): boolean {
+/** Whether two lists hold the same items: the server's JSON, so equal text is equal. */
+function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
   return (
     a.length === b.length &&
     a.every((item, index) => item === b[index] || JSON.stringify(item) === JSON.stringify(b[index]))
@@ -116,6 +171,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     lastError: null,
     pending: 0,
     suggestions: { status: 'loading', rev: 0, pending: [] },
+    branches: { status: 'loading', rev: 0, list: [] },
   };
   const listeners = new Set<() => void>();
 
@@ -129,8 +185,12 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
   let acceptAnySeq = false;
   /** Set by every hello, which carries no rev: the server's may have been reset as well. */
   let acceptAnyRev = false;
+  /** The same for the branches, which have a rev of their own. */
+  let acceptAnyBranchRev = false;
   /** The error the last failed list fetch put in `lastError`, so a good answer can take it back. */
   let suggestionsError: ApiError | null = null;
+  /** The same for the branches list. */
+  let branchesError: ApiError | null = null;
 
   // Journeys whose undo state is kept fresh: asked for, or already stored from a write.
   const tracked = new Set<Id>();
@@ -197,7 +257,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     if (
       current.status === 'ready' &&
       current.rev === value.rev &&
-      sameSuggestions(current.pending, value.suggestions)
+      sameItems(current.pending, value.suggestions)
     ) {
       return current;
     }
@@ -239,10 +299,54 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     update({ suggestions: nextSuggestions(result.value), ...clearOwnError() });
   }
 
+  /** The branches view after a response, keeping the old object when nothing in it differs. */
+  function nextBranches(value: BranchesResponse): WorkspaceView['branches'] {
+    const current = view.branches;
+    if (
+      current.status === 'ready' &&
+      current.rev === value.rev &&
+      sameItems(current.list, value.branches)
+    ) {
+      return current;
+    }
+    return { status: 'ready', rev: value.rev, list: value.branches };
+  }
+
+  /** Like `clearOwnError`, for the error the last failed branches fetch left. */
+  function clearOwnBranchesError(): Partial<WorkspaceView> {
+    const own = branchesError;
+    branchesError = null;
+    return own !== null && view.lastError === own ? { lastError: null } : {};
+  }
+
+  async function fetchBranchesOnce(gen: number): Promise<void> {
+    const result = await api.fetchBranches();
+    if (gen !== generation) {
+      return;
+    }
+    if (!result.ok) {
+      // A failure after a success keeps the list on screen; before one, there is nothing to show.
+      const { branches } = view;
+      branchesError = result.error;
+      update({
+        branches: branches.status === 'loading' ? { ...branches, status: 'error' } : branches,
+        lastError: result.error,
+      });
+      return;
+    }
+    // The server answered, but a response older than what is shown must not roll it back.
+    if (result.value.rev < view.branches.rev && !acceptAnyBranchRev) {
+      update(clearOwnBranchesError());
+      return;
+    }
+    acceptAnyBranchRev = false;
+    update({ branches: nextBranches(result.value), ...clearOwnBranchesError() });
+  }
+
   /**
    * One chain of refetches around `fetchOnce`. `inFlight` is the running chain, and `again`
-   * records that something asked for a refresh while a fetch was in flight. The state and the
-   * suggestions each have a chain, so they coalesce on their own.
+   * records that something asked for a refresh while a fetch was in flight. The state, the
+   * suggestions and the branches each have a chain, so they coalesce on their own.
    */
   function createRefreshChain(fetchOnce: (gen: number) => Promise<void>): {
     refresh: () => Promise<void>;
@@ -293,8 +397,10 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
 
   const stateChain = createRefreshChain(fetchOnce);
   const suggestionsChain = createRefreshChain(fetchSuggestionsOnce);
+  const branchesChain = createRefreshChain(fetchBranchesOnce);
   const refresh = stateChain.refresh;
   const refreshSuggestions = suggestionsChain.refresh;
+  const refreshBranches = branchesChain.refresh;
 
   async function loadUndoState(journeyId: Id): Promise<void> {
     const gen = generation;
@@ -342,10 +448,13 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
   }
 
   /**
-   * Runs the decision on a suggestion: counts it as pending, and on success refetches the state
-   * (the accepted lines changed it) and the list (the suggestion left it) before it resolves.
+   * Runs a request that changes something the store lists: counts it as pending, and on success
+   * runs `refetch`, which fetches again what the request changed, before it resolves.
    */
-  async function decide<T>(request: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+  async function changeThenRefetch<T>(
+    request: () => Promise<ApiResult<T>>,
+    refetch: () => Promise<unknown>,
+  ): Promise<ApiResult<T>> {
     const gen = generation;
     update({ pending: view.pending + 1 });
     const result = await request();
@@ -359,8 +468,21 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
       return result;
     }
     update({ pending: view.pending - 1, lastError: null });
-    await Promise.all([refresh(), refreshSuggestions()]);
+    await refetch();
     return result;
+  }
+
+  /**
+   * Runs the decision on a suggestion: on success it refetches the state (the accepted lines
+   * changed it) and the list (the suggestion left it) before it resolves.
+   */
+  function decide<T>(request: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+    return changeThenRefetch(request, () => Promise.all([refresh(), refreshSuggestions()]));
+  }
+
+  /** Runs a change to a branch: on success it refetches the branches before it resolves. */
+  function changeBranch<T>(request: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+    return changeThenRefetch(request, refreshBranches);
   }
 
   function start(): void {
@@ -386,6 +508,9 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
         // and its answer is taken whatever its rev, in case the table was reset too.
         acceptAnyRev = true;
         void refreshSuggestions();
+        // The branches have a rev of their own, and a hello carries none of them either.
+        acceptAnyBranchRev = true;
+        void refreshBranches();
       },
       onChange(event) {
         if (gen !== generation) {
@@ -403,6 +528,11 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
           void refreshSuggestions();
         }
       },
+      onBranch(event) {
+        if (gen === generation && event.rev > view.branches.rev) {
+          void refreshBranches();
+        }
+      },
       onStatus(live) {
         if (gen === generation) {
           update({ live });
@@ -411,6 +541,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     });
     void refresh();
     void refreshSuggestions();
+    void refreshBranches();
   }
 
   function stop(): void {
@@ -418,6 +549,7 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     started = false;
     stateChain.reset();
     suggestionsChain.reset();
+    branchesChain.reset();
     if (unsubscribeLive !== null) {
       unsubscribeLive();
       unsubscribeLive = null;
@@ -441,12 +573,25 @@ export function createWorkspaceStore(deps?: Partial<ApiDeps>): WorkspaceStore {
     stop,
     refresh,
     refreshSuggestions,
+    refreshBranches,
     send: (journeyId, commands) => write(() => api.postCommands(journeyId, commands)),
     undo: (journeyId) => write(() => api.postUndo(journeyId)),
     redo: (journeyId) => write(() => api.postRedo(journeyId)),
     loadUndoState,
     acceptSuggestion: (id, lines) => decide(() => api.acceptSuggestion(id, lines)),
     rejectSuggestion: (id) => decide(() => api.rejectSuggestion(id)),
+    saveAccount: (input) => changeBranch(() => api.saveAccount(input)),
+    appendBranchCommands: (id, commands) =>
+      changeBranch(() => api.appendBranchCommands(id, commands)),
+    undoBranch: (id) => changeBranch(() => api.undoBranch(id)),
+    saveBranch: (id) => changeBranch(() => api.saveBranch(id)),
+    shareBranch: (id) => changeBranch(() => api.shareBranch(id)),
+    discardBranch: (id) => changeBranch(() => api.discardBranch(id)),
+    releaseVersion: (journeyId, note) =>
+      changeThenRefetch(
+        () => api.releaseVersion(journeyId, note),
+        () => Promise.all([refresh(), refreshBranches()]),
+      ),
     clearError: () => {
       update({ lastError: null });
     },

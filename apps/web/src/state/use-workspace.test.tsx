@@ -1,9 +1,9 @@
 import { emptyWorkspace } from '@journeymapper/model';
-import type { Suggestion } from '@journeymapper/model';
+import type { Branch, Suggestion } from '@journeymapper/model';
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ApiResult, StateResponse, SuggestionsResponse } from '../api/types';
+import type { ApiResult, BranchesResponse, StateResponse, SuggestionsResponse } from '../api/types';
 import { useWorkspace } from './use-workspace';
 import { createWorkspaceStore } from './workspace';
 import type { ApiDeps, WorkspaceStore } from './workspace';
@@ -30,17 +30,32 @@ const PENDING: Suggestion = {
   createdAt: '2026-10-17T12:00:00.000Z',
 };
 
+const SHARED: Branch = {
+  id: '01BRANCH',
+  journeyId: '01JOURNEY',
+  baseVersionId: '01VERSION',
+  author: { kind: 'person', userId: 'local' },
+  authorRole: 'Community nurse',
+  showName: false,
+  account: { text: 'I visit at home and the plan is rarely there.' },
+  commands: [],
+  status: 'shared',
+  createdAt: '2026-10-19T12:00:00.000Z',
+};
+
 function makeStore(
   seq = 3,
   fetched: Promise<ApiResult<StateResponse>> | null = null,
   suggestions: SuggestionsResponse = { rev: 0, suggestions: [] },
+  branches: BranchesResponse = { rev: 0, branches: [] },
 ) {
   let handlers: LiveHandlers | null = null;
   const store = createWorkspaceStore({
     fetchState: () =>
       fetched ?? Promise.resolve({ ok: true, value: { seq, state: emptyWorkspace() } }),
-    // Without this the store would ask the real fetch for the list.
+    // Without these the store would ask the real fetch for the lists.
     fetchSuggestions: () => Promise.resolve({ ok: true, value: suggestions }),
+    fetchBranches: () => Promise.resolve({ ok: true, value: branches }),
     subscribeLive: (given) => {
       handlers = given;
       given.onStatus('connecting');
@@ -111,6 +126,28 @@ describe('useWorkspace', () => {
     });
 
     expect(screen.getByText('suggestions ready at 2: 01SUGGESTION')).toBeInTheDocument();
+  });
+
+  it('shows the branches, and updates when they arrive', async () => {
+    const { store } = makeStore(3, null, undefined, { rev: 4, branches: [SHARED] });
+    function Branches({ target }: { target: WorkspaceStore }) {
+      const view = useWorkspace(target);
+      const { status, rev, list } = view.branches;
+      return (
+        <p>
+          branches {status} at {rev}: {list.map((branch) => branch.id).join(',')}
+        </p>
+      );
+    }
+    render(<Branches target={store} />);
+    expect(screen.getByText('branches loading at 0:')).toBeInTheDocument();
+
+    await act(async () => {
+      store.start();
+      await settle();
+    });
+
+    expect(screen.getByText('branches ready at 4: 01BRANCH')).toBeInTheDocument();
   });
 
   it('shows a failed first fetch', async () => {

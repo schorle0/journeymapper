@@ -78,6 +78,8 @@ export function failure(message: string, code = 'INVALID_COMMAND'): ApiResult<Wr
   return { ok: false, error: { status: 422, code, message } };
 }
 
+const NOT_FAKED = 'This test kit does not fake branch actions yet.';
+
 /** A refusal of any request, with the server's message. */
 export function refused<T>(message: string, code = 'INVALID_COMMAND', status = 422): ApiResult<T> {
   return { ok: false, error: { status, code, message } };
@@ -111,6 +113,7 @@ export function createFakeStore(
     lastError: null,
     pending: 0,
     suggestions: { status: 'ready', rev: 0, pending: [] },
+    branches: { status: 'ready', rev: 0, list: [] },
     ...initial,
   };
   const listeners = new Set<() => void>();
@@ -338,6 +341,15 @@ export function createFakeStore(
       fake.calls.rejectSuggestion.push(id);
       return Promise.resolve(fake.answerReject(id));
     },
+    // Branch actions: refused until a test needs them (M3-15 fakes them properly).
+    refreshBranches: () => Promise.resolve(),
+    saveAccount: () => Promise.resolve(refused(NOT_FAKED)),
+    appendBranchCommands: () => Promise.resolve(refused(NOT_FAKED)),
+    undoBranch: () => Promise.resolve(refused(NOT_FAKED)),
+    saveBranch: () => Promise.resolve(refused(NOT_FAKED)),
+    shareBranch: () => Promise.resolve(refused(NOT_FAKED)),
+    discardBranch: () => Promise.resolve(refused(NOT_FAKED)),
+    releaseVersion: () => Promise.resolve(refused(NOT_FAKED)),
   };
   return fake;
 }

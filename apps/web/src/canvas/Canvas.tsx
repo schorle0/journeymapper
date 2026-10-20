@@ -41,7 +41,7 @@ import {
 } from '../view';
 import type { Camera, LevelLayout, ViewState } from '../view';
 import { AddInput } from './AddInput';
-import { entityDomId, sameEntity } from './dom-ids';
+import { entityDomId, prefixedDomId, sameEntity } from './dom-ids';
 import { dragFrame, dropCommand } from './drag';
 import { useLevelFade, usePrefersReducedMotion } from './fade';
 import { hitAt, keyZoomPoint, revealHovered, revealSelection } from './geometry';
@@ -58,10 +58,10 @@ import { canvasKeyAction } from './keys';
 import { GridLevel, ServiceLevel } from './levels';
 import { classNames } from './levels/roving';
 import { NO_MARKS, sameIds } from './marks';
-import type { CanvasMarks } from './marks';
+import type { CanvasMarks, MarksContext } from './marks';
 import './Canvas.css';
 
-export type { CanvasMarks } from './marks';
+export type { CanvasMarks, MarksContext } from './marks';
 
 /** What `send` tells the canvas: success, or the server's message. */
 export type CanvasSendResult = { ok: true } | { ok: false; message: string };
@@ -88,11 +88,23 @@ export interface CanvasProps {
    */
   readOnly?: boolean;
   /**
-   * What a suggestion's preview adds, changes and touches on its hovered line (MCP contract 8.4).
-   * The canvas marks those items, and pans just enough to bring a hovered one on screen. None by
+   * What a suggestion's preview adds, changes and touches on its hovered line (MCP contract 8.4),
+   * or what a branch adds, changes, removes and moves, with its ghosts (BRANCH-CONTRACT 6.4). The
+   * canvas marks those items, and pans just enough to bring a hovered one on screen. None by
    * default.
    */
   marks?: CanvasMarks;
+  /**
+   * Whose marks they are, for the words they add to names. A suggestion's, by default, says
+   * ", suggested" and ", changed by the suggestion"; a branch's says ", added in this branch" and
+   * ", changed in this branch".
+   */
+  marksContext?: MarksContext;
+  /**
+   * Put before every DOM id the canvas writes. Empty by default, so the ids are the contract's;
+   * two canvases side by side each get their own (BRANCH-CONTRACT 6.5).
+   */
+  idPrefix?: string;
 }
 
 /** What the canvas says when Enter is pressed on a blank new-element title (8.4). */
@@ -229,8 +241,13 @@ function capturePointer(element: Element, pointerId: number): void {
 }
 
 /** Moves DOM focus to the selection's node in the current layer, else to the viewport itself. */
-function focusSelection(viewport: HTMLElement, selection: LayoutEntity | null): void {
-  const node = selection === null ? null : document.getElementById(entityDomId(selection));
+function focusSelection(
+  viewport: HTMLElement,
+  selection: LayoutEntity | null,
+  idPrefix: string,
+): void {
+  const node =
+    selection === null ? null : document.getElementById(entityDomId(selection, idPrefix));
   const target = node !== null && viewport.contains(node) ? node : viewport;
   if (document.activeElement !== target) {
     // The canvas places everything itself, so focusing must not scroll it.
@@ -256,7 +273,9 @@ interface LevelContentProps {
   dropLine: DropLine;
   draggingElementId: Id | null;
   idSuffix: string;
+  idPrefix: string;
   marks: CanvasMarks;
+  marksContext: MarksContext;
   readOnly: boolean;
 }
 
@@ -275,7 +294,9 @@ const LevelContent = memo(function LevelContent({
   dropLine,
   draggingElementId,
   idSuffix,
+  idPrefix,
   marks,
+  marksContext,
   readOnly,
 }: LevelContentProps) {
   const grid = layout.level === 0 ? null : layout.layout;
@@ -294,7 +315,9 @@ const LevelContent = memo(function LevelContent({
         serviceId={layout.serviceId}
         selection={selection}
         idSuffix={idSuffix}
+        idPrefix={idPrefix}
         marks={marks}
+        marksContext={marksContext}
       />
     );
   }
@@ -327,7 +350,9 @@ const LevelContent = memo(function LevelContent({
       dropIndicator={dropLine}
       draggingElementId={draggingElementId}
       idSuffix={idSuffix}
+      idPrefix={idPrefix}
       marks={marks}
+      marksContext={marksContext}
       readOnly={readOnly}
     />
   );
@@ -345,7 +370,9 @@ const LevelContent = memo(function LevelContent({
  *
  * While a suggestion is previewed (MCP contract 8.4) the shell makes it read-only and passes the
  * suggestion's marks: the canvas draws them on every level, and brings the first item of the
- * hovered line on screen by panning, never by zooming.
+ * hovered line on screen by panning, never by zooming. A branch's overlay comes the same way, with
+ * `marksContext` set to `branch` (BRANCH-CONTRACT 6.4); its ghosts can be selected with a pointer
+ * but are never in the tab order.
  */
 export function Canvas({
   state,
@@ -359,9 +386,11 @@ export function Canvas({
   expandedHistory,
   readOnly = false,
   marks = NO_MARKS,
+  marksContext = 'suggestion',
+  idPrefix = '',
 }: CanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const helpId = useId();
+  const helpId = prefixedDomId(idPrefix, useId());
   const reducedMotion = usePrefersReducedMotion();
 
   const layout = levelLayout(state, view.level, view.focus);
@@ -518,7 +547,7 @@ export function Canvas({
     // The focused node was replaced in this render (a card that moved cell, a level change).
     const lost = hadFocus.current && !inside;
     if (fromClick || lost || (changed && moved && inside && !isTextField(active))) {
-      focusSelection(viewport, view.selection);
+      focusSelection(viewport, view.selection, idPrefix);
     }
   });
 
@@ -668,7 +697,7 @@ export function Canvas({
   const closeAdd = (restoreFocus: boolean) => {
     const viewport = viewportRef.current;
     if (restoreFocus && viewport !== null) {
-      focusSelection(viewport, latest.current.view.selection);
+      focusSelection(viewport, latest.current.view.selection, idPrefix);
     }
     setAdding(null);
   };
@@ -755,7 +784,7 @@ export function Canvas({
       // Nothing changes, so no render will move focus: put it on the selection now.
       const viewport = viewportRef.current;
       if (viewport !== null) {
-        focusSelection(viewport, view.selection);
+        focusSelection(viewport, view.selection, idPrefix);
       }
       return;
     }
@@ -1117,7 +1146,9 @@ export function Canvas({
                 dropLine={null}
                 draggingElementId={null}
                 idSuffix="-out"
+                idPrefix={idPrefix}
                 marks={marks}
+                marksContext={marksContext}
                 readOnly={readOnly}
               />
             </div>
@@ -1143,13 +1174,16 @@ export function Canvas({
               dropLine={dragging?.indicator ?? addLine}
               draggingElementId={dragging?.elementId ?? null}
               idSuffix=""
+              idPrefix={idPrefix}
               marks={marks}
+              marksContext={marksContext}
               readOnly={readOnly}
             />
             {addOpen !== null && addLine !== null && (
               <AddInput
                 key={addOpen.token}
                 box={addLine}
+                idPrefix={idPrefix}
                 error={addOpen.error}
                 busy={addOpen.busy}
                 onSubmit={submitAdd}

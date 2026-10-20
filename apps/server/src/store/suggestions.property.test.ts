@@ -485,32 +485,43 @@ function ticksFor(selection: Selection, base: JourneySnapshot, commands: Command
 
 describe('BlueprintStore: accepting applies exactly the lines the preview applies', () => {
   let seeded: LoadedSeed;
-  /** The seed as loadSeed writes it: one entry per command. */
-  let seedLog: LogEntry[];
   let seedState: WorkspaceState;
+  /**
+   * The seed's own log, in its seq order, with each run of consecutive entries for the same journey
+   * (or for the workspace) joined into one. Taken from the log, not rebuilt from the command
+   * types, so it follows whatever order `loadSeed` writes: today the workspace, each journey in
+   * turn, then the release of each journey's version 1, which has to come after that journey's
+   * commands.
+   */
+  let seedBatches: { journeyId: Id | null; commands: AnyCommand[] }[];
 
   beforeAll(() => {
     const store = BlueprintStore.open(':memory:');
     try {
       seeded = must(loadSeed(store, { now: NOW }));
-      seedLog = store.readLog();
       seedState = store.state();
+      seedBatches = [];
+      for (const { journeyId, commands } of store.readLog()) {
+        const last = seedBatches.at(-1);
+        if (last?.journeyId === journeyId) {
+          last.commands.push(...commands);
+        } else {
+          seedBatches.push({ journeyId, commands: [...commands] });
+        }
+      }
     } finally {
       store.close();
     }
   });
 
   /**
-   * A store holding exactly the seed's state, written as three entries rather than the seed's
-   * one per command (the workspace, then each journey in turn), so each run can start afresh.
+   * A store holding exactly the seed's state, written as a few entries rather than the seed's one
+   * per command (see `seedBatches`), so each run can start afresh.
    */
   function openSeeded(): BlueprintStore {
     const store = BlueprintStore.open(':memory:');
-    const commandsOf = (journeyId: Id | null): AnyCommand[] =>
-      seedLog.filter((entry) => entry.journeyId === journeyId).flatMap((entry) => entry.commands);
-    must(store.execute(null, commandsOf(null), LOCAL_USER, NOW));
-    for (const journeyId of Object.values(seeded.journeyIds)) {
-      must(store.execute(journeyId, commandsOf(journeyId), LOCAL_USER, NOW));
+    for (const { journeyId, commands } of seedBatches) {
+      must(store.execute(journeyId, commands, LOCAL_USER, NOW));
     }
     return store;
   }

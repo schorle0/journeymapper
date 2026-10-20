@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeLive } from './live';
 import type { LiveStatus } from './live';
-import type { ChangeEvent, SuggestionEvent } from './types';
+import type { BranchEvent, ChangeEvent, SuggestionEvent } from './types';
 
 // The browser's EventSource isn't in jsdom, so these tests drive a fake that keeps the
 // listeners it is given and lets a test fire events at them.
@@ -42,6 +42,7 @@ interface Setup {
   hellos: number[];
   changes: ChangeEvent[];
   suggestions: SuggestionEvent[];
+  branches: BranchEvent[];
   statuses: LiveStatus[];
   unsubscribe: () => void;
 }
@@ -50,6 +51,7 @@ function setup(): Setup {
   const hellos: number[] = [];
   const changes: ChangeEvent[] = [];
   const suggestions: SuggestionEvent[] = [];
+  const branches: BranchEvent[] = [];
   const statuses: LiveStatus[] = [];
   const made: FakeEventSource[] = [];
   const makeSource = (url: string): EventSource => {
@@ -62,6 +64,7 @@ function setup(): Setup {
       onHello: (seq) => hellos.push(seq),
       onChange: (event) => changes.push(event),
       onSuggestion: (event) => suggestions.push(event),
+      onBranch: (event) => branches.push(event),
       onStatus: (status) => statuses.push(status),
     },
     makeSource,
@@ -70,7 +73,7 @@ function setup(): Setup {
   if (fake === undefined) {
     throw new Error('subscribeLive never made an EventSource.');
   }
-  return { fake, makeSource, hellos, changes, suggestions, statuses, unsubscribe };
+  return { fake, makeSource, hellos, changes, suggestions, branches, statuses, unsubscribe };
 }
 
 afterEach(() => {
@@ -89,6 +92,7 @@ describe('subscribeLive', () => {
         onHello: vi.fn(),
         onChange: vi.fn(),
         onSuggestion: vi.fn(),
+        onBranch: vi.fn(),
         onStatus: (s) => statuses.push(s),
       },
       makeSource,
@@ -113,6 +117,7 @@ describe('subscribeLive', () => {
       onHello: vi.fn(),
       onChange: vi.fn(),
       onSuggestion: vi.fn(),
+      onBranch: vi.fn(),
       onStatus: vi.fn(),
     });
 
@@ -262,6 +267,100 @@ describe('subscribeLive', () => {
     ]);
   });
 
+  it('reports branch with its rev, id, journey and status, including a discarded branch', () => {
+    const { fake, hellos, changes, suggestions, branches } = setup();
+
+    fake.emit('branch', '{"rev":4,"id":"01B1","journeyId":"01J","status":"pending"}');
+    fake.emit('branch', '{"rev":5,"id":"01B1","journeyId":"01J","status":"draft"}');
+    fake.emit('branch', '{"rev":6,"id":"01B1","journeyId":"01J","status":"private"}');
+    fake.emit('branch', '{"rev":7,"id":"01B1","journeyId":"01J","status":"shared"}');
+    fake.emit('branch', '{"rev":8,"id":"01B2","journeyId":"01K","status":"proposed"}');
+    fake.emit('branch', '{"rev":9,"id":"01B2","journeyId":"01K","status":"merged"}');
+    fake.emit('branch', '{"rev":10,"id":"01B3","journeyId":"01K","status":"declined"}');
+    fake.emit('branch', '{"rev":11,"id":"01B1","journeyId":"01J","status":"discarded"}');
+
+    expect(branches).toStrictEqual([
+      { rev: 4, id: '01B1', journeyId: '01J', status: 'pending' },
+      { rev: 5, id: '01B1', journeyId: '01J', status: 'draft' },
+      { rev: 6, id: '01B1', journeyId: '01J', status: 'private' },
+      { rev: 7, id: '01B1', journeyId: '01J', status: 'shared' },
+      { rev: 8, id: '01B2', journeyId: '01K', status: 'proposed' },
+      { rev: 9, id: '01B2', journeyId: '01K', status: 'merged' },
+      { rev: 10, id: '01B3', journeyId: '01K', status: 'declined' },
+      { rev: 11, id: '01B1', journeyId: '01J', status: 'discarded' },
+    ]);
+    expect(hellos).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(suggestions).toEqual([]);
+  });
+
+  it('passes on only the fields of a branch event, whatever else the data holds', () => {
+    const { fake, branches } = setup();
+
+    fake.emit(
+      'branch',
+      '{"rev":4,"id":"01B1","journeyId":"01J","status":"shared","branch":{"big":true}}',
+    );
+
+    expect(branches).toStrictEqual([{ rev: 4, id: '01B1', journeyId: '01J', status: 'shared' }]);
+  });
+
+  it('keeps branch events and suggestion events apart', () => {
+    const { fake, suggestions, branches } = setup();
+
+    fake.emit('suggestion', '{"rev":1,"id":"S","journeyId":"J","status":"pending"}');
+    fake.emit('branch', '{"rev":1,"id":"B","journeyId":"J","status":"pending"}');
+    // A status that only the other kind of event has is malformed for this one.
+    fake.emit('suggestion', '{"rev":2,"id":"S","journeyId":"J","status":"discarded"}');
+    fake.emit('branch', '{"rev":2,"id":"B","journeyId":"J","status":"accepted"}');
+
+    expect(suggestions).toStrictEqual([{ rev: 1, id: 'S', journeyId: 'J', status: 'pending' }]);
+    expect(branches).toStrictEqual([{ rev: 1, id: 'B', journeyId: 'J', status: 'pending' }]);
+  });
+
+  it('ignores branch events whose data is malformed', () => {
+    const { fake, hellos, changes, suggestions, branches, statuses } = setup();
+
+    fake.emit('branch', 'not json');
+    fake.emit('branch', '');
+    fake.emit('branch', '{oops');
+    fake.emit('branch', '{}');
+    fake.emit('branch', 'null');
+    fake.emit('branch', '"branch"');
+    fake.emit('branch', '[4]');
+    fake.emit('branch', '{"id":"B","journeyId":"J","status":"draft"}');
+    fake.emit('branch', '{"rev":"4","id":"B","journeyId":"J","status":"draft"}');
+    fake.emit('branch', '{"rev":4,"journeyId":"J","status":"draft"}');
+    fake.emit('branch', '{"rev":4,"id":7,"journeyId":"J","status":"draft"}');
+    fake.emit('branch', '{"rev":4,"id":"B","status":"draft"}');
+    fake.emit('branch', '{"rev":4,"id":"B","journeyId":null,"status":"draft"}');
+    fake.emit('branch', '{"rev":4,"id":"B","journeyId":"J"}');
+    fake.emit('branch', '{"rev":4,"id":"B","journeyId":"J","status":"waiting"}');
+    fake.emit('branch', '{"rev":4,"id":"B","journeyId":"J","status":"accepted"}');
+    fake.emit('branch', '{"rev":4,"id":"B","journeyId":"J","status":3}');
+    fake.emit('branch');
+
+    expect(branches).toEqual([]);
+    expect(suggestions).toEqual([]);
+    expect(hellos).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(statuses).toEqual(['connecting']);
+  });
+
+  it('carries on after a malformed branch event', () => {
+    const { fake, branches } = setup();
+
+    fake.emit('branch', 'not json');
+    fake.emit('branch', '{"rev":1,"id":"B","journeyId":"J","status":"draft"}');
+    fake.emit('branch', '{"rev":2,"id":"B","journeyId":"J"}');
+    fake.emit('branch', '{"rev":3,"id":"B","journeyId":"J","status":"discarded"}');
+
+    expect(branches).toEqual([
+      { rev: 1, id: 'B', journeyId: 'J', status: 'draft' },
+      { rev: 3, id: 'B', journeyId: 'J', status: 'discarded' },
+    ]);
+  });
+
   it('goes from connecting to open', () => {
     const { fake, statuses } = setup();
 
@@ -320,6 +419,17 @@ describe('subscribeLive', () => {
 
     expect(fake.closeCalls).toBe(1);
     expect(suggestions).toEqual([{ rev: 1, id: 'S', journeyId: 'J', status: 'pending' }]);
+  });
+
+  it('calls no branch handler after it is unsubscribed', () => {
+    const { fake, branches, unsubscribe } = setup();
+    fake.emit('branch', '{"rev":1,"id":"B","journeyId":"J","status":"draft"}');
+
+    unsubscribe();
+    fake.emit('branch', '{"rev":2,"id":"B","journeyId":"J","status":"shared"}');
+
+    expect(fake.closeCalls).toBe(1);
+    expect(branches).toEqual([{ rev: 1, id: 'B', journeyId: 'J', status: 'draft' }]);
   });
 
   it('can be unsubscribed twice', () => {

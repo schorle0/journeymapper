@@ -2,14 +2,22 @@ import { existsSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { lint } from '@journeymapper/model';
+import {
+  branchSnapshot,
+  computeGaps,
+  describeGaps,
+  lint,
+  officialVersion,
+} from '@journeymapper/model';
+import type { Gap, GapInput, GapView, Id } from '@journeymapper/model';
 
 import { BlueprintStore } from '../store/index.js';
 import { loadSeed } from './load.js';
 
 // `pnpm seed`: loads the frailty pathway demo into data/blueprint.sqlite at the repo root. It
 // refuses to touch a database that already holds a service, unless `--reset` deletes the file
-// first. It makes no network calls.
+// first. It prints what it made: the journeys, their lint warnings, version 1 of each, the seed's
+// branches and the gaps the shared ones make. It makes no network calls.
 
 const RESET_FLAG = '--reset';
 
@@ -22,8 +30,38 @@ const DATABASE_NAME = 'data/blueprint.sqlite';
 /** The files SQLite may keep beside the database. */
 const SIBLING_SUFFIXES = ['-wal', '-shm', '-journal'];
 
+/** A gap's kind in the words the coordinator reads. */
+const GAP_KIND_WORDS: Record<Gap['kind'], string> = {
+  missing: 'Missing',
+  moved: 'Moved',
+  differs: 'Done differently',
+  extra: 'Extra step',
+};
+
 function countElements(count: number): string {
   return `${count} ${count === 1 ? 'element' : 'elements'}`;
+}
+
+function countChanges(count: number): string {
+  return `${count} ${count === 1 ? 'change' : 'changes'}`;
+}
+
+/** The gaps the shared branches on a journey's official version make, with their words. */
+function gapsOf(store: BlueprintStore, journeyId: Id): GapView[] {
+  const state = store.state();
+  const official = officialVersion(state, journeyId);
+  if (official === undefined) {
+    return [];
+  }
+  const shared = store.listBranches({ journeyId, status: 'shared' });
+  const inputs = shared.map((branch): GapInput => {
+    const built = branchSnapshot(state, branch);
+    if (!built.ok) {
+      throw new Error(`The branch ${branch.id} can't be built after the seed loaded.`);
+    }
+    return { branch, base: built.base, after: built.snapshot };
+  });
+  return describeGaps(official, computeGaps(official, inputs), shared, inputs);
 }
 
 /** Deletes the database file and any SQLite files beside it. True when there was anything to delete. */
@@ -82,6 +120,40 @@ function seed(store: BlueprintStore): number {
     }
     for (const issue of issues) {
       console.log(`    ${issue.rule}: ${issue.message}`);
+    }
+  }
+
+  console.log('');
+  console.log('Versions');
+  for (const { draft } of journeys) {
+    const version = officialVersion(store.state(), draft.journey.id);
+    console.log(
+      `  ${draft.journey.name}: ${version === undefined ? 'none' : `version ${version.number}`}`,
+    );
+  }
+
+  console.log('');
+  console.log('Branches');
+  for (const id of Object.values(loaded.value.branchIds)) {
+    const branch = store.getBranch(id);
+    if (branch === undefined) {
+      throw new Error(`The branch ${id} is missing after the seed loaded.`);
+    }
+    console.log(
+      `  ${branch.authorRole}: ${branch.status}, ${countChanges(branch.commands.length)}`,
+    );
+  }
+
+  console.log('');
+  console.log('Gaps');
+  for (const { draft } of journeys) {
+    console.log(`  ${draft.journey.name}`);
+    const views = gapsOf(store, draft.journey.id);
+    if (views.length === 0) {
+      console.log('    none');
+    }
+    for (const { gap, title, roles } of views) {
+      console.log(`    ${GAP_KIND_WORDS[gap.kind]}: ${title} (${roles.join(', ')})`);
     }
   }
   return 0;

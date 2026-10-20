@@ -6,4 +6,13 @@ export const SEED_PACKAGE = '@journeymapper/seed';
 export { buildFrailtySeed } from './frailty.js';
 export { SEED_EPOCH_MS, seedId } from './ids.js';
 export { createSeedContext } from './plan.js';
-export type { ExpectedLint, SeedContext, SeedJourney, SeedPlan } from './plan.js';
+export type {
+  ExpectedGap,
+  ExpectedLint,
+  SeedBranch,
+  SeedBranchDiff,
+  SeedContext,
+  SeedJourney,
+  SeedPlan,
+  SeedVersion,
+} from './plan.js';

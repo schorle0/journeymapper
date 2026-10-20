@@ -1,5 +1,5 @@
 import { emptyWorkspace } from '@journeymapper/model';
-import type { AnyCommand, Suggestion, WorkspaceState } from '@journeymapper/model';
+import type { AnyCommand, Branch, Command, Suggestion, WorkspaceState } from '@journeymapper/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FetchLike } from '../api/client';
@@ -7,6 +7,9 @@ import type {
   AcceptResponse,
   ApiError,
   ApiResult,
+  BranchesResponse,
+  BranchResponse,
+  DiscardResponse,
   RejectResponse,
   StateResponse,
   SuggestionsResponse,
@@ -14,7 +17,7 @@ import type {
   WriteResponse,
 } from '../api/types';
 import { createWorkspaceStore } from './workspace';
-import type { ApiDeps } from './workspace';
+import type { ApiDeps, WorkspaceStore } from './workspace';
 
 // The store runs against fake dependencies, so a test decides when each request answers and
 // what the live connection says. `settle` lets every answered request finish.
@@ -71,6 +74,27 @@ function pendingAt(rev: number, suggestions: Suggestion[] = []): SuggestionsResp
   return { rev, suggestions };
 }
 
+function makeBranch(id: string, overrides: Partial<Branch> = {}): Branch {
+  return {
+    id,
+    journeyId: JOURNEY,
+    baseVersionId: '01VERSION',
+    author: { kind: 'person', userId: 'local' },
+    authorRole: 'Community nurse',
+    showName: false,
+    account: { text: 'I visit at home and the plan is rarely there.' },
+    commands: [],
+    status: 'pending',
+    createdAt: '2026-10-19T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+/** The answer to `GET /api/branches`, at `rev`. */
+function branchesAt(rev: number, branches: Branch[] = []): BranchesResponse {
+  return { rev, branches };
+}
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve: (value: T) => void = () => undefined;
   const promise = new Promise<T>((done) => {
@@ -96,6 +120,14 @@ function setup() {
   const fetchSuggestions = vi.fn<ApiDeps['fetchSuggestions']>().mockResolvedValue(ok(pendingAt(0)));
   const acceptSuggestion = vi.fn<ApiDeps['acceptSuggestion']>();
   const rejectSuggestion = vi.fn<ApiDeps['rejectSuggestion']>();
+  const fetchBranches = vi.fn<ApiDeps['fetchBranches']>().mockResolvedValue(ok(branchesAt(0)));
+  const saveAccount = vi.fn<ApiDeps['saveAccount']>();
+  const appendBranchCommands = vi.fn<ApiDeps['appendBranchCommands']>();
+  const undoBranch = vi.fn<ApiDeps['undoBranch']>();
+  const saveBranch = vi.fn<ApiDeps['saveBranch']>();
+  const shareBranch = vi.fn<ApiDeps['shareBranch']>();
+  const discardBranch = vi.fn<ApiDeps['discardBranch']>();
+  const releaseVersion = vi.fn<ApiDeps['releaseVersion']>();
   const subscribeLive = vi.fn<ApiDeps['subscribeLive']>((given) => {
     handlers = given;
     given.onStatus('connecting');
@@ -110,6 +142,14 @@ function setup() {
     fetchSuggestions,
     acceptSuggestion,
     rejectSuggestion,
+    fetchBranches,
+    saveAccount,
+    appendBranchCommands,
+    undoBranch,
+    saveBranch,
+    shareBranch,
+    discardBranch,
+    releaseVersion,
     subscribeLive,
   });
   /** What the live connection would deliver; fails if the store hasn't subscribed. */
@@ -129,6 +169,14 @@ function setup() {
     fetchSuggestions,
     acceptSuggestion,
     rejectSuggestion,
+    fetchBranches,
+    saveAccount,
+    appendBranchCommands,
+    undoBranch,
+    saveBranch,
+    shareBranch,
+    discardBranch,
+    releaseVersion,
     subscribeLive,
     unsubscribe,
     live,
@@ -144,6 +192,7 @@ async function readyAt(seq: number, state: WorkspaceState = emptyWorkspace()) {
   expect(harness.store.get().status).toBe('ready');
   harness.fetchState.mockClear();
   harness.fetchSuggestions.mockClear();
+  harness.fetchBranches.mockClear();
   return harness;
 }
 
@@ -157,6 +206,21 @@ async function readyWithSuggestions(rev: number, suggestions: Suggestion[] = [])
   expect(harness.store.get().suggestions).toEqual({ status: 'ready', rev, pending: suggestions });
   harness.fetchState.mockClear();
   harness.fetchSuggestions.mockClear();
+  harness.fetchBranches.mockClear();
+  return harness;
+}
+
+/** A store that has started and shown its first state and its first branches, at `rev`. */
+async function readyWithBranches(rev: number, branches: Branch[] = []) {
+  const harness = setup();
+  harness.fetchBranches.mockResolvedValueOnce(ok(branchesAt(rev, branches)));
+  harness.store.start();
+  await settle();
+  expect(harness.store.get().status).toBe('ready');
+  expect(harness.store.get().branches).toEqual({ status: 'ready', rev, list: branches });
+  harness.fetchState.mockClear();
+  harness.fetchSuggestions.mockClear();
+  harness.fetchBranches.mockClear();
   return harness;
 }
 
@@ -177,6 +241,7 @@ describe('starting', () => {
       lastError: null,
       pending: 0,
       suggestions: { status: 'loading', rev: 0, pending: [] },
+      branches: { status: 'loading', rev: 0, list: [] },
     });
     expect(fetchState).not.toHaveBeenCalled();
     expect(subscribeLive).not.toHaveBeenCalled();
@@ -186,6 +251,12 @@ describe('starting', () => {
     const { fetchSuggestions } = setup();
 
     expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('fetches nothing about branches until start()', () => {
+    const { fetchBranches } = setup();
+
+    expect(fetchBranches).not.toHaveBeenCalled();
   });
 
   it('fetches the state and subscribes to the live connection', () => {
@@ -260,13 +331,14 @@ describe('starting', () => {
   });
 
   it('does nothing when started twice', () => {
-    const { store, fetchState, fetchSuggestions, subscribeLive } = setup();
+    const { store, fetchState, fetchSuggestions, fetchBranches, subscribeLive } = setup();
 
     store.start();
     store.start();
 
     expect(fetchState).toHaveBeenCalledTimes(1);
     expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
     expect(subscribeLive).toHaveBeenCalledTimes(1);
   });
 
@@ -1583,6 +1655,1046 @@ describe('accepting and rejecting suggestions', () => {
   });
 });
 
+describe('branches', () => {
+  const ONE = makeBranch('01ONE');
+  const TWO = makeBranch('01TWO', { status: 'shared', createdAt: '2026-10-19T11:00:00.000Z' });
+
+  it('fetches the branches on start with no filter, and shows them once they arrive', async () => {
+    const { store, fetchBranches } = setup();
+    const first = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(first.promise);
+
+    store.start();
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledWith();
+    expect(store.get().branches).toEqual({ status: 'loading', rev: 0, list: [] });
+    first.resolve(ok(branchesAt(3, [ONE, TWO])));
+    await settle();
+
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 3, list: [ONE, TWO] });
+    expect(store.get().branches.list[0]).toBe(ONE);
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('keeps the state, the suggestions and the branches apart: none waits for or changes another', async () => {
+    const { store, fetchState, fetchSuggestions, fetchBranches } = setup();
+    const state = deferred<ApiResult<StateResponse>>();
+    fetchState.mockReturnValueOnce(state.promise);
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(6, [makeSuggestion('01S')])));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(1, [ONE])));
+
+    store.start();
+    await settle();
+    expect(store.get()).toMatchObject({ status: 'loading', seq: 0 });
+    expect(store.get().branches.status).toBe('ready');
+    expect(store.get().suggestions.rev).toBe(6);
+
+    state.resolve(ok(stateAt(8)));
+    await settle();
+    expect(store.get()).toMatchObject({ status: 'ready', seq: 8 });
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 1, list: [ONE] });
+    expect(store.get().suggestions.pending).toHaveLength(1);
+  });
+
+  it('becomes error when the first fetch fails, with the error in lastError', async () => {
+    const { store, fetchBranches } = setup();
+    const error = fail({ status: 0, code: 'NETWORK', message: "Can't reach the local server." });
+    fetchBranches.mockResolvedValueOnce(error);
+
+    store.start();
+    await settle();
+
+    expect(store.get().branches).toEqual({ status: 'error', rev: 0, list: [] });
+    expect(store.get().lastError).toEqual(error.error);
+    // The state and the suggestions are fetched on their own: a failed list doesn't spoil them.
+    expect(store.get().status).toBe('ready');
+    expect(store.get().suggestions.status).toBe('ready');
+  });
+
+  it('recovers from error with the next successful fetch, and clears lastError', async () => {
+    const { store, fetchBranches } = setup();
+    fetchBranches.mockResolvedValueOnce(fail({ status: 500, code: 'INTERNAL' }));
+    store.start();
+    await settle();
+    expect(store.get().branches.status).toBe('error');
+
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2, [ONE])));
+    await store.refreshBranches();
+
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 2, list: [ONE] });
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('does not hide a failed state fetch behind a list that loaded', async () => {
+    const { store, fetchState, fetchBranches } = setup();
+    const error = fail({ status: 500, code: 'INTERNAL', message: 'Something broke.' });
+    fetchState.mockResolvedValueOnce(error);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(1, [ONE])));
+
+    store.start();
+    await settle();
+
+    expect(store.get()).toMatchObject({ status: 'error' });
+    expect(store.get().branches.status).toBe('ready');
+    expect(store.get().lastError).toEqual(error.error);
+    // Nor does a later good answer from the list take the state's error back.
+    await store.refreshBranches();
+    expect(store.get().lastError).toEqual(error.error);
+  });
+
+  it('does not hide a failed write behind a list that loads', async () => {
+    const { store, postCommands } = await readyWithBranches(1, [ONE]);
+    postCommands.mockResolvedValueOnce(fail({ code: 'NOT_FOUND', message: 'There is no stage.' }));
+    await store.send(JOURNEY, COMMANDS);
+
+    await store.refreshBranches();
+
+    expect(store.get().lastError?.code).toBe('NOT_FOUND');
+  });
+
+  it('keeps its error and the suggestions’ apart: a good answer from one takes back only its own', async () => {
+    const { store, fetchSuggestions, fetchBranches } = setup();
+    fetchSuggestions.mockResolvedValueOnce(fail({ status: 500, code: 'SUGGESTIONS_DOWN' }));
+    store.start();
+    await settle();
+    expect(store.get().lastError?.code).toBe('SUGGESTIONS_DOWN');
+
+    // The branches list loads fine, and must not clear the suggestions' error.
+    await store.refreshBranches();
+    expect(store.get().lastError?.code).toBe('SUGGESTIONS_DOWN');
+
+    // And a failed branches fetch replaces it; the suggestions loading then must not clear that.
+    fetchBranches.mockResolvedValueOnce(fail({ status: 500, code: 'BRANCHES_DOWN' }));
+    await store.refreshBranches();
+    expect(store.get().lastError?.code).toBe('BRANCHES_DOWN');
+    await store.refreshSuggestions();
+    expect(store.get().lastError?.code).toBe('BRANCHES_DOWN');
+    await store.refreshBranches();
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('stays error, as the same object, while the fetches keep failing', async () => {
+    const { store, fetchBranches } = setup();
+    fetchBranches.mockResolvedValue(fail({ status: 0, code: 'NETWORK' }));
+    store.start();
+    await settle();
+    const { branches } = store.get();
+
+    await store.refreshBranches();
+
+    expect(store.get().branches).toBe(branches);
+    expect(store.get().branches.status).toBe('error');
+  });
+
+  it('keeps ready and the list when a later fetch fails, and sets lastError', async () => {
+    const { store, fetchBranches } = await readyWithBranches(4, [ONE]);
+    const shown = store.get().branches;
+    const error = fail({ status: 500, code: 'INTERNAL', message: 'Something broke.' });
+    fetchBranches.mockResolvedValueOnce(error);
+
+    await store.refreshBranches();
+
+    expect(store.get().branches).toBe(shown);
+    expect(store.get().branches.status).toBe('ready');
+    expect(store.get().lastError).toEqual(error.error);
+  });
+
+  it('refetches on every hello, whether or not its seq matches the state’s', async () => {
+    const { fetchState, fetchSuggestions, fetchBranches, live } = await readyWithBranches(4);
+
+    live().onHello(0);
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenLastCalledWith();
+    // The state's seq is 0, the same as the hello's: only the lists are fetched again.
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1);
+
+    live().onHello(12);
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+  });
+
+  it('refetches on a branch event with a rev above the current one', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(4);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(5, [ONE])));
+
+    live().onBranch({ rev: 5, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledWith();
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 5, list: [ONE] });
+  });
+
+  it('refetches on a branch event for a discarded branch, and the list loses it', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(4, [ONE, TWO]);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(5, [TWO])));
+
+    live().onBranch({ rev: 5, id: ONE.id, journeyId: JOURNEY, status: 'discarded' });
+    await settle();
+
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 5, list: [TWO] });
+  });
+
+  it('does not refetch on a branch event with a rev equal to or below the current one', async () => {
+    const { fetchBranches, live } = await readyWithBranches(4, [ONE]);
+
+    live().onBranch({ rev: 4, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    live().onBranch({ rev: 2, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    live().onBranch({ rev: 0, id: ONE.id, journeyId: JOURNEY, status: 'discarded' });
+    await settle();
+
+    expect(fetchBranches).not.toHaveBeenCalled();
+  });
+
+  it('fetches neither the state nor the suggestions for a branch event', async () => {
+    const { fetchState, fetchSuggestions, live } = await readyWithBranches(4);
+
+    live().onBranch({ rev: 5, id: 'B', journeyId: JOURNEY, status: 'shared' });
+    await settle();
+
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch the branches for a suggestion event or a change', async () => {
+    const { fetchBranches, live } = await readyWithBranches(4);
+
+    live().onSuggestion({ rev: 9, id: 'S', journeyId: JOURNEY, status: 'pending' });
+    live().onChange({ seq: 9, journeyId: JOURNEY, kind: 'do' });
+    await settle();
+
+    expect(fetchBranches).not.toHaveBeenCalled();
+  });
+
+  it('coalesces any number of triggers during one fetch into exactly one more', async () => {
+    const { store, fetchBranches, live } = setup();
+    const first = deferred<ApiResult<BranchesResponse>>();
+    const second = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    store.start();
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    for (const rev of [1, 2, 3]) {
+      live().onBranch({ rev, id: `B${rev}`, journeyId: JOURNEY, status: 'draft' });
+    }
+    live().onHello(0);
+    void store.refreshBranches();
+    void store.refreshBranches();
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+
+    first.resolve(ok(branchesAt(1, [ONE])));
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+
+    second.resolve(ok(branchesAt(3, [ONE, TWO])));
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 3, list: [ONE, TWO] });
+  });
+
+  it('makes exactly one more fetch for three triggers, and nothing for none', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(0);
+    const first = deferred<ApiResult<BranchesResponse>>();
+    const second = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    void store.refreshBranches();
+    live().onBranch({ rev: 1, id: 'B1', journeyId: JOURNEY, status: 'draft' });
+    live().onBranch({ rev: 2, id: 'B2', journeyId: JOURNEY, status: 'draft' });
+    live().onBranch({ rev: 3, id: 'B3', journeyId: JOURNEY, status: 'draft' });
+    first.resolve(ok(branchesAt(1)));
+    await settle();
+    second.resolve(ok(branchesAt(3)));
+    await settle();
+
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    expect(store.get().branches.rev).toBe(3);
+  });
+
+  it('starts another extra fetch for triggers that arrive during the extra one', async () => {
+    const { store, fetchBranches, live } = setup();
+    const first = deferred<ApiResult<BranchesResponse>>();
+    const second = deferred<ApiResult<BranchesResponse>>();
+    const third = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    store.start();
+    live().onBranch({ rev: 1, id: 'B1', journeyId: JOURNEY, status: 'draft' });
+
+    first.resolve(ok(branchesAt(1)));
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    live().onBranch({ rev: 2, id: 'B2', journeyId: JOURNEY, status: 'draft' });
+    live().onBranch({ rev: 3, id: 'B3', journeyId: JOURNEY, status: 'draft' });
+    second.resolve(ok(branchesAt(1)));
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(3);
+
+    third.resolve(ok(branchesAt(3)));
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(3);
+    expect(store.get().branches.rev).toBe(3);
+  });
+
+  it('resolves a refresh asked for during a fetch only after the extra fetch', async () => {
+    const { store, fetchBranches } = setup();
+    const first = deferred<ApiResult<BranchesResponse>>();
+    const second = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    store.start();
+    let done = false;
+    void store.refreshBranches().then(() => {
+      done = true;
+    });
+
+    first.resolve(ok(branchesAt(1)));
+    await settle();
+    expect(done).toBe(false);
+
+    second.resolve(ok(branchesAt(2)));
+    await settle();
+    expect(done).toBe(true);
+  });
+
+  it('fetches again for a trigger once the chain has finished', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(1);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2)));
+    live().onBranch({ rev: 2, id: 'B2', journeyId: JOURNEY, status: 'draft' });
+    await settle();
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+
+    live().onBranch({ rev: 3, id: 'B3', journeyId: JOURNEY, status: 'draft' });
+    await settle();
+
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    expect(store.get().branches.status).toBe('ready');
+  });
+
+  it('coalesces the state, the suggestions and the branches apart: one of each for a burst of triggers', async () => {
+    const { store, fetchState, fetchSuggestions, fetchBranches, live } = setup();
+    const stateFirst = deferred<ApiResult<StateResponse>>();
+    const listFirst = deferred<ApiResult<SuggestionsResponse>>();
+    const branchesFirst = deferred<ApiResult<BranchesResponse>>();
+    fetchState.mockReturnValueOnce(stateFirst.promise);
+    fetchSuggestions.mockReturnValueOnce(listFirst.promise);
+    fetchBranches.mockReturnValueOnce(branchesFirst.promise);
+    store.start();
+
+    live().onHello(9);
+    live().onChange({ seq: 1, journeyId: null, kind: 'do' });
+    live().onSuggestion({ rev: 1, id: 'S1', journeyId: JOURNEY, status: 'pending' });
+    live().onBranch({ rev: 1, id: 'B1', journeyId: JOURNEY, status: 'draft' });
+    stateFirst.resolve(ok(stateAt(1)));
+    listFirst.resolve(ok(pendingAt(1)));
+    branchesFirst.resolve(ok(branchesAt(1)));
+    await settle();
+
+    expect(fetchState).toHaveBeenCalledTimes(2);
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2);
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a response whose rev is below the current one', async () => {
+    const { store, fetchBranches } = await readyWithBranches(7, [ONE]);
+    const view = store.get();
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(5, [TWO])));
+
+    await store.refreshBranches();
+
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 7, list: [ONE] });
+    expect(store.get()).toBe(view);
+  });
+
+  it('clears an old error when it drops an older response, as the state does', async () => {
+    const { store, fetchBranches } = await readyWithBranches(7, [ONE]);
+    fetchBranches.mockResolvedValueOnce(fail({ status: 500, code: 'INTERNAL' }));
+    await store.refreshBranches();
+    expect(store.get().lastError).not.toBeNull();
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(5, [TWO])));
+
+    await store.refreshBranches();
+
+    expect(store.get().lastError).toBeNull();
+    expect(store.get().branches.rev).toBe(7);
+  });
+
+  it('takes a response with the same rev, and a newer one', async () => {
+    const { store, fetchBranches } = await readyWithBranches(7, [ONE]);
+
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(7, [TWO])));
+    await store.refreshBranches();
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 7, list: [TWO] });
+
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(8, [])));
+    await store.refreshBranches();
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 8, list: [] });
+  });
+
+  it('takes the server’s list after a hello even when its rev is lower, as its table may have been reset', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(7, [ONE]);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2, [TWO])));
+
+    live().onHello(0);
+    await settle();
+
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 2, list: [TWO] });
+    // Only that one response: a later one older than what is shown is dropped again.
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(1, [ONE])));
+    await store.refreshBranches();
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 2, list: [TWO] });
+  });
+
+  it('lets a hello reset the rule only once, not for every response after it', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(7);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(3)));
+    live().onHello(0);
+    await settle();
+    expect(store.get().branches.rev).toBe(3);
+
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2)));
+    live().onBranch({ rev: 9, id: 'B9', journeyId: JOURNEY, status: 'draft' });
+    await settle();
+
+    expect(store.get().branches.rev).toBe(3);
+  });
+
+  it('keeps the branches’ reset rule apart from the suggestions’', async () => {
+    const { store, fetchSuggestions, fetchBranches, live } = await readyWithBranches(7, [ONE]);
+    // A hello lets both lists take a lower rev; each rule is used up by its own list's answer.
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(0)));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2, [TWO])));
+    live().onHello(0);
+    await settle();
+    expect(store.get().branches.rev).toBe(2);
+
+    fetchSuggestions.mockResolvedValueOnce(ok(pendingAt(0)));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(1, [ONE])));
+    await store.refreshSuggestions();
+    await store.refreshBranches();
+
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 2, list: [TWO] });
+  });
+
+  it('stays the same object when a refetch finds exactly what it already holds', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(4, [ONE, TWO]);
+    const view = store.get();
+    const calls: number[] = [];
+    store.subscribe(() => calls.push(1));
+    // New objects with the same content, as a second fetch over the wire would give.
+    fetchBranches.mockResolvedValue(
+      ok(branchesAt(4, [structuredClone(ONE), structuredClone(TWO)])),
+    );
+
+    await store.refreshBranches();
+    live().onHello(0);
+    await settle();
+
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+    expect(store.get()).toBe(view);
+    expect(store.get().branches.list[0]).toBe(ONE);
+    expect(calls).toEqual([]);
+  });
+
+  it('is a new object when the list or its rev changes, and only then', async () => {
+    const { store, fetchBranches } = await readyWithBranches(4, [ONE]);
+    const before = store.get();
+
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(5, [ONE])));
+    await store.refreshBranches();
+    const afterRev = store.get();
+    expect(afterRev).not.toBe(before);
+    expect(afterRev.branches.rev).toBe(5);
+
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(5, [{ ...ONE, status: 'draft' }])));
+    await store.refreshBranches();
+    expect(store.get()).not.toBe(afterRev);
+    expect(store.get().branches.list[0]?.status).toBe('draft');
+    expect(before.branches.list[0]).toBe(ONE);
+  });
+
+  it('tells subscribers when the list changes', async () => {
+    const { store, fetchBranches, live } = await readyWithBranches(0);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(1, [ONE])));
+
+    live().onBranch({ rev: 1, id: ONE.id, journeyId: JOURNEY, status: 'pending' });
+    await settle();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a response that arrives after the store was stopped', async () => {
+    const { store, fetchBranches } = setup();
+    const late = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(late.promise);
+    store.start();
+
+    store.stop();
+    const stoppedView = store.get();
+    late.resolve(ok(branchesAt(9, [ONE])));
+    await settle();
+
+    expect(store.get()).toBe(stoppedView);
+    expect(store.get().branches).toEqual({ status: 'loading', rev: 0, list: [] });
+  });
+
+  it('ignores a failed response that arrives after the store was stopped', async () => {
+    const { store, fetchBranches } = setup();
+    const late = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(late.promise);
+    store.start();
+
+    store.stop();
+    late.resolve(fail({ status: 0, code: 'NETWORK' }));
+    await settle();
+
+    expect(store.get().branches.status).toBe('loading');
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('does not start the extra fetch it had queued when stopped', async () => {
+    const { store, fetchBranches, live } = setup();
+    const first = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(first.promise);
+    store.start();
+    live().onBranch({ rev: 1, id: 'B1', journeyId: JOURNEY, status: 'draft' });
+
+    store.stop();
+    first.resolve(ok(branchesAt(1)));
+    await settle();
+
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches again after a stop and a start, and ignores the first start’s late response', async () => {
+    const { store, fetchBranches } = setup();
+    const first = deferred<ApiResult<BranchesResponse>>();
+    const second = deferred<ApiResult<BranchesResponse>>();
+    fetchBranches.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    store.start();
+    store.stop();
+    store.start();
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+
+    first.resolve(ok(branchesAt(3, [ONE])));
+    await settle();
+    expect(store.get().branches.status).toBe('loading');
+    second.resolve(ok(branchesAt(8, [TWO])));
+    await settle();
+
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 8, list: [TWO] });
+    expect(fetchBranches).toHaveBeenCalledTimes(2);
+  });
+});
+
+type Harness = ReturnType<typeof setup>;
+
+/** The two ways a test arms a fake dependency with the answer to its next call. */
+interface Armable<T> {
+  mockResolvedValueOnce(value: ApiResult<T>): unknown;
+  mockReturnValueOnce(value: Promise<ApiResult<T>>): unknown;
+}
+
+interface BranchActionSpec<T> {
+  /** The client function the action calls, from the harness. */
+  dep: (harness: Harness) => Armable<T>;
+  /** Runs the store's action with its arguments. */
+  run: (store: WorkspaceStore) => Promise<ApiResult<T>>;
+  /** What the client function should be called with. */
+  args: unknown[];
+  /** What the server answers on success. */
+  success: T;
+}
+
+/**
+ * The tests every change to a branch passes, which mirror accepting and rejecting suggestions:
+ * pending while in flight, the branches refetched before it resolves, `lastError` on failure.
+ */
+function describeBranchAction<T>(name: string, spec: BranchActionSpec<T>): void {
+  describe(name, () => {
+    const ONE = makeBranch('01ONE');
+    const TWO = makeBranch('01TWO', { status: 'draft' });
+
+    it('counts as pending while it is in flight', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const reply = deferred<ApiResult<T>>();
+      spec.dep(harness).mockReturnValueOnce(reply.promise);
+      const pendingCounts: number[] = [];
+      harness.store.subscribe(() => pendingCounts.push(harness.store.get().pending));
+
+      const running = spec.run(harness.store);
+      expect(harness.store.get().pending).toBe(1);
+      reply.resolve(ok(spec.success));
+      await running;
+
+      expect(harness.store.get().pending).toBe(0);
+      expect(pendingCounts[0]).toBe(1);
+      expect(pendingCounts.at(-1)).toBe(0);
+    });
+
+    it('sends its arguments to the server once and returns the result as it is', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const reply = ok(spec.success);
+      spec.dep(harness).mockResolvedValueOnce(reply);
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(reply);
+      expect(spec.dep(harness)).toHaveBeenCalledTimes(1);
+      expect(spec.dep(harness)).toHaveBeenCalledWith(...spec.args);
+    });
+
+    it('refetches the branches, and only them, after a success, and shows what they hold', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+      harness.fetchBranches.mockResolvedValueOnce(ok(branchesAt(2, [TWO, ONE])));
+
+      await spec.run(harness.store);
+
+      expect(harness.fetchBranches).toHaveBeenCalledTimes(1);
+      expect(harness.fetchBranches).toHaveBeenCalledWith();
+      expect(harness.fetchState).not.toHaveBeenCalled();
+      expect(harness.fetchSuggestions).not.toHaveBeenCalled();
+      expect(harness.store.get()).toMatchObject({ pending: 0, lastError: null });
+      expect(harness.store.get().branches).toEqual({ status: 'ready', rev: 2, list: [TWO, ONE] });
+    });
+
+    it('resolves only once the branches have been fetched again', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const refetch = deferred<ApiResult<BranchesResponse>>();
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+      harness.fetchBranches.mockReturnValueOnce(refetch.promise);
+      let resolved = false;
+
+      const running = spec.run(harness.store).then((result) => {
+        resolved = true;
+        return result;
+      });
+      await settle();
+      // The request is done, and so is the pending count; the caller still waits for the list.
+      expect(harness.store.get().pending).toBe(0);
+      expect(harness.fetchBranches).toHaveBeenCalledTimes(1);
+      expect(resolved).toBe(false);
+
+      refetch.resolve(ok(branchesAt(2, [TWO])));
+      await running;
+      expect(resolved).toBe(true);
+      expect(harness.store.get().branches.rev).toBe(2);
+    });
+
+    it('waits for the extra fetch when an event arrived during the one it asked for', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const first = deferred<ApiResult<BranchesResponse>>();
+      const second = deferred<ApiResult<BranchesResponse>>();
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+      harness.fetchBranches.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      let resolved = false;
+
+      const running = spec.run(harness.store).then(() => {
+        resolved = true;
+      });
+      await settle();
+      harness.live().onBranch({ rev: 3, id: ONE.id, journeyId: JOURNEY, status: 'shared' });
+      first.resolve(ok(branchesAt(2)));
+      await settle();
+      expect(harness.fetchBranches).toHaveBeenCalledTimes(2);
+      expect(resolved).toBe(false);
+
+      second.resolve(ok(branchesAt(3)));
+      await running;
+      expect(resolved).toBe(true);
+    });
+
+    it('clears lastError on success', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      spec.dep(harness).mockResolvedValueOnce(fail());
+      await spec.run(harness.store);
+      expect(harness.store.get().lastError).not.toBeNull();
+      spec.dep(harness).mockResolvedValueOnce(ok(spec.success));
+
+      await spec.run(harness.store);
+
+      expect(harness.store.get().lastError).toBeNull();
+    });
+
+    it('sets lastError on failure, with the issues, returns the result and fetches nothing', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const failure = fail({
+        status: 422,
+        code: 'INVALID_BRANCH',
+        message: 'The branch has 1 problem, so nothing was recorded. Fix it and send it again.',
+        index: 0,
+        issues: [
+          { index: 0, path: 'stageId', code: 'NOT_FOUND', message: 'There is no stage S1.' },
+        ],
+      });
+      spec.dep(harness).mockResolvedValueOnce(failure);
+      const shown = harness.store.get().branches;
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(failure);
+      expect(harness.store.get().lastError).toEqual(failure.error);
+      expect(harness.store.get()).toMatchObject({ pending: 0, status: 'ready', seq: 0 });
+      expect(harness.store.get().branches).toBe(shown);
+      expect(harness.fetchState).not.toHaveBeenCalled();
+      expect(harness.fetchSuggestions).not.toHaveBeenCalled();
+      expect(harness.fetchBranches).not.toHaveBeenCalled();
+    });
+
+    it('sets lastError on a branch that is no longer in the status it needs', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const failure = fail({
+        status: 409,
+        code: 'WRONG_STATUS',
+        message: "A shared branch can't change.",
+      });
+      spec.dep(harness).mockResolvedValueOnce(failure);
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(failure);
+      expect(harness.store.get().lastError).toEqual(failure.error);
+      expect(harness.store.get().pending).toBe(0);
+      expect(harness.fetchBranches).not.toHaveBeenCalled();
+    });
+
+    it('records a network failure the same way', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const failure = fail({
+        status: 0,
+        code: 'NETWORK',
+        message: "Can't reach the local server.",
+      });
+      spec.dep(harness).mockResolvedValueOnce(failure);
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(failure);
+      expect(harness.store.get().lastError?.code).toBe('NETWORK');
+      expect(harness.store.get().pending).toBe(0);
+    });
+
+    it('still returns the result when the fetch after a success fails', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const reply = ok(spec.success);
+      spec.dep(harness).mockResolvedValueOnce(reply);
+      harness.fetchBranches.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+
+      const result = await spec.run(harness.store);
+
+      expect(result).toBe(reply);
+      expect(harness.store.get().lastError?.code).toBe('NETWORK');
+      expect(harness.store.get().branches).toEqual({ status: 'ready', rev: 1, list: [ONE] });
+      expect(harness.store.get().pending).toBe(0);
+    });
+
+    it('ignores a response that arrives after the store was stopped, but still returns it and settles pending', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const reply = deferred<ApiResult<T>>();
+      spec.dep(harness).mockReturnValueOnce(reply.promise);
+      const running = spec.run(harness.store);
+      expect(harness.store.get().pending).toBe(1);
+
+      harness.store.stop();
+      const response = ok(spec.success);
+      reply.resolve(response);
+      const result = await running;
+
+      expect(result).toBe(response);
+      expect(harness.store.get().pending).toBe(0);
+      expect(harness.fetchBranches).not.toHaveBeenCalled();
+      expect(harness.fetchState).not.toHaveBeenCalled();
+    });
+
+    it('ignores a failed response that arrives after the store was stopped', async () => {
+      const harness = await readyWithBranches(1, [ONE]);
+      const reply = deferred<ApiResult<T>>();
+      spec.dep(harness).mockReturnValueOnce(reply.promise);
+      const running = spec.run(harness.store);
+
+      harness.store.stop();
+      reply.resolve(fail());
+      await running;
+
+      expect(harness.store.get().lastError).toBeNull();
+      expect(harness.store.get().pending).toBe(0);
+    });
+  });
+}
+
+describe('changing branches', () => {
+  const ACCOUNT = {
+    journeyId: JOURNEY,
+    authorRole: 'Community nurse',
+    text: 'I visit at home and the plan is rarely there.',
+    stageId: '01STAGE',
+  };
+  const BRANCH_COMMANDS: Command[] = [{ type: 'renameStage', stageId: 'S1', name: 'Arrival' }];
+  const SAVED: BranchResponse = { branch: makeBranch('01ONE') };
+  const ADJUSTED: BranchResponse = { branch: makeBranch('01ONE', { status: 'draft' }) };
+  const PRIVATE: BranchResponse = { branch: makeBranch('01ONE', { status: 'private' }) };
+  const SHARED: BranchResponse = { branch: makeBranch('01ONE', { status: 'shared' }) };
+
+  describeBranchAction<BranchResponse>('saveAccount', {
+    dep: (harness) => harness.saveAccount,
+    run: (store) => store.saveAccount(ACCOUNT),
+    args: [ACCOUNT],
+    success: SAVED,
+  });
+  describeBranchAction<BranchResponse>('appendBranchCommands', {
+    dep: (harness) => harness.appendBranchCommands,
+    run: (store) => store.appendBranchCommands('01ONE', BRANCH_COMMANDS),
+    args: ['01ONE', BRANCH_COMMANDS],
+    success: ADJUSTED,
+  });
+  describeBranchAction<BranchResponse>('undoBranch', {
+    dep: (harness) => harness.undoBranch,
+    run: (store) => store.undoBranch('01ONE'),
+    args: ['01ONE'],
+    success: ADJUSTED,
+  });
+  describeBranchAction<BranchResponse>('saveBranch', {
+    dep: (harness) => harness.saveBranch,
+    run: (store) => store.saveBranch('01ONE'),
+    args: ['01ONE'],
+    success: PRIVATE,
+  });
+  describeBranchAction<BranchResponse>('shareBranch', {
+    dep: (harness) => harness.shareBranch,
+    run: (store) => store.shareBranch('01ONE'),
+    args: ['01ONE'],
+    success: SHARED,
+  });
+  describeBranchAction<DiscardResponse>('discardBranch', {
+    dep: (harness) => harness.discardBranch,
+    run: (store) => store.discardBranch('01ONE'),
+    args: ['01ONE'],
+    success: {},
+  });
+
+  it('counts overlapping branch changes, decisions and sends alike', async () => {
+    const { store, saveAccount, shareBranch, rejectSuggestion, postCommands } =
+      await readyWithBranches(1);
+    const saved = deferred<ApiResult<BranchResponse>>();
+    const shared = deferred<ApiResult<BranchResponse>>();
+    const rejected = deferred<ApiResult<RejectResponse>>();
+    const sent = deferred<ApiResult<WriteResponse>>();
+    saveAccount.mockReturnValueOnce(saved.promise);
+    shareBranch.mockReturnValueOnce(shared.promise);
+    rejectSuggestion.mockReturnValueOnce(rejected.promise);
+    postCommands.mockReturnValueOnce(sent.promise);
+
+    const saving = store.saveAccount(ACCOUNT);
+    const sharing = store.shareBranch('01ONE');
+    const rejecting = store.rejectSuggestion('01S');
+    const sending = store.send(JOURNEY, COMMANDS);
+    expect(store.get().pending).toBe(4);
+    saved.resolve(ok(SAVED));
+    await saving;
+    expect(store.get().pending).toBe(3);
+    shared.resolve(ok(SHARED));
+    await sharing;
+    expect(store.get().pending).toBe(2);
+    rejected.resolve(ok({ suggestion: makeSuggestion('01S', { status: 'rejected' }) }));
+    await rejecting;
+    expect(store.get().pending).toBe(1);
+    sent.resolve(ok(written(7, JOURNEY, CAN_UNDO)));
+    await sending;
+
+    expect(store.get().pending).toBe(0);
+  });
+});
+
+describe('releasing a version', () => {
+  const RELEASED = written(7, null, null);
+
+  it('counts as pending while it is in flight', async () => {
+    const { store, releaseVersion } = await readyWithBranches(1);
+    const reply = deferred<ApiResult<WriteResponse>>();
+    releaseVersion.mockReturnValueOnce(reply.promise);
+    const pendingCounts: number[] = [];
+    store.subscribe(() => pendingCounts.push(store.get().pending));
+
+    const releasing = store.releaseVersion(JOURNEY);
+    expect(store.get().pending).toBe(1);
+    reply.resolve(ok(RELEASED));
+    await releasing;
+
+    expect(store.get().pending).toBe(0);
+    expect(pendingCounts[0]).toBe(1);
+    expect(pendingCounts.at(-1)).toBe(0);
+  });
+
+  it('sends the journey and the note to the server and returns the result as it is', async () => {
+    const { store, releaseVersion } = await readyWithBranches(1);
+    const released = ok(RELEASED);
+    releaseVersion.mockResolvedValue(released);
+
+    expect(await store.releaseVersion(JOURNEY)).toBe(released);
+    expect(releaseVersion).toHaveBeenLastCalledWith(JOURNEY, undefined);
+    expect(await store.releaseVersion(JOURNEY, 'Version 1 (pilot)')).toBe(released);
+    expect(releaseVersion).toHaveBeenLastCalledWith(JOURNEY, 'Version 1 (pilot)');
+    expect(releaseVersion).toHaveBeenCalledTimes(2);
+  });
+
+  it('refetches the state and the branches after a success, and shows what they hold', async () => {
+    const { store, releaseVersion, fetchState, fetchSuggestions, fetchBranches } =
+      await readyWithBranches(1);
+    const afterRelease = emptyWorkspace();
+    releaseVersion.mockResolvedValueOnce(ok(RELEASED));
+    fetchState.mockResolvedValueOnce(ok(stateAt(7, afterRelease)));
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2, [makeBranch('01ONE')])));
+
+    await store.releaseVersion(JOURNEY);
+
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+    expect(store.get()).toMatchObject({ seq: 7, pending: 0, lastError: null });
+    expect(store.get().state).toBe(afterRelease);
+    expect(store.get().branches.rev).toBe(2);
+  });
+
+  it('resolves only once both the state and the branches have been fetched again', async () => {
+    const { store, releaseVersion, fetchState, fetchBranches } = await readyWithBranches(1);
+    const stateRefetch = deferred<ApiResult<StateResponse>>();
+    const branchesRefetch = deferred<ApiResult<BranchesResponse>>();
+    releaseVersion.mockResolvedValueOnce(ok(RELEASED));
+    fetchState.mockReturnValueOnce(stateRefetch.promise);
+    fetchBranches.mockReturnValueOnce(branchesRefetch.promise);
+    let resolved = false;
+
+    const releasing = store.releaseVersion(JOURNEY).then((result) => {
+      resolved = true;
+      return result;
+    });
+    await settle();
+    // The release is done, and so is the pending count; the caller still waits for both fetches.
+    expect(store.get().pending).toBe(0);
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(fetchBranches).toHaveBeenCalledTimes(1);
+    expect(resolved).toBe(false);
+
+    stateRefetch.resolve(ok(stateAt(7)));
+    await settle();
+    expect(resolved).toBe(false);
+
+    branchesRefetch.resolve(ok(branchesAt(2)));
+    await releasing;
+    expect(resolved).toBe(true);
+    expect(store.get().seq).toBe(7);
+    expect(store.get().branches.rev).toBe(2);
+  });
+
+  it('does not resolve on the branches alone either', async () => {
+    const { store, releaseVersion, fetchState, fetchBranches } = await readyWithBranches(1);
+    const stateRefetch = deferred<ApiResult<StateResponse>>();
+    releaseVersion.mockResolvedValueOnce(ok(RELEASED));
+    fetchState.mockReturnValueOnce(stateRefetch.promise);
+    fetchBranches.mockResolvedValueOnce(ok(branchesAt(2)));
+    let resolved = false;
+
+    const releasing = store.releaseVersion(JOURNEY).then((result) => {
+      resolved = true;
+      return result;
+    });
+    await settle();
+    expect(store.get().branches.rev).toBe(2);
+    expect(resolved).toBe(false);
+
+    stateRefetch.resolve(ok(stateAt(7)));
+    await releasing;
+    expect(resolved).toBe(true);
+  });
+
+  it('clears lastError on success', async () => {
+    const { store, releaseVersion } = await readyWithBranches(1);
+    releaseVersion.mockResolvedValueOnce(fail());
+    await store.releaseVersion(JOURNEY);
+    expect(store.get().lastError).not.toBeNull();
+    releaseVersion.mockResolvedValueOnce(ok(RELEASED));
+
+    await store.releaseVersion(JOURNEY);
+
+    expect(store.get().lastError).toBeNull();
+  });
+
+  it('sets lastError on failure, returns the result and fetches nothing', async () => {
+    const { store, releaseVersion, fetchState, fetchSuggestions, fetchBranches } =
+      await readyWithBranches(1);
+    const failure = fail({
+      status: 422,
+      code: 'INVALID_COMMAND',
+      message:
+        '"Frailty pathway" already has version 1. Later versions come from a recorded decision.',
+    });
+    releaseVersion.mockResolvedValueOnce(failure);
+
+    const result = await store.releaseVersion(JOURNEY);
+
+    expect(result).toBe(failure);
+    expect(store.get().lastError).toEqual(failure.error);
+    expect(store.get()).toMatchObject({ pending: 0, status: 'ready', seq: 0 });
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+    expect(fetchBranches).not.toHaveBeenCalled();
+  });
+
+  it('records a network failure the same way', async () => {
+    const { store, releaseVersion } = await readyWithBranches(1);
+    const failure = fail({ status: 0, code: 'NETWORK', message: "Can't reach the local server." });
+    releaseVersion.mockResolvedValueOnce(failure);
+
+    const result = await store.releaseVersion(JOURNEY);
+
+    expect(result).toBe(failure);
+    expect(store.get().lastError?.code).toBe('NETWORK');
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('still returns the result when the fetches after a success fail', async () => {
+    const { store, releaseVersion, fetchState, fetchBranches } = await readyWithBranches(1);
+    const released = ok(RELEASED);
+    releaseVersion.mockResolvedValueOnce(released);
+    fetchState.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+    fetchBranches.mockResolvedValueOnce(fail({ status: 0, code: 'NETWORK' }));
+
+    const result = await store.releaseVersion(JOURNEY);
+
+    expect(result).toBe(released);
+    expect(store.get().lastError?.code).toBe('NETWORK');
+    expect(store.get().branches.status).toBe('ready');
+    expect(store.get().pending).toBe(0);
+  });
+
+  it('ignores a response that arrives after the store was stopped, but still returns it and settles pending', async () => {
+    const { store, releaseVersion, fetchState, fetchBranches } = await readyWithBranches(1);
+    const reply = deferred<ApiResult<WriteResponse>>();
+    releaseVersion.mockReturnValueOnce(reply.promise);
+    const releasing = store.releaseVersion(JOURNEY);
+    expect(store.get().pending).toBe(1);
+
+    store.stop();
+    const response = ok(RELEASED);
+    reply.resolve(response);
+    const result = await releasing;
+
+    expect(result).toBe(response);
+    expect(store.get().pending).toBe(0);
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(fetchBranches).not.toHaveBeenCalled();
+  });
+});
+
 describe('the view', () => {
   it('is the same object until something changes', async () => {
     const { store, live } = await readyAt(5);
@@ -1592,6 +2704,7 @@ describe('the view', () => {
     live().onHello(5);
     live().onChange({ seq: 5, journeyId: null, kind: 'do' });
     live().onSuggestion({ rev: 0, id: 'S', journeyId: JOURNEY, status: 'pending' });
+    live().onBranch({ rev: 0, id: 'B', journeyId: JOURNEY, status: 'pending' });
     live().onStatus('connecting');
     store.clearError();
     await settle();
@@ -1789,18 +2902,20 @@ describe('stopping', () => {
   });
 
   it('ignores a live event after it', async () => {
-    const { store, fetchState, fetchSuggestions, live } = await readyAt(5);
+    const { store, fetchState, fetchSuggestions, fetchBranches, live } = await readyAt(5);
     const handlers = live();
 
     store.stop();
     handlers.onChange({ seq: 9, journeyId: null, kind: 'do' });
     handlers.onHello(9);
     handlers.onSuggestion({ rev: 9, id: 'S', journeyId: JOURNEY, status: 'pending' });
+    handlers.onBranch({ rev: 9, id: 'B', journeyId: JOURNEY, status: 'shared' });
     handlers.onStatus('open');
     await settle();
 
     expect(fetchState).not.toHaveBeenCalled();
     expect(fetchSuggestions).not.toHaveBeenCalled();
+    expect(fetchBranches).not.toHaveBeenCalled();
     expect(store.get().live).toBe('closed');
   });
 
@@ -1837,7 +2952,11 @@ describe('the default dependencies', () => {
       'fetch',
       vi.fn<FetchLike>().mockImplementation((url) => {
         requests.push(url);
-        const body = url.startsWith('/api/suggestions') ? pendingAt(2) : stateAt(4);
+        const body = url.startsWith('/api/suggestions')
+          ? pendingAt(2)
+          : url.startsWith('/api/branches')
+            ? branchesAt(3)
+            : stateAt(4);
         return Promise.resolve(
           new Response(JSON.stringify(body), {
             status: 200,
@@ -1868,9 +2987,10 @@ describe('the default dependencies', () => {
     store.start();
     await settle();
 
-    expect(requests).toEqual(['/api/state', '/api/suggestions?status=pending']);
+    expect(requests).toEqual(['/api/state', '/api/suggestions?status=pending', '/api/branches']);
     expect(store.get()).toMatchObject({ status: 'ready', seq: 4, lastError: null });
     expect(store.get().suggestions).toEqual({ status: 'ready', rev: 2, pending: [] });
+    expect(store.get().branches).toEqual({ status: 'ready', rev: 3, list: [] });
     expect(sources.map((source) => source.url)).toEqual(['/api/events']);
     store.stop();
     expect(sources[0]?.closed).toBe(true);

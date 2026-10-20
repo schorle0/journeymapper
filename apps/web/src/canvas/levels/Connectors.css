@@ -41,3 +41,10 @@
 .jm-connector-arrow--accent path {
   fill: var(--jm-color-accent);
 }
+
+/* A branch's overlay (BRANCH-CONTRACT 6.4): a link it removes is dashed, whatever its kind, and
+   faded with its arrowhead. Its words are in the side panel. */
+.jm-connector[data-mark='removed'] {
+  stroke-dasharray: 8 6;
+  opacity: 0.5;
+}

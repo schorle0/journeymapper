@@ -78,17 +78,21 @@ export interface ItemMarks {
   selected: boolean;
 }
 
-/** The marks of a focusable item: the id (with the layer's suffix), the kind, the tab order. */
+/**
+ * The marks of a focusable item: the id (with the canvas's prefix and the layer's suffix), the
+ * kind, the tab order.
+ */
 export function focusableMarks(
   entity: LayoutEntity,
   tabStop: LayoutEntity | null,
   selection: LayoutEntity | null,
   idSuffix: string,
+  idPrefix = '',
 ): ItemMarks {
   const selected = sameEntity(entity, selection);
   return {
     attributes: {
-      id: entityDomId(entity) + idSuffix,
+      id: entityDomId(entity, idPrefix) + idSuffix,
       'data-entity': entity.kind,
       tabIndex: sameEntity(entity, tabStop) ? 0 : -1,
       ...(selected ? { 'aria-current': 'true' as const } : {}),

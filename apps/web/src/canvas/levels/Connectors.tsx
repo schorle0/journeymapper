@@ -1,5 +1,6 @@
 import type { Connector, Point, Rect } from '@journeymapper/model';
 
+import { arrowheadDomId } from '../dom-ids';
 import { NO_MARKS, reviewMarkAttributes, reviewMarkOf } from '../marks';
 import type { CanvasMarks } from '../marks';
 import './Connectors.css';
@@ -10,7 +11,12 @@ export interface ConnectorsProps {
   bounds: Rect;
   /** Added to the arrowhead's id, so the two layers of a cross-fade never share one. */
   idSuffix: string;
-  /** A suggestion's preview marks, looked up by link id (MCP contract 8.4); none by default. */
+  /** Put before the arrowhead's id, so two canvases side by side never share one. */
+  idPrefix?: string;
+  /**
+   * A suggestion's preview or a branch's overlay marks, looked up by link id (MCP contract 8.4,
+   * BRANCH-CONTRACT 6.4); none by default.
+   */
   marks?: CanvasMarks;
 }
 
@@ -46,11 +52,19 @@ function Arrowhead({ id, accent }: { id: string; accent: boolean }) {
  *
  * While a suggestion is previewed, the line of a link it adds is drawn in the accent, and the line
  * of a link on the hovered line is thicker, with an accent arrowhead for both. The suggestion's
- * lines in the panel say the same in words.
+ * lines in the panel say the same in words. A branch's overlay draws the links it adds in the
+ * accent too, and the links it removes dashed and faded (BRANCH-CONTRACT 6.4), with the grey
+ * arrowhead.
  */
-export function Connectors({ connectors, bounds, idSuffix, marks = NO_MARKS }: ConnectorsProps) {
-  const arrowId = `jm-connector-arrow${idSuffix}`;
-  const accentArrowId = `jm-connector-arrow-accent${idSuffix}`;
+export function Connectors({
+  connectors,
+  bounds,
+  idSuffix,
+  idPrefix = '',
+  marks = NO_MARKS,
+}: ConnectorsProps) {
+  const arrowId = arrowheadDomId(false, idPrefix, idSuffix);
+  const accentArrowId = arrowheadDomId(true, idPrefix, idSuffix);
   const drawn = connectors.map((connector) => {
     const review = reviewMarkOf(marks, connector.linkId);
     return { connector, review, accent: review.mark === 'added' || review.hovered };

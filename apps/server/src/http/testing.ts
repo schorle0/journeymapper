@@ -1,8 +1,13 @@
 import { request } from 'node:http';
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
 
+import type { Actor, AnyCommand, Branch, Command, Id } from '@journeymapper/model';
+import { fixedFreshness, fixtureId, IDS, smallJourneyCommands } from '@journeymapper/model/testing';
+
+import { BlueprintStore } from '../store/index.js';
+
 // Helpers for the HTTP tests. Nothing at runtime imports this file. Every request goes to
-// 127.0.0.1 only.
+// 127.0.0.1 only. The last section builds the workspace the M3 route tests share.
 
 export interface RawResponse {
   status: number;
@@ -188,5 +193,125 @@ export async function openEvents(url: string): Promise<EventStream> {
       await reader.cancel().catch(() => undefined);
       await ended;
     },
+  };
+}
+
+// --- A workspace for the M3 route tests --------------------------------------------------------
+
+/** The people and the ids the M3 route tests share. */
+export const WORLD = {
+  service: IDS.service,
+  /** The small journey "Discharge": 3 stages, 3 lanes, 6 elements and 3 links. */
+  discharge: IDS.journey,
+  /** A journey with no stages that is never released. */
+  medication: fixtureId(3),
+  /** Version 1 of "Discharge", when the store is released. */
+  version: fixtureId(200),
+  /** Someone who isn't the local user. */
+  other: { kind: 'person', userId: fixtureId(900) } as Actor,
+  /** The workspace was built, and version 1 released, at this time. */
+  at: '2026-10-17T12:00:00.000Z',
+} as const;
+
+const SETUP: Actor = { kind: 'assistant', client: 'test-setup' };
+
+/**
+ * A store with the service, "Discharge" built from the small journey, and "Medication" empty.
+ * With `release`, version 1 of "Discharge" is released too; after it the draft is changed (the
+ * element "Book transport" is removed), so the draft and the official version differ. The store
+ * is in memory unless `path` names a file.
+ */
+export function worldStore(options: { release: boolean; path?: string }): BlueprintStore {
+  const store = BlueprintStore.open(options.path ?? ':memory:');
+  const steps: [Id | null, Command[] | AnyCommand[]][] = [
+    [
+      null,
+      [
+        {
+          type: 'createService',
+          service: { id: WORLD.service, name: 'Frailty pathway', audience: 'Older people' },
+        },
+        {
+          type: 'createJourney',
+          journey: { id: WORLD.discharge, serviceId: WORLD.service, name: 'Discharge' },
+        },
+        {
+          type: 'createJourney',
+          journey: { id: WORLD.medication, serviceId: WORLD.service, name: 'Medication' },
+        },
+      ],
+    ],
+    [WORLD.discharge, [...smallJourneyCommands]],
+  ];
+  if (options.release) {
+    steps.push([
+      null,
+      [
+        {
+          type: 'releaseVersion',
+          version: {
+            id: WORLD.version,
+            journeyId: WORLD.discharge,
+            number: 1,
+            note: 'Version 1',
+            releasedAt: WORLD.at,
+          },
+        },
+      ],
+    ]);
+    steps.push([
+      WORLD.discharge,
+      [{ type: 'removeElement', elementId: IDS.elements.bookTransport }],
+    ]);
+  }
+  for (const [journeyId, commands] of steps) {
+    const written = store.execute(journeyId, commands as AnyCommand[], SETUP, WORLD.at);
+    if (!written.ok) {
+      throw new Error(`The test workspace failed to build: ${written.error.message}`);
+    }
+  }
+  return store;
+}
+
+/** Inserts a branch on version 1 of "Discharge" by `author`, for the seed-style tests. */
+export function insertedBranch(
+  store: BlueprintStore,
+  fields: {
+    id: Id;
+    author?: Actor;
+    role: string;
+    status: Branch['status'];
+    commands?: Command[];
+    createdAt?: string;
+    stageId?: Id;
+  },
+): Branch {
+  const branch: Branch = {
+    id: fields.id,
+    journeyId: WORLD.discharge,
+    baseVersionId: WORLD.version,
+    author: fields.author ?? WORLD.other,
+    authorRole: fields.role,
+    showName: false,
+    account: {
+      text: `A first-person account from the ${fields.role}.`,
+      ...(fields.stageId === undefined ? {} : { stageId: fields.stageId }),
+    },
+    commands: fields.commands ?? [],
+    status: fields.status,
+    createdAt: fields.createdAt ?? WORLD.at,
+  };
+  const inserted = store.insertBranch(branch);
+  if (!inserted.ok) {
+    throw new Error(`The test branch failed to insert: ${inserted.error.message}`);
+  }
+  return inserted.value;
+}
+
+/** A command that adds an action to a cell of "Discharge", after the elements already there. */
+export function addAction(id: Id, title: string, stageId: Id, laneId: Id, slot: number): Command {
+  return {
+    type: 'addElement',
+    element: { id, stageId, laneId, slot, type: 'action', title, freshness: fixedFreshness },
   };
 }

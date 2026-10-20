@@ -18,9 +18,9 @@ export const modellingGuideResource: ResourceDefinition = {
   description:
     'How journeymapper models a service, written for you: what stages, lanes, elements, links, ' +
     'outcomes, the purpose and hard limits are, which element type and lane kind to use, what ' +
-    "the server rejects, how a suggestion works, the rules for draft commands with every command's " +
-    'fields, a worked example, and how to read and fix an error. Read it before you write ' +
-    'anything with suggest_changes.',
+    'the server rejects, how a suggestion and a branch work, the rules for draft commands with ' +
+    "every command's fields, worked examples, and how to read and fix an error. Read it before " +
+    'you write anything with suggest_changes or record_branch.',
   mimeType: 'text/markdown',
   read: () => MODELLING_GUIDE,
 };

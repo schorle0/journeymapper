@@ -1,5 +1,3 @@
-import type { IncomingMessage } from 'node:http';
-
 import {
   describeCommands,
   emptySnapshot,
@@ -19,11 +17,19 @@ import type {
 } from '@journeymapper/model';
 
 import type { StoreResult } from '../store/index.js';
-import { param, writeResponseOf } from './api.js';
+import {
+  isObject,
+  MAX_CLIENT_LENGTH,
+  own,
+  param,
+  readEmptyBody,
+  requireApp,
+  requireKeys,
+  writeResponseOf,
+} from './api.js';
 import type { ApiRequest, Handler, WriteResponse } from './api.js';
-import { hasBody, readJsonBody } from './body.js';
+import { readJsonBody } from './body.js';
 import { HttpError, sendJson } from './respond.js';
-import { isAppOrigin } from './security.js';
 
 // The suggestion routes (MCP contract 5, B35 to B39). Claude files a suggestion of draft
 // commands through the MCP server; the server resolves them against the journey's draft, writes
@@ -32,8 +38,6 @@ import { isAppOrigin } from './security.js';
 // app's Origin (5.4), and they act as the local user with the server's clock (B21). Every write
 // is announced to the live streams before the answer (5.3).
 
-/** The most characters an assistant's client name may have. */
-export const MAX_CLIENT_LENGTH = 64;
 /** The most characters of the document or account a suggestion came from. */
 export const MAX_SOURCE_TEXT_LENGTH = 200_000;
 /** A new journey's gap threshold: the model's default for `createJourney` (MCP contract 4.2). */
@@ -85,33 +89,6 @@ const FILE_SHAPE =
   'or { "newJourney": { "serviceId": <a service id>, "name": <the new journey\'s name> } }, ' +
   '"commands": [<draft commands>], "sourceText": <optional: the document or account, at most ' +
   '200,000 characters> }.';
-
-type Body = Record<string, unknown>;
-
-function isObject(value: unknown): value is Body {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Throws `400` unless `value` is an object whose keys are all in `allowed`. */
-function requireKeys(
-  value: unknown,
-  allowed: readonly string[],
-  what: string,
-  shape: string,
-): Body {
-  if (!isObject(value)) {
-    throw new HttpError(400, 'BAD_REQUEST', `${what} isn't an object. ${shape}`);
-  }
-  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
-  if (unknown.length > 0) {
-    throw new HttpError(
-      400,
-      'BAD_REQUEST',
-      `${what} has keys the server doesn't use: ${unknown.join(', ')}. ${shape}`,
-    );
-  }
-  return value;
-}
 
 /** The target as sent: an existing journey's draft, or a new journey in a service. */
 type TargetRequest =
@@ -223,21 +200,6 @@ function parseAcceptBody(value: unknown): number[] {
   return body.lines as number[];
 }
 
-/** A reject takes no body; one that is sent must be JSON and exactly `{}`. */
-async function readEmptyBody(req: IncomingMessage): Promise<void> {
-  if (!hasBody(req)) {
-    return;
-  }
-  const body = await readJsonBody(req);
-  if (!isObject(body) || Object.keys(body).length > 0) {
-    throw new HttpError(
-      400,
-      'BAD_REQUEST',
-      'Rejecting a suggestion takes no request body, or an empty one: {}.',
-    );
-  }
-}
-
 /** Reads `status`: one of the four, or missing or empty for every status. Else throws `400`. */
 function statusFilter(query: URLSearchParams): Suggestion['status'] | undefined {
   const raw = query.get('status');
@@ -257,16 +219,12 @@ function statusFilter(query: URLSearchParams): Suggestion['status'] | undefined 
 }
 
 /** Throws `403` unless the request comes from the app (MCP contract 5.4, B39). */
-function requireApp(request: ApiRequest): void {
-  const { port, extraOrigins } = request.context;
-  if (!isAppOrigin(request.req.headers.origin, port, extraOrigins)) {
-    throw new HttpError(
-      403,
-      'FORBIDDEN',
-      `Suggestions are accepted or rejected in the app. Open http://127.0.0.1:${port}/ and use ` +
-        'the Suggestions panel.',
-    );
-  }
+function requireSuggestionsApp(request: ApiRequest): void {
+  requireApp(
+    request,
+    'Suggestions are accepted or rejected in the app. ' +
+      `Open http://127.0.0.1:${request.context.port}/ and use the Suggestions panel.`,
+  );
 }
 
 /** A store rejection: `409` when the suggestion was already decided, else `422`, with the index. */
@@ -276,11 +234,6 @@ function rejection(result: Extract<StoreResult<unknown>, { ok: false }>): HttpEr
 }
 
 // --- Filing ------------------------------------------------------------------------------------
-
-/** An entry of a record, if the record holds it as its own: never one from Object's prototype. */
-function own<T>(record: Readonly<Record<Id, T>>, id: Id): T | undefined {
-  return Object.hasOwn(record, id) ? record[id] : undefined;
-}
 
 /** What a suggestion is resolved against, and what it's filed for (MCP contract 5.2). */
 interface FilingBase {
@@ -441,7 +394,7 @@ const getSuggestion: Handler = (request) => {
 
 /** `POST /api/suggestions/:id/accept` with `{ lines }`: applies those lines as the local user. */
 const acceptSuggestion: Handler = async (request) => {
-  requireApp(request);
+  requireSuggestionsApp(request);
   const lines = parseAcceptBody(await readJsonBody(request.req));
   const { store, live, now } = request.context;
   const result = store.acceptSuggestion(param(request, 'id'), lines, LOCAL_USER, now());
@@ -458,8 +411,8 @@ const acceptSuggestion: Handler = async (request) => {
 
 /** `POST /api/suggestions/:id/reject`, with no body or `{}`: rejects it as the local user. */
 const rejectSuggestion: Handler = async (request) => {
-  requireApp(request);
-  await readEmptyBody(request.req);
+  requireSuggestionsApp(request);
+  await readEmptyBody(request.req, 'Rejecting a suggestion');
   const { store, live, now } = request.context;
   const result = store.rejectSuggestion(param(request, 'id'), LOCAL_USER, now());
   if (!result.ok) {

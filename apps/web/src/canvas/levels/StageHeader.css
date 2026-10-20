@@ -96,3 +96,31 @@
 .jm-stage-header[data-mark='changed'] .jm-stage-header__name {
   margin-right: calc(2 * var(--jm-space-6) + var(--jm-space-2) - var(--jm-space-3));
 }
+
+/* A branch's overlay (BRANCH-CONTRACT 6.4). Removed: faded, the name struck through. The surface
+   is drawn at reduced opacity and a light edge keeps the header's shape; the text stays opaque,
+   in the muted colour, so it keeps 4.5:1 or better (6.2:1 or more). */
+.jm-stage-header[data-mark='removed'] {
+  background: color-mix(in srgb, var(--jm-color-surface-muted) 40%, transparent);
+  box-shadow: inset 0 0 0 1px var(--jm-color-border);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-stage-header[data-mark='removed'] .jm-stage-header__name {
+  text-decoration: line-through;
+}
+
+.jm-stage-header[data-mark='removed'][data-hovered] {
+  box-shadow:
+    inset 0 0 0 1px var(--jm-color-border),
+    0 0 0 4px var(--jm-color-accent);
+}
+
+/* The name leaves room for the tag, "Removed" (64px) or "Moved" (48px), less the 12px padding. */
+.jm-stage-header[data-mark='removed'] .jm-stage-header__name {
+  margin-right: calc(2 * var(--jm-space-6) - var(--jm-space-3));
+}
+
+.jm-stage-header[data-mark='moved'] .jm-stage-header__name {
+  margin-right: calc(var(--jm-space-6) + var(--jm-space-4) - var(--jm-space-3));
+}

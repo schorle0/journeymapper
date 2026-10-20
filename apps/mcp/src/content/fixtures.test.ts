@@ -4,8 +4,10 @@ import {
   checkInvariants,
   createIdFactory,
   describeCommands,
+  diffSnapshots,
   emptySnapshot,
   IdSchema,
+  officialVersion,
   resolveDraft,
 } from '@journeymapper/model';
 import type { Id, JourneySnapshot, ResolveContext } from '@journeymapper/model';
@@ -19,8 +21,10 @@ import { MODELLING_GUIDE } from './guide.js';
 // The sample documents and accounts, and the draft commands a careful model would write for them
 // (MCP-CONTRACT 7.8). Each is checked with `resolveDraft` against the seed's state, as
 // `suggest_changes` would check it, and its summary lines are snapshotted so a reader can see what
-// a person would be asked to accept. The guide's worked example and its error example get the
-// same treatment, so the guide can't show Claude something the server would refuse.
+// a person would be asked to accept. The guide's worked example, its error example and its branch
+// example get the same treatment, so the guide can't show Claude something the server would
+// refuse. The nurse's account is also checked as a branch (BRANCH-CONTRACT 5): draft commands
+// against version 1 of the seed's main journey.
 
 let local: SeededServer;
 
@@ -40,9 +44,13 @@ function wordCount(text: string): number {
   return text.split(/\s+/u).filter((word) => word !== '').length;
 }
 
-/** Fresh ULIDs in a fixed order, so every run resolves to the same ids. */
-function resolveContext(): ResolveContext {
-  let counter = 0;
+/**
+ * Fresh ULIDs in a fixed order, so every run resolves to the same ids. `skip` starts the order
+ * later, for a second resolve on top of a snapshot that an earlier one built, so the two don't
+ * mint the same id.
+ */
+function resolveContext(skip = 0): ResolveContext {
+  let counter = skip;
   const newId = createIdFactory({
     now: () => Date.parse(SEED_NOW),
     random: (count) => {
@@ -71,8 +79,8 @@ function newJourneyBase(serviceId: Id, name: string): JourneySnapshot {
 }
 
 /** `resolveDraft`, failing the test with every issue's message when the commands don't resolve. */
-function resolveOk(base: JourneySnapshot, commands: unknown[]) {
-  const result = resolveDraft(base, commands, resolveContext());
+function resolveOk(base: JourneySnapshot, commands: unknown[], skip = 0) {
+  const result = resolveDraft(base, commands, resolveContext(skip));
   if (!result.ok) {
     throw new Error(result.issues.map((issue) => issue.message).join('\n'));
   }
@@ -242,6 +250,86 @@ describe('the nurse account fixture', () => {
   });
 });
 
+const BranchCallSchema = z.strictObject({
+  journeyId: IdSchema,
+  authorRole: z.string().min(1),
+  commands: z.array(z.unknown()),
+});
+
+/**
+ * Version 1 of a seed journey, the official version (D27 releases it straight from the draft).
+ * Until the seed loader releases it, the draft the seed's commands build is what version 1 holds.
+ */
+function seedVersionOne(journeyId: Id): JourneySnapshot {
+  return officialVersion(local.store.state(), journeyId)?.snapshot ?? seedDraft(journeyId);
+}
+
+describe('the nurse account as a branch', () => {
+  const account = readFixture('account-nurse.md');
+  const call = BranchCallSchema.parse(JSON.parse(readFixture('account-branch-commands.json')));
+
+  it("records on the seed's main journey, for the ward nurse who gave the account", () => {
+    expect(call.journeyId).toBe(local.seed.journeyIds.frailty);
+    expect(call.authorRole).toBe('Ward nurse');
+    expect(account).toContain("I'm a ward nurse");
+  });
+
+  it('resolves against version 1 with no issues, using its real ids and placeholders for new things', () => {
+    expect(call.commands.length).toBeGreaterThanOrEqual(3);
+    expect(call.commands.length).toBeLessThanOrEqual(6);
+
+    const base = seedVersionOne(call.journeyId);
+    const result = resolveDraft(base, call.commands, resolveContext());
+    expect(result.ok).toBe(true);
+    expect('issues' in result).toBe(false);
+    const { after, commands, ids } = resolveOk(base, call.commands);
+
+    expect(checkInvariants(after)).toStrictEqual([]);
+    expect(commands).toHaveLength(call.commands.length);
+    expect(Object.keys(ids)).toStrictEqual(['$last-check']);
+    expect(commands.map((command) => command.type)).toStrictEqual([
+      'addElement',
+      'linkElements',
+      'updateElement',
+      'updateElement',
+      'linkElements',
+    ]);
+  });
+
+  it('holds only differences: one new step, two changed steps, two new links, nothing removed or moved', () => {
+    const base = seedVersionOne(call.journeyId);
+    const { after } = resolveOk(base, call.commands);
+    const diff = diffSnapshots(base, after);
+
+    expect(diff.elements.added.map((element) => element.title)).toStrictEqual([
+      'Do a last check before the decision',
+    ]);
+    expect(diff.elements.changed.map((changed) => changed.after.title).sort()).toStrictEqual([
+      'Call the family',
+      'Hand over to home care',
+    ]);
+    expect(diff.links.added.map((link) => link.kind).sort()).toStrictEqual(['flow', 'handoff']);
+    expect(diff.elements.removed).toStrictEqual([]);
+    expect(diff.elements.moved).toStrictEqual([]);
+    expect(diff.links.removed).toStrictEqual([]);
+    expect(diff.links.changed).toStrictEqual([]);
+    for (const part of [diff.stages, diff.lanes]) {
+      expect(part.added).toStrictEqual([]);
+      expect(part.removed).toStrictEqual([]);
+      expect(part.changed).toStrictEqual([]);
+      expect(part.moved).toStrictEqual([]);
+    }
+  });
+
+  it('has the summary lines the author would see', async () => {
+    const base = seedVersionOne(call.journeyId);
+    const { commands } = resolveOk(base, call.commands);
+    await expect(summaryOf(base, commands)).toMatchFileSnapshot(
+      './__snapshots__/account-branch-summary.txt',
+    );
+  });
+});
+
 /** The first fenced block under a heading of the guide, opened by `opening`. */
 function guideBlock(heading: string, opening: string): string {
   const start = MODELLING_GUIDE.indexOf(`\n${heading}\n`);
@@ -333,5 +421,116 @@ describe("the guide's worked example", () => {
       ...result.issues.map((issue) => issue.message),
     ].join('\n');
     expect(guideBlock('## 13. Reading an error', '```')).toBe(shown);
+  });
+});
+
+/** The branch example's ids start after the ones that built the official version it follows. */
+const AFTER_THE_OFFICIAL_VERSION = 1_000;
+
+const BranchExampleSchema = z.strictObject({
+  branchId: z.string(),
+  commands: z.array(z.unknown()),
+});
+
+/** A stand-in for the id of something in the official version, such as `<id of the stage 'Ask'>`. */
+const STAND_IN = /^<id of the (stage|lane|element) '(.+)'>$/u;
+
+/** `value` with each stand-in replaced by the id of the one thing it names in `official`. */
+function withIdsFrom(official: JourneySnapshot, value: unknown): unknown {
+  if (typeof value === 'string') {
+    const [, kind, name] = STAND_IN.exec(value) ?? [];
+    if (kind === undefined || name === undefined) {
+      return value;
+    }
+    const found =
+      kind === 'stage'
+        ? Object.values(official.stages).filter((stage) => stage.name === name)
+        : kind === 'lane'
+          ? Object.values(official.lanes).filter((lane) => lane.name === name)
+          : Object.values(official.elements).filter((element) => element.title === name);
+    expect(found, value).toHaveLength(1);
+    return found[0]?.id;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => withIdsFrom(official, item));
+  }
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, withIdsFrom(official, item)]),
+    );
+  }
+  return value;
+}
+
+describe("the guide's branch example", () => {
+  const example = BranchExampleSchema.parse(JSON.parse(guideBlock('## Branches', '```json')));
+
+  /**
+   * The official version the example carries on from: the journey that the worked example of
+   * section 12 builds, taken as released.
+   */
+  function officialRepeatPrescription(): JourneySnapshot {
+    const worked = WorkedExampleSchema.parse(
+      JSON.parse(guideBlock('## 12. Worked example', '```json')),
+    );
+    return resolveOk(newJourneyBase(local.seed.serviceId, worked.newJourney.name), worked.commands)
+      .after;
+  }
+
+  /** The example's commands with real ids for its stand-ins. */
+  function exampleCommands(official: JourneySnapshot): unknown[] {
+    const commands = withIdsFrom(official, example.commands);
+    if (!Array.isArray(commands)) {
+      throw new Error('The example has no list of commands.');
+    }
+    return commands;
+  }
+
+  it('is a record_branch call for a pending account: a branchId and the commands', () => {
+    expect(Object.keys(example)).toStrictEqual(['branchId', 'commands']);
+    expect(IdSchema.safeParse(example.branchId).success).toBe(false);
+    expect(example.commands).toHaveLength(6);
+  });
+
+  it('resolves against the official version it carries on from, with no issues', () => {
+    const official = officialRepeatPrescription();
+    const commands = exampleCommands(official);
+    const result = resolveDraft(official, commands, resolveContext(AFTER_THE_OFFICIAL_VERSION));
+    expect(result.ok).toBe(true);
+    expect('issues' in result).toBe(false);
+    const { after, ids } = resolveOk(official, commands, AFTER_THE_OFFICIAL_VERSION);
+
+    expect(checkInvariants(after)).toStrictEqual([]);
+    expect(Object.keys(ids)).toStrictEqual(['$check', '$text']);
+    expect(Object.keys(after.elements)).toHaveLength(Object.keys(official.elements).length + 2);
+    expect(Object.keys(after.links)).toHaveLength(Object.keys(official.links).length + 3);
+  });
+
+  it('holds only differences: two new steps, one changed step, three new links, nothing removed', () => {
+    const official = officialRepeatPrescription();
+    const { after } = resolveOk(official, exampleCommands(official), AFTER_THE_OFFICIAL_VERSION);
+    const diff = diffSnapshots(official, after);
+
+    expect(diff.elements.added.map((element) => element.title).sort()).toStrictEqual([
+      'Check name and date of birth',
+      'Text the person when it is ready',
+    ]);
+    expect(diff.elements.changed.map((changed) => changed.after.title)).toStrictEqual([
+      "Put the order on the dispenser's screen",
+    ]);
+    expect(diff.links.added).toHaveLength(3);
+    expect(diff.elements.removed).toStrictEqual([]);
+    expect(diff.elements.moved).toStrictEqual([]);
+    expect(diff.links.removed).toStrictEqual([]);
+    expect(diff.stages.added).toStrictEqual([]);
+    expect(diff.lanes.added).toStrictEqual([]);
+  });
+
+  it('has the summary lines the author would see', async () => {
+    const official = officialRepeatPrescription();
+    const { commands } = resolveOk(official, exampleCommands(official), AFTER_THE_OFFICIAL_VERSION);
+    await expect(summaryOf(official, commands)).toMatchFileSnapshot(
+      './__snapshots__/guide-branch-example-summary.txt',
+    );
   });
 });

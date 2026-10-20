@@ -11,8 +11,8 @@ import type {
 import type { CSSProperties, ReactNode } from 'react';
 
 import { stageOutcomes } from '../../details';
-import { NO_MARKS, reviewMarkOf } from '../marks';
-import type { CanvasMarks } from '../marks';
+import { isGhost, NO_MARKS, reviewMarkOf } from '../marks';
+import type { CanvasMarks, MarksContext } from '../marks';
 import { Card } from './Card';
 import { Connectors } from './Connectors';
 import { LaneHeader } from './LaneHeader';
@@ -37,11 +37,16 @@ export interface GridLevelProps {
   draggingElementId?: Id | null;
   /** Appended to every DOM id, for the fading layer of a cross-fade. */
   idSuffix?: string;
+  /** Put before every DOM id, so two canvases side by side never share one; none by default. */
+  idPrefix?: string;
   /**
-   * A suggestion's preview marks (MCP contract 8.4), looked up by each card's element, each
-   * header's stage or lane, and each connector's link; none by default.
+   * A suggestion's preview or a branch's overlay marks (MCP contract 8.4, BRANCH-CONTRACT 6.4),
+   * looked up by each card's element, each header's stage or lane, and each connector's link; none
+   * by default.
    */
   marks?: CanvasMarks;
+  /** Whose marks they are, for the words they add to names; a suggestion's by default. */
+  marksContext?: MarksContext;
   /** Nothing in the grid can be changed: the grid says so with `aria-readonly`. */
   readOnly?: boolean;
 }
@@ -101,7 +106,10 @@ function linksToOtherStages(snapshot: JourneySnapshot): Map<Id, number> {
  * event.
  *
  * While a suggestion is previewed, `marks` marks what it adds and changes, and what its hovered
- * line touches, without moving any box.
+ * line touches, without moving any box. A branch's overlay also marks what it removes and moves,
+ * and its ghosts (BRANCH-CONTRACT 6.4). A ghost is never the grid's tab stop, even when it is
+ * selected: the tab stop goes where it would with nothing selected, so the ghost is out of the
+ * tab order while a pointer can still select it.
  */
 export function GridLevel({
   level,
@@ -114,11 +122,14 @@ export function GridLevel({
   dropIndicator = null,
   draggingElementId = null,
   idSuffix = '',
+  idPrefix = '',
   marks: preview = NO_MARKS,
+  marksContext = 'suggestion',
   readOnly = false,
 }: GridLevelProps) {
   const { metrics, bounds } = layout;
-  const tabStop = gridTabStop(layout, selection);
+  const ghostSelected = selection?.kind === 'element' && isGhost(preview, selection.elementId);
+  const tabStop = gridTabStop(layout, ghostSelected ? null : selection);
   const cardsInCell = cardsByCell(layout.cards);
   const cells = cellsByKey(layout.cells);
   const otherStageLinks = level === 1 ? new Map<Id, number>() : linksToOtherStages(snapshot);
@@ -182,8 +193,10 @@ export function GridLevel({
                   tabStop,
                   selection,
                   idSuffix,
+                  idPrefix,
                 )}
                 review={reviewMarkOf(preview, stage.id)}
+                marksContext={marksContext}
               />
             );
           })}
@@ -206,8 +219,10 @@ export function GridLevel({
                   tabStop,
                   selection,
                   idSuffix,
+                  idPrefix,
                 )}
                 review={reviewMarkOf(preview, lane.id)}
+                marksContext={marksContext}
               />
               {layout.stages.map((column) => {
                 const stage = snapshot.stages[column.stageId];
@@ -221,6 +236,7 @@ export function GridLevel({
                   tabStop,
                   selection,
                   idSuffix,
+                  idPrefix,
                 );
                 return (
                   <div
@@ -250,11 +266,13 @@ export function GridLevel({
                             tabStop,
                             selection,
                             idSuffix,
+                            idPrefix,
                           )}
                           dimmed={level === 3 && !box.expanded}
                           dragging={draggingElementId === element.id}
                           expandedBody={box.expanded ? expandedBody : undefined}
                           review={reviewMarkOf(preview, element.id)}
+                          marksContext={marksContext}
                         />
                       );
                     })}
@@ -266,7 +284,13 @@ export function GridLevel({
         })}
       </div>
 
-      <Connectors connectors={connectors} bounds={bounds} idSuffix={idSuffix} marks={preview} />
+      <Connectors
+        connectors={connectors}
+        bounds={bounds}
+        idSuffix={idSuffix}
+        idPrefix={idPrefix}
+        marks={preview}
+      />
 
       {dropIndicator !== null && (
         <div

@@ -1,0 +1,50 @@
+{
+  "journeyId": "01M3TC5H00GGTRT5TN1R9TZ3V5",
+  "authorRole": "Ward nurse",
+  "commands": [
+    {
+      "type": "addElement",
+      "element": {
+        "id": "$last-check",
+        "stageId": "01M3TC5H00RSGY6ZAK64TZC2B9",
+        "laneId": "01M3TC5H00GW2015XE9DHYH6WA",
+        "slot": 0,
+        "type": "action",
+        "title": "Do a last check before the decision",
+        "description": "The ward nurse watches the person walk to the bathroom and takes their observations. If the nurse is not happy, the geriatrician is told and the decision waits.",
+        "ownerRole": "Ward nurse"
+      }
+    },
+    {
+      "type": "linkElements",
+      "link": {
+        "from": "$last-check",
+        "to": "01M3TC5H00C426D3DFJ75VBX7W",
+        "kind": "flow"
+      }
+    },
+    {
+      "type": "updateElement",
+      "elementId": "01M3TC5H00KSBVKXH6WY1PE8HZ",
+      "patch": {
+        "description": "The ward nurse phones the family the afternoon before to give the plan, the date and who to ring.",
+        "ownerRole": "Ward nurse"
+      }
+    },
+    {
+      "type": "updateElement",
+      "elementId": "01M3TC5H00B4P9PWF5550VVGP4",
+      "patch": {
+        "description": "The discharge coordinator passes the plan to the home care agency. On a Friday it falls to the ward nurse, who phones the agency on the Monday morning, so the first visit is that evening."
+      }
+    },
+    {
+      "type": "linkElements",
+      "link": {
+        "from": "01M3TC5H00B4P9PWF5550VVGP4",
+        "to": "01M3TC5H005QPP0Y34H7THQBJB",
+        "kind": "handoff"
+      }
+    }
+  ]
+}

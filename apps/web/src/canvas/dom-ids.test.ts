@@ -1,7 +1,7 @@
 import type { LayoutEntity } from '@journeymapper/model';
 import { describe, expect, it } from 'vitest';
 
-import { entityDomId, sameEntity } from './dom-ids';
+import { arrowheadDomId, entityDomId, prefixedDomId, sameEntity } from './dom-ids';
 
 // One example of every kind, and for each kind the entities that differ from it in exactly one
 // field, so a comparison that forgets a field fails.
@@ -99,5 +99,37 @@ describe('sameEntity', () => {
     const b: LayoutEntity = { kind: 'cell', stageId: 'a', laneId: 'b-c' };
     expect(entityDomId(a)).toBe(entityDomId(b));
     expect(sameEntity(a, b)).toBe(false);
+  });
+});
+
+// Two canvases side by side draw the same entities, so each puts its own prefix before every id
+// (BRANCH-CONTRACT 6.5). With no prefix, the ids are exactly the contract's.
+describe('the canvas prefix', () => {
+  it.each(EXAMPLES)('goes in front of the id for kind $entity.kind', ({ entity, id }) => {
+    expect(entityDomId(entity, '')).toBe(id);
+    expect(entityDomId(entity, 'branch-')).toBe(`branch-${id}`);
+  });
+
+  it('keeps the two panes’ ids apart for the same entity', () => {
+    const entity: LayoutEntity = { kind: 'element', elementId: 'e1' };
+    expect(entityDomId(entity, 'official-')).not.toBe(entityDomId(entity, 'branch-'));
+  });
+
+  it('goes in front of any other id the canvas writes', () => {
+    expect(prefixedDomId('', 'help')).toBe('help');
+    expect(prefixedDomId('official-', 'help')).toBe('official-help');
+  });
+});
+
+describe('arrowheadDomId', () => {
+  it('names the grey and the accent arrowheads as before with no prefix or suffix', () => {
+    expect(arrowheadDomId(false)).toBe('jm-connector-arrow');
+    expect(arrowheadDomId(true)).toBe('jm-connector-arrow-accent');
+    expect(arrowheadDomId(true, '', '-out')).toBe('jm-connector-arrow-accent-out');
+  });
+
+  it('puts the prefix in front and the layer’s suffix after', () => {
+    expect(arrowheadDomId(false, 'branch-', '-out')).toBe('branch-jm-connector-arrow-out');
+    expect(arrowheadDomId(true, 'official-')).toBe('official-jm-connector-arrow-accent');
   });
 });

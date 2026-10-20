@@ -14,15 +14,18 @@ import { z } from 'zod';
 import { mapDocumentPrompt } from '../prompts/map-document.js';
 import { structureAccountPrompt } from '../prompts/structure-account.js';
 import { MODELLING_GUIDE } from './guide.js';
-import { fenced, promptMessages, SHARED_RULES } from './rules.js';
+import { BRANCH_RULES, fenced, promptMessages, SHARED_RULES } from './rules.js';
 import { CONTENT_VERSIONS } from './versions.js';
 import type { ContentName } from './versions.js';
 import { fakeApi, SEED_NOW } from '../testing.js';
 
 // The hashes and snapshots of the texts that travel with the server (MCP-CONTRACT 7.8, B43): the
-// guide and the two prompts as rendered for the fixture arguments. A text that changes without a
-// new version fails the hash test with a message that says what to do. The command table in the
-// guide is checked against the model's draft schemas, so it can't drift.
+// guide and the two prompts as rendered for the fixture arguments. A prompt's hash covers the
+// text the prompt owns, its instructions and the line or fence after the guide, and not the guide
+// it embeds: the guide has its own version and hash, so a new guide version doesn't change the
+// version of a prompt whose own text is the same. A text that changes without a new version
+// fails the hash test with a message that says what to do. The command table in the guide is
+// checked against the model's draft schemas, so it can't drift.
 
 // --- Fixtures and rendering --------------------------------------------------------------------
 
@@ -32,36 +35,87 @@ function readFixture(name: string): string {
 
 const ctx = { api: fakeApi(), now: () => SEED_NOW, client: () => 'claude-code' };
 
-/** The rendered message of each prompt for the fixture arguments (the contract's 7.8). */
-async function renderFixturePrompt(name: 'map_document' | 'structure_account') {
-  return name === 'map_document'
-    ? await mapDocumentPrompt.render({ document: readFixture('discharge-document.md') }, ctx)
-    : await structureAccountPrompt.render(
+/** The seed's main journey, which some renderings of `structure_account` name. */
+const JOURNEY_ID = '01M3TC5H00GGTRT5TN1R9TZ3V5';
+
+/**
+ * The ways `structure_account` is rendered for the hashes. Together they print every clause of
+ * its instructions: with the nurse's account and with none, with and without a role, and with
+ * and without a journey id. Three are also snapshotted: `account` (the nurse's account with a
+ * role), `pending` (no arguments) and `pending-journey` (a journey id only).
+ */
+type StructureAccountMode =
+  'account' | 'account-journey' | 'pending' | 'pending-role' | 'pending-journey';
+
+const STRUCTURE_ACCOUNT_MODES: readonly StructureAccountMode[] = [
+  'account',
+  'account-journey',
+  'pending',
+  'pending-role',
+  'pending-journey',
+];
+
+async function renderStructureAccount(mode: StructureAccountMode): Promise<GetPromptResult> {
+  switch (mode) {
+    case 'account':
+      return await structureAccountPrompt.render(
         { account: readFixture('account-nurse.md'), role: 'Ward nurse' },
         ctx,
       );
+    case 'account-journey':
+      return await structureAccountPrompt.render(
+        { account: readFixture('account-nurse.md'), journeyId: JOURNEY_ID },
+        ctx,
+      );
+    case 'pending':
+      return await structureAccountPrompt.render({}, ctx);
+    case 'pending-role':
+      return await structureAccountPrompt.render({ role: 'Ward nurse' }, ctx);
+    case 'pending-journey':
+      return await structureAccountPrompt.render({ journeyId: JOURNEY_ID }, ctx);
+  }
 }
 
-/** The text of every message of a rendered prompt, joined with a blank line. */
-function renderedText(result: GetPromptResult): string {
+/** `map_document` rendered for its fixture argument (the contract's 7.8). */
+async function renderMapDocument(): Promise<GetPromptResult> {
+  return await mapDocumentPrompt.render({ document: readFixture('discharge-document.md') }, ctx);
+}
+
+/**
+ * The text a prompt owns: the text messages of a rendered prompt, joined with a blank line. The
+ * embedded guide is left out, because it has its own version and hash.
+ */
+function ownText(result: GetPromptResult): string {
   return result.messages
-    .map(({ content }) => {
+    .flatMap(({ content }) => {
       if (content.type === 'text') {
-        return content.text;
+        return [content.text];
       }
-      if (content.type === 'resource' && 'text' in content.resource) {
-        return content.resource.text;
+      if (content.type === 'resource') {
+        return [];
       }
       throw new Error(`A message holds ${content.type} content, which has no text.`);
     })
     .join('\n\n');
 }
 
-/** The current text of each versioned text: the guide, or a prompt rendered for the fixtures. */
+/**
+ * The current text of each versioned text: the guide, `map_document` rendered for its fixture, or
+ * `structure_account` rendered in each of its modes, because each mode has its own instructions.
+ */
 async function currentText(name: ContentName): Promise<string> {
-  return name === 'guide/modelling'
-    ? MODELLING_GUIDE
-    : renderedText(await renderFixturePrompt(name));
+  switch (name) {
+    case 'guide/modelling':
+      return MODELLING_GUIDE;
+    case 'map_document':
+      return ownText(await renderMapDocument());
+    case 'structure_account': {
+      const texts = await Promise.all(
+        STRUCTURE_ACCOUNT_MODES.map(async (mode) => ownText(await renderStructureAccount(mode))),
+      );
+      return texts.join('\n\n');
+    }
+  }
 }
 
 // --- Hashes ------------------------------------------------------------------------------------
@@ -152,26 +206,41 @@ describe('content hashes', () => {
       { version: CONTENT_VERSIONS['guide/modelling'] + 1, text },
       recorded['guide/modelling'],
     );
+    const next = CONTENT_VERSIONS['guide/modelling'] + 1;
     expect(problem).toBe(
-      `The version of guide/modelling is now 2, but fixtures/content-hashes.json records version 1. Record version 2 and the hash ${sha256Of(text)} there.`,
+      `The version of guide/modelling is now ${next}, but fixtures/content-hashes.json records version ${recorded['guide/modelling'].version}. Record version ${next} and the hash ${sha256Of(text)} there.`,
     );
   });
 
   it('passes once the new version and hash are recorded', async () => {
     const text = `${await currentText('guide/modelling')} (changed)`;
+    const next = CONTENT_VERSIONS['guide/modelling'] + 1;
     expect(
-      hashProblem('guide/modelling', { version: 2, text }, { version: 2, sha256: sha256Of(text) }),
+      hashProblem(
+        'guide/modelling',
+        { version: next, text },
+        { version: next, sha256: sha256Of(text) },
+      ),
     ).toBeUndefined();
   });
 
-  it('hashes the rendered text of a prompt: its three messages joined with a blank line', async () => {
-    const result = await renderFixturePrompt('map_document');
+  it('hashes the text a prompt owns: its instructions and its fenced text, not the guide it embeds', async () => {
+    const result = await renderMapDocument();
     expect(result.messages).toHaveLength(3);
-    const [rules, guide, document] = result.messages.map(({ content }) =>
-      renderedText({ messages: [{ role: 'user', content }] }),
+    const [rules, guide, document] = result.messages.map(({ content }) => content);
+    if (rules?.type !== 'text' || guide?.type !== 'resource' || document?.type !== 'text') {
+      throw new Error('Expected a text message, a resource, then a text message.');
+    }
+    expect('text' in guide.resource ? guide.resource.text : undefined).toBe(MODELLING_GUIDE);
+    expect(await currentText('map_document')).toBe(`${rules.text}\n\n${document.text}`);
+  });
+
+  it('hashes structure_account in each of its modes, so no mode can change without a new version', async () => {
+    const texts = await Promise.all(
+      STRUCTURE_ACCOUNT_MODES.map(async (mode) => ownText(await renderStructureAccount(mode))),
     );
-    expect(await currentText('map_document')).toBe(`${rules}\n\n${guide}\n\n${document}`);
-    expect(guide).toBe(MODELLING_GUIDE);
+    expect(new Set(texts).size).toBe(STRUCTURE_ACCOUNT_MODES.length);
+    expect(await currentText('structure_account')).toBe(texts.join('\n\n'));
   });
 });
 
@@ -208,14 +277,28 @@ describe('snapshots', () => {
   });
 
   it('keeps map_document as rendered for the discharge document', async () => {
-    const result = await renderFixturePrompt('map_document');
+    const result = await renderMapDocument();
     await expect(describeMessages(result)).toMatchFileSnapshot('./__snapshots__/map_document.md');
   });
 
   it('keeps structure_account as rendered for the nurse account and the role Ward nurse', async () => {
-    const result = await renderFixturePrompt('structure_account');
+    const result = await renderStructureAccount('account');
     await expect(describeMessages(result)).toMatchFileSnapshot(
       './__snapshots__/structure_account.md',
+    );
+  });
+
+  it('keeps structure_account as rendered with no arguments, for the pending accounts', async () => {
+    const result = await renderStructureAccount('pending');
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/structure_account-pending.md',
+    );
+  });
+
+  it('keeps structure_account as rendered with only a journey id', async () => {
+    const result = await renderStructureAccount('pending-journey');
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/structure_account-journey.md',
     );
   });
 });
@@ -266,6 +349,35 @@ describe('promptMessages', () => {
     expect(tellPerson).toContain('how many lines');
     expect(tellPerson).toContain('review link');
   });
+
+  it('states the rules of structure_account v2: the official version, differences only, one record_branch call', () => {
+    expect(BRANCH_RULES).toHaveLength(8);
+    const [guideRule, official, differences, structure, owners, agents, oneCall, tellPerson] =
+      BRANCH_RULES;
+    expect(guideRule).toContain('Read the modelling guide');
+    expect(guideRule).toContain('its section "Branches" says how `record_branch` works');
+    expect(official).toContain('`get_blueprint_context`');
+    expect(official).toContain('`version` "official"');
+    expect(official).toContain('`depth` 2');
+    expect(official).toContain('not its draft');
+    expect(differences).toContain('Model only the differences the account describes');
+    expect(differences).toContain('keep everything else as it is');
+    expect(differences).toContain("Don't invent steps, roles, numbers or evidence");
+    expect(structure).toContain('person, frontstage, backstage, support, data, agent');
+    expect(structure).not.toContain('usually 3 to 7');
+    expect(owners).toContain('owner role');
+    expect(owners).toContain('`handoff` links');
+    expect(agents).toContain('`agentTask` goes only in an agent lane');
+    expect(oneCall).toContain('placeholders');
+    expect(oneCall).toContain('one `record_branch` call for each account');
+    expect(oneCall).toContain('fix every one and send the whole branch again');
+    expect(oneCall).toContain('Nothing was recorded');
+    expect(tellPerson).toContain('review link');
+    expect(tellPerson).toContain('saves or shares it there, and that you cannot do either');
+    for (const rule of BRANCH_RULES) {
+      expect(rule).not.toContain('suggest_changes');
+    }
+  });
 });
 
 // --- The guide ---------------------------------------------------------------------------------
@@ -288,6 +400,10 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
   ['every command with its fields', '## 11. All 30 commands'],
   ['the worked example', '## 12. Worked example'],
   ['how to read and fix an error', '## 13. Reading an error'],
+  [
+    'branches (what one is, how record_branch differs from suggest_changes, a worked call)',
+    '## Branches',
+  ],
 ];
 
 interface JsonObjectSchema {
@@ -330,9 +446,9 @@ function commandRows(): Map<string, string> {
 
 describe('the modelling guide', () => {
   it('has the version in its heading', () => {
-    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v1)\n')).toBe(true);
+    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v2)\n')).toBe(true);
     expect(`Modelling guide (v${CONTENT_VERSIONS['guide/modelling']})`).toBe(
-      'Modelling guide (v1)',
+      'Modelling guide (v2)',
     );
   });
 
@@ -348,6 +464,8 @@ describe('the modelling guide', () => {
       'lint_blueprint',
       'list_suggestions',
       'suggest_changes',
+      'list_pending_accounts',
+      'record_branch',
     ]) {
       expect(MODELLING_GUIDE).toContain(`\`${tool}\``);
     }
@@ -397,5 +515,58 @@ describe('the modelling guide', () => {
     ]) {
       expect(MODELLING_GUIDE, phrase).toContain(phrase);
     }
+  });
+
+  describe('the Branches section', () => {
+    const start = MODELLING_GUIDE.indexOf('\n## Branches\n');
+    const branches = MODELLING_GUIDE.slice(start);
+
+    it('is the last section of the guide, after the numbered ones', () => {
+      expect(start).toBeGreaterThan(MODELLING_GUIDE.indexOf('\n## 13. Reading an error\n'));
+      expect(branches.match(/^## /gmu)).toStrictEqual(['## ']);
+    });
+
+    it('says what a branch is: a base version plus commands, private until the author shares it', () => {
+      expect(branches).toContain('a base version');
+      expect(branches).toContain('a list of commands');
+      expect(branches).toContain('always the base version with the commands applied in order');
+      expect(branches).toContain('private to its author until they share it');
+      expect(branches).toContain("shows the author's role and never their name");
+    });
+
+    it('gives each status in words', () => {
+      for (const status of ['pending', 'draft', 'private', 'shared']) {
+        expect(branches, status).toContain(`- \`${status}\`: `);
+      }
+      expect(branches).toContain('`proposed`, `merged` and `declined`');
+      expect(branches).toContain('A branch in any other status answers `WRONG_STATUS`');
+    });
+
+    it('says how record_branch differs from suggest_changes', () => {
+      expect(branches).toContain('**How `record_branch` differs from `suggest_changes`.**');
+      expect(branches).toContain("A suggestion is checked against the journey's draft");
+      expect(branches).toContain(
+        'A branch is checked against its base version, the official version',
+      );
+      expect(branches).toContain('`version: "official"`');
+      expect(branches).toContain('Nobody accepts a branch into the draft');
+    });
+
+    it('names the tools and what the author does in My step', () => {
+      for (const phrase of [
+        '`list_pending_accounts`',
+        '`get_blueprint_context` with `version: "official"`',
+        '`NO_VERSION`',
+        '`record_branch`',
+        '`branchId`',
+        '`journeyId`, `authorRole` and `account: { text }`',
+        '`reviewUrl`',
+        '`INVALID_BRANCH`',
+        'The branch has N problems, so nothing was recorded. Fix them and send it again.',
+        'the author saves it privately or shares it in My step',
+      ]) {
+        expect(branches, phrase).toContain(phrase);
+      }
+    });
   });
 });

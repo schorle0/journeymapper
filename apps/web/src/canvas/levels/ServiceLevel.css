@@ -122,3 +122,29 @@
 .jm-service-row[data-mark='changed'] .jm-service-name__title {
   margin-right: calc(2 * var(--jm-space-6) + var(--jm-space-2) - var(--jm-space-3));
 }
+
+/* A branch's overlay (BRANCH-CONTRACT 6.4). Removed: the row's surface and edge fade, and the name
+   block's text turns muted, the journey's name struck through. The text stays opaque, so it keeps
+   4.5:1 or better on the faded surface. */
+.jm-service-row[data-mark='removed'] {
+  background: color-mix(in srgb, var(--jm-color-surface) 50%, transparent);
+}
+
+.jm-service-row[data-mark='removed']::after {
+  box-shadow: inset 0 0 0 1px var(--jm-color-border);
+}
+
+.jm-service-row[data-mark='removed'] .jm-service-name {
+  color: var(--jm-color-text-muted);
+}
+
+/* The journey's name also leaves room for the tag, "Removed" (64px) or "Moved" (48px), less the
+   block's 12px padding. */
+.jm-service-row[data-mark='removed'] .jm-service-name__title {
+  margin-right: calc(2 * var(--jm-space-6) - var(--jm-space-3));
+  text-decoration: line-through;
+}
+
+.jm-service-row[data-mark='moved'] .jm-service-name__title {
+  margin-right: calc(var(--jm-space-6) + var(--jm-space-4) - var(--jm-space-3));
+}

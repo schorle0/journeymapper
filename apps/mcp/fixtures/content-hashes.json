@@ -1,14 +1,14 @@
 {
   "map_document": {
     "version": 1,
-    "sha256": "fe0fbbe7662f9e9d4762342fbd94ccb41706e91360380685413fbbfd24eadcec"
+    "sha256": "8980c708aed9f9b35487d6eeedb2ba52e51d1f535eeb1167cf924e7427a9d663"
   },
   "structure_account": {
-    "version": 1,
-    "sha256": "1ccaa871b0ae5ed1937f41a01ae262d766d1f8cb14a8956ee8977afa48f86673"
+    "version": 2,
+    "sha256": "283ea0a87dd4c0c8f02da1eb499b70c3afe50d09db856e29cb755e773c41fff4"
   },
   "guide/modelling": {
-    "version": 1,
-    "sha256": "781befe9624956c3d118a5d40723472fa00442983af1133082a9becf2312cbb8"
+    "version": 2,
+    "sha256": "8f59dbdabb7b490553e98f96d1077f20f71e9b01e0055c19de0e85733dbbf2fd"
   }
 }

@@ -17,6 +17,7 @@ import type { MockInstance } from 'vitest';
 import { stageOutcomes } from '../../details';
 import { SEED_NOW, seedWorkspace } from '../../test/seed-state';
 import { entityDomId } from '../dom-ids';
+import type { CanvasMarks, MarksContext } from '../marks';
 import { GridLevel } from './GridLevel';
 import type { GridLevelProps } from './GridLevel';
 
@@ -1028,6 +1029,65 @@ describe('GridLevel idSuffix', () => {
   });
 });
 
+// Two canvases side by side each put their own prefix before every id (BRANCH-CONTRACT 6.5).
+describe('GridLevel idPrefix', () => {
+  it.each([1, 2, 3] as const)(
+    'puts the prefix before every id at level %i, markers and their references included',
+    (level) => {
+      const props = propsFor(level, { idPrefix: 'branch-' });
+      const { container } = render(<GridLevel {...props} />);
+
+      const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+      expect(ids.length).toBeGreaterThan(0);
+      for (const id of ids) {
+        expect(id.startsWith('branch-jm-')).toBe(true);
+      }
+      expect(ids).toContain('branch-jm-connector-arrow');
+      expect(ids).toContain(`branch-jm-stage-${accessCare.id}`);
+      expect(ids).toContain(`branch-jm-element-${urgent.id}`);
+      for (const path of container.querySelectorAll('path.jm-connector')) {
+        expect(path).toHaveAttribute('marker-end', 'url(#branch-jm-connector-arrow)');
+      }
+    },
+  );
+
+  it('prefixes the accent arrowhead and its references too, with a layer’s suffix after', () => {
+    const props = propsFor(1, {
+      idPrefix: 'official-',
+      idSuffix: '-out',
+      marks: { added: new Set(Object.keys(draft.links)), changed: new Set(), hovered: new Set() },
+    });
+    const { container } = render(<GridLevel {...props} />);
+
+    expect(container.querySelector('#official-jm-connector-arrow-accent-out')).not.toBeNull();
+    for (const path of container.querySelectorAll('path.jm-connector')) {
+      expect(path).toHaveAttribute('marker-end', 'url(#official-jm-connector-arrow-accent-out)');
+    }
+  });
+
+  it('keeps two canvases of the same journey apart', () => {
+    const { container } = render(
+      <>
+        <GridLevel {...propsFor(1, { idPrefix: 'official-' })} />
+        <GridLevel {...propsFor(1, { idPrefix: 'branch-' })} />
+      </>,
+    );
+
+    const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('has no prefix by default, so the ids are the contract’s', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+    expect(document.getElementById(`jm-stage-${accessCare.id}`)).not.toBeNull();
+    expect(document.getElementById(`jm-element-${urgent.id}`)).not.toBeNull();
+    expect(document.getElementById('jm-connector-arrow')).not.toBeNull();
+    for (const item of container.querySelectorAll('[id]')) {
+      expect(item.id.startsWith('jm-')).toBe(true);
+    }
+  });
+});
+
 describe('GridLevel with a journey that has nothing in it', () => {
   const nothing = emptySnapshot(draft.journey);
   const stagesOnly: JourneySnapshot = {
@@ -1335,5 +1395,364 @@ describe('GridLevel read-only', () => {
 
     rerender(<GridLevel {...propsFor(1)} />);
     expect(screen.getByRole('grid')).not.toHaveAttribute('aria-readonly');
+  });
+});
+
+// A branch's overlay (BRANCH-CONTRACT 2.5 and 6.4), drawn on a display built by hand: "Take the
+// first call" has moved from the frontstage to the person's lane, after "Ask for help", and its
+// ghost stands where it was. The overlay's own marks are removed, moved and ghost; added and
+// changed read in the branch's words when the context says so.
+describe('GridLevel overlay marks', () => {
+  const askForHelp = elementTitled('Ask for help');
+  const firstCall = elementTitled('Take the first call');
+  const person = laneNamed('Person');
+  const frontstage = laneNamed('Frontstage');
+  const support = laneNamed('Support');
+  const dataLane = laneNamed('Data');
+  const GHOST: Id = '0000000000GHST0000000000G1';
+
+  function linkBetween(from: Element, to: Element): Id {
+    const found = Object.values(draft.links).find(
+      (link) => link.from === from.id && link.to === to.id,
+    );
+    if (found === undefined) throw new Error(`Expected a link from ${from.title} to ${to.title}.`);
+    return found.id;
+  }
+  // Links inside Access care, so every level from 1 to 3 draws them.
+  const removedLink = linkBetween(urgent, stale);
+  const addedLink = linkBetween(firstCall, draftSummary);
+  const changedLink = linkBetween(draftSummary, urgent);
+
+  const display: JourneySnapshot = {
+    ...draft,
+    elements: {
+      ...draft.elements,
+      [firstCall.id]: { ...firstCall, laneId: person.id, slot: 1 },
+      [GHOST]: {
+        id: GHOST,
+        stageId: accessCare.id,
+        laneId: frontstage.id,
+        slot: 0,
+        type: firstCall.type,
+        title: firstCall.title,
+        freshness: firstCall.freshness,
+      },
+    },
+  };
+
+  const overlay: CanvasMarks = {
+    added: new Set([draftSummary.id, addedLink]),
+    changed: new Set([urgent.id, changedLink]),
+    hovered: new Set(),
+    removed: new Set([stale.id, support.id, removedLink]),
+    moved: new Set([firstCall.id, dataLane.id]),
+    ghosts: new Map([[GHOST, firstCall.id]]),
+  };
+
+  const ADDED: Record<MarksContext, string> = {
+    suggestion: ', suggested',
+    branch: ', added in this branch',
+  };
+  const CHANGED: Record<MarksContext, string> = {
+    suggestion: ', changed by the suggestion',
+    branch: ', changed in this branch',
+  };
+  const LEVELS_AND_CONTEXTS = [
+    [1, 'suggestion'],
+    [1, 'branch'],
+    [2, 'suggestion'],
+    [2, 'branch'],
+    [3, 'suggestion'],
+    [3, 'branch'],
+  ] as const;
+
+  function overlayProps(
+    level: 1 | 2 | 3,
+    overrides: Partial<GridLevelProps> = {},
+    marks: CanvasMarks = overlay,
+  ): GridLevelProps {
+    return propsFor(level, { marks, ...overrides }, display);
+  }
+  const card = (id: Id): HTMLElement => byEntity({ kind: 'element', elementId: id });
+  const stageHeader = (): HTMLElement => byEntity({ kind: 'stage', stageId: accessCare.id });
+  const laneHeader = (lane: Lane): HTMLElement => byEntity({ kind: 'lane', laneId: lane.id });
+  const tagOf = (item: HTMLElement): HTMLElement | null =>
+    item.querySelector<HTMLElement>(':scope > .jm-review-tag');
+  const wordOf = (item: HTMLElement): string | null | undefined =>
+    tagOf(item)?.querySelector('.jm-review-tag__word')?.getAttribute('data-word');
+  const pathOf = (
+    container: HTMLElement,
+    props: GridLevelProps,
+    linkId: Id,
+  ): SVGElement | undefined =>
+    container.querySelectorAll<SVGElement>('path.jm-connector')[
+      props.connectors.findIndex((connector) => connector.linkId === linkId)
+    ];
+
+  describe.each([1, 2, 3] as const)('at level %i', (level) => {
+    it('marks each card with its mark and its tag', () => {
+      render(<GridLevel {...overlayProps(level)} />);
+
+      const expected: [Id, string, string][] = [
+        [stale.id, 'removed', 'Removed'],
+        [firstCall.id, 'moved', 'Moved'],
+        [GHOST, 'ghost', 'Was here'],
+        [draftSummary.id, 'added', 'New'],
+        [urgent.id, 'changed', 'Changed'],
+      ];
+      for (const [id, mark, word] of expected) {
+        expect(card(id)).toHaveAttribute('data-mark', mark);
+        expect(tagOf(card(id))).toHaveClass(`jm-review-tag--${mark}`);
+        expect(tagOf(card(id))).toHaveAttribute('aria-hidden', 'true');
+        expect(wordOf(card(id))).toBe(word);
+      }
+      expect(card(askForHelp.id)).not.toHaveAttribute('data-mark');
+      expect(tagOf(card(askForHelp.id))).toBeNull();
+    });
+
+    it('marks removed and moved stage headers', () => {
+      const removed = render(
+        <GridLevel
+          {...overlayProps(level, {}, { ...overlay, removed: new Set([accessCare.id]) })}
+        />,
+      );
+      expect(stageHeader()).toHaveAttribute('data-mark', 'removed');
+      expect(stageHeader()).toHaveAccessibleName('Access care, removed');
+      expect(wordOf(stageHeader())).toBe('Removed');
+      removed.unmount();
+
+      render(
+        <GridLevel {...overlayProps(level, {}, { ...overlay, moved: new Set([accessCare.id]) })} />,
+      );
+      expect(stageHeader()).toHaveAttribute('data-mark', 'moved');
+      expect(stageHeader()).toHaveAccessibleName('Access care, moved');
+      expect(wordOf(stageHeader())).toBe('Moved');
+    });
+
+    it('marks removed and moved lane headers', () => {
+      render(<GridLevel {...overlayProps(level)} />);
+
+      expect(laneHeader(support)).toHaveAttribute('data-mark', 'removed');
+      expect(laneHeader(support)).toHaveAccessibleName('Support, removed');
+      expect(wordOf(laneHeader(support))).toBe('Removed');
+      expect(laneHeader(dataLane)).toHaveAttribute('data-mark', 'moved');
+      expect(laneHeader(dataLane)).toHaveAccessibleName('Data, moved');
+      expect(wordOf(laneHeader(dataLane))).toBe('Moved');
+      expect(laneHeader(person)).not.toHaveAttribute('data-mark');
+    });
+
+    it('draws a removed link marked, with the grey arrowhead, and an added one in the accent', () => {
+      const props = overlayProps(level);
+      const { container } = render(<GridLevel {...props} />);
+
+      const removed = pathOf(container, props, removedLink);
+      expect(removed).toHaveAttribute('data-mark', 'removed');
+      expect(removed).toHaveAttribute('marker-end', 'url(#jm-connector-arrow)');
+      const added = pathOf(container, props, addedLink);
+      expect(added).toHaveAttribute('data-mark', 'added');
+      expect(added).toHaveAttribute('marker-end', 'url(#jm-connector-arrow-accent)');
+      const changed = pathOf(container, props, changedLink);
+      expect(changed).toHaveAttribute('data-mark', 'changed');
+      expect(changed).toHaveAttribute('marker-end', 'url(#jm-connector-arrow)');
+    });
+
+    it('keeps the ghost out of the tab order, even when it is selected', () => {
+      const ghost: LayoutEntity = { kind: 'element', elementId: GHOST };
+      const { container, rerender } = render(<GridLevel {...overlayProps(level)} />);
+      expect(card(GHOST)).toHaveAttribute('tabindex', '-1');
+
+      rerender(<GridLevel {...overlayProps(level, { selection: ghost })} />);
+      // Selected, and marked so, but the tab stop goes where it goes with nothing selected.
+      expect(card(GHOST)).toHaveAttribute('aria-current', 'true');
+      expect(card(GHOST)).toHaveClass('jm-selected');
+      expect(card(GHOST)).toHaveAttribute('tabindex', '-1');
+      const firstStage = layoutFor(level, display).stages[0]?.stageId ?? '';
+      expect(tabStops(container)).toStrictEqual([byEntity({ kind: 'stage', stageId: firstStage })]);
+
+      // The moved element itself is an ordinary item: selected, it is the tab stop.
+      rerender(
+        <GridLevel
+          {...overlayProps(level, { selection: { kind: 'element', elementId: firstCall.id } })}
+        />,
+      );
+      expect(tabStops(container)).toStrictEqual([card(firstCall.id)]);
+    });
+
+    it('shows the ghost’s title alone', () => {
+      render(<GridLevel {...overlayProps(level)} />);
+
+      expect(card(GHOST)).toHaveTextContent(/^Take the first call(, moved from here)?$/);
+      expect(card(GHOST)).not.toHaveTextContent('Touchpoint');
+      expect(card(GHOST)).not.toHaveTextContent('Care navigator');
+      expect(card(GHOST)).not.toHaveTextContent(/Verified/);
+      expect(card(GHOST)).not.toHaveClass('jm-card--stale');
+    });
+  });
+
+  describe.each(LEVELS_AND_CONTEXTS)('names at level %i for a %s', (level, context) => {
+    it('ends each card’s name with its mark’s words', () => {
+      render(<GridLevel {...overlayProps(level, { marksContext: context })} />);
+
+      // A ghost is named for its title and the place, in either context.
+      expect(card(GHOST)).toHaveAccessibleName('Take the first call, moved from here');
+      if (level === 1) {
+        expect(card(stale.id)).toHaveAccessibleName(
+          'Action: Book transport to the clinic, not verified for 90 days, removed',
+        );
+        expect(card(firstCall.id)).toHaveAccessibleName('Touchpoint: Take the first call, moved');
+        expect(card(draftSummary.id)).toHaveAccessibleName(
+          `Agent task: Draft the call summary${ADDED[context]}`,
+        );
+        expect(card(urgent.id)).toHaveAccessibleName(
+          `Decision: Decide how urgent it is${CHANGED[context]}`,
+        );
+        expect(card(askForHelp.id)).toHaveAccessibleName('Action: Ask for help');
+        return;
+      }
+      // Levels 2 and 3: named by content, the title first and the mark last.
+      expect(card(stale.id)).toHaveAccessibleName(
+        /^Book transport to the clinic.*Not verified for 90 days, removed$/,
+      );
+      expect(card(firstCall.id)).toHaveAccessibleName(/^Take the first call.*, moved$/);
+      expect(card(draftSummary.id)).toHaveAccessibleName(
+        new RegExp(`^Draft the call summary.*${ADDED[context]}$`),
+      );
+      expect(card(askForHelp.id)).not.toHaveAccessibleName(/(suggested|branch|removed|moved)/);
+      expect(within(card(GHOST)).getByText(', moved from here')).toHaveClass('jm-visually-hidden');
+      // The expanded card at level 3 is a group named by its label.
+      expect(card(urgent.id)).toHaveAccessibleName(
+        level === 3
+          ? `Decision: Decide how urgent it is${CHANGED[context]}`
+          : new RegExp(`^Decide how urgent it is.*${CHANGED[context]}$`),
+      );
+    });
+
+    it('ends added and changed headers’ names with the context’s words', () => {
+      const marks: CanvasMarks = {
+        ...overlay,
+        added: new Set([person.id]),
+        changed: new Set([frontstage.id, accessCare.id]),
+      };
+      render(<GridLevel {...overlayProps(level, { marksContext: context }, marks)} />);
+
+      expect(laneHeader(person)).toHaveAccessibleName(`Person${ADDED[context]}`);
+      expect(laneHeader(frontstage)).toHaveAccessibleName(`Frontstage${CHANGED[context]}`);
+      expect(stageHeader()).toHaveAccessibleName(`Access care${CHANGED[context]}`);
+      // Removed and moved read the same in both.
+      expect(laneHeader(support)).toHaveAccessibleName('Support, removed');
+      expect(laneHeader(dataLane)).toHaveAccessibleName('Data, moved');
+    });
+  });
+
+  it('names an expanded ghost at level 3 for its title and the place', () => {
+    const layout = layoutGrid(display, {
+      metrics: LEVEL_METRICS[3],
+      stageIds: [accessCare.id],
+      expandedElementId: GHOST,
+    });
+    render(
+      <GridLevel
+        {...overlayProps(3, {
+          layout,
+          connectors: routeConnectors(layout, Object.values(display.links)),
+          expandedBody: <p>Body</p>,
+          marksContext: 'branch',
+        })}
+      />,
+    );
+
+    expect(card(GHOST)).toHaveAttribute('role', 'group');
+    expect(card(GHOST)).toHaveAttribute('data-mark', 'ghost');
+    expect(card(GHOST)).toHaveAttribute('tabindex', '-1');
+    expect(card(GHOST)).toHaveAccessibleName('Take the first call, moved from here');
+    expect(wordOf(card(GHOST))).toBe('Was here');
+    expect(card(GHOST).querySelector('.jm-card__header')).toHaveTextContent(
+      /^Take the first call$/,
+    );
+  });
+
+  it('keeps an expanded ghost’s body out of the tab order too, and no other card’s', () => {
+    const ghostLayout = layoutGrid(display, {
+      metrics: LEVEL_METRICS[3],
+      stageIds: [accessCare.id],
+      expandedElementId: GHOST,
+    });
+    const { rerender } = render(
+      <GridLevel
+        {...overlayProps(3, {
+          layout: ghostLayout,
+          connectors: routeConnectors(ghostLayout, Object.values(display.links)),
+          expandedBody: <p>Body</p>,
+          selection: { kind: 'element', elementId: GHOST },
+        })}
+      />,
+    );
+    const body = within(card(GHOST)).getByRole('region', {
+      name: 'Details of Take the first call',
+    });
+    expect(body).toHaveAttribute('tabindex', '-1');
+    // Nothing inside the ghost is a tab stop.
+    expect(card(GHOST).querySelectorAll('[tabindex="0"]')).toHaveLength(0);
+
+    // An expanded card that isn't a ghost keeps its body in the tab order, marked or not.
+    rerender(<GridLevel {...overlayProps(3, { expandedBody: <p>Body</p> })} />);
+    expect(
+      within(card(urgent.id)).getByRole('region', { name: 'Details of Decide how urgent it is' }),
+    ).toHaveAttribute('tabindex', '0');
+  });
+
+  it('applies the precedence added, removed, moved, changed, and keeps a ghost a ghost', () => {
+    const marks: CanvasMarks = {
+      added: new Set([draftSummary.id, GHOST, support.id, addedLink]),
+      changed: new Set([draftSummary.id, stale.id, firstCall.id, urgent.id, support.id]),
+      hovered: new Set(),
+      removed: new Set([
+        draftSummary.id,
+        stale.id,
+        support.id,
+        dataLane.id,
+        addedLink,
+        removedLink,
+      ]),
+      moved: new Set([draftSummary.id, stale.id, firstCall.id, dataLane.id]),
+      ghosts: new Map([[GHOST, firstCall.id]]),
+    };
+    const props = overlayProps(1, { marksContext: 'branch' }, marks);
+    const { container } = render(<GridLevel {...props} />);
+
+    // Cards.
+    expect(card(draftSummary.id)).toHaveAttribute('data-mark', 'added');
+    expect(card(stale.id)).toHaveAttribute('data-mark', 'removed');
+    expect(card(firstCall.id)).toHaveAttribute('data-mark', 'moved');
+    expect(card(urgent.id)).toHaveAttribute('data-mark', 'changed');
+    expect(card(GHOST)).toHaveAttribute('data-mark', 'ghost');
+    expect(card(GHOST)).toHaveAccessibleName('Take the first call, moved from here');
+    // Headers.
+    expect(laneHeader(support)).toHaveAttribute('data-mark', 'added');
+    expect(laneHeader(support)).toHaveAccessibleName('Support, added in this branch');
+    expect(laneHeader(dataLane)).toHaveAttribute('data-mark', 'removed');
+    // Connectors.
+    expect(pathOf(container, props, addedLink)).toHaveAttribute('data-mark', 'added');
+    expect(pathOf(container, props, removedLink)).toHaveAttribute('data-mark', 'removed');
+    // One tag in each marked item, the winning mark's.
+    expect(container.querySelectorAll('.jm-review-tag')).toHaveLength(
+      container.querySelectorAll('[data-entity][data-mark]').length,
+    );
+    expect(wordOf(card(stale.id))).toBe('Removed');
+  });
+
+  it.each([1, 2, 3] as const)('keeps every box where the level %i layout puts it', (level) => {
+    const boxes = (root: ParentNode): [string, string | null][] =>
+      [...root.querySelectorAll<HTMLElement>('.jm-level, .jm-grid, [data-entity]')].map((item) => [
+        item.id || item.className,
+        item.getAttribute('style'),
+      ]);
+    const plain = render(<GridLevel {...propsFor(level, {}, display)} />);
+    const before = boxes(plain.container);
+    plain.unmount();
+    const marked = render(<GridLevel {...overlayProps(level, { marksContext: 'branch' })} />);
+
+    expect(before.length).toBeGreaterThan(10);
+    expect(boxes(marked.container)).toStrictEqual(before);
   });
 });

@@ -30,7 +30,7 @@ role: user
 type: resource
 uri: journeymapper://guide/modelling
 mimeType: text/markdown
-text: the modelling guide, as in modelling-guide.md (25795 characters)
+text: the modelling guide, as in modelling-guide.md (32959 characters)
 
 ---
 

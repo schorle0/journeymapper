@@ -4,9 +4,11 @@ import type { DatabaseSync } from 'node:sqlite';
 // records its version in `meta.schema_version`. Opening a file at the current version changes
 // nothing; an older file migrates in place; a version this code doesn't know stops the store
 // from opening. Version 2 (MCP contract 4.1) adds the suggestions table and the log's `source`.
+// Version 3 (BRANCH-CONTRACT 3.1) adds released versions, branches, and the discarded branches'
+// ids and revs.
 
 /** The schema version this code reads and writes. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * `MIGRATIONS[v]` takes a database from version `v` to `v + 1`. Version 0 is an empty database.
@@ -40,6 +42,35 @@ const MIGRATIONS: readonly string[] = [
     created_at TEXT NOT NULL,
     rev INTEGER NOT NULL UNIQUE,   -- 1, 2, 3, …: bumped on every write to this table
     data TEXT NOT NULL             -- JSON Suggestion
+  );
+  `,
+  // Version 3 (BRANCH-CONTRACT 3.1, B47, B48): released versions are part of the state, written
+  // with the log entry that releases them and never changed. Branches live outside the log, like
+  // suggestions. A discarded branch's row is deleted; its id and the discard's rev stay in
+  // branch_discards, so the rev never goes back and live updates can announce the discard.
+  // Every M2 row stays as it was.
+  `
+  CREATE TABLE versions (
+    id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    data TEXT NOT NULL,            -- JSON Version
+    UNIQUE (journey_id, number)
+  );
+  CREATE TABLE branches (
+    id TEXT PRIMARY KEY,
+    journey_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (
+      status IN ('pending', 'draft', 'private', 'shared', 'proposed', 'merged', 'declined')
+    ),
+    created_at TEXT NOT NULL,
+    rev INTEGER NOT NULL UNIQUE,   -- bumped on every write to this table
+    data TEXT NOT NULL             -- JSON Branch
+  );
+  CREATE TABLE branch_discards (
+    id TEXT PRIMARY KEY,           -- the discarded branch's id, never used again
+    journey_id TEXT NOT NULL,
+    rev INTEGER NOT NULL UNIQUE    -- the discard's rev: one counter with branches.rev
   );
   `,
 ];
@@ -78,9 +109,11 @@ export function readSchemaVersion(db: DatabaseSync): number {
 
 /**
  * Brings the database to SCHEMA_VERSION, creating the tables in an empty database. A database
- * already at that version is only read, never written.
+ * already at that version is only read, never written. `afterStep`, when given, runs inside the
+ * migration's transaction after each step, with the version that step reached, so the store can
+ * fill a new table from rows that are already there.
  */
-export function migrate(db: DatabaseSync): void {
+export function migrate(db: DatabaseSync, afterStep?: (version: number) => void): void {
   if (readSchemaVersion(db) === SCHEMA_VERSION) {
     return;
   }
@@ -93,6 +126,7 @@ export function migrate(db: DatabaseSync): void {
         throw new Error(`There is no migration from schema version ${version}.`);
       }
       db.exec(step);
+      afterStep?.(version + 1);
     }
     db.prepare(
       "INSERT INTO meta (key, value) VALUES ('schema_version', ?) " +

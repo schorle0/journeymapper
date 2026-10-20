@@ -20,7 +20,8 @@ import type { StoreResult } from './index.js';
 
 // Unit tests for the SQLite store (contract section 10): writes, rejections, persistence,
 // schema versions and the migration from version 1 (MCP contract 4.1), undo and redo stacks,
-// and the workspace rules through the store. Suggestions are in suggestions.test.ts.
+// and the workspace rules through the store. Suggestions are in suggestions.test.ts; released
+// versions and the migration from version 2 in versions.test.ts; branches in branches.test.ts.
 
 /**
  * Schema version 1 exactly as M1 created it, copied here rather than taken from schema.ts, so
@@ -488,7 +489,7 @@ describe('BlueprintStore: persistence', () => {
     expect(second.rebuild()).toStrictEqual(second.state());
   });
 
-  it('writes schema version 2 and opens a file at that version without changing it', () => {
+  it('writes schema version 3 and opens a file at that version without changing it', () => {
     const path = join(dir, 'blueprint.sqlite');
     const store = open(path);
     must(store.execute(null, [createService], A, time(0)));
@@ -497,15 +498,18 @@ describe('BlueprintStore: persistence', () => {
 
     const raw = new DatabaseSync(path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '2',
+      value: '3',
     });
     raw.close();
-    expect(SCHEMA_VERSION).toBe(2);
+    expect(SCHEMA_VERSION).toBe(3);
 
     const again = open(path);
     expect(again.listServices()).toHaveLength(1);
     expect(again.listSuggestions()).toStrictEqual([]);
     expect(again.suggestionsRev()).toBe(0);
+    expect(again.state().versions).toStrictEqual({});
+    expect(again.listBranches()).toStrictEqual([]);
+    expect(again.branchesRev()).toBe(0);
     again.close();
     expect(readFileSync(path)).toStrictEqual(bytes);
   });
@@ -514,11 +518,11 @@ describe('BlueprintStore: persistence', () => {
     const path = join(dir, 'blueprint.sqlite');
     open(path).close();
     const raw = new DatabaseSync(path);
-    raw.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
+    raw.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
     raw.close();
     expect(() => BlueprintStore.open(path)).toThrow(Error);
     expect(() => BlueprintStore.open(path)).toThrow(
-      /schema version "3", but this version of journeymapper knows versions 1 to 2\./,
+      /schema version "4", but this version of journeymapper knows versions 1 to 3\./,
     );
   });
 
@@ -569,12 +573,13 @@ describe('BlueprintStore: persistence', () => {
     expect(migrated.canUndo(JOURNEY, A)).toBe(true);
     expect(migrated.canRedo(JOURNEY, A)).toBe(true);
     expect(migrated.suggestionsRev()).toBe(0);
+    expect(migrated.branchesRev()).toBe(0);
     migrated.close();
 
     // Every M1 row is as it was, and every entry's new source is NULL.
     const raw = new DatabaseSync(m1Path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '2',
+      value: '3',
     });
     // SQLite rows have no prototype; spreading them gives plain objects to compare.
     expect(
@@ -586,6 +591,8 @@ describe('BlueprintStore: persistence', () => {
     expect(raw.prepare('SELECT * FROM services ORDER BY id').all()).toStrictEqual(m1Rows.services);
     expect(raw.prepare('SELECT * FROM journeys ORDER BY id').all()).toStrictEqual(m1Rows.journeys);
     expect(raw.prepare('SELECT COUNT(*) AS count FROM suggestions').get()).toEqual({ count: 0 });
+    expect(raw.prepare('SELECT COUNT(*) AS count FROM versions').get()).toEqual({ count: 0 });
+    expect(raw.prepare('SELECT COUNT(*) AS count FROM branches').get()).toEqual({ count: 0 });
     raw.close();
 
     // The migrated file takes new writes, with the next seq, and suggestions.
@@ -595,15 +602,16 @@ describe('BlueprintStore: persistence', () => {
     expect(reopened.rebuild()).toStrictEqual(reopened.state());
   });
 
-  it('migrates an empty file straight to version 2', () => {
+  it('migrates an empty file straight to version 3', () => {
     const path = join(dir, 'blueprint.sqlite');
     open(path).close();
     const raw = new DatabaseSync(path);
-    const columns = raw
-      .prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
-      .all('command_log')
-      .map((row) => row.name);
-    expect(columns).toStrictEqual([
+    const columnsOf = (table: string): unknown[] =>
+      raw
+        .prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
+        .all(table)
+        .map((row) => row.name);
+    expect(columnsOf('command_log')).toStrictEqual([
       'seq',
       'at',
       'actor',
@@ -614,11 +622,7 @@ describe('BlueprintStore: persistence', () => {
       'inverse',
       'source',
     ]);
-    const suggestionColumns = raw
-      .prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
-      .all('suggestions')
-      .map((row) => row.name);
-    expect(suggestionColumns).toStrictEqual([
+    expect(columnsOf('suggestions')).toStrictEqual([
       'id',
       'journey_id',
       'status',
@@ -626,6 +630,16 @@ describe('BlueprintStore: persistence', () => {
       'rev',
       'data',
     ]);
+    expect(columnsOf('versions')).toStrictEqual(['id', 'journey_id', 'number', 'data']);
+    expect(columnsOf('branches')).toStrictEqual([
+      'id',
+      'journey_id',
+      'status',
+      'created_at',
+      'rev',
+      'data',
+    ]);
+    expect(columnsOf('branch_discards')).toStrictEqual(['id', 'journey_id', 'rev']);
     raw.close();
   });
 

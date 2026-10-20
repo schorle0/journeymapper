@@ -13,7 +13,7 @@ import type { CSSProperties } from 'react';
 import { HealthBadge } from '../../details';
 import { entityDomId, sameEntity } from '../dom-ids';
 import { NO_MARKS, reviewMarkAttributes, reviewMarkOf } from '../marks';
-import type { CanvasMarks, ReviewMark } from '../marks';
+import type { CanvasMarks, MarksContext, ReviewMark } from '../marks';
 import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames, focusableMarks, serviceTabStop } from './roving';
 import { countText } from './words';
@@ -27,8 +27,15 @@ export interface ServiceLevelProps {
   selection: LayoutEntity | null;
   /** Appended to every DOM id, for the fading layer of a cross-fade. */
   idSuffix?: string;
-  /** A suggestion's preview marks, looked up by each row's journey (MCP contract 8.4). */
+  /** Put before every DOM id, so two canvases side by side never share one; none by default. */
+  idPrefix?: string;
+  /**
+   * A suggestion's preview or a branch's overlay marks, looked up by each row's journey (MCP
+   * contract 8.4, BRANCH-CONTRACT 6.4).
+   */
   marks?: CanvasMarks;
+  /** Whose marks they are, for the words they add to names; a suggestion's by default. */
+  marksContext?: MarksContext;
 }
 
 /** The inline box for `rect`, measured from the corner of `parent` (the root when it is left out). */
@@ -71,7 +78,9 @@ interface JourneyRowProps {
   tabStop: LayoutEntity | null;
   selection: LayoutEntity | null;
   idSuffix: string;
+  idPrefix: string;
   review: ReviewMark;
+  marksContext: MarksContext;
 }
 
 /**
@@ -83,7 +92,9 @@ interface JourneyRowProps {
  *
  * While a suggestion is previewed, the row carries its marks, as a card does: a 2px accent edge
  * and a "New" tag for a new journey, a dot and a "Changed" tag for a changed one, a thicker ring
- * on the hovered line, and the words at the end of the button's name.
+ * on the hovered line, and the words at the end of the button's name. A branch's overlay marks
+ * rows the same way, with its own words, and adds "Removed" (the row faded, its name struck
+ * through) and "Moved" (BRANCH-CONTRACT 6.4).
  */
 function JourneyRow({
   row,
@@ -92,7 +103,9 @@ function JourneyRow({
   tabStop,
   selection,
   idSuffix,
+  idPrefix,
   review,
+  marksContext,
 }: JourneyRowProps) {
   const { draft, records } = journey;
   const health = journeyHealth(draft, records);
@@ -105,6 +118,7 @@ function JourneyRow({
     tabStop,
     selection,
     idSuffix,
+    idPrefix,
   );
   return (
     <div
@@ -133,7 +147,7 @@ function JourneyRow({
             {`Blueprints one step of ${parentName}`}
           </span>
         )}
-        <ReviewName mark={review.mark} />
+        <ReviewName mark={review.mark} context={marksContext} />
         <ReviewTag mark={review.mark} />
       </div>
       <div className="jm-service-strip" style={placed(row.strip, row.row)}>
@@ -147,7 +161,7 @@ function JourneyRow({
           return (
             <div
               key={segment.stageId}
-              id={entityDomId(entity) + idSuffix}
+              id={entityDomId(entity, idPrefix) + idSuffix}
               data-entity="segment"
               className={classNames(
                 'jm-service-segment',
@@ -184,7 +198,9 @@ export function ServiceLevel({
   serviceId,
   selection,
   idSuffix = '',
+  idPrefix = '',
   marks = NO_MARKS,
+  marksContext = 'suggestion',
 }: ServiceLevelProps) {
   const service = state.services[serviceId];
   const journeyIds = service?.journeyIds ?? [];
@@ -214,7 +230,9 @@ export function ServiceLevel({
               tabStop={tabStop}
               selection={selection}
               idSuffix={idSuffix}
+              idPrefix={idPrefix}
               review={reviewMarkOf(marks, row.journeyId)}
+              marksContext={marksContext}
             />
           );
         })}

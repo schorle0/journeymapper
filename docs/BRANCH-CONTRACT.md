@@ -132,7 +132,7 @@ function branchOverlay(base: JourneySnapshot, after: JourneySnapshot): Overlay;
 
 - **Removed stages and lanes** go back in at their base position: walking the base order, each removed one is inserted at `min(its base order, current count)`; then every order is renumbered. They're in `removed`.
 - **Removed elements** go back into their base cell (whose stage and lane now exist, as real or ghost): in each cell, the branch's elements in slot order, then each removed element inserted at `min(its base slot, current count)`, walking base slots ascending; slots renumbered. In `removed`.
-- **Moved elements** keep their new place and are in `moved`. Each also gets a **ghost** at its base cell and slot, placed like a removed element, with id `derivedId('ghost:' + id)`, the same title, type and lane, no links, no agent and no detail. In `ghosts`.
+- **Moved elements** keep their new place and are in `moved`. Each also gets a **ghost** at its base cell and slot, placed like a removed element, with id `derivedId('ghost:' + id)`, the base element's title, type and lane, no links and no detail, and no agent unless it's an agent task, whose ghost keeps its binding so the display still passes invariant 7. In `ghosts`.
 - **Removed links** go back in when both ends are in `display`; in `removed`.
 - `display.journey.stageIds` and `laneIds` follow the new orders. `display` passes `checkInvariants` except `DUPLICATE_LINK`, which a removed link and an added link with the same ends and kind can break; the canvas doesn't care.
 - `changed`: ids in `diff.*.changed` for stages, lanes, elements and links, excluding element changes that touch only `freshness`.
@@ -160,10 +160,10 @@ Only branches whose status is `shared` and whose `baseVersionId` is `official.id
 | Removes an element | `missing:<elementId>` | `missing` | its base stage | the element |
 | Moves an element | `moved:<elementId>` | `moved` | its base stage | the element |
 | Changes an element's `type`, `title`, `description`, `ownerRole`, `agent` or `childJourneyId` | `differs:<elementId>` | `differs` | its base stage | the element |
-| Adds, removes or changes a link whose `from` is in the base | `differs:<from>` | `differs` | `from`'s base stage | `from` |
+| Adds, removes or changes a link whose two ends are in the base and still in the branch | `differs:<from>` | `differs` | `from`'s base stage | `from` |
 | Adds an element | an extra cluster (below) | `extra` | its stage in the branch | absent |
 
-Changes to freshness, detail pages, outcomes, purpose, stages and lanes don't make gaps in M3. A branch counts once per gap.
+Changes to freshness, detail pages, outcomes, purpose, stages and lanes don't make gaps in M3. A link that comes or goes only because one of its ends was added or removed isn't a gap of its own: the `missing` or `extra` gap already says so. A changed link (an id reused with other ends) is tested as it was and as it is, separately, and counts on the `from` of each version that passes. A branch counts once per gap.
 
 **Extra clusters.** An added element's stage key is its stage's id when the official version has that stage, else `new:` plus its stage's normalised name. It joins the first cluster, in creation order, with the same stage key whose first title is similar to its own; otherwise it starts a cluster. The cluster's key is `extra:<stage key>:<first element's id>`.
 
@@ -211,7 +211,7 @@ CREATE TABLE branches (
 );
 ```
 
-An M2 file migrates in place. Versions are part of the state: written in the same transaction as the log entry that releases them, insert only, loaded on open, and rebuilt by replay. Branches, like suggestions (B35), live outside the log.
+A third table, `branch_discards (id TEXT PRIMARY KEY, journey_id TEXT NOT NULL, rev INTEGER NOT NULL UNIQUE)`, remembers discarded branches, so the rev never goes back and live updates can announce a discard; a discarded id is never used again. An M2 file migrates in place. Versions are part of the state: written in the same transaction as the log entry that releases them, insert only, loaded on open, and rebuilt by replay. Branches, like suggestions (B35), live outside the log.
 
 ### 3.2 Methods
 
@@ -228,8 +228,9 @@ class BlueprintStore {
   insertBranch(branch: Branch): StoreResult<Branch>;          // the seed loader only
   getBranch(id: Id): Branch | undefined;
   listBranches(filter?: { journeyId?: Id; status?: Branch['status'] }): Branch[];   // newest first
-  branchesSince(rev: number): { rev: number; branch: Branch }[];
-  branchesRev(): number;
+  branchesSince(rev: number): { rev: number; branch: Branch }[];       // branches that still exist
+  discardedBranchesSince(rev: number): { rev: number; id: Id; journeyId: Id }[];
+  branchesRev(): number;                                                // across both tables
 }
 type RecordBranchInput =
   | { branchId: Id; commands: unknown[] }                                                // a pending or draft branch
@@ -245,7 +246,7 @@ Every method is one `BEGIN IMMEDIATE` transaction, all or nothing, writing the `
 | `appendBranchCommands` | exists; author is `actor` (`WRONG_STATUS`: `Only the author can change a branch.`); status `pending`, `draft` or `private` (`WRONG_STATUS`: `A shared branch can't change.`); `applyAll(current branch state, commands)` succeeds (the model's error and index) | commands appended; `pending` becomes `draft` |
 | `undoBranchCommand` | as above, and at least one command (`NOT_FOUND`: `There is nothing to undo in this branch.`) | the last command removed |
 | `setBranchStatus` | author; `private` from `draft`; `shared` from `draft` or `private` (`WRONG_STATUS` otherwise) | status set |
-| `discardBranch` | author; status `pending`, `draft` or `private` | the row deleted |
+| `discardBranch` | author; status `pending`, `draft` or `private` | the row deleted, and a `branch_discards` row added (the one method that writes two tables) |
 
 ## 4. HTTP API
 

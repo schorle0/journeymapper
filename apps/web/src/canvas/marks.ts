@@ -1,43 +1,93 @@
 import type { Id } from '@journeymapper/model';
 
-// What a suggestion's preview marks on the canvas (docs/MCP-CONTRACT.md 8.4). Pure. The review
-// model works out the sets; the canvas looks each item up by its own id: an element card by its
+// What a suggestion's preview (docs/MCP-CONTRACT.md 8.4) or a branch's overlay
+// (docs/BRANCH-CONTRACT.md 2.5 and 6.4) marks on the canvas. Pure. The review model and the
+// overlay work out the sets; the canvas looks each item up by its own id: an element card by its
 // element, a stage header by its stage, a lane header by its lane, a connector by its link and a
 // journey row by its journey.
 
-/** The ids a suggestion adds, changes, and touches on the line being hovered. */
+/**
+ * The ids a suggestion or a branch adds, changes, and touches on the line being hovered; and, for
+ * a branch's overlay, the ids it removes and moves, and its ghosts. The overlay's sets are
+ * optional, so a suggestion's preview, which has none of them, still builds its marks as it did:
+ * a set that is left out marks nothing.
+ */
 export interface CanvasMarks {
   added: ReadonlySet<Id>;
   changed: ReadonlySet<Id>;
   hovered: ReadonlySet<Id>;
+  /** What the branch removes, drawn faded and struck through (BRANCH-CONTRACT 6.4). */
+  removed?: ReadonlySet<Id>;
+  /** Elements at their new place, and stages and lanes that moved. */
+  moved?: ReadonlySet<Id>;
+  /** Ghost id → the moved element it stands for: the place the element was. */
+  ghosts?: ReadonlyMap<Id, Id>;
 }
 
-/** No marks at all: the canvas outside a review. */
+/** No marks at all: the canvas outside a review or an overlay. */
 export const NO_MARKS: CanvasMarks = Object.freeze({
   added: new Set<Id>(),
   changed: new Set<Id>(),
   hovered: new Set<Id>(),
+  removed: new Set<Id>(),
+  moved: new Set<Id>(),
+  ghosts: new Map<Id, Id>(),
 });
 
-/** How one item is marked: added or changed (added wins), and whether its line is hovered. */
+/**
+ * Whose marks they are, which decides the words they add to a name: a suggestion's preview
+ * (", suggested") or a branch (", added in this branch"). Removed, moved and ghost read the same in
+ * both.
+ */
+export type MarksContext = 'suggestion' | 'branch';
+
+/** One item's mark. */
+export type CanvasMark = 'added' | 'removed' | 'moved' | 'changed' | 'ghost';
+
+/**
+ * How one item is marked: its mark, and whether its line is hovered. A ghost is always a ghost;
+ * otherwise, when an id is in several sets, added wins, then removed, then moved, then changed.
+ */
 export interface ReviewMark {
-  mark: 'added' | 'changed' | null;
+  mark: CanvasMark | null;
   hovered: boolean;
 }
 
 /** An item with no mark, shared so unmarked items compare equal. */
 export const NO_REVIEW_MARK: ReviewMark = Object.freeze({ mark: null, hovered: false });
 
+/** The mark of the item with this id, by the precedence in `ReviewMark`. */
+function markOf(marks: CanvasMarks, id: Id): CanvasMark | null {
+  if (marks.ghosts?.has(id) === true) {
+    return 'ghost';
+  }
+  if (marks.added.has(id)) {
+    return 'added';
+  }
+  if (marks.removed?.has(id) === true) {
+    return 'removed';
+  }
+  if (marks.moved?.has(id) === true) {
+    return 'moved';
+  }
+  return marks.changed.has(id) ? 'changed' : null;
+}
+
 /** The mark of the item with this id. */
 export function reviewMarkOf(marks: CanvasMarks, id: Id): ReviewMark {
-  const mark = marks.added.has(id) ? 'added' : marks.changed.has(id) ? 'changed' : null;
+  const mark = markOf(marks, id);
   const hovered = marks.hovered.has(id);
   return mark === null && !hovered ? NO_REVIEW_MARK : { mark, hovered };
 }
 
+/** Whether the item with this id is a ghost: the place a moved element was. */
+export function isGhost(marks: CanvasMarks, id: Id): boolean {
+  return marks.ghosts?.has(id) === true;
+}
+
 /** The attributes that carry a mark to the stylesheet; none for an unmarked item. */
 export interface ReviewMarkAttributes {
-  'data-mark'?: 'added' | 'changed';
+  'data-mark'?: CanvasMark;
   'data-hovered'?: 'true';
 }
 

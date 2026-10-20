@@ -199,3 +199,46 @@
 .jm-card--level-1.jm-card--decision[data-mark] .jm-card__stale-dot {
   bottom: 6px;
 }
+
+/* A branch's overlay (BRANCH-CONTRACT 6.4). Removed: faded and struck through. The surface and the
+   edges are drawn at reduced opacity, so the cell shows through; the text stays opaque, in the
+   muted colour, so it keeps 4.5:1 or better (6.2:1 on a cell, more on the faded surface), and
+   the stale and health colours inside keep theirs. Opacity on the whole card would take the muted
+   and warning text below 4.5:1. */
+.jm-card[data-mark='removed'] {
+  background: color-mix(in srgb, var(--jm-color-surface) 50%, transparent);
+  border-color: var(--jm-color-border);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-card[data-mark='removed'] .jm-card__title {
+  text-decoration: line-through;
+}
+
+.jm-card--level-1[data-mark='removed']::before,
+.jm-card[data-mark='removed'] .jm-card__decision-mark {
+  opacity: 0.5;
+}
+
+/* The ghost where a moved element was: no surface of its own, a dashed edge and muted text
+   (6.2:1 on a cell). It shows the title alone. */
+.jm-card[data-mark='ghost'] {
+  background: transparent;
+  border-style: dashed;
+  color: var(--jm-color-text-muted);
+}
+
+.jm-card--level-1[data-mark='ghost']::before {
+  opacity: 0.5;
+}
+
+/* The title leaves room for the tag, as for "New" and "Changed" above: "Removed" and "Was here"
+   (64px) or "Moved" (48px), less the card's own padding there (at least 8px). */
+.jm-card[data-mark='removed'] .jm-card__title,
+.jm-card[data-mark='ghost'] .jm-card__title {
+  margin-right: calc(2 * var(--jm-space-6) - var(--jm-space-2));
+}
+
+.jm-card[data-mark='moved'] .jm-card__title {
+  margin-right: calc(var(--jm-space-6) + var(--jm-space-2));
+}

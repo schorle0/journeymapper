@@ -6,22 +6,31 @@ import type { SQLOutputValue, StatementSync } from 'node:sqlite';
 import {
   ActorSchema,
   AnyCommandSchema,
+  applyAll,
   applyToWorkspace,
+  BranchSchema,
   emptySnapshot,
   emptyWorkspace,
   IsoDateTimeSchema,
   JourneyRecordsSchema,
   JourneySnapshotSchema,
+  LOCAL_USER,
   LogEntrySchema,
+  MAX_ACCOUNT_LENGTH,
+  officialVersion,
   previewSuggestion,
   replayLog,
+  resolveDraft,
   ServiceSchema,
   SuggestionSchema,
   undoTargets,
+  VersionSchema,
 } from '@journeymapper/model';
 import type {
   Actor,
   AnyCommand,
+  Branch,
+  Command,
   CommandError,
   DomainEvent,
   Id,
@@ -30,6 +39,8 @@ import type {
   LogEntry,
   Service,
   Suggestion,
+  SuggestionIssue,
+  Version,
   WorkspaceState,
 } from '@journeymapper/model';
 
@@ -44,14 +55,24 @@ import { migrate } from './schema.js';
 // log (B35). Filing one writes only that table. Accepting applies the ticked lines as one `do`
 // entry from the person, after a `createJourney` entry for a new journey, both recorded with
 // the suggestion as their source (D25).
+//
+// From M3 (BRANCH-CONTRACT section 3) released versions are part of the state: a `releaseVersion`
+// entry writes its version in the same transaction, insert only, and replay rebuilds it (B47).
+// Branches live in their own table outside the log (B48): every branch method writes that table
+// only, never the log or the state, and bumps one rev. A discard deletes the row and records the
+// id and the discard's rev in `branch_discards`, so the rev never goes back and live updates can
+// announce it.
 
 /**
  * A store call's result. A failure carries `index`, the 0-based position of the command that
  * failed, when the store knows it: from command validation and from `applyToWorkspace` (B30).
- * For accepting a suggestion, it's the position of the line that can't be applied.
+ * For accepting a suggestion, it's the position of the line that can't be applied. Recording a
+ * branch whose draft commands don't resolve fails with `INVALID_BRANCH` and every `issues` the
+ * model found (BRANCH-CONTRACT 3.2).
  */
 export type StoreResult<T> =
-  { ok: true; value: T } | { ok: false; error: CommandError; index?: number };
+  | { ok: true; value: T }
+  | { ok: false; error: CommandError; index?: number; issues?: SuggestionIssue[] };
 
 type Failure = Extract<StoreResult<never>, { ok: false }>;
 
@@ -77,6 +98,54 @@ export interface AcceptedSuggestion {
   suggestion: Suggestion;
   /** One per log entry written, in seq order: two for a new journey, else one. */
   writes: WriteResult[];
+}
+
+/** An account saved in My step (BRANCH-CONTRACT 3.2): it becomes a pending branch. */
+export interface AccountInput {
+  journeyId: Id;
+  authorRole: string;
+  text: string;
+  stageId?: Id;
+}
+
+/**
+ * What Claude records (BRANCH-CONTRACT 3.2): draft commands for a pending or draft branch, or
+ * for a new branch with its journey, role and account. The commands are checked and resolved
+ * against the branch's base version.
+ */
+export type RecordBranchInput =
+  | { branchId: Id; commands: unknown[] }
+  | {
+      journeyId: Id;
+      authorRole: string;
+      account: { text: string; stageId?: Id };
+      commands: unknown[];
+    };
+
+/** A recorded branch, and the id each placeholder in its draft commands got. */
+export interface RecordedBranch {
+  branch: Branch;
+  ids: Record<string, Id>;
+}
+
+/** Which branches `listBranches` returns: those matching every field given. */
+export interface BranchFilter {
+  journeyId?: Id;
+  status?: Branch['status'];
+}
+
+/** A branch with the rev of its latest write, as `branchesSince` lists them. */
+export interface BranchAtRev {
+  rev: number;
+  branch: Branch;
+}
+
+/** A discarded branch: its row is gone, and this is what's left to announce it. */
+export interface DiscardedBranch {
+  /** The discard's rev, from the same counter as every other branch write. */
+  rev: number;
+  id: Id;
+  journeyId: Id;
 }
 
 type Row = Record<string, SQLOutputValue>;
@@ -126,10 +195,47 @@ const ALREADY_DECIDED: Record<Exclude<Suggestion['status'], 'pending'>, string> 
   rejected: 'This suggestion was already rejected.',
 };
 
+/** Why someone other than a branch's author can't change it (BRANCH-CONTRACT 3.2). */
+const ONLY_THE_AUTHOR = 'Only the author can change a branch.';
+
+/** Why a branch that was shared, or has moved on from shared, can't change (BRANCH-CONTRACT 3.2). */
+const SHARED_BRANCH = "A shared branch can't change.";
+
+/** The statuses in which the author can still change or discard a branch. */
+const OPEN_STATUSES: ReadonlySet<Branch['status']> = new Set(['pending', 'draft', 'private']);
+
+/** The statuses a branch may be saved or shared from (BRANCH-CONTRACT 3.2). */
+const STATUS_FROM: Record<'private' | 'shared', ReadonlySet<Branch['status']>> = {
+  private: new Set(['draft']),
+  shared: new Set(['draft', 'private']),
+};
+
 /** A failed result, with the failing command's index when there is one. */
 function failure(code: CommandError['code'], message: string, index?: number): Failure {
   const error = { code, message };
   return index === undefined ? { ok: false, error } : { ok: false, error, index };
+}
+
+/** An entry of a record, if the record holds it as its own: never one from Object's prototype. */
+function own<T>(record: Readonly<Record<Id, T>>, id: Id): T | undefined {
+  return Object.hasOwn(record, id) ? record[id] : undefined;
+}
+
+/** Whether two actors are the same person, assistant or agent. */
+function sameActor(left: Actor, right: Actor): boolean {
+  switch (left.kind) {
+    case 'person':
+      return right.kind === 'person' && right.userId === left.userId;
+    case 'assistant':
+      return right.kind === 'assistant' && right.client === left.client;
+    case 'agent':
+      return right.kind === 'agent' && right.agentId === left.agentId;
+  }
+}
+
+/** A whole number with thousands separated by commas: `20000` becomes `20,000`. */
+function withCommas(count: number): string {
+  return String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
 /** Lists each Zod issue as `path: message`, separated by semicolons, like the model does. */
@@ -269,10 +375,7 @@ function suggestionFromRow(row: Row): SuggestionAtRev {
   const id = text(row, 'id', 'A suggestions row');
   const where = `The suggestions row ${id}`;
   const suggestion = parseRow(SuggestionSchema, json(row, 'data', where), where);
-  const { rev } = row;
-  if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
-    throw new Error(`${where} is corrupt: the column rev doesn't hold a whole number from 1.`);
-  }
+  const rev = revOf(row, where);
   // The columns the store filters and sorts on must say what the data says.
   const columns: [string, string][] = [
     ['id', suggestion.id],
@@ -288,13 +391,94 @@ function suggestionFromRow(row: Row): SuggestionAtRev {
   return { rev, suggestion };
 }
 
+/** A whole number from 1 in the column `rev`, or a plain error naming the row. */
+function revOf(row: Row, where: string): number {
+  const { rev } = row;
+  if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
+    throw new Error(`${where} is corrupt: the column rev doesn't hold a whole number from 1.`);
+  }
+  return rev;
+}
+
+function versionFromRow(row: Row): Version {
+  const id = text(row, 'id', 'A versions row');
+  const where = `The versions row ${id}`;
+  const version = parseRow(VersionSchema, json(row, 'data', where), where);
+  // The columns SQLite keeps unique must say what the data says.
+  const columns: [string, string | number][] = [
+    ['id', version.id],
+    ['journey_id', version.journeyId],
+    ['number', version.number],
+  ];
+  for (const [column, value] of columns) {
+    if (row[column] !== value) {
+      throw new Error(`${where} is corrupt: the column ${column} doesn't match its data.`);
+    }
+  }
+  return version;
+}
+
+function branchFromRow(row: Row): BranchAtRev {
+  const id = text(row, 'id', 'A branches row');
+  const where = `The branches row ${id}`;
+  const branch = parseRow(BranchSchema, json(row, 'data', where), where);
+  const rev = revOf(row, where);
+  // The columns the store filters and sorts on must say what the data says.
+  const columns: [string, string][] = [
+    ['id', branch.id],
+    ['journey_id', branch.journeyId],
+    ['status', branch.status],
+    ['created_at', branch.createdAt],
+  ];
+  for (const [column, value] of columns) {
+    if (row[column] !== value) {
+      throw new Error(`${where} is corrupt: the column ${column} doesn't match its data.`);
+    }
+  }
+  return { rev, branch };
+}
+
+function discardFromRow(row: Row): DiscardedBranch {
+  const id = text(row, 'id', 'A branch_discards row');
+  const where = `The branch_discards row ${id}`;
+  return { rev: revOf(row, where), id, journeyId: text(row, 'journey_id', where) };
+}
+
 /** Newest first: by `createdAt`, then by id, both descending (contract 4.2). */
-function newestFirst(left: Suggestion, right: Suggestion): number {
+function newestFirst(
+  left: { id: Id; createdAt: string },
+  right: { id: Id; createdAt: string },
+): number {
   const byTime = Date.parse(right.createdAt) - Date.parse(left.createdAt);
   if (byTime !== 0) {
     return byTime;
   }
   return byId(right, left);
+}
+
+/**
+ * Runs inside the migration to schema version 3, which adds the versions table. Only an M3
+ * build from before that version could have logged a release, so this almost always finds
+ * none. When the log does release a version, it replays the log and writes the versions it
+ * gives, so the tables still hold exactly what replay gives (B14).
+ */
+function backfillVersions(db: DatabaseSync): void {
+  const released = db
+    .prepare(
+      'SELECT 1 AS found FROM command_log ' +
+        "WHERE journey_id IS NULL AND commands LIKE '%releaseVersion%' LIMIT 1",
+    )
+    .get();
+  if (released === undefined) {
+    return;
+  }
+  const entries = db.prepare('SELECT * FROM command_log ORDER BY seq').all().map(entryFromRow);
+  const insert = db.prepare(
+    'INSERT INTO versions (id, journey_id, number, data) VALUES (?, ?, ?, ?)',
+  );
+  for (const version of Object.values(replayLog(entries).versions)) {
+    insert.run(version.id, version.journeyId, version.number, JSON.stringify(version));
+  }
 }
 
 // --- The store ---------------------------------------------------------------------------------
@@ -319,6 +503,18 @@ export class BlueprintStore {
     readSuggestionsSince: StatementSync;
     insertSuggestion: StatementSync;
     updateSuggestion: StatementSync;
+    readVersions: StatementSync;
+    insertVersion: StatementSync;
+    branchesRev: StatementSync;
+    readBranch: StatementSync;
+    readBranches: StatementSync;
+    readBranchesSince: StatementSync;
+    insertBranch: StatementSync;
+    updateBranch: StatementSync;
+    deleteBranch: StatementSync;
+    readDiscard: StatementSync;
+    readDiscardsSince: StatementSync;
+    insertDiscard: StatementSync;
   };
   #state: WorkspaceState;
   /**
@@ -371,6 +567,33 @@ export class BlueprintStore {
       updateSuggestion: db.prepare(
         'UPDATE suggestions SET status = ?, rev = ?, data = ? WHERE id = ?',
       ),
+      readVersions: db.prepare('SELECT id, journey_id, number, data FROM versions ORDER BY id'),
+      insertVersion: db.prepare(
+        'INSERT INTO versions (id, journey_id, number, data) VALUES (?, ?, ?, ?)',
+      ),
+      // One counter for every write to the branches: the rows still there and the discards.
+      branchesRev: db.prepare(
+        'SELECT MAX((SELECT COALESCE(MAX(rev), 0) FROM branches), ' +
+          '(SELECT COALESCE(MAX(rev), 0) FROM branch_discards)) AS rev',
+      ),
+      readBranch: db.prepare('SELECT * FROM branches WHERE id = ?'),
+      readBranches: db.prepare(
+        'SELECT * FROM branches ' +
+          'WHERE ($status IS NULL OR status = $status) ' +
+          'AND ($journeyId IS NULL OR journey_id = $journeyId)',
+      ),
+      readBranchesSince: db.prepare('SELECT * FROM branches WHERE rev > ? ORDER BY rev'),
+      insertBranch: db.prepare(
+        'INSERT INTO branches (id, journey_id, status, created_at, rev, data) ' +
+          'VALUES (?, ?, ?, ?, ?, ?)',
+      ),
+      updateBranch: db.prepare('UPDATE branches SET status = ?, rev = ?, data = ? WHERE id = ?'),
+      deleteBranch: db.prepare('DELETE FROM branches WHERE id = ?'),
+      readDiscard: db.prepare('SELECT * FROM branch_discards WHERE id = ?'),
+      readDiscardsSince: db.prepare('SELECT * FROM branch_discards WHERE rev > ? ORDER BY rev'),
+      insertDiscard: db.prepare(
+        'INSERT INTO branch_discards (id, journey_id, rev) VALUES (?, ?, ?)',
+      ),
     };
     // Read the version before the data, so a commit in between only causes one more reload.
     this.#dataVersion = this.#readDataVersion();
@@ -390,7 +613,11 @@ export class BlueprintStore {
     const db = new DatabaseSync(path);
     try {
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-      migrate(db);
+      migrate(db, (version) => {
+        if (version === 3) {
+          backfillVersions(db);
+        }
+      });
       return new BlueprintStore(db);
     } catch (error) {
       db.close();
@@ -681,10 +908,318 @@ export class BlueprintStore {
     return rev;
   }
 
+  // --- Branches (BRANCH-CONTRACT 3.2) ----------------------------------------------------------
+  //
+  // Each method is one `BEGIN IMMEDIATE` transaction, all or nothing, that writes the branches
+  // (and, for a discard, `branch_discards`) only: never the log, never the state. Every write
+  // takes the next rev. Branches are read from the table on every call, never cached, so another
+  // connection's writes show at once (B17).
+
+  /**
+   * Saves an account from My step as a `pending` branch on the journey's official version, by
+   * `actor`, with no commands and `showName: false` (D28, D29). Checks that the journey exists
+   * (`NOT_FOUND`), that it has an official version (`NO_VERSION`), that `stageId`, when given, is
+   * a stage of that version (`NOT_FOUND`), that the role and the account aren't blank and the
+   * account isn't too long, and that no branch has used `id` (`DUPLICATE_ID`).
+   */
+  saveAccount(input: AccountInput, actor: Actor, at: string, id: Id): StoreResult<Branch> {
+    return this.#transaction((staging) => {
+      const stamp = parseStamp(actor, at);
+      if (!stamp.ok) {
+        return stamp;
+      }
+      const account = accountFor(input.text, input.stageId);
+      const base = accountBase(staging.state, input.journeyId, input.authorRole, account);
+      if (!base.ok) {
+        return base;
+      }
+      return this.#insertNewBranch({
+        id,
+        journeyId: input.journeyId,
+        baseVersionId: base.value.id,
+        author: stamp.value.actor,
+        authorRole: input.authorRole,
+        showName: false,
+        account,
+        commands: [],
+        status: 'pending',
+        createdAt: stamp.value.at,
+      });
+    });
+  }
+
+  /**
+   * Records Claude's draft commands as a `draft` branch (BRANCH-CONTRACT 3.2, B49): on a pending
+   * or draft branch (`NOT_FOUND`, `WRONG_STATUS`), whose commands it replaces, or on a new branch
+   * for a journey, checked as `saveAccount` checks it, whose author is the local user. The
+   * commands resolve against the branch's base version with the model's `resolveDraft`, drawing
+   * ids from `newId` and stamping freshness with `actor` at `at`. When they don't resolve, nothing
+   * is written and the failure is `INVALID_BRANCH` with every issue.
+   */
+  recordBranch(
+    input: RecordBranchInput,
+    actor: Actor,
+    at: string,
+    newId: () => Id,
+  ): StoreResult<RecordedBranch> {
+    return this.#transaction((staging) => {
+      const stamp = parseStamp(actor, at);
+      if (!stamp.ok) {
+        return stamp;
+      }
+      const context = { newId, now: stamp.value.at, actor: stamp.value.actor };
+
+      if ('branchId' in input) {
+        const found = this.#findBranch(input.branchId);
+        if (!found.ok) {
+          return found;
+        }
+        const branch = found.value;
+        if (branch.status !== 'pending' && branch.status !== 'draft') {
+          return failure(
+            'WRONG_STATUS',
+            `Only a pending or draft branch can be recorded, and this one is ${branch.status}.`,
+          );
+        }
+        const version = baseVersion(staging.state, branch);
+        if (!version.ok) {
+          return version;
+        }
+        const resolved = resolveDraft(version.value.snapshot, input.commands, context);
+        if (!resolved.ok) {
+          return invalidBranch(resolved.issues);
+        }
+        const recorded: Branch = { ...branch, commands: resolved.commands, status: 'draft' };
+        return {
+          ok: true,
+          value: { branch: this.#writeBranch(recorded, 'update'), ids: resolved.ids },
+        };
+      }
+
+      if (!('journeyId' in input)) {
+        return failure(
+          'INVALID_COMMAND',
+          'Send a branchId to record a pending or draft branch, or a journeyId with an ' +
+            'authorRole and an account to record a new one.',
+        );
+      }
+      const account = accountFor(input.account.text, input.account.stageId);
+      const base = accountBase(staging.state, input.journeyId, input.authorRole, account);
+      if (!base.ok) {
+        return base;
+      }
+      const resolved = resolveDraft(base.value.snapshot, input.commands, context);
+      if (!resolved.ok) {
+        return invalidBranch(resolved.issues);
+      }
+      // The account is the local user's; Claude only structures it, so freshness says `actor`.
+      const inserted = this.#insertNewBranch({
+        id: newId(),
+        journeyId: input.journeyId,
+        baseVersionId: base.value.id,
+        author: { ...LOCAL_USER },
+        authorRole: input.authorRole,
+        showName: false,
+        account,
+        commands: resolved.commands,
+        status: 'draft',
+        createdAt: stamp.value.at,
+      });
+      return inserted.ok
+        ? { ok: true, value: { branch: inserted.value, ids: resolved.ids } }
+        : inserted;
+    });
+  }
+
+  /**
+   * Appends commands to the author's own pending, draft or private branch, as one change, all or
+   * nothing: they must apply, in order, to the branch's current state (its version's snapshot
+   * with its commands applied), or the model's error comes back with the failing command's
+   * index. A pending branch becomes a draft.
+   */
+  appendBranchCommands(id: Id, commands: Command[], actor: Actor): StoreResult<Branch> {
+    return this.#transaction((staging) => {
+      const found = this.#openBranch(id, actor);
+      if (!found.ok) {
+        return found;
+      }
+      const branch = found.value;
+      if (!Array.isArray(commands) || commands.length === 0) {
+        return failure('INVALID_COMMAND', 'There are no commands to add. Send at least one.');
+      }
+      const current = branchState(staging.state, branch);
+      if (!current.ok) {
+        return current;
+      }
+      // Apply the commands exactly as the row will hold them (JSON drops keys set to undefined).
+      const added = JSON.parse(JSON.stringify(commands)) as Command[];
+      const applied = applyAll(current.value, added, branch.author);
+      if (!applied.ok) {
+        return { ok: false, error: applied.error, index: applied.index };
+      }
+      return {
+        ok: true,
+        value: this.#writeBranch(
+          {
+            ...branch,
+            commands: [...branch.commands, ...added],
+            status: branch.status === 'pending' ? 'draft' : branch.status,
+          },
+          'update',
+        ),
+      };
+    });
+  }
+
+  /** Removes the last command of the author's own pending, draft or private branch. */
+  undoBranchCommand(id: Id, actor: Actor): StoreResult<Branch> {
+    return this.#transaction(() => {
+      const found = this.#openBranch(id, actor);
+      if (!found.ok) {
+        return found;
+      }
+      const branch = found.value;
+      if (branch.commands.length === 0) {
+        return failure('NOT_FOUND', 'There is nothing to undo in this branch.');
+      }
+      return {
+        ok: true,
+        value: this.#writeBranch({ ...branch, commands: branch.commands.slice(0, -1) }, 'update'),
+      };
+    });
+  }
+
+  /**
+   * Saves the author's draft privately, or shares their draft or private branch. Any other move
+   * is `WRONG_STATUS`.
+   */
+  setBranchStatus(id: Id, status: 'private' | 'shared', actor: Actor): StoreResult<Branch> {
+    return this.#transaction(() => {
+      // From a request, the status may be anything.
+      const from = own(STATUS_FROM, status);
+      if (from === undefined) {
+        return failure(
+          'INVALID_COMMAND',
+          `A branch can't be set to ${shown(status)}. Send "private" to save it privately, ` +
+            'or "shared" to share it.',
+        );
+      }
+      const found = this.#authorsBranch(id, actor);
+      if (!found.ok) {
+        return found;
+      }
+      const branch = found.value;
+      if (!from.has(branch.status)) {
+        return failure('WRONG_STATUS', statusRefusal(branch.status, status));
+      }
+      return { ok: true, value: this.#writeBranch({ ...branch, status }, 'update') };
+    });
+  }
+
+  /**
+   * Discards the author's own pending, draft or private branch: deletes its row, and records its
+   * id with the next rev in `branch_discards`, so live updates can announce it.
+   */
+  discardBranch(id: Id, actor: Actor): StoreResult<null> {
+    return this.#transaction(() => {
+      const found = this.#authorsBranch(id, actor);
+      if (!found.ok) {
+        return found;
+      }
+      const branch = found.value;
+      if (!OPEN_STATUSES.has(branch.status)) {
+        return failure('WRONG_STATUS', "A shared branch can't be discarded.");
+      }
+      const rev = this.branchesRev() + 1;
+      this.#sql.deleteBranch.run(branch.id);
+      this.#sql.insertDiscard.run(branch.id, branch.journeyId, rev);
+      return { ok: true, value: null };
+    });
+  }
+
+  /**
+   * Inserts a whole branch, in any status, with the next rev: for the seed loader only. Checks
+   * it with `BranchSchema` (`INVALID_BRANCH`), that no branch has used its id (`DUPLICATE_ID`),
+   * that its journey exists (`NOT_FOUND`), that its base is a version of that journey
+   * (`NO_VERSION`), that its account's stage is in that version (`NOT_FOUND`), and that its
+   * commands apply to that version (the model's error and index), so every stored branch can be
+   * built.
+   */
+  insertBranch(branch: Branch): StoreResult<Branch> {
+    return this.#transaction((staging) => {
+      const parsed = BranchSchema.safeParse(branch);
+      if (!parsed.success) {
+        return failure(
+          'INVALID_BRANCH',
+          `The branch isn't valid. ${formatIssues(parsed.error.issues, '(branch)')}`,
+        );
+      }
+      const checked = parsed.data;
+      const journey = own(staging.state.journeys, checked.journeyId);
+      if (journey === undefined) {
+        return journeyNotFound(checked.journeyId);
+      }
+      const version = baseVersion(staging.state, checked);
+      if (!version.ok) {
+        return version;
+      }
+      const stage = stageInVersion(journey, version.value, checked.account.stageId);
+      if (!stage.ok) {
+        return stage;
+      }
+      const applied = applyAll(version.value.snapshot, checked.commands, checked.author);
+      if (!applied.ok) {
+        return { ok: false, error: applied.error, index: applied.index };
+      }
+      return this.#insertNewBranch(checked);
+    });
+  }
+
+  /** The branch with this id, or undefined. A discarded branch is gone. */
+  getBranch(id: Id): Branch | undefined {
+    const row = this.#sql.readBranch.get(id);
+    return row === undefined ? undefined : branchFromRow(row).branch;
+  }
+
+  /** The branches matching `filter`, newest first: by `createdAt`, then id, both descending. */
+  listBranches(filter: BranchFilter = {}): Branch[] {
+    return this.#sql.readBranches
+      .all({ status: filter.status ?? null, journeyId: filter.journeyId ?? null })
+      .map((row) => branchFromRow(row).branch)
+      .sort(newestFirst);
+  }
+
+  /**
+   * The branches written after `rev`, each with its current rev, rev ascending. A discarded
+   * branch isn't here; `discardedBranchesSince` lists it, with the rev of its discard.
+   */
+  branchesSince(rev: number): BranchAtRev[] {
+    return this.#sql.readBranchesSince.all(rev).map(branchFromRow);
+  }
+
+  /** The branches discarded after `rev`, each with the rev of its discard, rev ascending. */
+  discardedBranchesSince(rev: number): DiscardedBranch[] {
+    return this.#sql.readDiscardsSince.all(rev).map(discardFromRow);
+  }
+
+  /** The rev of the latest write to the branches, discards included: 0 when there are none. */
+  branchesRev(): number {
+    const rev = this.#sql.branchesRev.get()?.rev;
+    if (typeof rev !== 'number') {
+      throw new Error('SQLite returned no rev for the branches.');
+    }
+    return rev;
+  }
+
   // --- Reads -----------------------------------------------------------------------------------
 
   getService(id: Id): Service | undefined {
     return this.state().services[id];
+  }
+
+  /** A released version, or undefined. Versions never change once released. */
+  getVersion(id: Id): Version | undefined {
+    return own(this.state().versions, id);
   }
 
   getJourney(id: Id): JourneyState | undefined {
@@ -733,6 +1268,10 @@ export class BlueprintStore {
       const journey = journeyFromRow(row);
       state.journeys[journey.draft.journey.id] = journey;
     }
+    for (const row of this.#sql.readVersions.all()) {
+      const version = versionFromRow(row);
+      state.versions[version.id] = version;
+    }
     return deepFreeze(state);
   }
 
@@ -762,9 +1301,9 @@ export class BlueprintStore {
 
   /**
    * Runs `work` in one `BEGIN IMMEDIATE` transaction. `work` appends log entries through
-   * `#append` on the staging it's given, and may write the suggestions table. Commits and
-   * updates the cache with every staged entry when it succeeds; rolls back when it returns an
-   * error or throws, so nothing is written.
+   * `#append` on the staging it's given, and may write the suggestions table or, appending
+   * nothing, the branch tables. Commits and updates the cache with every staged entry when it
+   * succeeds; rolls back when it returns an error or throws, so nothing is written.
    */
   #transaction<T>(work: (staging: Staging) => StoreResult<T>): StoreResult<T> {
     this.#db.exec('BEGIN IMMEDIATE');
@@ -934,21 +1473,152 @@ export class BlueprintStore {
         this.#sql.deleteJourney.run(id);
       }
     }
-    // M3-07 adds the versions table; until then the cached state holds no versions.
-    return deepFreeze({ services, journeys, versions: {} });
+
+    // Versions are insert only (B47): a new one is written; one that changed or went is a bug
+    // in the model, and throwing rolls the whole transaction back.
+    const versions: Record<Id, Version> = {};
+    for (const [id, version] of Object.entries(after.versions)) {
+      const existing = own(before.versions, id);
+      if (version === existing) {
+        versions[id] = version;
+      } else if (existing !== undefined) {
+        throw new Error(`The version ${id} would change, but a released version never changes.`);
+      } else {
+        const data = JSON.stringify(version);
+        versions[id] = versionFromRow({
+          id,
+          journey_id: version.journeyId,
+          number: version.number,
+          data,
+        });
+        this.#sql.insertVersion.run(id, version.journeyId, version.number, data);
+      }
+    }
+    for (const id of Object.keys(before.versions)) {
+      if (!Object.hasOwn(after.versions, id)) {
+        throw new Error(`The version ${id} would be removed, but a released version stays.`);
+      }
+    }
+    return deepFreeze({ services, journeys, versions });
+  }
+
+  // --- Branch internals ------------------------------------------------------------------------
+
+  /** The branch with this id, or `NOT_FOUND`. */
+  #findBranch(id: Id): StoreResult<Branch> {
+    const branch = this.getBranch(id);
+    if (branch === undefined) {
+      return failure(
+        'NOT_FOUND',
+        `There is no branch with the id ${id}. Check the id and try again.`,
+      );
+    }
+    return { ok: true, value: branch };
+  }
+
+  /** The branch with this id, if `actor` is its author (`WRONG_STATUS` otherwise). */
+  #authorsBranch(id: Id, actor: Actor): StoreResult<Branch> {
+    const who = parseActor(actor);
+    if (!who.ok) {
+      return who;
+    }
+    const found = this.#findBranch(id);
+    if (!found.ok) {
+      return found;
+    }
+    if (!sameActor(found.value.author, who.value)) {
+      return failure('WRONG_STATUS', ONLY_THE_AUTHOR);
+    }
+    return found;
+  }
+
+  /** The author's own branch, if it can still change: pending, draft or private. */
+  #openBranch(id: Id, actor: Actor): StoreResult<Branch> {
+    const found = this.#authorsBranch(id, actor);
+    if (found.ok && !OPEN_STATUSES.has(found.value.status)) {
+      return failure('WRONG_STATUS', SHARED_BRANCH);
+    }
+    return found;
+  }
+
+  /**
+   * Inserts a branch the caller has built, after checking it with `BranchSchema` and that no
+   * branch, kept or discarded, has used its id.
+   */
+  #insertNewBranch(branch: Branch): StoreResult<Branch> {
+    const parsed = BranchSchema.safeParse(branch);
+    if (!parsed.success) {
+      return failure(
+        'INVALID_COMMAND',
+        `The branch isn't valid. ${formatIssues(parsed.error.issues, '(branch)')}`,
+      );
+    }
+    const { id } = parsed.data;
+    if (this.#sql.readBranch.get(id) !== undefined) {
+      return failure(
+        'DUPLICATE_ID',
+        `The id ${id} is already used by another branch. Give the branch a new id.`,
+      );
+    }
+    if (this.#sql.readDiscard.get(id) !== undefined) {
+      return failure(
+        'DUPLICATE_ID',
+        `The id ${id} was used by a branch that was discarded. Give the branch a new id.`,
+      );
+    }
+    return { ok: true, value: this.#writeBranch(parsed.data, 'insert') };
+  }
+
+  /**
+   * Inside the open transaction, inserts a new branch or updates an existing one, with the next
+   * rev: one counter for every branch write. Returns it read back through the schema, exactly as
+   * `getBranch` will.
+   */
+  #writeBranch(branch: Branch, write: 'insert' | 'update'): Branch {
+    const row = {
+      id: branch.id,
+      journey_id: branch.journeyId,
+      status: branch.status,
+      created_at: branch.createdAt,
+      rev: this.branchesRev() + 1,
+      data: JSON.stringify(branch),
+    };
+    const written = branchFromRow(row).branch;
+    if (write === 'insert') {
+      this.#sql.insertBranch.run(
+        row.id,
+        row.journey_id,
+        row.status,
+        row.created_at,
+        row.rev,
+        row.data,
+      );
+    } else {
+      this.#sql.updateBranch.run(row.status, row.rev, row.data, row.id);
+    }
+    return written;
   }
 }
 
 // --- Validating input --------------------------------------------------------------------------
 
-/** Checks who is writing and when. */
-function parseStamp(actor: Actor, at: string): StoreResult<{ actor: Actor; at: string }> {
-  const parsedActor = ActorSchema.safeParse(actor);
-  if (!parsedActor.success) {
+/** Checks who is writing. */
+function parseActor(actor: Actor): StoreResult<Actor> {
+  const parsed = ActorSchema.safeParse(actor);
+  if (!parsed.success) {
     return failure(
       'INVALID_COMMAND',
-      `The actor isn't valid. ${formatIssues(parsedActor.error.issues, '(actor)')}`,
+      `The actor isn't valid. ${formatIssues(parsed.error.issues, '(actor)')}`,
     );
+  }
+  return { ok: true, value: parsed.data };
+}
+
+/** Checks who is writing and when. */
+function parseStamp(actor: Actor, at: string): StoreResult<{ actor: Actor; at: string }> {
+  const parsedActor = parseActor(actor);
+  if (!parsedActor.ok) {
+    return parsedActor;
   }
   const parsedAt = IsoDateTimeSchema.safeParse(at);
   if (!parsedAt.success) {
@@ -958,7 +1628,7 @@ function parseStamp(actor: Actor, at: string): StoreResult<{ actor: Actor; at: s
         'for example 2026-10-17T12:00:00.000Z.',
     );
   }
-  return { ok: true, value: { actor: parsedActor.data, at: parsedAt.data } };
+  return { ok: true, value: { actor: parsedActor.value, at: parsedAt.data } };
 }
 
 /** Checks every command against the command schema, and that there is at least one. */
@@ -1097,4 +1767,145 @@ function lineFailure(suggestion: Suggestion, index: number, error: CommandError)
       'Untick it, or tick the lines it needs.',
     index,
   );
+}
+
+// --- Branches ----------------------------------------------------------------------------------
+
+/** An account as a branch holds it: the text, and the stage only when there is one. */
+function accountFor(text: string, stageId: Id | undefined): Branch['account'] {
+  return stageId === undefined ? { text } : { text, stageId };
+}
+
+function journeyNotFound(journeyId: Id): Failure {
+  return failure(
+    'NOT_FOUND',
+    `There is no journey with the id ${journeyId}. Check the id and try again.`,
+  );
+}
+
+/** The account's stage, when it names one, must be a stage of the version it's about. */
+function stageInVersion(
+  journey: JourneyState,
+  version: Version,
+  stageId: Id | undefined,
+): StoreResult<null> {
+  if (stageId !== undefined && !Object.hasOwn(version.snapshot.stages, stageId)) {
+    return failure(
+      'NOT_FOUND',
+      `There is no stage with the id ${stageId} in version ${version.number} of ` +
+        `"${journey.draft.journey.name}". Choose a stage of the official version.`,
+    );
+  }
+  return { ok: true, value: null };
+}
+
+/**
+ * Where a new branch starts (BRANCH-CONTRACT 3.2): the journey's official version, after the
+ * checks `saveAccount` makes. The role and the text come from a request, so they're checked as
+ * unknown; the schema checks the whole branch again when it's written.
+ */
+function accountBase(
+  state: WorkspaceState,
+  journeyId: Id,
+  authorRole: unknown,
+  account: { text: unknown; stageId?: Id },
+): StoreResult<Version> {
+  const journey = own(state.journeys, journeyId);
+  if (journey === undefined) {
+    return journeyNotFound(journeyId);
+  }
+  const version = officialVersion(state, journeyId);
+  if (version === undefined) {
+    return failure(
+      'NO_VERSION',
+      `"${journey.draft.journey.name}" has no official version yet. Release version 1 first.`,
+    );
+  }
+  const stage = stageInVersion(journey, version, account.stageId);
+  if (!stage.ok) {
+    return stage;
+  }
+  if (typeof authorRole === 'string' && authorRole.trim() === '') {
+    return failure(
+      'INVALID_COMMAND',
+      'The role is blank. Say whose account this is by their role, for example "Community nurse".',
+    );
+  }
+  const { text } = account;
+  if (typeof text === 'string' && text.trim() === '') {
+    return failure(
+      'INVALID_COMMAND',
+      'The account is blank. Write how the work really goes, then send it again.',
+    );
+  }
+  if (typeof text === 'string' && text.length > MAX_ACCOUNT_LENGTH) {
+    return failure(
+      'INVALID_COMMAND',
+      `The account has ${withCommas(text.length)} characters, and the most is ` +
+        `${withCommas(MAX_ACCOUNT_LENGTH)}. Shorten it, then send it again.`,
+    );
+  }
+  return { ok: true, value: version };
+}
+
+/** The version a branch is based on, or `NO_VERSION` when it doesn't exist (BRANCH-CONTRACT 2.4). */
+function baseVersion(
+  state: WorkspaceState,
+  branch: Pick<Branch, 'journeyId' | 'baseVersionId'>,
+): StoreResult<Version> {
+  const version = own(state.versions, branch.baseVersionId);
+  if (version?.journeyId !== branch.journeyId) {
+    return failure(
+      'NO_VERSION',
+      `The branch is based on the version ${branch.baseVersionId}, which isn't a version of ` +
+        `the journey ${branch.journeyId}.`,
+    );
+  }
+  return { ok: true, value: version };
+}
+
+/**
+ * A branch's current state: its version's snapshot with its commands applied. The store only
+ * keeps branches whose commands apply, so a failure here means the row is corrupt.
+ */
+function branchState(state: WorkspaceState, branch: Branch): StoreResult<JourneySnapshot> {
+  const version = baseVersion(state, branch);
+  if (!version.ok) {
+    return version;
+  }
+  const applied = applyAll(version.value.snapshot, branch.commands, branch.author);
+  if (!applied.ok) {
+    throw new Error(
+      `The branches row ${branch.id} is corrupt: its command ${applied.index + 1} doesn't ` +
+        `apply to its version. ${applied.error.message}`,
+    );
+  }
+  return { ok: true, value: applied.snapshot };
+}
+
+/** Draft commands that don't resolve: nothing is recorded, and every issue comes back. */
+function invalidBranch(issues: SuggestionIssue[]): Failure {
+  const message =
+    issues.length === 1
+      ? 'The branch has 1 problem, so nothing was recorded. Fix it and send it again.'
+      : `The branch has ${issues.length} problems, so nothing was recorded. ` +
+        'Fix them and send it again.';
+  return { ok: false, error: { code: 'INVALID_BRANCH', message }, issues };
+}
+
+/** Why a branch can't be saved privately or shared from the status it's in. */
+function statusRefusal(from: Branch['status'], to: 'private' | 'shared'): string {
+  if (from === 'pending') {
+    return (
+      'This branch is still an account waiting for Claude to structure it, so there is ' +
+      `nothing to ${to === 'private' ? 'save' : 'share'} yet.`
+    );
+  }
+  if (from === 'private' && to === 'private') {
+    return 'This branch is already saved privately.';
+  }
+  if (from === 'shared' && to === 'shared') {
+    return 'This branch is already shared.';
+  }
+  return SHARED_BRANCH;
 }

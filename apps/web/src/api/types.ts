@@ -1,10 +1,21 @@
-import type { DomainEvent, Id, Suggestion, WorkspaceState } from '@journeymapper/model';
+import type {
+  Branch,
+  DomainEvent,
+  GapView,
+  Id,
+  Suggestion,
+  WorkspaceState,
+} from '@journeymapper/model';
 
 // What the local server's HTTP API sends and what the client makes of it (contract 3.4, 3.5
-// and 6.4, and MCP contract 5 and 8.1). The server's own copies of the response types live in apps/server; the web app
-// can't import them (they pull in Node), so the shapes are repeated here.
+// and 6.4, MCP contract 5 and 8.1, and branches contract 4 and 6.1). The server's own copies of
+// the response types live in apps/server; the web app can't import them (they pull in Node), so
+// the shapes are repeated here.
 
-/** `GET /api/state`: the whole workspace and the last log seq (0 when the log is empty). */
+/**
+ * `GET /api/state`: the whole workspace, versions included, and the last log seq (0 when the log
+ * is empty).
+ */
 export interface StateResponse {
   seq: number;
   state: WorkspaceState;
@@ -28,11 +39,12 @@ export interface WriteResponse {
 }
 
 /**
- * One problem the server found with a suggestion (MCP contract 3.1). Typed here as plain strings
- * so the app shows the server's words without depending on its list of codes.
+ * One problem the server found with a suggestion or a branch (MCP contract 3.1, branches
+ * contract 4). Typed here as plain strings so the app shows the server's words without depending
+ * on its list of codes.
  */
 export interface ApiIssue {
-  /** The command's 0-based position; null for the suggestion as a whole. */
+  /** The command's 0-based position; null for the suggestion or branch as a whole. */
   index: number | null;
   /** Where in the command, such as 'element.stageId'; empty for the whole command. */
   path: string;
@@ -47,7 +59,7 @@ export interface ApiError {
   message: string;
   /** Which command failed (0-based), when the server knows. */
   index?: number;
-  /** Every problem with a suggestion, when the server sent them. */
+  /** Every problem with a suggestion or a branch, when the server sent them. */
   issues?: ApiIssue[];
 }
 
@@ -90,4 +102,51 @@ export interface SuggestionEvent {
   id: Id;
   journeyId: Id;
   status: Suggestion['status'];
+}
+
+/** What `GET /api/branches` can be asked: each field narrows the list when it is given. */
+export interface BranchesQuery {
+  journeyId?: Id;
+  status?: Branch['status'];
+}
+
+/** `GET /api/branches`: the branches the local user may see, newest first, and the branches rev. */
+export interface BranchesResponse {
+  rev: number;
+  branches: Branch[];
+}
+
+/** What `POST /api/branches` takes: an account written in My step (branches contract 4). */
+export interface SaveAccountInput {
+  journeyId: Id;
+  authorRole: string;
+  text: string;
+  /** The stage the account is about, when it is about one. */
+  stageId?: Id;
+}
+
+/**
+ * The answer to saving an account (`201`) and to the calls that change one branch: the branch as
+ * it is now.
+ */
+export interface BranchResponse {
+  branch: Branch;
+}
+
+/** `POST /api/branches/:id/discard`: an empty object; nothing in it is used. */
+export type DiscardResponse = Record<string, unknown>;
+
+/** `GET /api/journeys/:journeyId/gaps`: the gaps the shared branches make, `versionId` null with no version. */
+export interface GapsResponse {
+  versionId: Id | null;
+  gaps: GapView[];
+}
+
+/** A `branch` event from `/api/events`: one branch written, with the rev it got. */
+export interface BranchEvent {
+  rev: number;
+  id: Id;
+  journeyId: Id;
+  /** `discarded` for a branch that was deleted. */
+  status: Branch['status'] | 'discarded';
 }

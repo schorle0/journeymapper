@@ -1,5 +1,13 @@
 import { LOCAL_USER } from '@journeymapper/model';
-import type { Actor, Command, Id, LintRule, RecordCommand } from '@journeymapper/model';
+import type {
+  Actor,
+  Branch,
+  Command,
+  Gap,
+  Id,
+  LintRule,
+  RecordCommand,
+} from '@journeymapper/model';
 
 import { seedId } from './ids.js';
 
@@ -34,11 +42,53 @@ export interface ExpectedLint {
   targetKey: string;
 }
 
+/** Version 1 of a journey. The loader releases it after the journey's commands. */
+export interface SeedVersion {
+  journeyKey: string;
+  id: Id;
+  note: string;
+}
+
+/**
+ * What a branch is meant to add, remove, change and move, written by hand as an oracle for the
+ * diff. Each entry is the readable key passed to `ctx.id`, for elements and for links. `changed`
+ * leaves out elements whose only change is freshness.
+ */
+export interface SeedBranchDiff {
+  added: string[];
+  removed: string[];
+  changed: string[];
+  moved: string[];
+}
+
+/** A branch to load on a journey's version 1. A pending account has no `expectedDiff`. */
+export interface SeedBranch {
+  key: string;
+  journeyKey: string;
+  branch: Branch;
+  expectedDiff?: SeedBranchDiff;
+}
+
+/**
+ * One gap the shared branches are meant to make, written by hand. `elementKey` is absent for an
+ * extra step. `branchKeys` follow branch order: by `createdAt`, then id.
+ */
+export interface ExpectedGap {
+  kind: Gap['kind'];
+  elementKey?: string;
+  stageKey: string;
+  branchKeys: string[];
+}
+
 export interface SeedPlan {
   service: { id: Id; name: string; audience: string };
   /** Every journey is created before any command runs, so a child journey can be attached. */
   journeys: SeedJourney[];
   expectedLint: ExpectedLint[];
+  /** Version 1 of each journey, released after its commands and before any branch is inserted. */
+  versions: SeedVersion[];
+  branches: SeedBranch[];
+  expectedGaps: ExpectedGap[];
 }
 
 const MS_PER_DAY = 86_400_000;
