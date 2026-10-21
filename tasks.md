@@ -198,5 +198,5 @@ Contract for every M5 task: [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Ch
 | M5-10 | M5 | Exports under each version in the Versions tab (6.4) | 3 | Sonnet | `apps/web/src/decisions/VersionsList*`, `apps/web/src/api/*` | QUEUED | 0 | |
 | M5-11 | M5 | End-to-end and gate tests | 4 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
 | M5-12 | M5 | M5 gate run | 5 | Orch | none | QUEUED | 0 | |
-| M5-13 | M5 | Keyboard moves 3 ↔ 4 fit (B75, contract 6.1) | 2 | Opus | `apps/web/src/view/*` | IN-FLIGHT | 0 | Same builder as M5-03 |
+| M5-13 | M5 | Keyboard moves 3 ↔ 4 fit (B75, contract 6.1) | 2 | Opus | `apps/web/src/view/*` | PASS | 0 | Same builder as M5-03. 161 view tests; each half reverted to anchoring is caught (4 tests each). The frame's top lands at FIT_MARGIN, its header one padding below |
 

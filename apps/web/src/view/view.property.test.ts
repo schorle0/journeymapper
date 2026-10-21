@@ -58,6 +58,7 @@ import type { Camera, Focus, Level, LevelLayout, ViewState } from './index';
 // the code under test: hit test in the old level, resolve, and compare the pointer's relative
 // place inside the resolved entity's old and new screen rects. At level 4 the element's rect is
 // the whole detail's bounds, and whether an element has detail is the oracle's own question.
+// Keyboard moves between levels 3 and 4 fit instead of anchoring (B75).
 
 const RUNS = 300;
 const CASES_PER_RUN = 8;
@@ -308,6 +309,42 @@ function fittedScale(layout: LevelLayout, viewport: { width: number; height: num
     );
   }
   return clamp(1, layout.level);
+}
+
+/**
+ * The camera `goTo` fits levels 3 and 4 at, from 7.4's words: scale 1; at level 3 the expanded
+ * card's centre at the viewport's centre; at level 4 the frame centred across where it fits
+ * inside the 32 px margins, else 32 px from the left, and 32 px from the top. Keyboard moves
+ * between levels 3 and 4 land on it (B75).
+ */
+function fittedCamera(layout: LevelLayout, viewport: { width: number; height: number }): Camera {
+  const margin = 32;
+  if (layout.level === 3) {
+    const card = must(
+      layout.layout.cards.find((box) => box.expanded),
+      'the expanded card',
+    ).rect;
+    return {
+      scale: 1,
+      x: viewport.width / 2 - (card.x + card.width / 2),
+      y: viewport.height / 2 - (card.y + card.height / 2),
+    };
+  }
+  if (layout.level !== 4) {
+    throw new Error('Only levels 3 and 4 are fitted here.');
+  }
+  const { bounds } = layout.layout;
+  const fits = bounds.width <= viewport.width - 2 * margin;
+  return {
+    scale: 1,
+    x: (fits ? (viewport.width - bounds.width) / 2 : margin) - bounds.x,
+    y: margin - bounds.y,
+  };
+}
+
+function expectFitted(actual: Camera, expected: Camera, what: string): void {
+  expect(actual.scale).toBe(expected.scale);
+  expectNear({ x: actual.x, y: actual.y }, { x: expected.x, y: expected.y }, what);
 }
 
 function near(a: number, b: number, tolerance = TOLERANCE_PX): boolean {
@@ -810,6 +847,12 @@ function checkZoomInto(
     );
     return after;
   }
+  if (level === 4) {
+    // A step's detail opens fitted, at its header, not anchored (B75).
+    expect(after.focus).toStrictEqual(view.focus);
+    expectFitted(after.camera, fittedCamera(to, after.viewport), 'the camera going 3→4');
+    return after;
+  }
   const { oldRect, newRect } = resolveOracle(state, from, to, target);
   expectNear(
     centre(worldRectToScreen(after.camera, newRect)),
@@ -834,13 +877,19 @@ function checkZoomOut(state: WorkspaceState, view: ViewState, counts: Counts): V
   expectTransition(view, after);
   const from = must(levelLayout(state, view.level, view.focus), 'the old layout');
   const to = must(levelLayout(state, after.level, after.focus), 'the new layout');
-  const { oldRect, newRect } = resolveOracle(state, from, to, focusEntity(view));
-  expectNear(
-    centre(worldRectToScreen(after.camera, newRect)),
-    centre(worldRectToScreen(view.camera, oldRect)),
-    `the centre of the focus going ${view.level}→${level}`,
-  );
-  expect(after.camera.scale).toBeCloseTo(fittedScale(to, after.viewport), 9);
+  if (view.level === 4) {
+    // Esc fits the step's level 3, so its card is back on screen however far it was (B75).
+    expect(after.focus).toStrictEqual(view.focus);
+    expectFitted(after.camera, fittedCamera(to, after.viewport), 'the camera going 4→3');
+  } else {
+    const { oldRect, newRect } = resolveOracle(state, from, to, focusEntity(view));
+    expectNear(
+      centre(worldRectToScreen(after.camera, newRect)),
+      centre(worldRectToScreen(view.camera, oldRect)),
+      `the centre of the focus going ${view.level}→${level}`,
+    );
+    expect(after.camera.scale).toBeCloseTo(fittedScale(to, after.viewport), 9);
+  }
   const expected =
     view.level >= 3
       ? { kind: 'element', elementId: view.focus.elementId }
@@ -943,7 +992,7 @@ describe('zoom properties', () => {
   );
 
   it(
-    "zoomInto and zoomOut keep the resolved entity's screen centre in place",
+    "zoomInto and zoomOut keep the resolved entity's screen centre in place, or fit where they must",
     () => {
       const keyboardCounts: Counts = {};
       fc.assert(

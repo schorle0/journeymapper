@@ -2,6 +2,7 @@ import {
   applyToWorkspace,
   detailEntityRect,
   gridEntityRect,
+  LEVEL_METRICS,
   LOCAL_USER,
   serviceEntityRect,
 } from '@journeymapper/model';
@@ -1134,15 +1135,19 @@ describe('level 4', () => {
   });
 
   describe('zoomInto and zoomOut', () => {
-    it("opens the expanded element's detail at scale 1, keeping its centre (the open-detail button)", () => {
+    it("opens the expanded element's detail fitted as goTo(4) fits it (the open-detail button, B75)", () => {
       const view = reconcile3({ camera: camera(0.7, 25, -80) });
       const next = zoomInto(view, state, target);
       expect(next.level).toBe(4);
       expect(next.focus).toBe(view.focus);
       expect(next.selection).toStrictEqual(target);
       expect(next.transition).toStrictEqual(transitionFrom(view));
-      expect(next.camera.scale).toBe(1);
-      expectPointNear(centre(screenRect(next, target)), centre(screenRect(view, target)));
+      expect(next.camera).toStrictEqual(goTo(view, state, 4, {}).camera);
+      expect(next.camera).toStrictEqual({
+        scale: 1,
+        x: (VIEWPORT.width - frameOf(view).width) / 2,
+        y: FIT_MARGIN,
+      });
       // The selection is the expanded element at level 3, so Enter's default does the same.
       expect(zoomInto(view, state)).toStrictEqual(next);
     });
@@ -1160,15 +1165,79 @@ describe('level 4', () => {
       expect(zoomInto(level4, state, element(E.visitWeekly))).toBe(level4);
     });
 
-    it('goes from level 4 to 3 with the element selected, keeping its centre', () => {
+    it('goes from level 4 to 3 with the element selected, fitted as goTo(3) fits it (B75)', () => {
       const view = reconcile4({ camera: camera(1.3, -40, -300), selection: null });
       const next = zoomOut(view, state);
       expect(next.level).toBe(3);
       expect(next.focus).toBe(view.focus);
       expect(next.selection).toStrictEqual(target);
       expect(next.transition).toStrictEqual(transitionFrom(view));
-      expect(next.camera.scale).toBe(1); // level 3's fitted scale
-      expectPointNear(centre(screenRect(next, target)), centre(screenRect(view, target)));
+      expect(next.camera).toStrictEqual(goTo(view, state, 3, {}).camera);
+      // The expanded card is back at the window's centre, at scale 1.
+      expect(next.camera.scale).toBe(1);
+      expectPointNear(centre(screenRect(next, target)), {
+        x: VIEWPORT.width / 2,
+        y: VIEWPORT.height / 2,
+      });
+    });
+
+    describe('with a frame taller than the window (B75)', () => {
+      // A second page on "Open the shared care record" makes its frame 1,248 px tall, taller
+      // than the 800 px window: 32 + 96 + 2 × (24 + 520) + 32.
+      const page = must(frailty.detailPages[recordPage], 'the detail page');
+      const twoPages = apply(state, frailtyId, [
+        {
+          type: 'addDetailPage',
+          page: { ...page, id: '01M3TC5H00YYYYYYYYYYYYYYYY', title: 'Who can see what' },
+        },
+      ]);
+      const ids = {
+        level: 3 as const,
+        serviceId: service.id,
+        journeyId: frailtyId,
+        stageId: recordStage,
+        elementId: openRecord,
+      };
+      const step = element(openRecord);
+
+      function detailIn(view: ViewState) {
+        const layout = must(levelLayout(twoPages, 4, view.focus), 'the level 4 layout');
+        if (layout.level !== 4) {
+          throw new Error('Expected the detail layout.');
+        }
+        return layout.layout;
+      }
+
+      it("opens at its header: the frame's top FIT_MARGIN from the window's, the header just inside", () => {
+        const view = { ...initialView(twoPages, ids, VIEWPORT), camera: camera(0.7, 25, -80) };
+        const next = zoomInto(view, twoPages, step);
+        expect(next.level).toBe(4);
+        const detail = detailIn(next);
+        expect(detail.bounds.height).toBe(1248);
+        expect(detail.bounds.height).toBeGreaterThan(VIEWPORT.height);
+        // The frame's top edge at FIT_MARGIN, as goTo(4) fits it; the header one padding below.
+        expect(worldRectToScreen(next.camera, detail.bounds).y).toBe(FIT_MARGIN);
+        const header = worldRectToScreen(next.camera, detail.header);
+        expect(header.y).toBe(FIT_MARGIN + LEVEL_METRICS[4].padding);
+        expect(header.y + header.height).toBeLessThan(VIEWPORT.height);
+        expect(header.x).toBeGreaterThanOrEqual(0);
+        expect(header.x + header.width).toBeLessThanOrEqual(VIEWPORT.width);
+      });
+
+      it('brings the expanded card fully back on screen after panning far down the frame', () => {
+        const opened = initialView(twoPages, { ...ids, level: 4 }, VIEWPORT);
+        expect(opened.level).toBe(4);
+        // Down past the second page: the frame's top is now 2,000 px above the window.
+        const panned = panBy(opened, 0, -2000);
+        const next = zoomOut(panned, twoPages);
+        expect(next.level).toBe(3);
+        expect(next.selection).toStrictEqual(step);
+        const card = screenRect(next, step, twoPages);
+        expect(card.x).toBeGreaterThanOrEqual(0);
+        expect(card.y).toBeGreaterThanOrEqual(0);
+        expect(card.x + card.width).toBeLessThanOrEqual(VIEWPORT.width);
+        expect(card.y + card.height).toBeLessThanOrEqual(VIEWPORT.height);
+      });
     });
 
     it('opens, closes and opens again with increasing transition ids', () => {

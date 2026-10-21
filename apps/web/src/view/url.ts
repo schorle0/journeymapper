@@ -6,10 +6,11 @@ import type { ViewState } from './view-state';
 
 // The view in the URL (docs/APP-CONTRACT.md section 7.5): the level and the focus as a query
 // string, for example "?level=2&service=…&journey=…&stage=…". Only the keys the level uses, and
-// only ids that are ULIDs, in both directions; level 4 uses level 3's keys (DEPTH-CONTRACT 6.1). While a suggestion's review is open, `suggestion`
-// follows the level keys (MCP contract 8.5); while a branch is shown, `branch` comes after them,
-// then `compare=side` for side by side or `mode=adjust` for adjusting (BRANCH-CONTRACT 6.7). The
-// decision flow's modes come last (DECISION-CONTRACT 6.9): `proposal=<id>`, `decision=<id>`, or
+// only ids that are ULIDs, in both directions; level 4 uses level 3's keys (DEPTH-CONTRACT 6.1).
+// While a suggestion's review is open, `suggestion` follows the level keys (MCP contract 8.5);
+// while a branch is shown, `branch` comes after them, then `compare=side` for side by side or
+// `mode=adjust` for adjusting (BRANCH-CONTRACT 6.7). The decision flow's modes come last
+// (DECISION-CONTRACT 6.9): `proposal=<id>`, `decision=<id>`, or
 // `from=<versionId>&to=<versionId or draft>`, each followed by `compare=side` for side by side.
 
 /** The level and focus a URL names. Ids the level doesn't use are left out. */

@@ -197,6 +197,15 @@ function hasDetail(state: WorkspaceState, focus: Focus): boolean {
   return levelLayout(state, 4, focus) !== null;
 }
 
+/**
+ * Takes a step fitted as `goTo` fits the new level, instead of anchored: the keyboard's moves
+ * between levels 3 and 4 (B75). `null` when the new level has no layout.
+ */
+function fitStep(view: ViewState, state: WorkspaceState, step: Step): ViewState | null {
+  const layout = levelLayout(state, step.level, step.focus);
+  return layout === null ? null : moveTo(view, layout, step.level, step.focus, step.selection);
+}
+
 /** Moves to a level and focus, fitted as `goTo` fits, with the given selection. */
 function moveTo(
   view: ViewState,
@@ -483,9 +492,10 @@ export function zoomAt(
  * level 1; a stage or cell at level 1 → level 2; an element at level 1 or 2 → level 3 directly;
  * the expanded element at level 3 → level 4 when it has detail (the open-detail button). The
  * entity's screen centre stays put (7.3), and it becomes the selection (a segment becomes its
- * stage). A journey row is the exception: it opens level 1 fitted, as the breadcrumb does. Nothing
- * changes at level 4, for anything else at level 3, for a lane or the journey below level 0, or
- * for an entity the level doesn't show.
+ * stage). Two moves fit the new level as `goTo` does instead: a journey row opens level 1 fitted,
+ * and a step's detail opens at level 4 fitted, so a frame taller than the window opens at its
+ * header (B75). Nothing changes at level 4, for anything else at level 3, for a lane or the
+ * journey below level 0, or for an entity the level doesn't show.
  */
 export function zoomInto(
   view: ViewState,
@@ -504,13 +514,24 @@ export function zoomInto(
     return opened.level === 1 ? { ...opened, selection: target } : view;
   }
   const step = stepInto(view, state, target, true);
-  return (step === null ? null : takeStep(view, state, from, step, 'fit', rectCentre)) ?? view;
+  if (step === null) {
+    return view;
+  }
+  // The frame is far taller than the card when it holds pages or a child journey, so keeping
+  // the card's centre would put its header off screen: fit level 4 instead (B75).
+  const next =
+    step.level === 4
+      ? fitStep(view, state, step)
+      : takeStep(view, state, from, step, 'fit', rectCentre);
+  return next ?? view;
 }
 
 /**
- * Zooms out one level (7.4), keeping the focus's screen centre still: 4 → 3 and 3 → 2 with the
- * focus element selected, 2 → 1 keeping the selection, 1 → 0 with the journey selected. Nothing
- * at level 0. A focus that doesn't resolve fits the level above instead.
+ * Zooms out one level (7.4), keeping the focus's screen centre still: 3 → 2 with the focus
+ * element selected, 2 → 1 keeping the selection, 1 → 0 with the journey selected. 4 → 3 fits
+ * level 3 as `goTo` does instead, with the focus element selected, so Esc always brings the
+ * expanded card back on screen however far the frame was panned (B75). Nothing at level 0. A
+ * focus that doesn't resolve fits the level above instead.
  */
 export function zoomOut(view: ViewState, state: WorkspaceState): ViewState {
   if (view.level === 0) {
@@ -518,8 +539,13 @@ export function zoomOut(view: ViewState, state: WorkspaceState): ViewState {
   }
   const from = levelLayout(state, view.level, view.focus);
   const step = from === null ? null : stepOut(view, null);
-  const next =
-    from === null || step === null ? null : takeStep(view, state, from, step, 'fit', rectCentre);
+  let next: ViewState | null = null;
+  if (from !== null && step !== null) {
+    next =
+      step.level === 3 && view.level === 4
+        ? fitStep(view, state, step)
+        : takeStep(view, state, from, step, 'fit', rectCentre);
+  }
   return next ?? goTo(view, state, (view.level - 1) as Level, {});
 }
 
