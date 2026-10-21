@@ -124,9 +124,9 @@ Everything you make lives in one file, `data/blueprint.sqlite`, in the journeyma
   pnpm start
   ```
 
-  `pnpm restore` checks the backup first and writes nothing if it's wrong. It also clears the `data/exports` folder, which belonged to the old database. journeymapper writes those files again at its next start.
+  `pnpm restore` checks the backup first and writes nothing if it's wrong. It also removes the files journeymapper wrote in `data/exports`, which belonged to the old database, and leaves anything else there alone. journeymapper writes those files again at its next start.
 
-- **Start again with the demo.** Stop journeymapper, then run `pnpm seed --reset`. It deletes `data/blueprint.sqlite` and `data/exports`, and loads the demo again. Everything you made is gone, so back up first. Without `--reset`, `pnpm seed` leaves a database that holds a service alone.
+- **Start again with the demo.** Stop journeymapper, then run `pnpm seed --reset`. It deletes `data/blueprint.sqlite` and the files journeymapper wrote in `data/exports`, and loads the demo again. Everything you made is gone, so back up first. Without `--reset`, `pnpm seed` leaves a database that holds a service alone.
 
 ## Exports
 
