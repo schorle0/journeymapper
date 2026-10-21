@@ -185,7 +185,7 @@ Type words as `ELEMENT_TYPE_LABELS`; kind words `Technical`, `Manual`, `Note`. T
 
 ### 4.2 Reading exports
 
-`GET /api/versions/:id/exports` (any): `200 { versionId, journeyId, number, files: ExportFile[] }`, computed with `exportVersion` (whether or not files are written); an unknown version `404 NOT_FOUND`.
+`GET /api/versions/:id/exports` (any): `200 { versionId, journeyId, number, journeySlug, files: ExportFile[] }`, computed with `exportVersion` (whether or not files are written); `journeySlug` is `slug` of the journey's name in the version's own snapshot, so the web app names downloads without the exports package; an unknown version `404 NOT_FOUND`.
 
 ## 5. MCP
 
@@ -220,7 +220,7 @@ Type words as `ELEMENT_TYPE_LABELS`; kind words `Technical`, `Manual`, `Note`. T
 
 ### 6.4 Exports under each version
 
-The Versions tab (DECISION-CONTRACT 6.4) gains, under each version, `Exports` (a disclosure) listing its files by title, each with `Download` (a Blob from `GET /api/versions/:id/exports`, saved as `<journey slug>-version-<n>-<path with / as ->`). `src/api/client.ts` gains `fetchExports(versionId)`.
+The Versions tab (DECISION-CONTRACT 6.4) gains, under each version, `Exports` (a disclosure) listing its files by title, each with `Download` (a Blob from `GET /api/versions/:id/exports`, saved as `<journeySlug>-version-<n>-<path with / as ->`). `src/api/client.ts` gains `fetchExports(versionId)`.
 
 ## 7. The brief test
 
