@@ -5,13 +5,15 @@ import { exportsDirOf } from './exports/writer.js';
 import { parseCliArgs } from './http/cli-args.js';
 import { startServer } from './http/server.js';
 import type { RunningServer } from './http/server.js';
-import { loadSeed } from './seed/load.js';
+import { seedIfEmpty, startLines } from './startup.js';
 import { BlueprintStore } from './store/index.js';
 
 // `node --disable-warning=ExperimentalWarning apps/server/dist/main.js`: opens the store,
-// loads the demo with --seed when the store is empty, and serves the API and the built web app
-// on 127.0.0.1 until SIGINT or SIGTERM (contract 3.1). It writes each released version's exports
-// to an `exports` folder beside the database (DEPTH-CONTRACT 4.1). It makes no network calls.
+// loads the demo with --seed when the store is empty (and says nothing about seeding when it
+// isn't, B81), and serves the API and the built web app on 127.0.0.1 until SIGINT or SIGTERM
+// (contract 3.1), saying where after it listens (PACKAGING-CONTRACT 2). It writes each released
+// version's exports to an `exports` folder beside the database (DEPTH-CONTRACT 4.1). It makes no
+// network calls.
 
 /** This file sits in `apps/server/src` (or `dist`), three folders below the repo root. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -23,21 +25,6 @@ const DEFAULTS = {
 
 /** The Vite dev server, which proxies `/api` here (B33). */
 const DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
-
-/** Loads the demo seed into an empty store. False, with the reason printed, when it failed. */
-function seedIfEmpty(store: BlueprintStore, db: string): boolean {
-  if (store.listServices().length > 0) {
-    console.log(`${db} already holds a service, so --seed leaves it alone.`);
-    return true;
-  }
-  const loaded = loadSeed(store, { now: new Date().toISOString() });
-  if (!loaded.ok) {
-    console.error(loaded.error.message);
-    return false;
-  }
-  console.log(`Loaded the demo seed into ${db} (${loaded.value.entries} log entries).`);
-  return true;
-}
 
 /** Plain words for the errors people meet when starting the server. */
 function describeStartError(error: unknown, port: number): string {
@@ -66,7 +53,9 @@ async function main(args: readonly string[]): Promise<number | null> {
   const store = BlueprintStore.open(db);
   let server: RunningServer;
   try {
-    if (seed && !seedIfEmpty(store, db)) {
+    const seedFailure = seed ? seedIfEmpty(store, db, console.log) : null;
+    if (seedFailure !== null) {
+      console.error(seedFailure);
       store.close();
       return 1;
     }
@@ -82,7 +71,9 @@ async function main(args: readonly string[]): Promise<number | null> {
     console.error(describeStartError(error, port));
     return 1;
   }
-  console.log(`journeymapper is running at ${server.url}`);
+  for (const line of startLines(server.url, db)) {
+    console.log(line);
+  }
 
   const shutdown = async (): Promise<void> => {
     try {

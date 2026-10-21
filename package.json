@@ -9,9 +9,10 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "start": "pnpm build && node --disable-warning=ExperimentalWarning apps/server/dist/main.js",
+    "start": "node scripts/preflight.mjs && pnpm build && node --disable-warning=ExperimentalWarning apps/server/dist/main.js --seed",
     "build": "pnpm -r build",
     "seed": "pnpm -r build && node apps/server/dist/seed/cli.js",
+    "restore": "pnpm -r build && node --disable-warning=ExperimentalWarning apps/server/dist/restore/cli.js",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
@@ -19,6 +20,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm build && pnpm --filter @journeymapper/web test:e2e",
+    "check:network": "pnpm build && pnpm --filter @journeymapper/web exec playwright test e2e/network.spec.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
   },
   "devDependencies": {

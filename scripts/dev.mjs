@@ -103,6 +103,10 @@ const ready = { server: false, web: false };
 function relay(name, from, to) {
   const lines = createInterface({ input: from, crlfDelay: Infinity });
   lines.on('line', (line) => {
+    // Under `pnpm dev` the app is Vite's, so the server's "open that address" line would mislead.
+    if (name === 'server' && plain(line).startsWith('Open that address in your browser.')) {
+      return;
+    }
     to.write(`${label(name, to)} ${line}\n`);
     noticeReady(name, plain(line));
   });
