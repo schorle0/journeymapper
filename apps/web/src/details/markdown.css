@@ -1,0 +1,61 @@
+/* A detail page's body (contract 6.2 of the depth contract). The page picks the heading levels, so
+   headings are sized by how many `#` they had, not by their element. Long words and addresses
+   wrap rather than push the page's box wider. */
+.jm-markdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jm-markdown__heading,
+.jm-markdown__paragraph,
+.jm-markdown__list {
+  margin: 0;
+}
+
+.jm-markdown__heading {
+  font-weight: 600;
+}
+
+.jm-markdown__heading--1 {
+  font-size: var(--jm-text-lg);
+}
+
+.jm-markdown__heading--2 {
+  font-size: var(--jm-text-md);
+}
+
+.jm-markdown__heading--3 {
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-markdown__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  padding-left: var(--jm-space-5);
+}
+
+.jm-markdown__code {
+  padding: 0 var(--jm-space-1);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  font-family: var(--jm-font-mono);
+  font-size: var(--jm-text-sm);
+  white-space: pre-wrap;
+}
+
+/* The accent on white is well over 4.5:1, and the underline means it is not colour alone. The base
+   styles give it the focus ring. */
+.jm-markdown__link {
+  color: var(--jm-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.jm-markdown__link:hover {
+  text-decoration-thickness: 2px;
+}

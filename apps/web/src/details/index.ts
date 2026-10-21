@@ -10,6 +10,7 @@ export type { HealthBadgeProps } from './HealthBadge';
 export { HistoryList } from './HistoryList';
 export type { HistoryListProps } from './HistoryList';
 export { elementEvidence, historyLabel, historySource, stageOutcomes, targetText } from './helpers';
+export { Markdown, type MarkdownProps } from './markdown';
 export { MetricSummary } from './MetricSummary';
 export type { MetricSummaryProps } from './MetricSummary';
 export { OutcomeList } from './OutcomeList';
