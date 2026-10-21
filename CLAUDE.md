@@ -36,7 +36,7 @@ For any multi-task implementation work in this repo, follow the sebastians-orche
   - `decisions/D<nn>` with two digits (`D07`, `D20`): `status` and `settledOn`, or a new row with `num`, `code`, `title`, `choice`, `settleBefore`.
   - `meta/roadmap`: `focus` (a stage code such as `M1`), `focusNote`, `updatedAt` (ISO time), `updatedBy`.
   - One new `log/<YYYY-MM-DD>-<nn>` entry: `{at, seq, kind, stage, title, detail}`, where `kind` is `wave`, `milestone`, `decision`, `planning`, `setup` or `other`.
-- **When a gate passes:** set that stage to `done` with `finished` and `evidence`, set the next stage to `active`, and point `meta/roadmap.focus` at it.
+- **When a gate passes:** set that stage to `done` with `finished` and `evidence`, set the next stage to `active`, and point `meta/roadmap.focus` at it. Then show Sebastian the tracker: open it with the `Artifact` tool (`action: "open"`) in the same turn (asked for on 21 Oct 2026).
 - **A hook reminds you.** `scripts/hooks/roadmap-reminder.mjs`, registered in `.claude/settings.json`, adds a reminder after any edit to `tasks.md` or `docs/PLANNING.md`. It only prompts the update; the update is still yours to make.
 - If you're unsure of a field, `list` the collection first and match what's there.
 
