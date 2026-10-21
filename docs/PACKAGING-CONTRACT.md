@@ -85,7 +85,7 @@ type Row = Record<string, string | number | null | JsonValue>;
 
 - Root script: `pnpm -r build && node --disable-warning=ExperimentalWarning apps/server/dist/restore/cli.js`, as `pnpm seed` builds. Arguments: the backup file, then `--db <path>` (default `data/blueprint.sqlite`, resolved like the server's default).
 - An existing database is never overwritten: `<db> already exists. Stop journeymapper, then move or rename that file and run pnpm restore again, or restore to another file with --db <path>.` (exit 1).
-- Deletes the exports folder beside the target database before it restores, if there is one, since its files belong to another database; the new server writes them again at its first start (B78, as B77 for `seed --reset`).
+- After a successful restore, clears the exports folder beside the target database, since its files belong to another database; the new server writes them again at its first start (B78, as B77 for `seed --reset`). Clearing removes only what the writer makes (B83): each journey folder's `version-<n>` and `version-<n>.partial-<pid>` folders, then folders left empty; anything else stays.
 - Prints `Restored <counts in words> into <db>. Start journeymapper with pnpm start.` and exits 0, or the error's message and exit 1. Never prints a stack trace for a plain error.
 
 ### 3.5 In the app

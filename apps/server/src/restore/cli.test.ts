@@ -1,0 +1,363 @@
+import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { exportsDirOf } from '../exports/writer.js';
+import { startServer } from '../http/server.js';
+import type { RunningServer } from '../http/server.js';
+import { loadSeed } from '../seed/load.js';
+import { BlueprintStore } from '../store/index.js';
+import { existsMessage, USAGE } from './restore.js';
+
+// The built command, as a process of its own (PACKAGING-CONTRACT 3.4): `node
+// dist/restore/cli.js <backup> --db <path>`, the way `pnpm restore` runs it. The backup is the
+// text `GET /api/backup` sends. What it prints, its exit code and what it leaves behind are
+// checked, and then the built server is started on the restored database to see it serves the
+// state the backup came from. Vitest can't build first, so the packages the command loads are
+// built here when their `dist` is missing or older than their sources, as `pnpm build` does.
+// `restore.test.ts` holds the rest of the cases, without the process.
+
+const ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
+const SERVER_DIR = join(ROOT, 'apps', 'server');
+const CLI = join(SERVER_DIR, 'dist', 'restore', 'cli.js');
+const MAIN = join(SERVER_DIR, 'dist', 'main.js');
+const TSC = createRequire(import.meta.url).resolve('typescript/bin/tsc');
+
+/** The packages the command loads, in the order they build, each with a file its build makes. */
+const PACKAGES = [
+  { dir: join(ROOT, 'packages', 'model'), built: join('dist', 'index.js') },
+  { dir: join(ROOT, 'packages', 'exports'), built: join('dist', 'index.js') },
+  { dir: SERVER_DIR, built: join('dist', 'restore', 'cli.js') },
+];
+
+/** The newest modification time of the TypeScript under a package's `src`, tests apart. */
+function newestSource(dir: string): number {
+  return readdirSync(dir, { withFileTypes: true }).reduce((newest, entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return Math.max(newest, newestSource(path));
+    }
+    return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')
+      ? Math.max(newest, statSync(path).mtimeMs)
+      : newest;
+  }, 0);
+}
+
+function isStale(pack: (typeof PACKAGES)[number]): boolean {
+  const built = join(pack.dir, pack.built);
+  return !existsSync(built) || statSync(built).mtimeMs < newestSource(join(pack.dir, 'src'));
+}
+
+/** Builds a package the way `pnpm build` does: `tsc -p tsconfig.build.json` in its folder. */
+function build(dir: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [TSC, '-p', 'tsconfig.build.json'], {
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8').on('data', (chunk: string) => {
+        output += chunk;
+      });
+    }
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`Building ${dir} failed with exit code ${String(code)}:\n${output}`));
+      }
+    });
+  });
+}
+
+interface Run {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs the built command the way the root script does, with these arguments from `cwd`. */
+function restore(args: string[], cwd: string): Promise<Run> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+
+const NOW = '2026-10-17T12:00:00.000Z';
+const DOWNLOADED_AT = '2026-10-21T08:00:00.000Z';
+const SEED_WORDS =
+  '2 journeys, 3 versions, 4 branches, 2 proposals, 1 decision and 1 investigation';
+
+let source: BlueprintStore;
+let sourceServer: RunningServer;
+/** The backup as `GET /api/backup` sent it, and `GET /api/state` of the same database. */
+let downloaded: string;
+let sourceState: unknown;
+
+beforeAll(async () => {
+  for (const pack of PACKAGES) {
+    if (isStale(pack)) {
+      await build(pack.dir);
+    }
+    expect(isStale(pack), pack.dir).toBe(false);
+  }
+  source = BlueprintStore.open(':memory:');
+  const loaded = loadSeed(source, { now: NOW });
+  if (!loaded.ok) {
+    throw new Error(loaded.error.message);
+  }
+  sourceServer = await startServer({
+    store: source,
+    port: 0,
+    exportsDir: null,
+    pollMs: 60_000,
+    now: () => DOWNLOADED_AT,
+  });
+  downloaded = await (await fetch(`${sourceServer.url}/api/backup`)).text();
+  sourceState = await (await fetch(`${sourceServer.url}/api/state`)).json();
+}, 300_000);
+
+afterAll(async () => {
+  await sourceServer.close();
+  source.close();
+});
+
+let folder: string;
+let backupFile: string;
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'journeymapper-restore-cli-'));
+  backupFile = join(folder, 'journeymapper-backup-2026-10-21.json');
+  writeFileSync(backupFile, downloaded, 'utf8');
+});
+
+afterEach(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
+
+/** A refused or failed restore says one plain line on stderr and nothing on stdout. */
+function expectOneLine(run: Run, line: string): void {
+  expect(run.stderr).toBe(`${line}\n`);
+  expect(run.stderr).not.toContain('    at ');
+  expect(run.stdout).toBe('');
+  expect(run.code).toBe(1);
+}
+
+/** Starts the built server on a database, and stops it after `check`. */
+async function whileServing(db: string, check: (url: string) => Promise<void>): Promise<void> {
+  const child = spawn(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', MAIN, '--db', db, '--port', '0', '--web', folder],
+    { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const url = await new Promise<string>((resolve, reject) => {
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      out += chunk;
+      const found = /running at (http:\/\/127\.0\.0\.1:\d+)/u.exec(out)?.[1];
+      if (found !== undefined) {
+        resolve(found);
+      }
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      err += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      reject(new Error(`The server stopped with ${String(code)} before it listened: ${err}`));
+    });
+  });
+  try {
+    await check(url);
+  } finally {
+    const closed = new Promise<void>((resolve) => {
+      child.removeAllListeners('close');
+      child.on('close', () => {
+        resolve();
+      });
+    });
+    child.kill('SIGTERM');
+    await closed;
+  }
+}
+
+describe('the built restore command', () => {
+  it('restores a backup from the route into --db and says what it made', async () => {
+    const db = join(folder, 'restored.sqlite');
+
+    const run = await restore([backupFile, '--db', db], folder);
+
+    expect(run.stderr).toBe('');
+    expect(run.stdout).toBe(
+      `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.\n`,
+    );
+    expect(run.code).toBe(0);
+    const copy = BlueprintStore.open(db);
+    try {
+      expect(copy.exportBackup(DOWNLOADED_AT)).toStrictEqual(JSON.parse(downloaded));
+      expect(copy.state()).toStrictEqual(source.state());
+    } finally {
+      copy.close();
+    }
+    expect(readdirSync(folder).sort()).toStrictEqual([
+      'journeymapper-backup-2026-10-21.json',
+      'restored.sqlite',
+    ]);
+  });
+
+  it('gives a database the built server serves with the state the backup came from', async () => {
+    const data = join(folder, 'data');
+    const db = join(data, 'blueprint.sqlite');
+    // The exports of another database, which the restore deletes and the server writes again.
+    const old = join(exportsDirOf(db), 'old-journey', 'version-1');
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, 'README.md'), 'another database wrote this', 'utf8');
+
+    const run = await restore([backupFile, `--db=${db}`], folder);
+
+    expect(run.stderr).toBe('');
+    expect(run.stdout).toBe(
+      `Deleted the exports beside it, ${exportsDirOf(db)}.\n` +
+        `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.\n`,
+    );
+    expect(run.code).toBe(0);
+    expect(existsSync(exportsDirOf(db))).toBe(false);
+
+    await whileServing(db, async (url) => {
+      const state = await (await fetch(`${url}/api/state`)).json();
+      expect(state).toStrictEqual(sourceState);
+      const exported = readdirSync(exportsDirOf(db));
+      expect(exported.length).toBeGreaterThan(0);
+      expect(exported).not.toContain('old-journey');
+    });
+  }, 60_000);
+
+  it('refuses a database that exists, in the contract words, and leaves it as it was', async () => {
+    const db = join(folder, 'mine.sqlite');
+    const first = await restore([backupFile, '--db', db], folder);
+    expect(first.code).toBe(0);
+    const before = readFileSync(db);
+    const exportsDir = exportsDirOf(db);
+    mkdirSync(exportsDir);
+    writeFileSync(join(exportsDir, 'README.md'), 'kept', 'utf8');
+
+    const run = await restore([backupFile, '--db', db], folder);
+
+    expectOneLine(run, existsMessage(db));
+    expect(run.stderr).toBe(
+      `${db} already exists. Stop journeymapper, then move or rename that file and run pnpm ` +
+        'restore again, or restore to another file with --db <path>.\n',
+    );
+    expect(readFileSync(db).equals(before)).toBe(true);
+    expect(readFileSync(join(exportsDir, 'README.md'), 'utf8')).toBe('kept');
+    expect(readdirSync(folder).sort()).toStrictEqual([
+      'exports',
+      'journeymapper-backup-2026-10-21.json',
+      'mine.sqlite',
+    ]);
+  });
+
+  it('resolves a relative --db and a relative file from the working directory', async () => {
+    const work = join(folder, 'work');
+    mkdirSync(work);
+
+    const run = await restore(
+      [join('..', 'journeymapper-backup-2026-10-21.json'), '--db', join('out', 'new.sqlite')],
+      work,
+    );
+
+    const db = join(work, 'out', 'new.sqlite');
+    expect(run.stderr).toBe('');
+    expect(run.stdout).toBe(
+      `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.\n`,
+    );
+    expect(run.code).toBe(0);
+    expect(existsSync(db)).toBe(true);
+  });
+
+  it('names a missing file and a file that is not JSON in one line, and makes no database', async () => {
+    const db = join(folder, 'none.sqlite');
+    const missing = join(folder, 'missing.json');
+    expectOneLine(
+      await restore([missing, '--db', db], folder),
+      `Can't read ${missing}: no such file.`,
+    );
+
+    const notJson = join(folder, 'notes.json');
+    writeFileSync(notJson, 'Not a backup.', 'utf8');
+    expectOneLine(
+      await restore([notJson, '--db', db], folder),
+      `${notJson} isn't JSON, so it can't be a journeymapper backup.`,
+    );
+    expect(existsSync(db)).toBe(false);
+  });
+
+  it('gives the store words for a backup it refuses, and keeps the exports beside the target', async () => {
+    const db = join(folder, 'data', 'blueprint.sqlite');
+    const exportsDir = exportsDirOf(db);
+    mkdirSync(exportsDir, { recursive: true });
+    writeFileSync(join(exportsDir, 'README.md'), 'kept', 'utf8');
+    const bad = join(folder, 'newer.json');
+    const document = JSON.parse(downloaded) as { schemaVersion: number };
+    writeFileSync(
+      bad,
+      JSON.stringify({ ...document, schemaVersion: document.schemaVersion + 1 }),
+      'utf8',
+    );
+
+    const run = await restore([bad, '--db', db], folder);
+
+    expectOneLine(
+      run,
+      `This backup comes from a newer journeymapper (schema ${document.schemaVersion + 1}). ` +
+        'Update journeymapper, then restore it.',
+    );
+    expect(readFileSync(join(exportsDir, 'README.md'), 'utf8')).toBe('kept');
+    expect(readdirSync(join(folder, 'data')).sort()).toStrictEqual(['exports']);
+  });
+
+  it('gives the usage line for a missing file, a second file and an unknown option', async () => {
+    for (const args of [
+      [],
+      ['--db', join(folder, 'x.sqlite')],
+      [backupFile, backupFile],
+      [backupFile, '--force'],
+    ]) {
+      expectOneLine(await restore(args, folder), USAGE);
+    }
+    expect(USAGE).toBe('Usage: pnpm restore <backup.json> [--db <path>]');
+    expect(readdirSync(folder)).toStrictEqual(['journeymapper-backup-2026-10-21.json']);
+  });
+});

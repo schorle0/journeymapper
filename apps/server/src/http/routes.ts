@@ -5,6 +5,7 @@ import type { AnyCommand, Id, LogEntry, WorkspaceState } from '@journeymapper/mo
 
 import { answerWrite, param, undoStateOf } from './api.js';
 import type { ApiContext, Handler } from './api.js';
+import { backupHandlers } from './backup.js';
 import { hasBody, readBodyText, readJsonBody, requireJsonContentType } from './body.js';
 import { branchHandlers } from './branches.js';
 import { flowHandlers } from './flow.js';
@@ -23,7 +24,7 @@ import { versionHandlers } from './versions.js';
 // (BRANCH-CONTRACT 4) are in `versions.ts`, `branches.ts` and `gaps.ts`; the M4 routes for
 // proposals, decisions, investigations, evidence, the board summary, gap labels and the board
 // (DECISION-CONTRACT 4) are in `proposals.ts`, `investigations.ts`, `journey-flow.ts` and
-// `flow.ts`.
+// `flow.ts`; the M6 JSON backup (PACKAGING-CONTRACT 3.3) is in `backup.ts`.
 
 export type { ApiContext, UndoState, WriteResponse } from './api.js';
 
@@ -185,6 +186,7 @@ const ROUTES: readonly Route[] = [
   { segments: ['journeys', ':journeyId', 'undo-state'], get: undoState },
   { segments: ['journeys', ':journeyId', 'history'], get: history },
   { segments: ['events'], get: events },
+  { segments: ['backup'], get: backupHandlers.get },
   { segments: ['suggestions'], get: suggestionHandlers.list, post: suggestionHandlers.file },
   { segments: ['suggestions', ':id'], get: suggestionHandlers.get },
   { segments: ['suggestions', ':id', 'accept'], post: suggestionHandlers.accept },

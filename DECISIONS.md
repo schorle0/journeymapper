@@ -380,3 +380,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B82. The exports share one Export menu
 
 21 Oct 2026. With Mermaid and the backup beside SVG and PNG, four export buttons pushed the top bar past a 1280 px window, cutting off the Board link (and three items at 1024 px). So they sit behind one `Export` button that opens a small panel, a disclosure with plain buttons rather than an ARIA menu, which keeps keyboard use simple and screen readers predictable.
+
+### B83. Clearing exports removes only what journeymapper wrote
+
+21 Oct 2026. `pnpm restore --db <path>` cleared the `exports` folder beside any database it was given, so a database in Documents would have taken an unrelated `Documents/exports` folder with it. Restore and `seed --reset` now remove only what the writer makes there: inside the exports folder, each journey folder's `version-<n>` and `version-<n>.partial-<pid>` folders, then any folder left empty. Any other file or folder stays, and so does the exports folder if anything is left in it.
