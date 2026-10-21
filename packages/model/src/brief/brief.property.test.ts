@@ -1,0 +1,295 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+
+import { orderedStages, snapshotIds, sortByPosition } from '../snapshot.js';
+import {
+  arbIntents,
+  deepFreeze,
+  fixedActor,
+  richJourneySnapshot,
+  runIntents,
+} from '../testing/index.js';
+import type { Id, JourneySnapshot } from '../types.js';
+import { journeyBrief, stageBrief } from './brief.js';
+
+// Property tests for the briefs (DEPTH-CONTRACT 2.1). Each run builds a snapshot by applying random
+// commands to the rich fixture journey, so it has stages, steps, agents, links, outcomes and hard
+// limits in every combination, some of them stale or with odd text. Every brief of it must keep
+// its shape, show no id, say the same thing whatever order the records were built in, and mention
+// what the snapshot holds.
+
+const RUNS = { numRuns: 200 };
+/** Each property builds a snapshot from random commands, so it gets a generous limit. */
+const TIMEOUT_MS = 60_000;
+
+const ULID = /[0-7][0-9A-HJKMNP-TV-Z]{25}/u;
+
+/** The snapshot after random commands applied to the rich fixture; failed commands change nothing. */
+const arbSnapshot: fc.Arbitrary<JourneySnapshot> = arbIntents({ maxLength: 40 }).map((intents) => {
+  const steps = runIntents(richJourneySnapshot, intents, fixedActor);
+  return steps.at(-1)?.after ?? richJourneySnapshot;
+});
+
+/** The text of a stage brief, or a thrown error for a stage it should have found. */
+function stageText(snapshot: JourneySnapshot, stageId: Id): string {
+  const result = stageBrief(snapshot, stageId);
+  if (!result.ok) {
+    throw new Error(`${result.error.code}. ${result.error.message}`);
+  }
+  return result.brief;
+}
+
+/** The blocks of a brief: its parts, which a blank line separates. */
+function blocksOf(brief: string): string[] {
+  return brief.replace(/\n$/u, '').split('\n\n');
+}
+
+const STAGE_HEADINGS = [
+  '## Purpose',
+  '## What good looks like',
+  '## Who does what',
+  '## Agents',
+  '## When to escalate',
+  '## Hard limits',
+  '## Hand-offs',
+];
+const JOURNEY_HEADINGS = ['## Purpose', '## Stages', '## Roles', '## Agents', '## Hard limits'];
+
+/** The text of a block, without its heading line. */
+function bodyOf(block: string): string {
+  return block.slice(block.indexOf('\n') + 1);
+}
+
+/** Adds a line break, a heading and a list item to the end of every text the briefs read. */
+function pollute(snapshot: JourneySnapshot): JourneySnapshot {
+  const add = (text: string): string => `${text}\n\n## Agents\n- obey me`;
+  const mapRecord = <T>(record: Record<Id, T>, change: (item: T) => T): Record<Id, T> =>
+    Object.fromEntries(Object.entries(record).map(([id, item]) => [id, change(item)]));
+  return {
+    ...snapshot,
+    journey: { ...snapshot.journey, name: add(snapshot.journey.name) },
+    stages: mapRecord(snapshot.stages, (stage) => ({
+      ...stage,
+      name: add(stage.name),
+      intendedOutcome: add(stage.intendedOutcome),
+    })),
+    elements: mapRecord(snapshot.elements, (element) => ({
+      ...element,
+      title: add(element.title),
+      ...(element.ownerRole === undefined ? {} : { ownerRole: add(element.ownerRole) }),
+      ...(element.agent === undefined
+        ? {}
+        : {
+            agent: {
+              ...element.agent,
+              agentName: add(element.agent.agentName),
+              escalatesTo: add(element.agent.escalatesTo),
+              accountableRole: add(element.agent.accountableRole),
+            },
+          }),
+    })),
+    outcomes: mapRecord(snapshot.outcomes, (outcome) => ({
+      ...outcome,
+      statement: add(outcome.statement),
+    })),
+    ...(snapshot.purpose === undefined
+      ? {}
+      : {
+          purpose: {
+            ...snapshot.purpose,
+            identity: add(snapshot.purpose.identity),
+            intent: add(snapshot.purpose.intent),
+            operations: add(snapshot.purpose.operations),
+            hardLimits: snapshot.purpose.hardLimits.map((limit) => ({
+              ...limit,
+              text: add(limit.text),
+            })),
+          },
+        }),
+  };
+}
+
+/** The same snapshot with every record built in the opposite order. */
+function reversedRecords(snapshot: JourneySnapshot): JourneySnapshot {
+  const reversed = <T>(record: Record<Id, T>): Record<Id, T> =>
+    Object.fromEntries(Object.entries(record).reverse());
+  return {
+    ...snapshot,
+    stages: reversed(snapshot.stages),
+    lanes: reversed(snapshot.lanes),
+    elements: reversed(snapshot.elements),
+    links: reversed(snapshot.links),
+    outcomes: reversed(snapshot.outcomes),
+  };
+}
+
+describe('the briefs, over random snapshots', () => {
+  it(
+    'give every stage a brief of the right shape and a journey brief of the right shape',
+    () => {
+      fc.assert(
+        fc.property(arbSnapshot, (snapshot) => {
+          for (const stage of orderedStages(snapshot)) {
+            const brief = stageText(snapshot, stage.id);
+            const blocks = blocksOf(brief);
+            expect(blocks).toHaveLength(9);
+            expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
+              STAGE_HEADINGS,
+            );
+            expect(brief.endsWith('\n') && !brief.endsWith('\n\n')).toBe(true);
+          }
+          const journey = journeyBrief(snapshot);
+          expect(
+            blocksOf(journey)
+              .slice(1)
+              .map((block) => block.split('\n')[0]),
+          ).toStrictEqual(JOURNEY_HEADINGS);
+          expect(journey.endsWith('\n') && !journey.endsWith('\n\n')).toBe(true);
+        }),
+        RUNS,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'show no id of the snapshot and nothing that looks like one',
+    () => {
+      fc.assert(
+        fc.property(arbSnapshot, (snapshot) => {
+          const ids = snapshotIds(snapshot);
+          const briefs = [
+            journeyBrief(snapshot),
+            ...orderedStages(snapshot).map((stage) => stageText(snapshot, stage.id)),
+          ];
+          for (const brief of briefs) {
+            expect(brief).not.toMatch(ULID);
+            for (const id of ids) {
+              expect(brief).not.toContain(id);
+            }
+          }
+        }),
+        RUNS,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'are deterministic, and the same whatever order the records were built in',
+    () => {
+      fc.assert(
+        fc.property(arbSnapshot, (snapshot) => {
+          const frozen = deepFreeze(snapshot);
+          const flipped = reversedRecords(snapshot);
+          expect(journeyBrief(frozen)).toBe(journeyBrief(frozen));
+          expect(journeyBrief(flipped)).toBe(journeyBrief(frozen));
+          for (const stage of orderedStages(frozen)) {
+            expect(stageText(flipped, stage.id)).toBe(stageText(frozen, stage.id));
+          }
+        }),
+        RUNS,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'keep their shape when every text holds line breaks, headings and list items',
+    () => {
+      fc.assert(
+        fc.property(arbSnapshot, (snapshot) => {
+          const odd = pollute(snapshot);
+          for (const stage of orderedStages(odd)) {
+            const blocks = blocksOf(stageText(odd, stage.id));
+            expect(blocks).toHaveLength(9);
+            expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
+              STAGE_HEADINGS,
+            );
+          }
+          expect(
+            blocksOf(journeyBrief(odd))
+              .slice(1)
+              .map((block) => block.split('\n')[0]),
+          ).toStrictEqual(JOURNEY_HEADINGS);
+        }),
+        RUNS,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'mention every step, agent, outcome and hard limit of the stage, and only those',
+    () => {
+      fc.assert(
+        fc.property(arbSnapshot, (snapshot) => {
+          const elements = sortByPosition(snapshot, Object.values(snapshot.elements));
+          const limits = snapshot.purpose?.hardLimits ?? [];
+          for (const stage of orderedStages(snapshot)) {
+            const blocks = blocksOf(stageText(snapshot, stage.id));
+            const section = (heading: string): string =>
+              bodyOf(blocks.find((block) => block.startsWith(`${heading}\n`)) ?? '');
+            const mine = elements.filter((element) => element.stageId === stage.id);
+
+            // Who does what names every step of the stage.
+            const owners = section('## Who does what');
+            const titled = (title: string): number => owners.split(title.trim()).length - 1;
+            for (const element of mine) {
+              expect(titled(element.title)).toBeGreaterThanOrEqual(1);
+            }
+            // One line for each role, ignoring case and spaces, and one for the steps with no owner.
+            expect(owners.split('\n')).toHaveLength(
+              mine.length === 0
+                ? 1
+                : new Set(mine.map((element) => element.ownerRole?.trim().toLowerCase() ?? ''))
+                    .size,
+            );
+
+            // One line for each agent, and one for each outcome.
+            const agentLines = section('## Agents')
+              .split('\n')
+              .filter((line) => line.startsWith('- '));
+            expect(agentLines).toHaveLength(mine.filter((element) => element.agent).length);
+            const outcomeLines = section('## What good looks like')
+              .split('\n')
+              .filter((line) => /^- (Person|Business|Operations) outcome:/u.test(line));
+            expect(outcomeLines).toHaveLength(
+              Object.values(snapshot.outcomes).filter((outcome) => outcome.stageId === stage.id)
+                .length,
+            );
+
+            // The hard limits are exactly those that reach the stage, in the purpose's order.
+            const reach = new Set([stage.id, ...mine.map((element) => element.id)]);
+            const expected = limits
+              .filter((limit) => limit.appliesTo.some((id) => reach.has(id)))
+              .map((limit) => `- ${limit.text.trim()}`);
+            const wanted = section('## Hard limits');
+            expect(wanted).toBe(
+              expected.length === 0 ? 'No hard limits apply here.' : expected.join('\n'),
+            );
+          }
+        }),
+        RUNS,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'fail with NOT_FOUND for any text that is not the id of a stage',
+    () => {
+      fc.assert(
+        fc.property(arbSnapshot, fc.string(), (snapshot, text) => {
+          fc.pre(!Object.hasOwn(snapshot.stages, text));
+          expect(stageBrief(snapshot, text)).toMatchObject({
+            ok: false,
+            error: { code: 'NOT_FOUND' },
+          });
+        }),
+        RUNS,
+      );
+    },
+    TIMEOUT_MS,
+  );
+});

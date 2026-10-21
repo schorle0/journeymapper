@@ -8,6 +8,7 @@ export { applyRecord } from './apply/records.js';
 export type { ApplyRecordResult } from './apply/records.js';
 export * from './context/index.js';
 export * from './board/index.js';
+export * from './brief/index.js';
 export * from './branches/index.js';
 export * from './decisions/index.js';
 export * from './diff.js';

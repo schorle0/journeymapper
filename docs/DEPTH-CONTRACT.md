@@ -50,7 +50,7 @@ function journeyBrief(snapshot: JourneySnapshot): string;
 function stageBrief(snapshot: JourneySnapshot, stageId: Id): { ok: true; brief: string } | { ok: false; error: CommandError };
 ```
 
-Markdown, UK English, no ids anywhere, names and titles as they are. Lists follow the model's order (stages by order; elements by stage order, lane order, then slot). An unknown stage is `NOT_FOUND` with the model's wording. **`stageBrief`**, exactly these sections in this order, each always present:
+Markdown, UK English, no ids anywhere, names and titles as they are, except that line breaks in any stored text become a single space, so no title or description can start a section of its own in a brief an agent follows. Empty cases the template below doesn't show read `No steps are recorded in this stage.`, `No stages are recorded.`, `No agents work in this journey.` and `No hard limits are recorded.` Lists follow the model's order (stages by order; elements by stage order, lane order, then slot). An unknown stage is `NOT_FOUND` with the model's wording. **`stageBrief`**, exactly these sections in this order, each always present:
 
 ```
 # <stage name>
