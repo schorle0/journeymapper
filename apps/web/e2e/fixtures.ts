@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,7 +21,9 @@ import type { McpSession } from './mcp.js';
 // The fixtures every end-to-end test uses (docs/APP-CONTRACT.md 11, B29):
 //
 // - `server`: a fresh local server per test, on a free port, with an in-memory store loaded with
-//   the seed and the built web app. Tests never share state, so they run in parallel.
+//   the seed and the built web app. Tests never share state, so they run in parallel. With the
+//   `exportsDir` option on, the server also writes each released version's exports
+//   (DEPTH-CONTRACT 4.1) to a temporary folder of the test's own, removed after the test.
 // - `guards`: what the browser did that a test must not allow. Every test fails on a console
 //   error, a page error, a Content Security Policy violation, or a request to any origin but the
 //   test's own server; such a request is also stopped before it is sent.
@@ -48,6 +51,11 @@ export interface TestServer {
   readonly serviceId: Id;
   /** The frailty pathway, the seed journey most tests work in. */
   readonly journeyId: Id;
+  /**
+   * The folder the server writes each released version's exports to, with the `exportsDir` option
+   * on; `null` when it writes none, the default.
+   */
+  readonly exportsDir: string | null;
   /** `GET /api/state`, from the test process. */
   state(): Promise<StateResponse>;
   /** A journey's draft from `GET /api/state`; the frailty pathway by default. */
@@ -72,7 +80,7 @@ async function getJson<T>(url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-function testServer(url: string, seed: LoadedSeed): TestServer {
+function testServer(url: string, seed: LoadedSeed, exportsDir: string | null): TestServer {
   const journeyId = seed.journeyIds['frailty'];
   if (journeyId === undefined) {
     throw new Error('The seed has no frailty journey.');
@@ -84,6 +92,7 @@ function testServer(url: string, seed: LoadedSeed): TestServer {
     seed,
     serviceId: seed.serviceId,
     journeyId,
+    exportsDir,
     state,
     async draft(id = journeyId) {
       const journey = (await state()).state.journeys[id];
@@ -271,6 +280,11 @@ export class Guards {
 interface Options {
   /** The clock the seed is loaded at. */
   seedNow: string;
+  /**
+   * Whether the server writes each released version's exports to a temporary folder of the test's
+   * own (`server.exportsDir`), removed after the test. Off by default: no files.
+   */
+  exportsDir: boolean;
 }
 
 /** MCP sessions for one test, each its own MCP server process talking to the test's server. */
@@ -291,8 +305,9 @@ interface Fixtures {
 
 export const test = base.extend<Options & Fixtures>({
   seedNow: [SEED_NOW, { option: true }],
+  exportsDir: [false, { option: true }],
 
-  server: async ({ seedNow }, provide) => {
+  server: async ({ seedNow, exportsDir }, provide) => {
     if (!existsSync(join(WEB_DIST, 'index.html'))) {
       throw new Error(`The web app isn't built in ${WEB_DIST}. Run pnpm test:e2e, or pnpm build.`);
     }
@@ -306,11 +321,23 @@ export const test = base.extend<Options & Fixtures>({
       if (!seeded.ok) {
         throw new Error(`The seed failed to load: ${seeded.error.message}`);
       }
-      const running = await startServer({ store, port: 0, webDir: WEB_DIST });
+      const exports = exportsDir ? mkdtempSync(join(tmpdir(), 'journeymapper-e2e-exports-')) : null;
       try {
-        await provide(testServer(running.url, seeded.value));
+        const running = await startServer({
+          store,
+          port: 0,
+          webDir: WEB_DIST,
+          exportsDir: exports,
+        });
+        try {
+          await provide(testServer(running.url, seeded.value, exports));
+        } finally {
+          await running.close();
+        }
       } finally {
-        await running.close();
+        if (exports !== null) {
+          rmSync(exports, { recursive: true, force: true });
+        }
       }
     } finally {
       store.close();

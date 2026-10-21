@@ -22,6 +22,7 @@ import {
   SHARED_SEED_KEYS,
 } from './branches.js';
 import type { ExpectedMarks } from './branches.js';
+import { idsWithDetail } from './depth.js';
 import { expect, test } from './fixtures.js';
 import { cardDomId, cellDomId } from './grid.js';
 import { throughJson } from './review.js';
@@ -154,20 +155,26 @@ test.describe('The overlay of each seed branch marks exactly its expectedDiff', 
         }
         return cellDomId(element);
       };
+      // A step with detail adds ", has detail" after the mark's words, last of all: the marker
+      // shows in overlays too (DEPTH-CONTRACT 6.3). No seed branch adds or removes detail, so
+      // version 1 says which steps have it.
+      const withDetail = new Set(idsWithDetail(state, base));
+      const nameEnd = (id: Id, words: string) =>
+        new RegExp(`${words}${withDetail.has(id) ? ', has detail' : ''}$`);
       for (const id of expected.added.elements) {
-        expect(cardOf(id).name, id).toMatch(/, added in this branch$/);
+        expect(cardOf(id).name, id).toMatch(nameEnd(id, ', added in this branch'));
       }
       for (const id of expected.changed.elements) {
-        expect(cardOf(id).name, id).toMatch(/, changed in this branch$/);
+        expect(cardOf(id).name, id).toMatch(nameEnd(id, ', changed in this branch'));
       }
       for (const id of expected.removed.elements) {
         const card = cardOf(id);
-        expect(card.name, id).toMatch(/, removed$/);
+        expect(card.name, id).toMatch(nameEnd(id, ', removed'));
         expect(card.cell, 'a removed element is drawn in its old cell').toBe(baseCell(id));
       }
       for (const [index, id] of expected.moved.elements.entries()) {
         const card = cardOf(id);
-        expect(card.name, id).toMatch(/, moved$/);
+        expect(card.name, id).toMatch(nameEnd(id, ', moved'));
         expect(card.cell, 'a moved element is at its new place').not.toBe(baseCell(id));
         const ghosts = cards.filter(
           (other) =>
