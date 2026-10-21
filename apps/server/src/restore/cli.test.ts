@@ -7,14 +7,15 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { exportsDirOf } from '../exports/writer.js';
 import { startServer } from '../http/server.js';
@@ -37,10 +38,12 @@ const CLI = join(SERVER_DIR, 'dist', 'restore', 'cli.js');
 const MAIN = join(SERVER_DIR, 'dist', 'main.js');
 const TSC = createRequire(import.meta.url).resolve('typescript/bin/tsc');
 
-/** The packages the command loads, in the order they build, each with a file its build makes. */
+/** The packages the command and the server load, in the order they build, each with a file its build makes. */
 const PACKAGES = [
   { dir: join(ROOT, 'packages', 'model'), built: join('dist', 'index.js') },
   { dir: join(ROOT, 'packages', 'exports'), built: join('dist', 'index.js') },
+  // The server's `main.js`, which the tests start, loads the demo seed from its own package.
+  { dir: join(ROOT, 'seed'), built: join('dist', 'index.js') },
   { dir: SERVER_DIR, built: join('dist', 'restore', 'cli.js') },
 ];
 
@@ -86,6 +89,73 @@ function build(dir: string): Promise<void> {
   });
 }
 
+const BUILD_LOCK = join(ROOT, 'node_modules', '.cache', 'journeymapper-build-lock');
+
+// --- One build at a time -----------------------------------------------------------------------
+// The tests that build `dist` before they run built code (`apps/mcp/src/stdio.test.ts` and the
+// server's `restore/cli.test.ts`) can start in the same run, and each may build `packages/model`:
+// two `tsc` runs writing the same `dist` can leave a half-written file for the other's built code
+// to load. So the "build what is stale" step takes this lock first: a folder made with `mkdirSync`,
+// which is atomic and fails when it exists, kept under the repo's `node_modules/.cache` and removed
+// when the step ends, however it ends. A lock older than `staleMs` was left by a run that was
+// killed, and is taken over. (Two waiters taking over the same stale lock at the same instant could
+// still collide; that needs a run killed mid-build and two more starting in the same few
+// milliseconds.) This block is the same in both files, so neither needs a shared package.
+
+interface BuildLockOptions {
+  /** The lock folder; default `node_modules/.cache/journeymapper-build-lock` at the repo root. */
+  dir?: string;
+  /** How old a lock is before it counts as left behind; default 5 minutes. */
+  staleMs?: number;
+  /** How long to wait for the lock before giving up; default 8 minutes. */
+  timeoutMs?: number;
+  /** How long to wait between looks; default 100 milliseconds. */
+  pollMs?: number;
+}
+
+/** Runs `work` once it holds the build lock, and lets the lock go afterwards. */
+async function withBuildLock<T>(
+  work: () => Promise<T>,
+  options: BuildLockOptions = {},
+): Promise<T> {
+  const { dir = BUILD_LOCK, staleMs = 300_000, timeoutMs = 480_000, pollMs = 100 } = options;
+  mkdirSync(dirname(dir), { recursive: true });
+  const waitingSince = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(dir);
+      break;
+    } catch (error) {
+      if (
+        typeof error !== 'object' ||
+        error === null ||
+        !('code' in error) ||
+        error.code !== 'EEXIST'
+      ) {
+        throw error;
+      }
+    }
+    const held = statSync(dir, { throwIfNoEntry: false });
+    if (held !== undefined && Date.now() - held.mtimeMs > staleMs) {
+      rmSync(dir, { recursive: true, force: true });
+      continue;
+    }
+    if (Date.now() - waitingSince > timeoutMs) {
+      throw new Error(
+        `Waited ${Math.round(timeoutMs / 1000)} seconds for the build lock ${dir}. ` +
+          'Another run may be stuck; delete that folder and run the tests again.',
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  try {
+    return await work();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+// --- end of the build lock ---------------------------------------------------------------------
+
 interface Run {
   code: number | null;
   stdout: string;
@@ -126,12 +196,15 @@ let downloaded: string;
 let sourceState: unknown;
 
 beforeAll(async () => {
-  for (const pack of PACKAGES) {
-    if (isStale(pack)) {
-      await build(pack.dir);
+  // Under the build lock, so staleness is read after any other run's build has finished.
+  await withBuildLock(async () => {
+    for (const pack of PACKAGES) {
+      if (isStale(pack)) {
+        await build(pack.dir);
+      }
+      expect(isStale(pack), pack.dir).toBe(false);
     }
-    expect(isStale(pack), pack.dir).toBe(false);
-  }
+  });
   source = BlueprintStore.open(':memory:');
   const loaded = loadSeed(source, { now: NOW });
   if (!loaded.ok) {
@@ -146,7 +219,7 @@ beforeAll(async () => {
   });
   downloaded = await (await fetch(`${sourceServer.url}/api/backup`)).text();
   sourceState = await (await fetch(`${sourceServer.url}/api/state`)).json();
-}, 300_000);
+}, 600_000);
 
 afterAll(async () => {
   await sourceServer.close();
@@ -240,7 +313,7 @@ describe('the built restore command', () => {
   it('gives a database the built server serves with the state the backup came from', async () => {
     const data = join(folder, 'data');
     const db = join(data, 'blueprint.sqlite');
-    // The exports of another database, which the restore deletes and the server writes again.
+    // The exports of another database, all the writer's, which the restore clears and the server writes again.
     const old = join(exportsDirOf(db), 'old-journey', 'version-1');
     mkdirSync(old, { recursive: true });
     writeFileSync(join(old, 'README.md'), 'another database wrote this', 'utf8');
@@ -263,6 +336,29 @@ describe('the built restore command', () => {
       expect(exported).not.toContain('old-journey');
     });
   }, 60_000);
+
+  it('clears only what the writer made from the exports beside it, and says it kept the rest', async () => {
+    const db = join(folder, 'data', 'blueprint.sqlite');
+    const exportsDir = exportsDirOf(db);
+    const old = join(exportsDir, 'old-journey', 'version-1');
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, 'README.md'), 'another database wrote this', 'utf8');
+    mkdirSync(join(exportsDir, 'photos'));
+    writeFileSync(join(exportsDir, 'photos', 'me.jpg'), 'mine', 'utf8');
+    writeFileSync(join(exportsDir, 'notes.txt'), 'mine', 'utf8');
+
+    const run = await restore([backupFile, '--db', db], folder);
+
+    expect(run.stderr).toBe('');
+    expect(run.stdout).toBe(
+      `Deleted the exports beside it, ${exportsDir}.\n` +
+        `Kept other files in ${exportsDir}.\n` +
+        `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.\n`,
+    );
+    expect(run.code).toBe(0);
+    expect(readdirSync(exportsDir).sort()).toStrictEqual(['notes.txt', 'photos']);
+    expect(readFileSync(join(exportsDir, 'photos', 'me.jpg'), 'utf8')).toBe('mine');
+  });
 
   it('refuses a database that exists, in the contract words, and leaves it as it was', async () => {
     const db = join(folder, 'mine.sqlite');
@@ -359,5 +455,101 @@ describe('the built restore command', () => {
     }
     expect(USAGE).toBe('Usage: pnpm restore <backup.json> [--db <path>]');
     expect(readdirSync(folder)).toStrictEqual(['journeymapper-backup-2026-10-21.json']);
+  });
+});
+
+describe('the build lock', () => {
+  let lock: string;
+
+  beforeEach(() => {
+    lock = join(folder, 'cache', 'build-lock');
+  });
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+
+  it('lets one run in at a time: a second caller waits until the first has finished', async () => {
+    const events: string[] = [];
+    const first = withBuildLock(
+      async () => {
+        events.push('first starts');
+        await wait(300);
+        events.push('first ends');
+      },
+      { dir: lock, pollMs: 10 },
+    );
+    await vi.waitFor(() => {
+      expect(events).toStrictEqual(['first starts']);
+    });
+    expect(existsSync(lock)).toBe(true);
+
+    const second = withBuildLock(
+      () => {
+        events.push('second starts');
+        events.push('second ends');
+        return Promise.resolve();
+      },
+      { dir: lock, pollMs: 10 },
+    );
+    await Promise.all([first, second]);
+
+    expect(events).toStrictEqual(['first starts', 'first ends', 'second starts', 'second ends']);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it('serialises many callers, none of them running while another does', async () => {
+    let running = 0;
+    let most = 0;
+    const turn = async (): Promise<void> => {
+      running += 1;
+      most = Math.max(most, running);
+      await wait(20);
+      running -= 1;
+    };
+
+    await Promise.all(
+      Array.from({ length: 6 }, () => withBuildLock(turn, { dir: lock, pollMs: 5 })),
+    );
+
+    expect(most).toBe(1);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it('gives back what the work returns, and lets go of the lock when it throws', async () => {
+    await expect(withBuildLock(() => Promise.resolve(42), { dir: lock })).resolves.toBe(42);
+    expect(existsSync(lock)).toBe(false);
+
+    await expect(
+      withBuildLock(() => Promise.reject(new Error('the build failed')), { dir: lock }),
+    ).rejects.toThrow('the build failed');
+    expect(existsSync(lock)).toBe(false);
+
+    await expect(withBuildLock(() => Promise.resolve('next'), { dir: lock })).resolves.toBe('next');
+  });
+
+  it('takes over a lock that was left behind, and waits for one that is fresh', async () => {
+    mkdirSync(lock, { recursive: true });
+    const long = (Date.now() - 10 * 60_000) / 1000;
+    utimesSync(lock, long, long);
+    await expect(
+      withBuildLock(() => Promise.resolve('taken over'), { dir: lock, staleMs: 60_000 }),
+    ).resolves.toBe('taken over');
+    expect(existsSync(lock)).toBe(false);
+
+    mkdirSync(lock, { recursive: true });
+    const started = Date.now();
+    await expect(
+      withBuildLock(() => Promise.resolve('never'), {
+        dir: lock,
+        staleMs: 60_000,
+        timeoutMs: 250,
+        pollMs: 10,
+      }),
+    ).rejects.toThrow(/Waited 0 seconds for the build lock .*build-lock/u);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+    // A lock it did not take is not its to remove.
+    expect(existsSync(lock)).toBe(true);
   });
 });

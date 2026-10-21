@@ -32,8 +32,8 @@ import type { RestoreEnvironment } from './restore.js';
 // `pnpm restore` without the process (PACKAGING-CONTRACT 3.4, B78): the arguments, the counts in
 // words, and `runRestore` with the paths and the output injected. Every refusal is checked for
 // what it says and for what it leaves alone: no database, no leftovers, and the exports folder
-// beside the target still there, since only a restore that succeeded deletes it. The built
-// command, as a process of its own, is in `cli.test.ts`.
+// beside the target still there, since only a restore that succeeded clears it, and then only of
+// what the writer made (B83). The built command, as a process of its own, is in `cli.test.ts`.
 
 // A file a restore deletes is deleted with `rmSync`, which a test can make fail.
 vi.mock('node:fs', async (importOriginal) => {
@@ -391,7 +391,7 @@ describe('runRestore: a restore that works', () => {
 });
 
 describe('runRestore: the exports beside the database', () => {
-  it('deletes the exports folder and only that, says so first, and then says what it restored', () => {
+  it('clears what the writer made, says so first, and then says what it restored', () => {
     const file = saveBackup();
     const db = join(folder, 'data', 'blueprint.sqlite');
     const exportsDir = putExports(db);
@@ -417,6 +417,46 @@ describe('runRestore: the exports beside the database', () => {
     expectRestored(db);
   });
 
+  it('removes only the writer’s folders, keeps the rest and the folder, and says it kept them', () => {
+    const file = saveBackup();
+    const db = join(folder, 'data', 'blueprint.sqlite');
+    const exportsDir = putExports(db);
+    writeFileSync(join(exportsDir, 'notes.txt'), 'mine', 'utf8');
+    mkdirSync(join(exportsDir, 'photos'));
+    writeFileSync(join(exportsDir, 'photos', 'me.jpg'), 'mine', 'utf8');
+    writeFileSync(join(exportsDir, 'some-journey', 'extra.md'), 'mine', 'utf8');
+    mkdirSync(join(exportsDir, 'some-journey', 'version-x'));
+    mkdirSync(join(exportsDir, 'other-journey', 'version-2.partial-31337'), { recursive: true });
+
+    expect(run(file, '--db', db)).toBe(0);
+
+    expect(names(exportsDir)).toStrictEqual(['notes.txt', 'photos', 'some-journey']);
+    expect(names(join(exportsDir, 'some-journey'))).toStrictEqual(['extra.md', 'version-x']);
+    expect(readFileSync(join(exportsDir, 'photos', 'me.jpg'), 'utf8')).toBe('mine');
+    expect(said).toStrictEqual([
+      `Deleted the exports beside it, ${exportsDir}.`,
+      `Kept other files in ${exportsDir}.`,
+      `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.`,
+    ]);
+    expectRestored(db);
+  });
+
+  it('says only that it kept the files when none of them were the writer’s', () => {
+    const file = saveBackup();
+    const db = join(folder, 'data', 'blueprint.sqlite');
+    const exportsDir = join(folder, 'data', 'exports');
+    mkdirSync(exportsDir, { recursive: true });
+    writeFileSync(join(exportsDir, 'notes.txt'), 'mine', 'utf8');
+
+    expect(run(file, '--db', db)).toBe(0);
+
+    expect(names(exportsDir)).toStrictEqual(['notes.txt']);
+    expect(said).toStrictEqual([
+      `Kept other files in ${exportsDir}.`,
+      `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.`,
+    ]);
+  });
+
   it('says nothing about the exports when there are none', () => {
     const file = saveBackup();
     const db = join(folder, 'data', 'blueprint.sqlite');
@@ -427,28 +467,43 @@ describe('runRestore: the exports beside the database', () => {
     expect(said[0]).toMatch(/^Restored /u);
   });
 
-  it('deletes a link called exports, not what it leads to', () => {
+  it('leaves a link called exports alone, and what it leads to', (context) => {
     const file = saveBackup();
     const db = join(folder, 'data', 'blueprint.sqlite');
     const elsewhere = join(folder, 'elsewhere');
-    mkdirSync(elsewhere);
+    mkdirSync(join(elsewhere, 'journey', 'version-1'), { recursive: true });
     writeFileSync(join(elsewhere, 'precious.txt'), 'keep', 'utf8');
     mkdirSync(join(folder, 'data'), { recursive: true });
-    symlinkSync(elsewhere, join(folder, 'data', 'exports'), 'dir');
+    try {
+      symlinkSync(elsewhere, join(folder, 'data', 'exports'), 'dir');
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'EPERM'
+      ) {
+        context.skip();
+      }
+      throw error;
+    }
 
     expect(run(file, '--db', db)).toBe(0);
 
-    expect(existsSync(join(folder, 'data', 'exports'))).toBe(false);
+    expect(existsSync(join(folder, 'data', 'exports'))).toBe(true);
     expect(readFileSync(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
+    expect(existsSync(join(elsewhere, 'journey', 'version-1'))).toBe(true);
+    expect(said[0]).toBe(`Kept other files in ${join(folder, 'data', 'exports')}.`);
   });
 
-  it('leaves the restored database in place and exits 1 when the folder cannot be deleted', () => {
+  it('leaves the restored database in place and exits 1 when a folder cannot be deleted', () => {
     const file = saveBackup();
     const db = join(folder, 'data', 'blueprint.sqlite');
     const exportsDir = putExports(db);
+    const version = join(exportsDir, 'some-journey', 'version-1');
     vi.mocked(rmSync).mockImplementation((path, options) => {
-      if (String(path) === exportsDir) {
-        throw Object.assign(new Error(`EACCES: permission denied, rmdir '${exportsDir}'`), {
+      if (String(path) === version) {
+        throw Object.assign(new Error(`EACCES: permission denied, rmdir '${version}'`), {
           code: 'EACCES',
         });
       }
@@ -460,11 +515,11 @@ describe('runRestore: the exports beside the database', () => {
     expect(said).toStrictEqual([]);
     expect(complained).toStrictEqual([
       `The backup is restored into ${db}, but the exports beside it, ${exportsDir}, couldn't be ` +
-        `deleted (EACCES: permission denied, rmdir '${exportsDir}'). Delete that folder yourself ` +
-        'before you start journeymapper.',
+        `deleted (EACCES: permission denied, rmdir '${version}'). Delete the version folders in ` +
+        'it yourself before you start journeymapper.',
     ]);
     expectRestored(db);
-    expect(existsSync(exportsDir)).toBe(true);
+    expect(existsSync(version)).toBe(true);
   });
 });
 

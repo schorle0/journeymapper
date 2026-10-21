@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { lint } from '@journeymapper/model';
@@ -346,23 +346,93 @@ function build(packageDir: string): Promise<void> {
   });
 }
 
+const BUILD_LOCK = join(MCP_DIR, '..', '..', 'node_modules', '.cache', 'journeymapper-build-lock');
+
+// --- One build at a time -----------------------------------------------------------------------
+// The tests that build `dist` before they run built code (`apps/mcp/src/stdio.test.ts` and the
+// server's `restore/cli.test.ts`) can start in the same run, and each may build `packages/model`:
+// two `tsc` runs writing the same `dist` can leave a half-written file for the other's built code
+// to load. So the "build what is stale" step takes this lock first: a folder made with `mkdirSync`,
+// which is atomic and fails when it exists, kept under the repo's `node_modules/.cache` and removed
+// when the step ends, however it ends. A lock older than `staleMs` was left by a run that was
+// killed, and is taken over. (Two waiters taking over the same stale lock at the same instant could
+// still collide; that needs a run killed mid-build and two more starting in the same few
+// milliseconds.) This block is the same in both files, so neither needs a shared package.
+
+interface BuildLockOptions {
+  /** The lock folder; default `node_modules/.cache/journeymapper-build-lock` at the repo root. */
+  dir?: string;
+  /** How old a lock is before it counts as left behind; default 5 minutes. */
+  staleMs?: number;
+  /** How long to wait for the lock before giving up; default 8 minutes. */
+  timeoutMs?: number;
+  /** How long to wait between looks; default 100 milliseconds. */
+  pollMs?: number;
+}
+
+/** Runs `work` once it holds the build lock, and lets the lock go afterwards. */
+async function withBuildLock<T>(
+  work: () => Promise<T>,
+  options: BuildLockOptions = {},
+): Promise<T> {
+  const { dir = BUILD_LOCK, staleMs = 300_000, timeoutMs = 480_000, pollMs = 100 } = options;
+  mkdirSync(dirname(dir), { recursive: true });
+  const waitingSince = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(dir);
+      break;
+    } catch (error) {
+      if (
+        typeof error !== 'object' ||
+        error === null ||
+        !('code' in error) ||
+        error.code !== 'EEXIST'
+      ) {
+        throw error;
+      }
+    }
+    const held = statSync(dir, { throwIfNoEntry: false });
+    if (held !== undefined && Date.now() - held.mtimeMs > staleMs) {
+      rmSync(dir, { recursive: true, force: true });
+      continue;
+    }
+    if (Date.now() - waitingSince > timeoutMs) {
+      throw new Error(
+        `Waited ${Math.round(timeoutMs / 1000)} seconds for the build lock ${dir}. ` +
+          'Another run may be stuck; delete that folder and run the tests again.',
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  try {
+    return await work();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+// --- end of the build lock ---------------------------------------------------------------------
+
 describe('the built entry', () => {
   let local: SeededServer;
 
   beforeAll(async () => {
     // Plain Node loads the model's `dist`, so the model is built first, then the MCP package,
     // which reads the model's types. A build that is up to date is left alone.
-    const modelStale = isStale(MODEL_DIR);
-    if (modelStale) {
-      await build(MODEL_DIR);
-    }
-    if (modelStale || isStale(MCP_DIR)) {
-      await build(MCP_DIR);
-    }
+    // Under the build lock, so staleness is read after any other run's build has finished.
+    await withBuildLock(async () => {
+      const modelStale = isStale(MODEL_DIR);
+      if (modelStale) {
+        await build(MODEL_DIR);
+      }
+      if (modelStale || isStale(MCP_DIR)) {
+        await build(MCP_DIR);
+      }
+    });
     expect(isStale(MODEL_DIR)).toBe(false);
     expect(isStale(MCP_DIR)).toBe(false);
     local = await startSeededServer({ now: new Date().toISOString() });
-  }, 300_000);
+  }, 600_000);
 
   afterAll(async () => {
     await local.close();

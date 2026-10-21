@@ -19,9 +19,10 @@ import { BlueprintStore } from '../store/index.js';
 import { loadSeed } from './load.js';
 import { removeDatabase } from './reset.js';
 
-// What `pnpm seed --reset` deletes (B77): the database and the SQLite files beside it, and the
-// exports folder beside the database, and nothing else in the folder; and that a reseed then
-// finds no old exports in its way, so the next server start writes fresh ones.
+// What `pnpm seed --reset` deletes (B77, B83): the database and the SQLite files beside it, and
+// what the writer made in the exports folder beside the database, and nothing else in the folder;
+// and that a reseed then finds no old exports in its way, so the next server start writes fresh
+// ones.
 
 const FIRST = '2026-10-17T12:00:00.000Z';
 const SECOND = '2026-11-03T08:00:00.000Z';
@@ -65,7 +66,7 @@ async function seedAndStart(now: string): Promise<void> {
 }
 
 describe('removeDatabase', () => {
-  it('deletes the database, the SQLite files beside it and the exports folder, and says so', async () => {
+  it('deletes the database, the SQLite files beside it and the writer’s exports, and says so', async () => {
     await seedAndStart(FIRST);
     for (const suffix of ['-wal', '-shm', '-journal']) {
       writeFileSync(database + suffix, 'sqlite', 'utf8');
@@ -73,8 +74,13 @@ describe('removeDatabase', () => {
     const kept = keepSomething();
     expect(existsSync(join(data, 'exports', 'frailty-pathway-end-to-end-demo'))).toBe(true);
 
-    expect(removeDatabase(database)).toStrictEqual({ database: true, exports: true });
+    const removed = removeDatabase(database);
 
+    expect(removed.database).toBe(true);
+    expect(removed.exports.kept).toBe(false);
+    // Two journey folders with their three versions, and the exports folder left empty.
+    expect(removed.exports.removed).toHaveLength(6);
+    expect(removed.exports.removed.at(-1)).toBe(join(data, 'exports'));
     expect(readdirSync(data).sort()).toStrictEqual(kept);
     expect(readFileSync(join(data, 'backups', 'monday', 'blueprint.sqlite'), 'utf8')).toBe(
       'an old copy',
@@ -84,27 +90,64 @@ describe('removeDatabase', () => {
 
   it('leaves everything else in the data folder alone when there is nothing to delete', () => {
     const kept = keepSomething();
-    expect(removeDatabase(database)).toStrictEqual({ database: false, exports: false });
+    expect(removeDatabase(database)).toStrictEqual({
+      database: false,
+      exports: { removed: [], kept: false },
+    });
     expect(readdirSync(data).sort()).toStrictEqual(kept);
   });
 
   it('deletes exports whose database is already gone, and a database with no exports', () => {
     mkdirSync(join(data, 'exports', 'discharge', 'version-1'), { recursive: true });
     writeFileSync(join(data, 'exports', 'discharge', 'version-1', 'README.md'), 'old', 'utf8');
-    expect(removeDatabase(database)).toStrictEqual({ database: false, exports: true });
+    const first = removeDatabase(database);
+    expect(first.database).toBe(false);
+    expect(first.exports.removed).toHaveLength(3);
+    expect(first.exports.kept).toBe(false);
     expect(existsSync(join(data, 'exports'))).toBe(false);
 
     writeFileSync(database, 'a database', 'utf8');
-    expect(removeDatabase(database)).toStrictEqual({ database: true, exports: false });
+    expect(removeDatabase(database)).toStrictEqual({
+      database: true,
+      exports: { removed: [], kept: false },
+    });
     expect(readdirSync(data)).toStrictEqual([]);
+  });
+
+  it('leaves what the writer did not make in the exports folder, and says it kept something', async () => {
+    await seedAndStart(FIRST);
+    writeFileSync(join(data, 'exports', 'notes.txt'), 'mine', 'utf8');
+    mkdirSync(join(data, 'exports', 'photos'));
+    writeFileSync(join(data, 'exports', 'photos', 'me.jpg'), 'mine', 'utf8');
+    writeFileSync(
+      join(data, 'exports', 'frailty-pathway-end-to-end-demo', 'my-notes.md'),
+      'mine',
+      'utf8',
+    );
+
+    const removed = removeDatabase(database);
+
+    expect(removed.exports.kept).toBe(true);
+    expect(removed.exports.removed.length).toBeGreaterThan(0);
+    expect(readdirSync(join(data, 'exports')).sort()).toStrictEqual([
+      'frailty-pathway-end-to-end-demo',
+      'notes.txt',
+      'photos',
+    ]);
+    expect(readdirSync(join(data, 'exports', 'frailty-pathway-end-to-end-demo'))).toStrictEqual([
+      'my-notes.md',
+    ]);
+    expect(readFileSync(join(data, 'exports', 'photos', 'me.jpg'), 'utf8')).toBe('mine');
   });
 
   it('only touches the exports folder beside the database it is given', () => {
     const other = join(data, 'other');
     mkdirSync(join(other, 'exports'), { recursive: true });
     writeFileSync(join(other, 'exports', 'README.md'), 'another database’s', 'utf8');
-    mkdirSync(join(data, 'exports'));
-    expect(removeDatabase(database)).toStrictEqual({ database: false, exports: true });
+    mkdirSync(join(data, 'exports', 'discharge', 'version-1'), { recursive: true });
+    const removed = removeDatabase(database);
+    expect(removed.exports.removed).toHaveLength(3);
+    expect(existsSync(join(data, 'exports'))).toBe(false);
     expect(readFileSync(join(other, 'exports', 'README.md'), 'utf8')).toBe('another database’s');
   });
 });

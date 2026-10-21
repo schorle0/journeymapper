@@ -10,15 +10,17 @@ import {
 } from '@journeymapper/model';
 import type { Gap, GapInput, GapView, Id } from '@journeymapper/model';
 
+import { clearedLines } from '../exports/clear.js';
 import { BlueprintStore } from '../store/index.js';
 import { loadSeed } from './load.js';
 import { removeDatabase } from './reset.js';
 
 // `pnpm seed`: loads the frailty pathway demo into data/blueprint.sqlite at the repo root. It
 // refuses to touch a database that already holds a service, unless `--reset` deletes the file,
-// and the exports folder beside it (B77), first. It prints what it made: the journeys, their lint warnings, the official version of each,
-// the seed's branches, the gaps the shared ones make, and the decision flow's history (the
-// proposal waiting, the past decision and the open investigation). It makes no network calls.
+// and what the writer made in the exports folder beside it (B77, B83), first. It prints what it
+// made: the journeys, their lint warnings, the official version of each, the seed's branches, the
+// gaps the shared ones make, and the decision flow's history (the proposal waiting, the past
+// decision and the open investigation). It makes no network calls.
 
 const RESET_FLAG = '--reset';
 
@@ -184,8 +186,8 @@ function main(args: readonly string[]): number {
     if (removed.database) {
       console.log(`Deleted the existing database ${DATABASE_NAME}.`);
     }
-    if (removed.exports) {
-      console.log(`Deleted the exports beside it, ${EXPORTS_NAME}.`);
+    for (const line of clearedLines(EXPORTS_NAME, removed.exports)) {
+      console.log(line);
     }
   }
 

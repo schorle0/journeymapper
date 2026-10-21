@@ -1,7 +1,8 @@
-import { lstatSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { clearedLines, clearExports } from '../exports/clear.js';
 import { exportsDirOf } from '../exports/writer.js';
 import { restoreBackup } from '../store/index.js';
 import type { RestoreSummary } from '../store/index.js';
@@ -10,9 +11,10 @@ import type { RestoreSummary } from '../store/index.js';
 // from `cli.ts`, which runs at import, so it can be tested with the paths and the output injected.
 // It parses the arguments, refuses a database that exists before it looks at anything else, reads
 // the file and has `restoreBackup` build the new database. Only once that has succeeded does it
-// delete the exports folder beside the database, which belongs to whatever database was there
-// before: so a backup that is refused changes nothing at all. It says what went wrong in one
-// plain line, never a stack trace.
+// clear the exports beside the database, which belong to whatever database was there before: so
+// a backup that is refused changes nothing at all. Clearing removes only what the writer made
+// there (B83, `exports/clear.ts`). It says what went wrong in one plain line, never a stack
+// trace.
 
 export const USAGE = 'Usage: pnpm restore <backup.json> [--db <path>]';
 
@@ -162,34 +164,33 @@ export function stoppedLine(error: unknown): string {
 }
 
 /**
- * Deletes the exports folder beside the new database, if there is one, and says so. Returns the
- * line to complain with when it can't be deleted.
+ * Clears what the writer made in the exports folder beside the new database (B83) and says so.
+ * Returns the line to complain with when something can't be removed.
  */
-function clearExports(db: string, say: (line: string) => void): string | null {
+function clearOldExports(db: string, say: (line: string) => void): string | null {
   const exportsDir = exportsDirOf(db);
-  if (!exists(exportsDir)) {
-    return null;
-  }
   try {
-    rmSync(exportsDir, { recursive: true });
+    for (const line of clearedLines(exportsDir, clearExports(exportsDir))) {
+      say(line);
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message.replace(/\.$/u, '') : String(error);
     return (
       `The backup is restored into ${db}, but the exports beside it, ${exportsDir}, ` +
-      `couldn't be deleted (${reason}). Delete that folder yourself before you start journeymapper.`
+      `couldn't be deleted (${reason}). Delete the version folders in it yourself before you ` +
+      'start journeymapper.'
     );
   }
-  say(`Deleted the exports beside it, ${exportsDir}.`);
   return null;
 }
 
 /**
  * Runs a restore and returns the exit code. In this order: the arguments; a database that exists
  * is refused; the file is read and parsed; `restoreBackup` checks it, builds the database, checks
- * that its log gives its state and renames it into place; and only then is the exports folder
- * beside the database deleted, so a refused backup changes nothing. If that folder can't be
- * deleted the database is restored and the code is 1, since stale exports would be served for the
- * new database (B77). Anything unexpected is one line, not a stack trace.
+ * that its log gives its state and renames it into place; and only then are the writer's folders
+ * in the exports folder beside the database removed, so a refused backup changes nothing. If they
+ * can't be removed the database is restored and the code is 1, since stale exports would be
+ * served for the new database (B77). Anything unexpected is one line, not a stack trace.
  */
 export function runRestore(args: readonly string[], env: RestoreEnvironment): number {
   try {
@@ -218,7 +219,7 @@ export function runRestore(args: readonly string[], env: RestoreEnvironment): nu
       return 1;
     }
 
-    const stale = clearExports(db, env.say);
+    const stale = clearOldExports(db, env.say);
     if (stale !== null) {
       env.complain(stale);
       return 1;
