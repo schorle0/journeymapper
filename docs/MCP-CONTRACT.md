@@ -378,7 +378,7 @@ claude mcp add journeymapper -- node <repo>/apps/mcp/dist/index.js
 - It holds no state of its own and never touches the SQLite file: every tool asks the local server.
 - It ends when stdin closes, and on SIGINT and SIGTERM.
 - It doesn't start the local server. If the server isn't running, each tool says so (7.3).
-- Server info: name `journeymapper`, version from `MCP_SERVER_VERSION` (`0.2.0` for M2, `0.3.0` from M3, whose instructions also mention branches, `0.4.0` from M4, whose instructions also say a person decides on proposals), and these instructions: `journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.`
+- Server info: name `journeymapper`, version from `MCP_SERVER_VERSION` (`0.2.0` for M2, `0.3.0` from M3, whose instructions also mention branches, `0.4.0` from M4, whose instructions also say a person decides on proposals, `0.5.0` from M5, whose instructions are unchanged), and these instructions: `journeymapper holds living service blueprints. Read the resource journeymapper://guide/modelling before you write anything. Everything you write becomes a suggestion that a person reviews and accepts in the journeymapper app; nothing changes until they do.`
 
 ### 7.2 Configuration
 
@@ -413,7 +413,7 @@ Every tool has a title, a description written for Claude, a strict Zod input sch
 | Tool | Input | Result |
 | --- | --- | --- |
 | `list_journeys` | none | `journeyList(state, pending)`, with pending counts from `GET /api/suggestions?status=pending` |
-| `get_blueprint_context` | `depth` (0 to 4, default 1), `journeyId?`, `focus?` (`{ kind, id }`), `version?` (`'draft'` only, default `'draft'`) | `blueprintContext(state, …, now)` |
+| `get_blueprint_context` | `depth` (0 to 4, default 1), `journeyId?`, `focus?` (`{ kind, id }`), `version?` (`'draft'` or `'official'`, default `'draft'`; BRANCH-CONTRACT 5) | `blueprintContext(state, …, now)`; at depths 1 to 4 also `brief`, the stage or journey brief from the same snapshot (DEPTH-CONTRACT 5) |
 | `get_element_detail` | `elementId` | `elementDetail(state, elementId)` |
 | `lint_blueprint` | `journeyId` | `{ journeyId, journeyName, issues: LintIssue[] }`, from `lint(draft, { evidence, now })` |
 | `list_suggestions` | `journeyId?`, `status?` | `{ suggestions: [{ id, journeyId, journeyName, target, status, createdAt, source, lineCount, lines }] }`: no commands; `journeyName` is the target's name for a new journey |
@@ -446,7 +446,7 @@ Prompt descriptions end with their version, for example `Map a document into a j
 
 ### 7.7 The modelling guide
 
-One resource, `journeymapper://guide/modelling`, titled `Modelling guide (v1)`, `text/markdown`. It covers: what a journey is here (stages across, lanes down, elements in cells, no coordinates); the six lane kinds and when to use each; the six element types and when to use each; slots and how positions work; links and their kinds; outcomes, purpose and hard limits; the invariants a command can break, in plain words; how suggestions work (nothing changes until the person accepts, they may accept only some lines, each line is written by the server); the draft-command rules (3.2) with every command's fields in a compact table; one worked example (a two-stage journey with lanes, five elements, a link, an outcome) as a `suggest_changes` call; and how to read and fix an error.
+One resource, `journeymapper://guide/modelling`, titled `Modelling guide (v<n>)` with the guide's current version (v4 from M5), `text/markdown`. Version 1 covered: what a journey is here (stages across, lanes down, elements in cells, no coordinates); the six lane kinds and when to use each; the six element types and when to use each; slots and how positions work; links and their kinds; outcomes, purpose and hard limits; the invariants a command can break, in plain words; how suggestions work (nothing changes until the person accepts, they may accept only some lines, each line is written by the server); the draft-command rules (3.2) with every command's fields in a compact table; one worked example (a two-stage journey with lanes, five elements, a link, an outcome) as a `suggest_changes` call; and how to read and fix an error. Later versions add the sections their milestones' contracts name; v4 adds "Briefs and exports" (DEPTH-CONTRACT 5).
 
 ### 7.8 Versions and fixtures
 

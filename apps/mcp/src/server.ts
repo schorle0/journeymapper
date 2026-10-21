@@ -22,8 +22,8 @@ import type { McpContext, ToolDefinition } from './tools/index.js';
 
 export const MCP_SERVER_NAME = 'journeymapper';
 
-/** The MCP server's version: `0.4.0` for M4. */
-export const MCP_SERVER_VERSION = '0.4.0';
+/** The MCP server's version: `0.5.0` for M5. */
+export const MCP_SERVER_VERSION = '0.5.0';
 
 /** What the MCP client tells Claude about the server when it connects. */
 export const MCP_SERVER_INSTRUCTIONS =

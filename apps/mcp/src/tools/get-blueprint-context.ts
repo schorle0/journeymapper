@@ -1,4 +1,10 @@
-import { blueprintContext, IdSchema, officialVersion } from '@journeymapper/model';
+import {
+  blueprintContext,
+  IdSchema,
+  journeyBrief,
+  officialVersion,
+  stageBrief,
+} from '@journeymapper/model';
 import type {
   BlueprintContext,
   BlueprintContextInput,
@@ -13,10 +19,12 @@ import { z } from 'zod';
 import { apiErrorResult, toolError, toolResult } from '../format.js';
 import type { ToolDefinition } from './index.js';
 
-// `get_blueprint_context` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5): the blueprint as plain JSON, from
-// the model's `blueprintContext` with the MCP process's clock, at the depth Claude asks for. It
-// reads the journey's draft, or with `version: 'official'` its official version, which is what a
-// branch is written against (B49). It only reads.
+// `get_blueprint_context` (MCP-CONTRACT 7.5, BRANCH-CONTRACT 5, DEPTH-CONTRACT 5): the blueprint
+// as plain JSON, from the model's `blueprintContext` with the MCP process's clock, at the depth
+// Claude asks for. It reads the journey's draft, or with `version: 'official'` its official
+// version, which is what a branch is written against (B49). At depths 1 to 4 the result also has
+// a `brief`: the plain-language Markdown summary of the stage Claude is working in, or of the
+// journey, from the same snapshot the call read. It only reads.
 
 const inputSchema = z.strictObject({
   depth: z
@@ -137,6 +145,45 @@ export function contextSentence(
   return `'${context.journey.name}' at depth ${context.depth}${which}: ${stages}, ${lanes}, ${elements}.${note}`;
 }
 
+/** The stage a stage or element focus is in; undefined for a journey focus, a lane focus or none. */
+function focusedStageId(
+  snapshot: JourneySnapshot,
+  focus: ContextFocus | undefined,
+): Id | undefined {
+  if (focus?.kind === 'stage') {
+    return focus.id;
+  }
+  if (focus?.kind === 'element') {
+    const element = Object.hasOwn(snapshot.elements, focus.id)
+      ? snapshot.elements[focus.id]
+      : undefined;
+    if (element === undefined) {
+      throw new Error(`The element ${focus.id} is not in the snapshot the brief is read from.`);
+    }
+    return element.stageId;
+  }
+  return undefined;
+}
+
+/**
+ * The brief for a result (DEPTH-CONTRACT 5): the stage brief when the focus is a stage, or an
+ * element (the element's stage); the journey brief for a journey focus, a lane focus or no focus.
+ * Read from `snapshot`, the one the call read. A focus the context accepted is in that snapshot,
+ * and so is an element's stage, so one that can't be found means the snapshot breaks the model's
+ * invariants: that is an internal error, which the runner answers in plain words, not a guess.
+ */
+function briefFor(snapshot: JourneySnapshot, focus: ContextFocus | undefined): string {
+  const stageId = focusedStageId(snapshot, focus);
+  if (stageId === undefined) {
+    return journeyBrief(snapshot);
+  }
+  const brief = stageBrief(snapshot, stageId);
+  if (!brief.ok) {
+    throw new Error(brief.error.message);
+  }
+  return brief.brief;
+}
+
 /** `state` with the draft of journey `journeyId` replaced by `draft`. */
 function withDraft(state: WorkspaceState, journeyId: Id, draft: JourneySnapshot): WorkspaceState {
   const journey = state.journeys[journeyId];
@@ -192,6 +239,7 @@ function officialContext(
   return toolResult(contextSentence(result.context, input.focus, official.number), {
     ...result.context,
     version: 'official',
+    brief: briefFor(official.snapshot, input.focus),
   });
 }
 
@@ -209,8 +257,11 @@ export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
     'read it here at depth 2, so you build on what is there. Before you record a branch, read ' +
     'the official version at depth 2 and take every id from it. For a big journey, give a focus on ' +
     'one stage, lane or element to read just that part, and use get_element_detail for one ' +
-    "element's detail pages. The ids in the result are the ones to use in your suggestions; " +
-    'never guess one. It only reads: nothing changes.',
+    "element's detail pages. At depths 1 to 4 the result also has a brief, the plain-language " +
+    'summary an agent working there should follow, including when to escalate and the hard ' +
+    "limits: the stage's brief for a stage or element focus, otherwise the journey's. The ids in " +
+    'the result are the ones to use in your suggestions; never guess one. It only reads: ' +
+    'nothing changes.',
   inputSchema,
   annotations: { readOnlyHint: true, openWorldHint: false },
   async handler({ depth, journeyId, focus, version }, ctx) {
@@ -227,6 +278,16 @@ export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
     if (!result.ok) {
       return toolError(result.error.message);
     }
-    return toolResult(contextSentence(result.context, focus), result.context);
+    const { context } = result;
+    const sentence = contextSentence(context, focus);
+    if (context.depth === 0) {
+      return toolResult(sentence, context);
+    }
+    // The context found its journey, so its draft is in the state the call read.
+    const draft = answer.value.state.journeys[context.journey.id]?.draft;
+    if (draft === undefined) {
+      throw new Error(`The journey ${context.journey.id} has no draft to read a brief from.`);
+    }
+    return toolResult(sentence, { ...context, brief: briefFor(draft, focus) });
   },
 };

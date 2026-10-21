@@ -569,6 +569,10 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
   ["evidence (the five strengths, Claude's limit)", '## Evidence'],
   ['gaps and labels', '## Gaps and labels'],
   ['the board', '## The board'],
+  [
+    'briefs and exports (what the brief holds, the SKILL.md and manual exports, follow the brief)',
+    '## Briefs and exports',
+  ],
 ];
 
 interface JsonObjectSchema {
@@ -611,9 +615,9 @@ function commandRows(): Map<string, string> {
 
 describe('the modelling guide', () => {
   it('has the version in its heading', () => {
-    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v3)\n')).toBe(true);
+    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v4)\n')).toBe(true);
     expect(`Modelling guide (v${CONTENT_VERSIONS['guide/modelling']})`).toBe(
-      'Modelling guide (v3)',
+      'Modelling guide (v4)',
     );
   });
 
@@ -670,6 +674,15 @@ describe('the modelling guide', () => {
     ]);
     expect(tools).toContain(
       '`add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours.',
+    );
+  });
+
+  it('says in "The tools" that get_blueprint_context returns a brief from depth 1, and where to read about it', () => {
+    const line = MODELLING_GUIDE.split('\n').find((text) =>
+      text.startsWith('- `get_blueprint_context`: '),
+    );
+    expect(line).toContain(
+      'From depth 1 the result also has a `brief`, the plain-language summary of the stage or journey you are working in, with who does what, when to escalate and the hard limits (see Briefs and exports).',
     );
   });
 
@@ -788,14 +801,15 @@ describe('the modelling guide', () => {
     return MODELLING_GUIDE.slice(start, next === -1 ? undefined : next);
   }
 
-  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches', () => {
+  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches, and then the section of M5', () => {
     const headings = [...MODELLING_GUIDE.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
-    expect(headings.slice(-5)).toStrictEqual([
+    expect(headings.slice(-6)).toStrictEqual([
       'Branches',
       'Proposals and decisions',
       'Evidence',
       'Gaps and labels',
       'The board',
+      'Briefs and exports',
     ]);
   });
 
@@ -903,6 +917,84 @@ describe('the modelling guide', () => {
       expect(gaps).toContain('with no roles and no names');
       expect(gaps).toContain('1 to 100 `{ gapId, label }`');
       expect(gaps).toContain('gaps with the same label show as a group');
+    });
+  });
+
+  describe('the Briefs and exports section', () => {
+    const briefs = section('## Briefs and exports');
+
+    it('comes last, after The board, and holds no other section', () => {
+      expect(MODELLING_GUIDE.indexOf('\n## Briefs and exports\n')).toBeGreaterThan(
+        MODELLING_GUIDE.indexOf('\n## The board\n'),
+      );
+      expect(briefs.match(/^## /gmu)).toStrictEqual(['## ']);
+    });
+
+    it('says that get_blueprint_context returns the brief for the focus, at depths 1 to 4, from the version it read', () => {
+      expect(briefs).toContain('`get_blueprint_context` returns one as `brief` at depths 1 to 4');
+      expect(briefs).toContain('the draft, or the official version when `version` is `"official"`');
+      expect(briefs).toContain(
+        'With a focus on a stage, or on an element, it is the brief of that stage.',
+      );
+      expect(briefs).toContain(
+        'With a focus on a journey or a lane, or with no focus, it is the brief of the whole journey.',
+      );
+      expect(briefs).toContain('Depth 0 has none.');
+    });
+
+    it('lists the seven sections of a stage brief, in the order the model writes them, one line each', () => {
+      const sections = [...briefs.matchAll(/^- `([^`]+)`: /gmu)].map((match) => match[1]);
+      expect(sections).toStrictEqual([
+        'Purpose',
+        'What good looks like',
+        'Who does what',
+        'Agents',
+        'When to escalate',
+        'Hard limits',
+        'Hand-offs',
+      ]);
+      expect(briefs).toContain(
+        "A stage brief starts with the stage's name and the journey it is part of",
+      );
+    });
+
+    it('says what an empty section reads like, what a journey brief gives and that there are no ids', () => {
+      expect(briefs).toContain('A section with nothing in it says so in one sentence');
+      expect(briefs).toContain('`No hard limits apply here.`');
+      expect(briefs).toContain(
+        'A journey brief gives the purpose, each stage with its intended outcome',
+      );
+      expect(briefs).toContain(
+        'Neither brief has an id in it: take ids from the rest of the result.',
+      );
+    });
+
+    it('says that every released version writes one SKILL.md per stage and a delivery manual per role, beside the database', () => {
+      expect(briefs).toContain(
+        'Every released version of a journey also writes its briefs to files, beside the database',
+      );
+      expect(briefs).toContain(
+        "one `SKILL.md` per stage, which is that stage's brief in the Agent Skills format",
+      );
+      expect(briefs).toContain(
+        'one delivery manual per role, which lists every step the role owns or touches, stage by stage',
+      );
+      expect(briefs).toContain('written once for each version and never changed');
+      expect(briefs).toContain("You don't write them");
+    });
+
+    it('tells an agent working in a stage to follow its brief and escalate as it says, and not to change the blueprint through it', () => {
+      expect(briefs).toContain('When you work in a stage, follow its brief.');
+      expect(briefs).toContain(
+        'Keep within the authority it gives each agent, never break a hard limit',
+      );
+      expect(briefs).toContain(
+        'when it says a case escalates, tell the person and leave it to the role it names rather than settling it yourself',
+      );
+      expect(briefs).toContain(
+        'A brief only describes the blueprint and gives you no extra rights',
+      );
+      expect(briefs).toContain('suggestions, branches and proposals');
     });
   });
 

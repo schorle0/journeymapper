@@ -5,7 +5,8 @@ import { CONTENT_VERSIONS } from './versions.js';
 // prompt, so Claude Code and Claude Desktop get the same rules. Its heading and the resource's
 // title take the version from CONTENT_VERSIONS. Version 2 adds the section "Branches". Version 3
 // adds "Proposals and decisions", "Evidence", "Gaps and labels" and "The board" after it, and the
-// tools of M4 to the list at the top.
+// tools of M4 to the list at the top. Version 4 (DEPTH-CONTRACT 5) adds "Briefs and exports" after
+// "The board", and the brief to the line for \`get_blueprint_context\` in the list at the top.
 //
 // Changing any character changes the hash that content.test.ts checks: bump the version in
 // versions.ts and record the new hash in fixtures/content-hashes.json. The command table in
@@ -24,7 +25,7 @@ Read this before you write anything to journeymapper. It says how a service is m
 ## The tools
 
 - \`list_journeys\`: the services and journeys with their ids. Start here.
-- \`get_blueprint_context\`: a journey's draft as JSON. \`depth\` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence and metrics. Depth 4 adds detail pages and child journeys. \`focus\` narrows the elements to one stage, lane or element. \`version\` is \`"draft"\` (the default) or \`"official"\`, the journey's official version, which is what a branch is written against (see Branches).
+- \`get_blueprint_context\`: a journey's draft as JSON. \`depth\` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence and metrics. Depth 4 adds detail pages and child journeys. \`focus\` narrows the elements to one stage, lane or element. \`version\` is \`"draft"\` (the default) or \`"official"\`, the journey's official version, which is what a branch is written against (see Branches). From depth 1 the result also has a \`brief\`, the plain-language summary of the stage or journey you are working in, with who does what, when to escalate and the hard limits (see Briefs and exports).
 - \`get_element_detail\`: one element's detail pages and child journey.
 - \`lint_blueprint\`: the lint warnings for a journey's draft.
 - \`list_suggestions\`: the suggestions already filed and what became of them.
@@ -430,4 +431,24 @@ The board is a page of its own in the app, made for leaders: one journey on one 
 \`get_board_data\` gives exactly what the page shows, with \`boardUrl\`, the link to the page. \`set_board_narrative\` writes the summary: one per journey, and a new one replaces the old. \`text\` is 1 to 4,000 characters, and the \`write_board_summary\` prompt asks for at most 150 words. The summary shows on the page, marked as yours, and a person can remove it in the app.
 
 Write it for leaders who haven't read the blueprint. Use plain words. Say how the journey is doing against its metrics, what the biggest gaps are, which decisions are waiting and which investigations are open. Use only figures that are in \`get_board_data\`, as they are there, and never work one out or invent one. A metric marked \`synthetic\` is demo data: call it synthetic wherever you use it. Don't present a recommendation as a fact.
+
+## Briefs and exports
+
+A brief is the plain-language summary of the place you are working in, written as Markdown from what the blueprint holds. \`get_blueprint_context\` returns one as \`brief\` at depths 1 to 4, read from the same version as the rest of the result: the draft, or the official version when \`version\` is \`"official"\`. With a focus on a stage, or on an element, it is the brief of that stage. With a focus on a journey or a lane, or with no focus, it is the brief of the whole journey. Depth 0 has none.
+
+A stage brief starts with the stage's name and the journey it is part of, then has these sections, always in this order:
+
+- \`Purpose\`: the journey's identity, its intent and how it operates.
+- \`What good looks like\`: the stage's intended outcome, then its outcomes by level.
+- \`Who does what\`: each owner role in the stage with its steps, and the steps that have no owner.
+- \`Agents\`: each agent in the stage, the step it works on, what its authority means in words, who is accountable for it and who it escalates to.
+- \`When to escalate\`: each escalation link that starts or ends in the stage, and the role each agent escalates to.
+- \`Hard limits\`: the rules that must always hold for the stage or its steps.
+- \`Hand-offs\`: each hand-off link that starts or ends in the stage.
+
+A section with nothing in it says so in one sentence, such as \`No hard limits apply here.\`, so an empty section can't be mistaken for a missing one. A journey brief gives the purpose, each stage with its intended outcome, the roles, every agent with its stage, and every hard limit with what it applies to. Neither brief has an id in it: take ids from the rest of the result.
+
+Every released version of a journey also writes its briefs to files, beside the database: one \`SKILL.md\` per stage, which is that stage's brief in the Agent Skills format, and one delivery manual per role, which lists every step the role owns or touches, stage by stage, with its escalation, its hard limits and the detail pages written for that role. They are written once for each version and never changed, and the stage brief you get with \`version: "official"\` is the body of that stage's \`SKILL.md\` in the latest version. They are made to be handed to an agent that has no access to journeymapper. You don't write them: they follow from the version.
+
+When you work in a stage, follow its brief. Read it first, with a focus on that stage. Keep within the authority it gives each agent, never break a hard limit, and when it says a case escalates, tell the person and leave it to the role it names rather than settling it yourself. A brief only describes the blueprint and gives you no extra rights: changing the blueprint still goes through suggestions, branches and proposals, as the sections above describe.
 `;

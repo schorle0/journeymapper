@@ -10,7 +10,9 @@ import {
   checkInvariants,
   elementDetail,
   emptySnapshot,
+  journeyBrief,
   previewSuggestion,
+  stageBrief,
 } from '@journeymapper/model';
 import type { Id, JourneyList, JourneySnapshot, Proposal, Suggestion } from '@journeymapper/model';
 import { McpServer } from '@modelcontextprotocol/server';
@@ -815,6 +817,69 @@ describe('every tool', () => {
     expect(textOf(none)).toBe(
       '"Draft only" has no official version yet. Ask the person to release version 1 in My step.',
     );
+  });
+});
+
+// --- The brief (DEPTH-CONTRACT 5) --------------------------------------------------------------
+
+describe('get_blueprint_context and its brief', () => {
+  /** The id of the frailty stage with this name, and the model's brief of it. */
+  function stageWithBrief(snapshot: JourneySnapshot, name: string): { id: Id; brief: string } {
+    const stage = Object.values(snapshot.stages).find((found) => found.name === name);
+    if (stage === undefined) {
+      throw new Error(`The frailty journey has no stage "${name}".`);
+    }
+    const result = stageBrief(snapshot, stage.id);
+    if (!result.ok) {
+      throw new Error(result.error.message);
+    }
+    return { id: stage.id, brief: result.brief };
+  }
+
+  it('returns the stage brief for a stage focus and the journey brief for none, at depths 1 to 4 and for both versions, and leaves the blueprint exactly as it was', async () => {
+    const draft = frailtyDraft();
+    const official = local.store.state().versions[local.seed.versionIds.frailty ?? '']?.snapshot;
+    expect(official).toStrictEqual(draft);
+    const accessCare = stageWithBrief(draft, 'Access care');
+
+    for (const version of ['draft', 'official']) {
+      for (const depth of [1, 2, 3, 4]) {
+        const staged = await callChecked('get_blueprint_context', {
+          depth,
+          journeyId: frailtyId(),
+          focus: { kind: 'stage', id: accessCare.id },
+          version,
+        });
+        const whole = await callChecked('get_blueprint_context', {
+          depth,
+          journeyId: frailtyId(),
+          version,
+        });
+
+        const where = `${version} at depth ${String(depth)}`;
+        expect(structuredOf(staged).brief, where).toBe(accessCare.brief);
+        expect(structuredOf(whole).brief, where).toBe(journeyBrief(draft));
+        expect(accessCare.brief, where).not.toBe(journeyBrief(draft));
+      }
+    }
+    // Depth 0 is the overview of every service, and has no brief.
+    const overview = await callChecked('get_blueprint_context', { depth: 0 });
+    expect(structuredOf(overview)).not.toHaveProperty('brief');
+  });
+
+  it('is described in the guide: the sections the guide lists for a stage brief are the ones the model writes', () => {
+    const { brief } = stageWithBrief(frailtyDraft(), 'Cared for');
+    const written = [...brief.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
+    const start = MODELLING_GUIDE.indexOf('\n## Briefs and exports\n');
+    expect(start).toBeGreaterThan(-1);
+    const guided = [...MODELLING_GUIDE.slice(start).matchAll(/^- `([^`]+)`: /gmu)].map(
+      (match) => match[1],
+    );
+
+    expect(guided).toStrictEqual(written);
+    expect(written).toHaveLength(7);
+    // Its heading and its first line are the stage's name and its journey, as the guide says.
+    expect(brief.startsWith(`# Cared for\n\nPart of ${FRAILTY_NAME}.\n`)).toBe(true);
   });
 });
 

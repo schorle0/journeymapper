@@ -11,7 +11,9 @@ export const CONTENT_VERSIONS = {
   draft_proposal: 1,
   group_gaps: 1,
   write_board_summary: 1,
-  'guide/modelling': 3,
+  // M5 (DEPTH-CONTRACT 5): the guide gains "Briefs and exports". The prompts' own text is
+  // unchanged, so they keep their versions (B54).
+  'guide/modelling': 4,
 } as const;
 
 /** The name of a versioned text: a prompt's name, or `guide/modelling`. */

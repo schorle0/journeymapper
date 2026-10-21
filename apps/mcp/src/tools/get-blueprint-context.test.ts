@@ -1,4 +1,4 @@
-import { blueprintContext, isId } from '@journeymapper/model';
+import { blueprintContext, isId, journeyBrief, stageBrief } from '@journeymapper/model';
 import type {
   AnyCommand,
   BlueprintContext,
@@ -11,13 +11,14 @@ import type {
   WorkspaceState,
 } from '@journeymapper/model';
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createLocalApi, networkMessage } from '../api.js';
 import { createMcpServer } from '../server.js';
 import {
   connectClient,
   createJourneyThroughApi,
+  fakeApi,
   postAsApp,
   SEED_NOW,
   snapshotBranches,
@@ -30,8 +31,9 @@ import { contextSentence, noVersionMessage } from './get-blueprint-context.js';
 // `get_blueprint_context` (MCP-CONTRACT 7.5) against a real seeded local server, through a real
 // MCP client: every depth, focus, the model's own errors, plain input errors, the server
 // unreachable, the official version (BRANCH-CONTRACT 5: what a branch is written against, and
-// `NO_VERSION` for a journey without one), and that every call leaves the blueprint alone
-// (section 6, part 4).
+// `NO_VERSION` for a journey without one), the brief at depths 1 to 4 (DEPTH-CONTRACT 5: the
+// model's `stageBrief` or `journeyBrief` of the snapshot the call read), and that every call
+// leaves the blueprint alone (section 6, part 4).
 
 const FRAILTY_NAME = 'Frailty pathway, end to end (demo)';
 
@@ -120,6 +122,35 @@ function modelContext(
   return result.context;
 }
 
+/** The frailty draft as the store holds it now. */
+function frailtyDraft(): JourneySnapshot {
+  const draft = local.store.getJourney(journeyIdOf('frailty'))?.draft;
+  if (draft === undefined) {
+    throw new Error('The store has no frailty journey.');
+  }
+  return draft;
+}
+
+/** The model's brief of one stage of `snapshot`. */
+function stageBriefOf(snapshot: JourneySnapshot, stageId: Id): string {
+  const result = stageBrief(snapshot, stageId);
+  if (!result.ok) {
+    throw new Error(`The model has no brief for the stage: ${result.error.message}`);
+  }
+  return result.brief;
+}
+
+/** The `brief` of a result, which has to be a string. */
+function briefOf(result: CallToolResult): string {
+  const { brief } = result.structuredContent as { brief?: unknown };
+  if (typeof brief !== 'string') {
+    throw new Error(
+      `The result has no brief: ${JSON.stringify(Object.keys(result.structuredContent ?? {}))}`,
+    );
+  }
+  return brief;
+}
+
 async function contextCall(args: Record<string, unknown>): Promise<CallToolResult> {
   return await connected.client.callTool({
     name: 'get_blueprint_context',
@@ -152,6 +183,7 @@ describe('get_blueprint_context', () => {
 
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toStrictEqual(expected);
+    expect(result.structuredContent).not.toHaveProperty('brief');
     expect(expected.depth).toBe(0);
     expect(textOf(result)).toBe(
       `The service overview: 1 service.\n\n${JSON.stringify(expected, null, 2)}`,
@@ -172,10 +204,13 @@ describe('get_blueprint_context', () => {
   });
 
   it.each([1, 2, 3, 4] as const)(
-    "returns the model's depth %i projection of the frailty journey, counted in the sentence",
+    "returns the model's depth %i projection of the frailty journey and its brief, counted in the sentence",
     async (depth) => {
       const { journeyId } = frailty();
-      const expected = modelContext({ depth, journeyId });
+      const expected = {
+        ...modelContext({ depth, journeyId }),
+        brief: journeyBrief(frailtyDraft()),
+      };
 
       const result = await contextCall({ depth, journeyId });
 
@@ -242,7 +277,10 @@ describe('get_blueprint_context', () => {
 
     const result = await contextCall({ journeyId });
 
-    expect(result.structuredContent).toStrictEqual(modelContext({ depth: 1, journeyId }));
+    expect(result.structuredContent).toStrictEqual({
+      ...modelContext({ depth: 1, journeyId }),
+      brief: journeyBrief(frailtyDraft()),
+    });
     expect(result.structuredContent).toMatchObject({ depth: 1, version: 'draft' });
     expect(sentenceOf(result)).toBe(
       `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 27 elements.`,
@@ -263,8 +301,15 @@ describe('get_blueprint_context', () => {
         arguments: { depth: 2, journeyId },
       });
 
-      expect(result.structuredContent).toStrictEqual(modelContext({ depth: 2, journeyId }, later));
-      expect(result.structuredContent).not.toStrictEqual(modelContext({ depth: 2, journeyId }));
+      const brief = journeyBrief(frailtyDraft());
+      expect(result.structuredContent).toStrictEqual({
+        ...modelContext({ depth: 2, journeyId }, later),
+        brief,
+      });
+      expect(result.structuredContent).not.toStrictEqual({
+        ...modelContext({ depth: 2, journeyId }),
+        brief,
+      });
     } finally {
       await laterClient.close();
     }
@@ -274,7 +319,10 @@ describe('get_blueprint_context', () => {
     it("narrows to a stage's elements, lists every stage and lane, and names the stage", async () => {
       const { journeyId, stageId } = frailty();
       const focus = { kind: 'stage', id: stageId('Access care') } as const;
-      const expected = modelContext({ depth: 2, journeyId, focus });
+      const expected = {
+        ...modelContext({ depth: 2, journeyId, focus }),
+        brief: stageBriefOf(frailtyDraft(), focus.id),
+      };
 
       const result = await contextCall({ depth: 2, journeyId, focus });
 
@@ -291,21 +339,26 @@ describe('get_blueprint_context', () => {
 
       const result = await contextCall({ depth: 1, journeyId, focus });
 
-      expect(result.structuredContent).toStrictEqual(modelContext({ depth: 1, journeyId, focus }));
+      expect(result.structuredContent).toStrictEqual({
+        ...modelContext({ depth: 1, journeyId, focus }),
+        brief: journeyBrief(frailtyDraft()),
+      });
       expect(sentenceOf(result)).toBe(
         `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 8 elements. Focused on the lane 'Frontstage'.`,
       );
     });
 
     it('narrows to one element and names it by its title, finding the journey from the focus alone', async () => {
-      const { elementId } = frailty();
+      const { elementId, stageId } = frailty();
       const focus = { kind: 'element', id: elementId('Reconcile the medicines list') } as const;
 
       const result = await contextCall({ depth: 3, focus });
 
-      expect(result.structuredContent).toStrictEqual(
-        modelContext({ depth: 3, journeyId: journeyIdOf('frailty'), focus }),
-      );
+      // The element is in "Cared for", so its brief is that stage's.
+      expect(result.structuredContent).toStrictEqual({
+        ...modelContext({ depth: 3, journeyId: journeyIdOf('frailty'), focus }),
+        brief: stageBriefOf(frailtyDraft(), stageId('Cared for')),
+      });
       expect(sentenceOf(result)).toBe(
         `'${FRAILTY_NAME}' at depth 3: 5 stages, 6 lanes, 1 element. Focused on the element 'Reconcile the medicines list'.`,
       );
@@ -317,7 +370,10 @@ describe('get_blueprint_context', () => {
 
       const result = await contextCall({ depth: 1, focus });
 
-      expect(result.structuredContent).toStrictEqual(modelContext({ depth: 1, focus }));
+      expect(result.structuredContent).toStrictEqual({
+        ...modelContext({ depth: 1, focus }),
+        brief: journeyBrief(frailtyDraft()),
+      });
       expect(sentenceOf(result)).toBe(
         `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 27 elements. Focused on the journey '${FRAILTY_NAME}'.`,
       );
@@ -555,10 +611,14 @@ async function changeFrailtyDraft(commands: AnyCommand[]): Promise<void> {
 
 describe("get_blueprint_context with version 'official'", () => {
   it.each([1, 2, 3, 4] as const)(
-    "returns version 1's depth %i projection, saying it is the official version",
+    "returns version 1's depth %i projection and its brief, saying it is the official version",
     async (depth) => {
       const { journeyId } = frailty();
-      const expected = { ...officialModelContext({ depth, journeyId }), version: 'official' };
+      const expected = {
+        ...officialModelContext({ depth, journeyId }),
+        version: 'official',
+        brief: journeyBrief(frailtyVersion1().snapshot),
+      };
 
       const result = await contextCall({ depth, journeyId, version: 'official' });
 
@@ -615,7 +675,14 @@ describe("get_blueprint_context with version 'official'", () => {
     expect(official.structuredContent).toStrictEqual({
       ...officialModelContext({ depth: 1, journeyId }),
       version: 'official',
+      brief: journeyBrief(frailtyVersion1().snapshot),
     });
+    // The brief follows the snapshot the call read: version 1's stages, not the draft's.
+    expect(briefOf(official)).toContain('- Access care: ');
+    expect(briefOf(official)).toContain('- Return home: ');
+    expect(briefOf(draft)).toBe(journeyBrief(frailtyDraft()));
+    expect(briefOf(draft)).toContain('- Get care: ');
+    expect(briefOf(draft)).not.toContain('Return home');
     expect(sentenceOf(official)).toContain('official version 1: 5 stages');
     expect(sentenceOf(draft)).not.toContain('official');
   });
@@ -633,7 +700,9 @@ describe("get_blueprint_context with version 'official'", () => {
     expect(official.structuredContent).toStrictEqual({
       ...officialModelContext({ depth: 2, journeyId, focus }),
       version: 'official',
+      brief: stageBriefOf(frailtyVersion1().snapshot, returnHome),
     });
+    expect(briefOf(official).startsWith('# Return home\n\nPart of ')).toBe(true);
     const elements = (official.structuredContent as { elements: { stageId: Id }[] }).elements;
     expect(elements.length).toBeGreaterThan(0);
     expect(elements.every((element) => element.stageId === returnHome)).toBe(true);
@@ -646,7 +715,7 @@ describe("get_blueprint_context with version 'official'", () => {
   });
 
   it('finds the journey from a focus alone, with no journey id', async () => {
-    const { journeyId, elementId } = frailty();
+    const { journeyId, elementId, stageId } = frailty();
     const focus = { kind: 'element', id: elementId('Reconcile the medicines list') } as const;
 
     const result = await contextCall({ depth: 2, focus, version: 'official' });
@@ -654,6 +723,7 @@ describe("get_blueprint_context with version 'official'", () => {
     expect(result.structuredContent).toStrictEqual({
       ...officialModelContext({ depth: 2, journeyId, focus }),
       version: 'official',
+      brief: stageBriefOf(frailtyVersion1().snapshot, stageId('Cared for')),
     });
   });
 
@@ -716,6 +786,7 @@ describe("get_blueprint_context with version 'official'", () => {
 
     expect(official.structuredContent).toStrictEqual(draft.structuredContent);
     expect(official.structuredContent).toStrictEqual(modelContext({ depth: 0 }));
+    expect(official.structuredContent).not.toHaveProperty('brief');
     expect(JSON.stringify(official.structuredContent)).toContain('Get care');
     expect(sentenceOf(official)).toBe('The service overview: 1 service.');
   });
@@ -737,13 +808,246 @@ describe("get_blueprint_context with version 'official'", () => {
       if (!expected.ok) {
         throw new Error(expected.error.message);
       }
-      expect(result.structuredContent).toStrictEqual({ ...expected.context, version: 'official' });
+      const brief = journeyBrief(frailtyVersion1().snapshot);
+      expect(result.structuredContent).toStrictEqual({
+        ...expected.context,
+        version: 'official',
+        brief,
+      });
       expect(result.structuredContent).not.toStrictEqual({
         ...officialModelContext({ depth: 2, journeyId }),
         version: 'official',
+        brief,
       });
     } finally {
       await laterClient.close();
+    }
+  });
+});
+
+/** What `frailty()` gives: the journey's id and finders for its stages, lanes and elements. */
+type Frailty = ReturnType<typeof frailty>;
+
+/**
+ * The focus kinds that decide which brief a call returns, each with the stage whose brief is
+ * expected. The stage is written out here from the seed, not worked out the way the tool does:
+ * a stage focus gives that stage's brief, an element focus the brief of the stage the element is
+ * in, and a journey focus, a lane focus or no focus the journey's, which has no stage.
+ */
+interface BriefCase {
+  what: string;
+  focus?: (seed: Frailty) => ContextFocus;
+  stage?: (seed: Frailty) => Id;
+}
+
+const BRIEF_CASES: readonly BriefCase[] = [
+  { what: 'no focus' },
+  { what: 'a journey focus', focus: ({ journeyId }) => ({ kind: 'journey', id: journeyId }) },
+  { what: 'a lane focus', focus: ({ laneId }) => ({ kind: 'lane', id: laneId('Frontstage') }) },
+  {
+    what: 'a stage focus',
+    focus: ({ stageId }) => ({ kind: 'stage', id: stageId('Access care') }),
+    stage: ({ stageId }) => stageId('Access care'),
+  },
+  {
+    what: 'an element focus in Access care',
+    focus: ({ elementId }) => ({ kind: 'element', id: elementId('Draft the call summary') }),
+    stage: ({ stageId }) => stageId('Access care'),
+  },
+  {
+    what: 'an element focus in Cared for',
+    focus: ({ elementId }) => ({ kind: 'element', id: elementId('Reconcile the medicines list') }),
+    stage: ({ stageId }) => stageId('Cared for'),
+  },
+];
+
+/** Every case at every depth that has a brief, as `it.each` rows: what, depth, the case. */
+const BRIEF_ROWS = BRIEF_CASES.flatMap((briefCase) =>
+  ([1, 2, 3, 4] as const).map((depth) => [briefCase.what, depth, briefCase] as const),
+);
+
+describe('the brief (DEPTH-CONTRACT 5)', () => {
+  it.each(BRIEF_ROWS)(
+    'is the model brief of the snapshot the call read, for %s at depth %i: the draft by default, version 1 for official',
+    async (_what, depth, briefCase) => {
+      const seed = frailty();
+      const focus = briefCase.focus?.(seed);
+      const stageId = briefCase.stage?.(seed);
+      // Move the draft on, so that the draft and version 1 say different things in every case:
+      // two stages are renamed (which every stage brief and the journey brief show) and one goes.
+      await changeFrailtyDraft([
+        { type: 'renameStage', stageId: seed.stageId('Access care'), name: 'Get care' },
+        { type: 'renameStage', stageId: seed.stageId('Cared for'), name: 'Looked after' },
+        { type: 'removeStage', stageId: seed.stageId('Return home'), cascade: true },
+      ]);
+      const draft = frailtyDraft();
+      const official = frailtyVersion1().snapshot;
+      const expectedDraft =
+        stageId === undefined ? journeyBrief(draft) : stageBriefOf(draft, stageId);
+      const expectedOfficial =
+        stageId === undefined ? journeyBrief(official) : stageBriefOf(official, stageId);
+      expect(expectedDraft).not.toBe(expectedOfficial);
+      const args = { depth, journeyId: seed.journeyId, ...(focus === undefined ? {} : { focus }) };
+
+      const fromDraft = await contextCall(args);
+      const fromOfficial = await contextCall({ ...args, version: 'official' });
+
+      expect(fromDraft.isError, textOf(fromDraft)).toBeFalsy();
+      expect(fromOfficial.isError, textOf(fromOfficial)).toBeFalsy();
+      expect(briefOf(fromDraft)).toBe(expectedDraft);
+      expect(briefOf(fromOfficial)).toBe(expectedOfficial);
+      // The brief is added to what the model gives and nothing else changes.
+      expect(fromDraft.structuredContent).toStrictEqual({
+        ...modelContext({ depth, journeyId: seed.journeyId, focus }),
+        brief: expectedDraft,
+      });
+      expect(fromOfficial.structuredContent).toStrictEqual({
+        ...officialModelContext({ depth, journeyId: seed.journeyId, focus }),
+        version: 'official',
+        brief: expectedOfficial,
+      });
+      // The brief names things in words and never by id.
+      for (const brief of [briefOf(fromDraft), briefOf(fromOfficial)]) {
+        expect(brief).not.toMatch(/\b01[0-9A-Z]{24}\b/u);
+      }
+    },
+  );
+
+  it('has no brief at depth 0, with or without a focus, and whichever version is asked for', async () => {
+    const { stageId } = frailty();
+    const calls: Record<string, unknown>[] = [
+      { depth: 0 },
+      { depth: 0, focus: { kind: 'service', id: local.seed.serviceId } },
+      { depth: 0, focus: { kind: 'stage', id: stageId('Access care') } },
+      { depth: 0, version: 'official' },
+    ];
+    for (const args of calls) {
+      const result = await contextCall(args);
+
+      expect(result.isError, JSON.stringify(args)).toBeFalsy();
+      expect(result.structuredContent, JSON.stringify(args)).not.toHaveProperty('brief');
+      expect(textOf(result), JSON.stringify(args)).not.toContain('"brief"');
+    }
+  });
+
+  it('keeps the text block a sentence, a blank line and the result as JSON, with the brief in it', async () => {
+    const { stageId } = frailty();
+    const focus = { kind: 'stage', id: stageId('Access care') };
+
+    for (const version of ['draft', 'official']) {
+      const result = await contextCall({
+        depth: 3,
+        focus,
+        version,
+        journeyId: frailty().journeyId,
+      });
+
+      const text = textOf(result);
+      const split = text.indexOf('\n\n');
+      expect(text.slice(0, split), version).toBe(sentenceOf(result));
+      expect(JSON.parse(text.slice(split + 2)), version).toStrictEqual(result.structuredContent);
+      expect(text.slice(split + 2), version).toBe(
+        JSON.stringify(result.structuredContent, null, 2),
+      );
+      expect(text, version).toContain('"brief": "# Access care\\n\\nPart of ');
+    }
+  });
+
+  it('is the stage brief for a stage focus: what an agent there follows, including when to escalate and the hard limits', async () => {
+    const { journeyId, stageId } = frailty();
+
+    const result = await contextCall({
+      depth: 1,
+      journeyId,
+      focus: { kind: 'stage', id: stageId('Access care') },
+    });
+
+    const brief = briefOf(result);
+    expect(brief.startsWith(`# Access care\n\nPart of ${FRAILTY_NAME}.\n\n## Purpose\n`)).toBe(
+      true,
+    );
+    for (const heading of [
+      'Purpose',
+      'What good looks like',
+      'Who does what',
+      'Agents',
+      'When to escalate',
+      'Hard limits',
+      'Hand-offs',
+    ]) {
+      expect(brief, heading).toContain(`\n## ${heading}\n`);
+    }
+    expect(brief).toContain(
+      '- Intake assistant, on "Draft the call summary": suggests; a person decides and acts. Accountable: Clinical lead. Escalates to: Duty nurse.',
+    );
+    expect(brief).toContain('"Draft the call summary" escalates to "Decide how urgent it is".');
+    expect(brief).toContain('- An agent never makes a clinical decision');
+  });
+
+  it('is the journey brief for a journey focus, a lane focus and no focus: the stages, roles, agents and hard limits', async () => {
+    const { journeyId, laneId } = frailty();
+
+    for (const focus of [
+      undefined,
+      { kind: 'journey', id: journeyId },
+      { kind: 'lane', id: laneId('Frontstage') },
+    ]) {
+      const result = await contextCall({
+        depth: 2,
+        journeyId,
+        ...(focus === undefined ? {} : { focus }),
+      });
+
+      const brief = briefOf(result);
+      expect(brief.startsWith(`# ${FRAILTY_NAME}\n\n## Purpose\n`), JSON.stringify(focus)).toBe(
+        true,
+      );
+      for (const heading of ['Stages', 'Roles', 'Agents', 'Hard limits']) {
+        expect(brief, heading).toContain(`\n## ${heading}\n`);
+      }
+      expect(brief).not.toContain('\n## When to escalate\n');
+      expect(brief).toContain('- Return home: ');
+      expect(brief).toContain(
+        '- Intake assistant, on "Draft the call summary" in Access care: suggests; a person decides and acts.',
+      );
+    }
+  });
+
+  it('says what went wrong in plain words, and files nothing, when an element is in a stage that is not there', async () => {
+    const seed = frailty();
+    const state = structuredClone(local.store.state());
+    const element =
+      state.journeys[seed.journeyId]?.draft.elements[seed.elementId('Draft the call summary')];
+    if (element === undefined) {
+      throw new Error('The seed has no such element.');
+    }
+    const missing = `01J${'Z'.repeat(23)}`;
+    element.stageId = missing;
+    const broken = await connectClient(
+      createMcpServer({
+        api: fakeApi({ state: () => Promise.resolve({ ok: true, value: { seq: 1, state } }) }),
+        now: () => SEED_NOW,
+      }),
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const result = await broken.client.callTool({
+        name: 'get_blueprint_context',
+        arguments: {
+          depth: 2,
+          focus: { kind: 'element', id: seed.elementId('Draft the call summary') },
+        },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+      expect(textOf(result)).toBe(
+        `get_blueprint_context failed inside journeymapper's MCP server, so it did nothing. Try again; if it fails again, tell the person what happened. The error was: There is no stage with the id ${missing}. Check the id and send the command again.`,
+      );
+      expect(logged).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+      await broken.close();
     }
   });
 });
@@ -779,6 +1083,10 @@ describe('tools/list', () => {
     expect(tool?.inputSchema).not.toHaveProperty('required');
     expect(tool?.description).toMatch(/with version official/);
     expect(tool?.description).toMatch(/Before you record a branch, read the official version/);
+    expect(tool?.description).toContain(
+      'At depths 1 to 4 the result also has a brief, the plain-language summary an agent working there should follow, including when to escalate and the hard limits: ' +
+        "the stage's brief for a stage or element focus, otherwise the journey's.",
+    );
   });
 
   it('describes each depth, the focus rule and the two versions in the input', async () => {

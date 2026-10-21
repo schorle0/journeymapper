@@ -460,6 +460,12 @@ describe('the built entry', () => {
       });
       expect(official.isError, JSON.stringify(official.content)).toBeFalsy();
       expect(official.structuredContent).toMatchObject({ depth: 2, version: 'official' });
+      // The built entry carries the brief too (DEPTH-CONTRACT 5): the journey's, with no focus.
+      expect(official.structuredContent).toMatchObject({
+        brief: expect.stringMatching(
+          /^# Frailty pathway, end to end \(demo\)\n\n## Purpose\n/u,
+        ) as unknown,
+      });
 
       const result = await client.callTool({
         name: 'record_branch',
