@@ -518,7 +518,8 @@ describe('the world layer', () => {
     const { container } = setup(viewAt(1));
     expect(container.querySelector('.jm-level--1')).not.toBeNull();
     const layout = levelLayout(workspace, 1, viewAt(1).focus);
-    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    if (layout === null || layout.level === 0 || layout.level === 4)
+      throw new Error('Expected a grid.');
     const expected = routeConnectors(layout.layout, Object.values(draft.links));
     expect(expected.length).toBeGreaterThan(0);
     expect(container.querySelectorAll('.jm-connector')).toHaveLength(expected.length);
@@ -1054,7 +1055,8 @@ describe('adding with N', () => {
     const h = openInput();
     expect(h.input).toHaveFocus();
     const layout = levelLayout(workspace, 1, h.view().focus);
-    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    if (layout === null || layout.level === 0 || layout.level === 4)
+      throw new Error('Expected a grid.');
     const line = dropIndicator(
       layout.layout,
       { stageId: ACCESS_CARE, laneId: laneId('Frontstage'), slot: 1 },
@@ -1268,7 +1270,8 @@ describe('dragging a card', () => {
       '.jm-canvas__layer--current .jm-drop-indicator',
     );
     const layout = levelLayout(workspace, 1, h.view().focus);
-    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    if (layout === null || layout.level === 0 || layout.level === 4)
+      throw new Error('Expected a grid.');
     const expectedLine = dropIndicator(
       layout.layout,
       { stageId: stageId('Stay well'), laneId: laneId('Support'), slot: 0 },
@@ -1934,7 +1937,8 @@ describe('bringing the hovered item into view', () => {
     h.setPreview(hover(idOf(element('Keep up daily routines')), ACCESS_CARE));
 
     const layout = levelLayout(workspace, 2, view.focus);
-    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    if (layout === null || layout.level === 0 || layout.level === 4)
+      throw new Error('Expected a grid.');
     const header = layout.layout.stages.find((column) => column.stageId === ACCESS_CARE)?.header;
     if (header === undefined) throw new Error('Expected the stage header.');
     const after = worldRectToScreen(h.view().camera, header);

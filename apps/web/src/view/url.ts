@@ -6,7 +6,7 @@ import type { ViewState } from './view-state';
 
 // The view in the URL (docs/APP-CONTRACT.md section 7.5): the level and the focus as a query
 // string, for example "?level=2&service=…&journey=…&stage=…". Only the keys the level uses, and
-// only ids that are ULIDs, in both directions. While a suggestion's review is open, `suggestion`
+// only ids that are ULIDs, in both directions; level 4 uses level 3's keys (DEPTH-CONTRACT 6.1). While a suggestion's review is open, `suggestion`
 // follows the level keys (MCP contract 8.5); while a branch is shown, `branch` comes after them,
 // then `compare=side` for side by side or `mode=adjust` for adjusting (BRANCH-CONTRACT 6.7). The
 // decision flow's modes come last (DECISION-CONTRACT 6.9): `proposal=<id>`, `decision=<id>`, or
@@ -21,7 +21,10 @@ export interface UrlView {
   elementId?: Id;
 }
 
-/** Each key, the focus field it holds, and the first level that uses it, in URL order. */
+/**
+ * Each key, the focus field it holds, and the first level that uses it, in URL order. Every
+ * deeper level uses it too.
+ */
 const KEYS = [
   { key: 'service', field: 'serviceId', level: 0 },
   { key: 'journey', field: 'journeyId', level: 1 },
@@ -29,7 +32,7 @@ const KEYS = [
   { key: 'element', field: 'elementId', level: 3 },
 ] as const satisfies readonly { key: string; field: keyof Focus; level: Level }[];
 
-/** Exactly "0" to "3"; anything else is level 0. */
+/** Exactly "0" to "4"; anything else is level 0. */
 function parseLevel(raw: string | null): Level {
   switch (raw) {
     case '1':
@@ -38,6 +41,8 @@ function parseLevel(raw: string | null): Level {
       return 2;
     case '3':
       return 3;
+    case '4':
+      return 4;
     default:
       return 0;
   }

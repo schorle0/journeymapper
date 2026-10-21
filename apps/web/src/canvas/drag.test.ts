@@ -21,7 +21,8 @@ const view = initialView(
   { width: 1000, height: 800 },
 );
 const level = levelLayout(state, 1, view.focus);
-if (level === null || level.level === 0) throw new Error('Expected a grid at level 1.');
+if (level === null || level.level === 0 || level.level === 4)
+  throw new Error('Expected a grid at level 1.');
 const layout: GridLayout = level.layout;
 const { camera } = view;
 

@@ -9,14 +9,18 @@ import {
   fixtureJourney,
   IDS,
   mustApply,
+  richJourneySnapshot,
   smallJourneySnapshot,
 } from '../testing/index.js';
 import type { Journey, JourneySnapshot } from '../types.js';
+import { layoutDetail } from './detail.js';
 import { layoutGrid } from './grid.js';
 import {
+  detailEntityRect,
   dropIndicator,
   dropTarget,
   gridEntityRect,
+  hitTestDetail,
   hitTestGrid,
   hitTestService,
   rectContains,
@@ -423,5 +427,59 @@ describe('dropIndicator', () => {
     expect(
       dropIndicator(layout, { stageId: S.assess, laneId: L.ward, slot: -1 }, E.leaveWard),
     ).toBeNull();
+  });
+});
+
+// --- Detail (level 4) ---------------------------------------------------------------------------
+
+describe('hitTestDetail and detailEntityRect', () => {
+  // "Ready to go home?" has two pages: its bounds are {0, 0, 784, 1248} (detail.test.ts).
+  const detail = layoutDetail(richJourneySnapshot, E.assessFrailty);
+  if (detail === null) {
+    throw new Error('Expected the detail of "Ready to go home?".');
+  }
+  const frozen = deepFreeze(detail);
+
+  it('hits the element anywhere inside the bounds, edges and padding included', () => {
+    for (const point of [
+      { x: 0, y: 0 },
+      { x: 784, y: 1248 },
+      { x: 10, y: 10 }, // the padding
+      { x: 400, y: 80 }, // the header
+      { x: 400, y: 700 }, // the second page
+      { x: 400, y: 684 }, // between the pages
+      { x: 784, y: 0 },
+      { x: 0, y: 1248 },
+    ]) {
+      expect(hitTestDetail(frozen, point)).toStrictEqual(element(E.assessFrailty));
+    }
+  });
+
+  it('hits nothing outside the bounds', () => {
+    for (const point of [
+      { x: -0.5, y: 10 },
+      { x: 10, y: -0.5 },
+      { x: 784.5, y: 10 },
+      { x: 10, y: 1248.5 },
+    ]) {
+      expect(hitTestDetail(frozen, point)).toBeNull();
+    }
+  });
+
+  it("gives the element's rect as the bounds, and nothing else a rect", () => {
+    const rect = detailEntityRect(frozen, element(E.assessFrailty));
+    expect(rect).toStrictEqual({ x: 0, y: 0, width: 784, height: 1248 });
+    // A copy, so changing it can't change the layout.
+    expect(rect).not.toBe(frozen.bounds);
+    expect(detailEntityRect(frozen, element(E.leaveWard))).toBeNull();
+    for (const entity of [
+      cell(S.assess, L.ward),
+      { kind: 'stage', stageId: S.assess },
+      { kind: 'lane', laneId: L.ward },
+      { kind: 'journey', journeyId: IDS.journey },
+      { kind: 'segment', journeyId: IDS.journey, stageId: S.assess },
+    ] satisfies LayoutEntity[]) {
+      expect(detailEntityRect(frozen, entity)).toBeNull();
+    }
   });
 });

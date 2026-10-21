@@ -1,5 +1,6 @@
 import {
   applyToWorkspace,
+  detailEntityRect,
   gridEntityRect,
   LOCAL_USER,
   serviceEntityRect,
@@ -36,9 +37,9 @@ import {
 } from './index';
 import type { Camera, Level, LevelLayout, ViewState } from './index';
 
-// The view state on the frailty demo (contract 7.1 to 7.4): continuous zoom and its level
-// changes with the anchor rule, keyboard and breadcrumb zooms, selection, reconciling, the
-// initial view and transitions.
+// The view state on the frailty demo (contract 7.1 to 7.4, and level 4 from DEPTH-CONTRACT 6.1):
+// continuous zoom and its level changes with the anchor rule, keyboard and breadcrumb zooms,
+// selection, reconciling, the initial view and transitions.
 
 // --- The seed and its names --------------------------------------------------------------------
 
@@ -131,12 +132,15 @@ function layoutOf(view: ViewState, workspace: WorkspaceState = state): LevelLayo
   return must(levelLayout(workspace, view.level, view.focus), 'a layout for the view');
 }
 function worldRect(layout: LevelLayout, entity: LayoutEntity): Rect {
-  return must(
-    layout.level === 0
-      ? serviceEntityRect(layout.layout, entity)
-      : gridEntityRect(layout.layout, entity),
-    `a rect for ${JSON.stringify(entity)}`,
-  );
+  let rect: Rect | null;
+  if (layout.level === 0) {
+    rect = serviceEntityRect(layout.layout, entity);
+  } else if (layout.level === 4) {
+    rect = detailEntityRect(layout.layout, entity);
+  } else {
+    rect = gridEntityRect(layout.layout, entity);
+  }
+  return must(rect, `a rect for ${JSON.stringify(entity)}`);
 }
 function screenRect(view: ViewState, entity: LayoutEntity, workspace = state): Rect {
   return worldRectToScreen(view.camera, worldRect(layoutOf(view, workspace), entity));
@@ -1021,5 +1025,308 @@ describe('transitions', () => {
     expect(select(view, state, element(E.tellTheTeam)).transition).toBeNull();
     expect(setViewport(view, { width: 300, height: 300 }).transition).toBeNull();
     expect(goTo(view, state, 1, { journeyId: medicinesId }).transition).toBeNull();
+  });
+});
+
+// --- Level 4 (DEPTH-CONTRACT 6.1) --------------------------------------------------------------
+
+describe('level 4', () => {
+  // The seed's two steps with detail: "Reconcile the medicines list" opens the medicines journey
+  // as its child, and "Open the shared care record" has one detail page. "Visit at home each
+  // week", in the same stage as the first, has neither.
+  const openRecord = elementTitled(frailty, 'Open the shared care record');
+  const recordStage = must(frailty.elements[openRecord], 'the shared record step').stageId;
+  const recordPage = must(Object.values(frailty.detailPages)[0], 'the detail page').id;
+  const reconcile3 = (overrides: Partial<ViewState> = {}): ViewState =>
+    viewAt(3, { stageId: S.caredFor, elementId: E.reconcileList }, overrides);
+  const reconcile4 = (overrides: Partial<ViewState> = {}): ViewState =>
+    viewAt(4, { stageId: S.caredFor, elementId: E.reconcileList }, overrides);
+  const target = element(E.reconcileList);
+
+  /** The width of the frame at level 4: the medicines grid, wider than a page, plus padding. */
+  function frameOf(view: ViewState): Rect {
+    const layout = must(
+      levelLayout(state, 4, { ...view.focus, elementId: E.reconcileList, stageId: S.caredFor }),
+      'the level 4 layout',
+    );
+    return worldRect(layout, target);
+  }
+
+  describe('zoomAt', () => {
+    it('goes from level 3 to 4 over the expanded card when its element has detail, anchored on the frame', () => {
+      const view = reconcile3({ camera: camera(1.9, 40, -60) });
+      const point = at(screenRect(view, target), 0.3, 0.6);
+      const next = zoomAt(view, state, 1.2, point);
+      expect(next.level).toBe(4);
+      expect(next.focus).toBe(view.focus); // level 4 uses level 3's focus
+      expect(next.selection).toStrictEqual(target);
+      expect(next.transition).toStrictEqual(transitionFrom(view));
+      expectAnchored(view, target, next, target, point);
+      // The expanded card is 680 − 2 × 12 wide; the frame is as wide as level 4 lays it out.
+      const card = worldRect(layoutOf(view), target);
+      expect(card.width).toBe(656);
+      expect(next.camera.scale).toBeCloseTo((1.9 * 1.2 * 656) / frameOf(view).width, 12);
+    });
+
+    it('clamps at the top of level 3 over the expanded card without detail, or another card', () => {
+      const plain = viewAt(
+        3,
+        { stageId: S.caredFor, elementId: E.visitWeekly },
+        { camera: camera(1.9, 40, -60) },
+      );
+      const point = centre(screenRect(plain, element(E.visitWeekly)));
+      const clamped = zoomAt(plain, state, 1.5, point);
+      expect(clamped.level).toBe(3);
+      expect(clamped.camera.scale).toBe(SCALE_RANGE[3].max);
+      // At level 3 of a step with detail, another card of the stage doesn't open it.
+      const view = reconcile3({ camera: camera(1.9, 40, -60) });
+      const other = centre(screenRect(view, element(E.visitWeekly)));
+      const next = zoomAt(view, state, 1.5, other);
+      expect(next.level).toBe(3);
+      expect(next.camera.scale).toBe(SCALE_RANGE[3].max);
+      expect(next.focus).toBe(view.focus);
+    });
+
+    it('clamps at the top of level 4: there is nothing deeper', () => {
+      const view = reconcile4({ camera: camera(1.8, 10, 10) });
+      const world = { x: 100, y: 100 };
+      const point = worldToScreen(view.camera, world);
+      const next = zoomAt(view, state, 1.5, point);
+      expect(next.level).toBe(4);
+      expect(next.camera.scale).toBe(SCALE_RANGE[4].max);
+      expectPointNear(worldToScreen(next.camera, world), point);
+      expect(next.transition).toBe(view.transition);
+    });
+
+    it('zooms around the pointer within the range at level 4', () => {
+      const view = reconcile4();
+      const point = { x: 300, y: 200 };
+      const world = screenToWorld(view.camera, point);
+      const next = zoomAt(view, state, 0.8, point);
+      expect(next.level).toBe(4);
+      expect(next.camera.scale).toBeCloseTo(0.8, 12);
+      expectPointNear(worldToScreen(next.camera, world), point);
+    });
+
+    it('goes from level 4 to 3 anchored on the frame under the pointer, with the element selected', () => {
+      const view = reconcile4({ camera: camera(0.6, 50, 20), selection: null });
+      const point = at(screenRect(view, target), 0.7, 0.2);
+      const next = zoomAt(view, state, 0.5, point);
+      expect(next.level).toBe(3);
+      expect(next.focus).toBe(view.focus);
+      expect(next.selection).toStrictEqual(target);
+      expect(next.transition).toStrictEqual(transitionFrom(view));
+      expectAnchored(view, target, next, target, point);
+      expect(next.camera.scale).toBeCloseTo(
+        Math.max(SCALE_RANGE[3].min, (0.6 * 0.5 * frameOf(view).width) / 656),
+        12,
+      );
+    });
+
+    it('goes from level 4 to 3 anchored on the focus element over nothing', () => {
+      const view = reconcile4({ camera: camera(0.6, 50, 20) });
+      const frame = screenRect(view, target);
+      const point = { x: frame.x + frame.width + 40, y: frame.y + 10 }; // right of the frame
+      const next = zoomAt(view, state, 0.7, point);
+      expect(next.level).toBe(3);
+      expectAnchored(view, target, next, target, point);
+    });
+  });
+
+  describe('zoomInto and zoomOut', () => {
+    it("opens the expanded element's detail at scale 1, keeping its centre (the open-detail button)", () => {
+      const view = reconcile3({ camera: camera(0.7, 25, -80) });
+      const next = zoomInto(view, state, target);
+      expect(next.level).toBe(4);
+      expect(next.focus).toBe(view.focus);
+      expect(next.selection).toStrictEqual(target);
+      expect(next.transition).toStrictEqual(transitionFrom(view));
+      expect(next.camera.scale).toBe(1);
+      expectPointNear(centre(screenRect(next, target)), centre(screenRect(view, target)));
+      // The selection is the expanded element at level 3, so Enter's default does the same.
+      expect(zoomInto(view, state)).toStrictEqual(next);
+    });
+
+    it('changes nothing at level 3 for an element without detail or another element, nor at level 4', () => {
+      const plain = viewAt(3, { stageId: S.caredFor, elementId: E.visitWeekly });
+      expect(zoomInto(plain, state, element(E.visitWeekly))).toBe(plain);
+      const view = reconcile3();
+      expect(zoomInto(view, state, element(E.visitWeekly))).toBe(view);
+      expect(zoomInto(view, state, cell(S.caredFor, L.backstage))).toBe(view);
+      expect(zoomInto(view, state, stage(S.caredFor))).toBe(view);
+      const level4 = reconcile4();
+      expect(zoomInto(level4, state, target)).toBe(level4);
+      expect(zoomInto(level4, state)).toBe(level4);
+      expect(zoomInto(level4, state, element(E.visitWeekly))).toBe(level4);
+    });
+
+    it('goes from level 4 to 3 with the element selected, keeping its centre', () => {
+      const view = reconcile4({ camera: camera(1.3, -40, -300), selection: null });
+      const next = zoomOut(view, state);
+      expect(next.level).toBe(3);
+      expect(next.focus).toBe(view.focus);
+      expect(next.selection).toStrictEqual(target);
+      expect(next.transition).toStrictEqual(transitionFrom(view));
+      expect(next.camera.scale).toBe(1); // level 3's fitted scale
+      expectPointNear(centre(screenRect(next, target)), centre(screenRect(view, target)));
+    });
+
+    it('opens, closes and opens again with increasing transition ids', () => {
+      const opened = zoomInto(reconcile3(), state, target);
+      const closed = zoomOut(opened, state);
+      const again = zoomInto(closed, state);
+      expect([opened, closed, again].map((view) => view.transition?.id)).toStrictEqual([1, 2, 3]);
+      expect(closed.transition?.from.level).toBe(4);
+      expect(again.level).toBe(4);
+    });
+  });
+
+  describe('goTo, initialView and select', () => {
+    it('fits level 4 like level 2: scale 1, centred across when it fits, FIT_MARGIN from the top', () => {
+      const next = goTo(viewAt(1), state, 4, { stageId: S.caredFor, elementId: E.reconcileList });
+      expect(next.level).toBe(4);
+      expect(next.focus).toStrictEqual({
+        serviceId: service.id,
+        journeyId: frailtyId,
+        stageId: S.caredFor,
+        elementId: E.reconcileList,
+      });
+      expect(next.selection).toStrictEqual(target);
+      const frame = frameOf(next);
+      expect(next.camera).toStrictEqual({
+        scale: 1,
+        x: (VIEWPORT.width - frame.width) / 2,
+        y: FIT_MARGIN,
+      });
+      // Too narrow to fit: FIT_MARGIN from the left.
+      const narrow = goTo(setViewport(next, { width: 600, height: 800 }), state, 4, {});
+      expect(narrow.camera).toStrictEqual({ scale: 1, x: FIT_MARGIN, y: FIT_MARGIN });
+      expect(goTo(next, state, 4, {})).toBe(next);
+    });
+
+    it('falls back to level 3 for an element without detail', () => {
+      const next = goTo(viewAt(1), state, 4, { stageId: S.caredFor, elementId: E.visitWeekly });
+      expect(next.level).toBe(3);
+      expect(next.focus.elementId).toBe(E.visitWeekly);
+      expect(next.camera).toStrictEqual(goTo(next, state, 3, {}).camera);
+    });
+
+    it('opens level 4 from a URL, fitted with the element selected, or level 3 without detail', () => {
+      for (const [elementId, stageId] of [
+        [E.reconcileList, S.caredFor],
+        [openRecord, recordStage],
+      ] as const) {
+        const view = initialView(
+          state,
+          { level: 4, serviceId: service.id, journeyId: frailtyId, stageId, elementId },
+          VIEWPORT,
+        );
+        expect(view.level).toBe(4);
+        expect(view.selection).toStrictEqual(element(elementId));
+        expect(view.camera).toStrictEqual(goTo(view, state, 4, {}).camera);
+        expect(view.transition).toBeNull();
+      }
+      const plain = initialView(
+        state,
+        {
+          level: 4,
+          serviceId: service.id,
+          journeyId: frailtyId,
+          stageId: S.caredFor,
+          elementId: E.visitWeekly,
+        },
+        VIEWPORT,
+      );
+      expect(plain.level).toBe(3);
+      expect(plain.selection).toStrictEqual(element(E.visitWeekly));
+    });
+
+    it('selects only the focus element at level 4', () => {
+      const view = reconcile4();
+      expect(view.selection).toStrictEqual(target);
+      const cleared = select(view, state, null);
+      expect(cleared.selection).toBeNull();
+      expect(cleared.camera).toBe(view.camera);
+      expect(select(cleared, state, target).selection).toStrictEqual(target);
+      expect(select(view, state, target)).toBe(view);
+      for (const entity of [
+        element(E.visitWeekly),
+        cell(S.caredFor, L.backstage),
+        stage(S.caredFor),
+        lane(L.person),
+        journey(frailtyId),
+      ]) {
+        expect(select(view, state, entity)).toBe(view);
+        expect(select(cleared, state, entity)).toBe(cleared);
+      }
+    });
+  });
+
+  describe('reconcile', () => {
+    it('returns the same view while the element and its detail are there', () => {
+      const view = reconcile4();
+      expect(reconcile(view, state, state)).toBe(view);
+      const unrelated = apply(state, frailtyId, [
+        { type: 'removeElement', elementId: E.askForHelp },
+      ]);
+      expect(reconcile(view, unrelated, state)).toBe(view);
+    });
+
+    it('goes back to level 3, fitted, with the element selected when its detail is gone', () => {
+      const view = reconcile4({ selection: null });
+      const next = apply(state, frailtyId, [
+        { type: 'detachChildJourney', elementId: E.reconcileList },
+      ]);
+      const result = reconcile(view, next, state);
+      expect(result.level).toBe(3);
+      expect(result.focus).toBe(view.focus);
+      expect(result.selection).toStrictEqual(target);
+      expect(result.transition).toStrictEqual(transitionFrom(view));
+      expect(result.camera).toStrictEqual(goTo(result, next, 3, {}).camera);
+      // The same for the last detail page of the shared record step.
+      const record = viewAt(4, { stageId: recordStage, elementId: openRecord });
+      const noPage = apply(state, frailtyId, [{ type: 'removeDetailPage', pageId: recordPage }]);
+      expect(reconcile(record, noPage, state).level).toBe(3);
+    });
+
+    it('goes to level 2 with its old cell selected when the element is gone, as at level 3', () => {
+      const view = reconcile4();
+      const next = apply(state, frailtyId, [{ type: 'removeElement', elementId: E.reconcileList }]);
+      const result = reconcile(view, next, state);
+      expect(result.level).toBe(2);
+      expect(result.focus).toStrictEqual({ ...view.focus, elementId: null });
+      const old = must(frailty.elements[E.reconcileList], 'the old element');
+      expect(result.selection).toStrictEqual(cell(old.stageId, old.laneId));
+      expect(result.transition).toStrictEqual(transitionFrom(view));
+    });
+
+    it('keeps level 4 for an element that moved stage, its focus stage following it', () => {
+      const view = reconcile4();
+      const next = apply(state, frailtyId, [
+        {
+          type: 'moveElement',
+          elementId: E.reconcileList,
+          stageId: S.returnHome,
+          laneId: L.backstage,
+          slot: 0,
+        },
+      ]);
+      const result = reconcile(view, next, state);
+      expect(result.level).toBe(4);
+      expect(result.focus).toStrictEqual({ ...view.focus, stageId: S.returnHome });
+      expect(result.selection).toBe(view.selection);
+      expect(result.camera).toBe(view.camera);
+      // The frame is the same, so there is nothing to cross-fade.
+      expect(result.transition).toBe(view.transition);
+      expect(reconcile(result, next, next)).toBe(result);
+    });
+
+    it('goes to level 1 when the focus stage is gone, as at level 3', () => {
+      const view = reconcile4();
+      const next = apply(state, frailtyId, [
+        { type: 'removeStage', stageId: S.caredFor, cascade: true },
+      ]);
+      expect(reconcile(view, next, state).level).toBe(1);
+    });
   });
 });

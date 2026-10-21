@@ -330,7 +330,7 @@ const LevelContent = memo(function LevelContent({
   counts,
   readOnly,
 }: LevelContentProps) {
-  const grid = layout.level === 0 ? null : layout.layout;
+  const grid = layout.level === 0 || layout.level === 4 ? null : layout.layout;
   const journey = layout.level === 0 ? undefined : state.journeys[layout.journeyId];
   const links = journey?.draft.links;
   const connectors = useMemo(
@@ -353,7 +353,8 @@ const LevelContent = memo(function LevelContent({
       />
     );
   }
-  if (journey === undefined) {
+  // Level 4 has its own renderer (DEPTH-CONTRACT 6.2), still to come: until then it draws nothing.
+  if (layout.level === 4 || journey === undefined) {
     return null;
   }
   const { draft, records } = journey;
@@ -435,7 +436,7 @@ export function Canvas({
   const reducedMotion = usePrefersReducedMotion();
 
   const layout = levelLayout(state, view.level, view.focus);
-  const grid = layout === null || layout.level === 0 ? null : layout.layout;
+  const grid = layout === null || layout.level === 0 || layout.level === 4 ? null : layout.layout;
   const journeyId = view.level === 0 ? null : view.focus.journeyId;
   const snapshot = journeyId === null ? undefined : state.journeys[journeyId]?.draft;
 

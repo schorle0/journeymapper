@@ -199,7 +199,7 @@ Type words as `ELEMENT_TYPE_LABELS`; kind words `Technical`, `Manual`, `Note`. T
 
 - `Level` is `0 | 1 | 2 | 3 | 4`; `SCALE_RANGE[4]` is `{ min: 0.5, max: 2 }`. `levelLayout(state, 4, focus)` gives `{ level: 4, journeyId, elementId, layout: DetailLayout }` for the focus element (with its child journey's draft when it has one), or null.
 - **In:** at level 3, zooming past the top of the range over the expanded card enters level 4 when its element has detail (else it clamps, as now); `zoomInto` an element at level 3 that has detail goes to level 4 (the open-detail button calls it). Enter at level 3 still edits (B25). **Out:** Esc and zooming past the bottom go back to level 3 with the element selected.
-- **The anchor rule** (APP-CONTRACT 7.3) holds for 3 ↔ 4: the element's rect is its expanded card at level 3 and `DetailLayout.bounds` at level 4, as a journey row maps to the grid at 0 ↔ 1.
+- **The anchor rule** (APP-CONTRACT 7.3) holds for pointer zooms 3 ↔ 4: the element's rect is its expanded card at level 3 and `DetailLayout.bounds` at level 4, as a journey row maps to the grid at 0 ↔ 1. **Keyboard moves fit instead** (B75): `zoomInto` 3 → 4 fits as `goTo(4)` does and `zoomOut` 4 → 3 fits as `goTo(3)` does, so a tall frame opens at its header and Esc always brings the card back on screen, as a journey row opens level 1 fitted (APP-CONTRACT 7.4).
 - `goTo(4, focus)` fits like level 2: scale `clamp(1)`, centred horizontally when it fits, `FIT_MARGIN` from the top.
 - `reconcile`: at level 4, an element that no longer has detail goes back to level 3; one that is gone, as at level 3.
 - **URL:** `level=4` with level 3's keys. **Breadcrumb:** `… › <element> › Detail`, the last crumb current.

@@ -348,3 +348,7 @@ The contract is [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Product decisi
 
 Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRIEF-TEST.md`. The scores, what the brief changed and the verdict go here.
 
+
+### B75. Keyboard moves between levels 3 and 4 fit
+
+21 Oct 2026. Opening a step's detail with the keyboard or the Open detail button (`zoomInto` from 3 to 4) fits level 4 as `goTo` does, and leaving it with Esc (`zoomOut` from 4 to 3) fits level 3 as `goTo` does. A frame with two pages is 1,248 px tall, so keeping its centre where the card's centre was would put the header off screen, and after panning down to the child journey, keeping the frame's centre would put the card off screen on the way back. This is the journey row's exception (APP-CONTRACT 7.4) applied both ways. Pointer zooms keep the anchor rule (B72).

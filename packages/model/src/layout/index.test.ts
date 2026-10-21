@@ -6,6 +6,8 @@ import type {
   CardBox,
   CellBox,
   Connector,
+  DetailLayout,
+  DetailMetrics,
   DropTarget,
   GridLayout,
   GridLayoutOptions,
@@ -21,19 +23,23 @@ import type {
   StageColumn,
 } from './index.js';
 
-// The layout's public API is exactly docs/APP-CONTRACT.md sections 4.1 and 4.2. The type checks
-// below run at compile time (`pnpm typecheck`): each type and signature must equal the
-// contract's text, written out here again.
+// The layout's public API is exactly docs/APP-CONTRACT.md sections 4.1 and 4.2, with level 4 from
+// docs/DEPTH-CONTRACT.md section 2.2 and its rect and hit helpers. The type checks below run at
+// compile time (`pnpm typecheck`): each type and signature must equal the contract's text,
+// written out here again.
 
 describe('the layout API', () => {
-  it('exports exactly the functions and constant of section 4.2', () => {
+  it('exports exactly the functions and constant of section 4.2, and level 4', () => {
     expect(Object.keys(layout).sort()).toStrictEqual([
       'LEVEL_METRICS',
+      'detailEntityRect',
       'dropIndicator',
       'dropTarget',
       'gridEntityRect',
+      'hitTestDetail',
       'hitTestGrid',
       'hitTestService',
+      'layoutDetail',
       'layoutGrid',
       'layoutService',
       'rectContains',
@@ -43,7 +49,7 @@ describe('the layout API', () => {
     ]);
   });
 
-  it('has the level metrics of section 4.5, frozen', () => {
+  it('has the level metrics of section 4.5 and level 4, frozen', () => {
     expect(layout.LEVEL_METRICS).toStrictEqual({
       0: {
         padding: 32,
@@ -83,9 +89,17 @@ describe('the layout API', () => {
         cardGap: 12,
         expandedCardHeight: 560,
       },
+      4: {
+        padding: 32,
+        width: 720,
+        headerHeight: 96,
+        pageHeight: 520,
+        pageGap: 24,
+        childHeadingHeight: 56,
+      },
     });
     expect(Object.isFrozen(layout.LEVEL_METRICS)).toBe(true);
-    for (const level of [0, 1, 2, 3] as const) {
+    for (const level of [0, 1, 2, 3, 4] as const) {
       expect(Object.isFrozen(layout.LEVEL_METRICS[level])).toBe(true);
     }
   });
@@ -174,6 +188,21 @@ describe('the layout API', () => {
       points: Point[];
     }>();
     expectTypeOf<DropTarget>().toEqualTypeOf<{ stageId: Id; laneId: Id; slot: number }>();
+    expectTypeOf<DetailMetrics>().toEqualTypeOf<{
+      padding: number;
+      width: number;
+      headerHeight: number;
+      pageHeight: number;
+      pageGap: number;
+      childHeadingHeight: number;
+    }>();
+    expectTypeOf<DetailLayout>().toEqualTypeOf<{
+      elementId: Id;
+      bounds: Rect;
+      header: Rect;
+      pages: { pageId: Id; rect: Rect }[];
+      child?: { journeyId: Id; heading: Rect; origin: Point; grid: GridLayout };
+    }>();
   });
 
   it('has the signatures of section 4.2', () => {
@@ -215,6 +244,16 @@ describe('the layout API', () => {
       1: GridMetrics;
       2: GridMetrics;
       3: GridMetrics;
+      4: DetailMetrics;
     }>();
+    expectTypeOf(layout.layoutDetail).toEqualTypeOf<
+      (snapshot: JourneySnapshot, elementId: Id, child?: JourneySnapshot) => DetailLayout | null
+    >();
+    expectTypeOf(layout.hitTestDetail).toEqualTypeOf<
+      (layout: DetailLayout, point: Point) => LayoutEntity | null
+    >();
+    expectTypeOf(layout.detailEntityRect).toEqualTypeOf<
+      (layout: DetailLayout, entity: LayoutEntity) => Rect | null
+    >();
   });
 });

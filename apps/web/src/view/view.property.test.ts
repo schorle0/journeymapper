@@ -48,17 +48,21 @@ import {
 } from './index';
 import type { Camera, Focus, Level, LevelLayout, ViewState } from './index';
 
-// Property tests for the zoom (contract 7.2 to 7.5), over the frailty demo and random
-// workspaces: random snapshots built by folding random intents through `apply`, each wrapped in
-// a one-service workspace. Views get random viewports, cameras anywhere within their level's
-// range and random pointers, mostly inside a random entity's screen rect.
+// Property tests for the zoom (contract 7.2 to 7.5, and level 4 from DEPTH-CONTRACT 6.1), over
+// the frailty demo and random workspaces: random snapshots built by folding random intents
+// through `apply`, each wrapped in a one-service workspace with the child journeys its elements
+// open. Views get random viewports, cameras anywhere within their level's range and random
+// pointers, mostly inside a random entity's screen rect or the focus element's.
 //
 // The anchor rule is checked against an oracle written from the contract's words, apart from
 // the code under test: hit test in the old level, resolve, and compare the pointer's relative
-// place inside the resolved entity's old and new screen rects.
+// place inside the resolved entity's old and new screen rects. At level 4 the element's rect is
+// the whole detail's bounds, and whether an element has detail is the oracle's own question.
 
 const RUNS = 300;
 const CASES_PER_RUN = 8;
+/** Cases per run that start on a step with detail, so 3 ↔ 4 comes up as often as the rest. */
+const DETAIL_CASES_PER_RUN = 3;
 const MAX_INTENTS = 40;
 const TOLERANCE_PX = 0.5;
 const TIMEOUT_MS = 120_000;
@@ -80,20 +84,43 @@ const LAYOUT_TYPES: readonly IntentType[] = [
   'updateElement',
   'moveElement',
   'removeElement',
+  // Detail, for level 4: pages and child journeys come and go.
+  'addDetailPage',
+  'removeDetailPage',
+  'attachChildJourney',
+  'detachChildJourney',
 ];
 
 function build(start: JourneySnapshot, intents: readonly Intent[]): JourneySnapshot {
   return runIntents(start, intents, fixedActor).at(-1)?.after ?? start;
 }
 
-/** A snapshot in a workspace of its own, with one service holding just its journey. */
-function wrap(snapshot: JourneySnapshot): WorkspaceState {
+/**
+ * A snapshot in a workspace of its own, with one service holding just its journey, and every
+ * child journey its elements open (rule 12: they exist), each a copy of `child` under that id.
+ */
+function wrap(snapshot: JourneySnapshot, child: JourneySnapshot): WorkspaceState {
   const { id, serviceId } = snapshot.journey;
+  const childIds = new Set(
+    Object.values(snapshot.elements).flatMap((element) =>
+      element.childJourneyId === undefined || element.childJourneyId === id
+        ? []
+        : [element.childJourneyId],
+    ),
+  );
+  const journeys: WorkspaceState['journeys'] = {};
+  for (const childId of childIds) {
+    journeys[childId] = {
+      draft: { ...child, journey: { ...child.journey, id: childId } },
+      records: emptyRecords(),
+    };
+  }
+  journeys[id] = { draft: snapshot, records: emptyRecords() };
   return {
     services: {
       [serviceId]: { id: serviceId, name: 'A service', audience: 'Everyone', journeyIds: [id] },
     },
-    journeys: { [id]: { draft: snapshot, records: emptyRecords() } },
+    journeys,
     versions: {},
   };
 }
@@ -107,7 +134,12 @@ const arbSnapshot: fc.Arbitrary<JourneySnapshot> = fc
 
 const arbWorkspace: fc.Arbitrary<WorkspaceState> = fc.oneof(
   { arbitrary: fc.constant(seed), weight: 1 },
-  { arbitrary: arbSnapshot.map(wrap), weight: 2 },
+  {
+    arbitrary: fc
+      .tuple(arbSnapshot, fc.constantFrom(emptyJourneySnapshot, smallJourneySnapshot))
+      .map(([snapshot, child]) => wrap(snapshot, child)),
+    weight: 2,
+  },
 );
 
 const arbViewport = fc.record({
@@ -133,6 +165,12 @@ function pickOf<T>(items: readonly T[], pick: number): T | undefined {
 }
 
 function rectIn(layout: LevelLayout, entity: LayoutEntity): Rect | null {
+  if (layout.level === 4) {
+    // The whole frame stands for the step (DEPTH-CONTRACT 6.1); nothing else is shown.
+    return entity.kind === 'element' && entity.elementId === layout.elementId
+      ? layout.layout.bounds
+      : null;
+  }
   return layout.level === 0
     ? serviceEntityRect(layout.layout, entity)
     : gridEntityRect(layout.layout, entity);
@@ -145,6 +183,9 @@ function hitIn(layout: LevelLayout, world: Point): LayoutEntity | null {
     world.x <= rect.x + rect.width &&
     world.y >= rect.y &&
     world.y <= rect.y + rect.height;
+  if (layout.level === 4) {
+    return inside(layout.layout.bounds) ? { kind: 'element', elementId: layout.elementId } : null;
+  }
   if (layout.level === 0) {
     for (const row of layout.layout.rows) {
       const segment = row.segments.find((box) => inside(box.rect));
@@ -174,6 +215,17 @@ function hitIn(layout: LevelLayout, world: Point): LayoutEntity | null {
 
 /** What a pointer can be over in a layout, with the world rect a pointer inside it hits. */
 function targets(layout: LevelLayout): { entity: LayoutEntity; rect: Rect }[] {
+  if (layout.level === 4) {
+    // The frame, and the boxes inside it: a pointer anywhere in the frame is over the step.
+    const entity: LayoutEntity = { kind: 'element', elementId: layout.elementId };
+    const { bounds, header, pages, child } = layout.layout;
+    return [
+      bounds,
+      header,
+      ...pages.map((page) => page.rect),
+      ...(child ? [child.heading] : []),
+    ].map((rect) => ({ entity, rect }));
+  }
   if (layout.level === 0) {
     return layout.layout.rows.flatMap((row) => [
       { entity: { kind: 'journey', journeyId: row.journeyId } as LayoutEntity, rect: row.name },
@@ -205,12 +257,33 @@ function targets(layout: LevelLayout): { entity: LayoutEntity; rect: Rect }[] {
   ];
 }
 
-/** What a level shows that can be selected or zoomed into: the targets, and the journey. */
+/**
+ * What a level shows that can be selected or zoomed into: the targets, and the journey below
+ * level 0. Level 4 shows its element alone.
+ */
 function shown(layout: LevelLayout): LayoutEntity[] {
+  if (layout.level === 4) {
+    return [{ kind: 'element', elementId: layout.elementId }];
+  }
   const entities = targets(layout).map((target) => target.entity);
   return layout.level === 0
     ? entities
     : [...entities, { kind: 'journey', journeyId: layout.journeyId }];
+}
+
+/**
+ * Whether an element has detail to show at level 4, from the contract's words: a detail page of
+ * its journey, or a child journey that exists in the workspace (DEPTH-CONTRACT 2.2 and 6.1).
+ */
+function hasDetail(state: WorkspaceState, journeyId: Id | null, elementId: Id | null): boolean {
+  const snapshot = journeyId === null ? undefined : state.journeys[journeyId]?.draft;
+  const element = elementId === null ? undefined : snapshot?.elements[elementId];
+  if (snapshot === undefined || element === undefined) {
+    return false;
+  }
+  const pages = (element.detailIds ?? []).filter((id) => snapshot.detailPages[id] !== undefined);
+  const childId = element.childJourneyId;
+  return pages.length > 0 || (childId !== undefined && state.journeys[childId] !== undefined);
 }
 
 function centre(rect: Rect): Point {
@@ -224,7 +297,7 @@ function clamp(scale: number, level: Level): number {
 
 /**
  * The scale `goTo` fits a level at, from 7.4's words: levels 0 and 1 fit the bounds inside the
- * viewport less a 32 px margin each side; levels 2 and 3 use 1. Keyboard zooms land at it.
+ * viewport less a 32 px margin each side; levels 2, 3 and 4 use 1. Keyboard zooms land at it.
  */
 function fittedScale(layout: LevelLayout, viewport: { width: number; height: number }): number {
   if (layout.level === 0 || layout.level === 1) {
@@ -260,6 +333,8 @@ interface ViewPicks {
   journey: number;
   stage: number;
   element: number;
+  /** At level 3, pick among the elements with detail when there are any. */
+  detail: boolean;
   scale: number;
   x: number;
   y: number;
@@ -268,10 +343,11 @@ interface ViewPicks {
 }
 
 const arbViewPicks: fc.Arbitrary<ViewPicks> = fc.record({
-  level: fc.constantFrom<Level>(0, 1, 2, 3),
+  level: fc.constantFrom<Level>(0, 1, 2, 3, 4),
   journey: fc.nat(99),
   stage: fc.nat(99),
   element: fc.nat(999),
+  detail: fc.boolean(),
   scale: fc.double({ min: 0, max: 1, noNaN: true }),
   x: fc.double({ min: -4000, max: 2000, noNaN: true }),
   y: fc.double({ min: -4000, max: 2000, noNaN: true }),
@@ -279,7 +355,10 @@ const arbViewPicks: fc.Arbitrary<ViewPicks> = fc.record({
   transition: fc.option(fc.integer({ min: 1, max: 9 })),
 });
 
-/** The deepest level up to `picks.level` the workspace allows, with a focus picked in it. */
+/**
+ * The deepest level up to `picks.level` the workspace allows, with a focus picked in it. Level 4
+ * picks among the elements with detail, and falls back to level 3 when there are none.
+ */
 function focusFor(state: WorkspaceState, picks: ViewPicks): { level: Level; focus: Focus } {
   const service = onlyService(state);
   const atService: Focus = {
@@ -294,12 +373,14 @@ function focusFor(state: WorkspaceState, picks: ViewPicks): { level: Level; focu
     return { level: 0, focus: atService };
   }
   const atJourney = { ...atService, journeyId };
-  if (picks.level === 3) {
+  if (picks.level >= 3) {
     const elements = Object.values(snapshot.elements).sort((a, b) => a.id.localeCompare(b.id));
-    const element = pickOf(elements, picks.element);
+    const detailed = elements.filter((element) => hasDetail(state, journeyId, element.id));
+    const preferDetail = (picks.level === 4 || picks.detail) && detailed.length > 0;
+    const element = pickOf(preferDetail ? detailed : elements, picks.element);
     if (element !== undefined) {
       return {
-        level: 3,
+        level: picks.level === 4 && preferDetail ? 4 : 3,
         focus: { ...atJourney, stageId: element.stageId, elementId: element.id },
       };
     }
@@ -309,6 +390,14 @@ function focusFor(state: WorkspaceState, picks: ViewPicks): { level: Level; focu
     return { level: 2, focus: { ...atJourney, stageId } };
   }
   return { level: 1, focus: atJourney };
+}
+
+/**
+ * Picks for a view on a step with detail, at level 3 or 4 (by the stage pick, which these
+ * levels don't use otherwise). A workspace with no such step gives level 3, or less.
+ */
+function detailPicks(picks: ViewPicks): ViewPicks {
+  return { ...picks, level: picks.stage % 2 === 0 ? 3 : 4, detail: true };
 }
 
 function buildView(
@@ -326,11 +415,11 @@ function buildView(
   };
   const selection =
     picks.selection === null ? null : (pickOf(shown(layout), picks.selection) ?? null);
-  // A level-0 selection is a journey; at level 3 a selected element is the expanded one.
+  // A level-0 selection is a journey; at levels 3 and 4 a selected element is the focus one.
   let normalised = selection;
   if (selection?.kind === 'segment') {
     normalised = { kind: 'journey', journeyId: selection.journeyId };
-  } else if (selection?.kind === 'element' && level === 3) {
+  } else if (selection?.kind === 'element' && level >= 3) {
     normalised = { kind: 'element', elementId: must(focus.elementId, 'a focus element') };
   }
   return {
@@ -346,17 +435,18 @@ function buildView(
 
 /**
  * A pointer inside a random target's screen rect, inside a random card's (so the level changes
- * that need a card come up often), or anywhere in the viewport.
+ * that need a card come up often), inside the focus element's (the expanded card at level 3, the
+ * frame at level 4; elsewhere a random card's), or anywhere in the viewport.
  */
 type PointerPick =
-  | { kind: 'target' | 'card'; pick: number; u: number; v: number }
+  | { kind: 'target' | 'card' | 'focus'; pick: number; u: number; v: number }
   | { kind: 'free'; fx: number; fy: number };
 
 const unit = fc.double({ min: 0, max: 1, noNaN: true });
 const arbPointer: fc.Arbitrary<PointerPick> = fc.oneof(
   {
     arbitrary: fc.record({
-      kind: fc.constantFrom('target' as const, 'card' as const),
+      kind: fc.constantFrom('target' as const, 'card' as const, 'focus' as const),
       pick: fc.nat(999),
       u: unit,
       v: unit,
@@ -372,7 +462,15 @@ function pointerFor(view: ViewState, layout: LevelLayout, pick: PointerPick): Po
   }
   const all = targets(layout);
   const cards = all.filter((target) => target.entity.kind === 'element');
-  const target = pickOf(pick.kind === 'card' && cards.length > 0 ? cards : all, pick.pick);
+  const { elementId } = view.focus;
+  const focusRect =
+    pick.kind === 'focus' && view.level >= 3 && elementId !== null
+      ? rectIn(layout, { kind: 'element', elementId })
+      : null;
+  const target =
+    focusRect === null
+      ? pickOf(pick.kind !== 'target' && cards.length > 0 ? cards : all, pick.pick)
+      : { rect: focusRect };
   if (target === undefined) {
     return { x: view.viewport.width / 2, y: view.viewport.height / 2 };
   }
@@ -466,11 +564,15 @@ function resolveOracle(
   return pair(found, found);
 }
 
-/** The focus as an entity: the anchor on the way out when nothing is under the pointer. */
+/**
+ * The focus as an entity: the anchor on the way out when nothing is under the pointer, the
+ * focus element at levels 3 and 4.
+ */
 function focusEntity(view: ViewState): LayoutEntity {
   const { focus } = view;
   switch (view.level) {
     case 3:
+    case 4:
       return { kind: 'element', elementId: must(focus.elementId, 'a focus element') };
     case 2:
       return { kind: 'stage', stageId: must(focus.stageId, 'a focus stage') };
@@ -490,8 +592,8 @@ function expectTransition(before: ViewState, after: ViewState): void {
 
 /**
  * What every view must satisfy: a camera inside its level's range, a focus with exactly the
- * fields its level uses, all of which exist, a selection the level shows (so it exists), and a
- * URL that gives back the level and focus.
+ * fields its level uses, all of which exist (at level 4, an element with detail), a selection
+ * the level shows (so it exists), and a URL that gives back the level and focus.
  */
 function expectValid(state: WorkspaceState, view: ViewState): void {
   const range = SCALE_RANGE[view.level];
@@ -508,12 +610,16 @@ function expectValid(state: WorkspaceState, view: ViewState): void {
     expect(service.journeyIds).toContain(focus.journeyId);
   }
   const layout = must(levelLayout(state, view.level, focus), 'a layout for the focus');
+  if (view.level === 4) {
+    expect(hasDetail(state, focus.journeyId, focus.elementId)).toBe(true);
+    expect(layout.level === 4 && layout.elementId).toBe(focus.elementId);
+  }
   if (view.selection !== null) {
     expect(rectIn(layout, view.selection)).not.toBeNull();
     if (view.level === 0) {
       expect(view.selection.kind).toBe('journey');
     }
-    if (view.level === 3 && view.selection.kind === 'element') {
+    if (view.level >= 3 && view.selection.kind === 'element') {
       expect(view.selection.elementId).toBe(focus.elementId);
     }
   }
@@ -561,7 +667,11 @@ function checkZoomAt(
       (view.level === 0 && (hit?.kind === 'segment' || hit?.kind === 'journey')) ||
       (view.level === 1 &&
         (hit?.kind === 'element' || hit?.kind === 'cell' || hit?.kind === 'stage')) ||
-      (view.level === 2 && hit?.kind === 'element')
+      (view.level === 2 && hit?.kind === 'element') ||
+      (view.level === 3 &&
+        hit?.kind === 'element' &&
+        hit.elementId === view.focus.elementId &&
+        hasDetail(state, view.focus.journeyId, hit.elementId))
     ) {
       level = (view.level + 1) as Level;
     }
@@ -632,6 +742,12 @@ function checkZoomAt(
       expect(after.selection).toStrictEqual(hit);
       break;
     }
+    case '3→4':
+    case '4→3':
+      // Level 4 has level 3's focus, and the element is selected either side.
+      expect(after.focus).toStrictEqual(focus);
+      expect(after.selection).toStrictEqual({ kind: 'element', elementId: focus.elementId });
+      break;
     case '3→2':
       expect(after.focus).toStrictEqual({ ...focus, elementId: null });
       expect(after.selection).toStrictEqual({ kind: 'element', elementId: focus.elementId });
@@ -667,6 +783,13 @@ function checkZoomInto(
       level = 2;
     } else if ((view.level === 1 || view.level === 2) && target.kind === 'element') {
       level = 3;
+    } else if (
+      view.level === 3 &&
+      target.kind === 'element' &&
+      target.elementId === view.focus.elementId &&
+      hasDetail(state, view.focus.journeyId, target.elementId)
+    ) {
+      level = 4;
     }
   }
   if (level === view.level || target === null) {
@@ -719,7 +842,7 @@ function checkZoomOut(state: WorkspaceState, view: ViewState, counts: Counts): V
   );
   expect(after.camera.scale).toBeCloseTo(fittedScale(to, after.viewport), 9);
   const expected =
-    view.level === 3
+    view.level >= 3
       ? { kind: 'element', elementId: view.focus.elementId }
       : view.level === 2
         ? view.selection
@@ -752,12 +875,14 @@ function report(name: string, counts: Counts, keys: readonly string[]): void {
 
 // --- The properties ----------------------------------------------------------------------------
 
-const ZOOM_AT_KEYS = ['0→1', '1→2', '2→3', '3→2', '2→1', '1→0'] as const;
+const ZOOM_AT_KEYS = ['0→1', '1→2', '2→3', '3→4', '4→3', '3→2', '2→1', '1→0'] as const;
 const KEYBOARD_KEYS = [
   'into 0→1',
   'into 1→2',
   'into 1→3',
   'into 2→3',
+  'into 3→4',
+  'out 4→3',
   'out 3→2',
   'out 2→1',
   'out 1→0',
@@ -786,8 +911,22 @@ describe('zoom properties', () => {
             minLength: CASES_PER_RUN,
             maxLength: CASES_PER_RUN,
           }),
-          (state, viewport, cases) => {
-            for (const [picks, pointer, direction] of cases) {
+          fc.array(fc.tuple(arbViewPicks, arbPointer, arbDirection), {
+            minLength: DETAIL_CASES_PER_RUN,
+            maxLength: DETAIL_CASES_PER_RUN,
+          }),
+          (state, viewport, cases, detailCases) => {
+            // The detail cases point at the focus element (the expanded card, or the frame),
+            // or anywhere in the viewport.
+            const onDetail = detailCases.map(
+              ([picks, pointer, direction]) =>
+                [
+                  detailPicks(picks),
+                  pointer.kind === 'free' ? pointer : { ...pointer, kind: 'focus' as const },
+                  direction,
+                ] as const,
+            );
+            for (const [picks, pointer, direction] of [...cases, ...onDetail]) {
               const view = buildView(state, picks, viewport);
               expectValid(state, view);
               const layout = must(levelLayout(state, view.level, view.focus), 'a layout');
@@ -815,11 +954,27 @@ describe('zoom properties', () => {
             minLength: CASES_PER_RUN,
             maxLength: CASES_PER_RUN,
           }),
-          (state, viewport, cases) => {
+          fc.array(fc.tuple(arbViewPicks, fc.option(fc.nat(999))), {
+            minLength: DETAIL_CASES_PER_RUN,
+            maxLength: DETAIL_CASES_PER_RUN,
+          }),
+          (state, viewport, cases, detailCases) => {
             for (const [picks, entityPick] of cases) {
               const view = buildView(state, picks, viewport);
               const layout = must(levelLayout(state, view.level, view.focus), 'a layout');
               const entity = entityPick === null ? undefined : pickOf(shown(layout), entityPick);
+              checkZoomInto(state, view, entity, keyboardCounts);
+              checkZoomOut(state, view, keyboardCounts);
+            }
+            // On a step with detail: the open-detail button zooms into the focus element, and
+            // Enter's default zooms into the selection.
+            for (const [picks, entityPick] of detailCases) {
+              const view = buildView(state, detailPicks(picks), viewport);
+              const { elementId } = view.focus;
+              const entity: LayoutEntity | undefined =
+                entityPick === null || elementId === null
+                  ? undefined
+                  : { kind: 'element', elementId };
               checkZoomInto(state, view, entity, keyboardCounts);
               checkZoomOut(state, view, keyboardCounts);
             }
@@ -998,6 +1153,8 @@ describe('zoom properties', () => {
             'moveElement',
             'moveStage',
             'addElement',
+            'removeDetailPage',
+            'detachChildJourney',
           ],
         }).map((intents) => intents.map((intent, index) => ({ ...intent, seed: 50_000 + index }))),
       }),
@@ -1068,7 +1225,7 @@ describe('zoom properties', () => {
     ) {
       expected = 1;
     } else if (
-      view.level === 3 &&
+      view.level >= 3 &&
       (focus.elementId === null || snapshot?.elements[focus.elementId] === undefined)
     ) {
       expected = 2;
@@ -1084,6 +1241,11 @@ describe('zoom properties', () => {
           ? { kind: 'cell', stageId: old.stageId, laneId: old.laneId }
           : { kind: 'stage', stageId: old.stageId },
       );
+    } else if (view.level === 4 && !hasDetail(next, focus.journeyId, focus.elementId)) {
+      // Its detail is gone: back to the step at level 3, selected (DEPTH-CONTRACT 6.1).
+      expected = 3;
+      expect(after.focus.elementId).toBe(focus.elementId);
+      expect(after.selection).toStrictEqual({ kind: 'element', elementId: focus.elementId });
     }
     expect(after.level).toBe(expected);
     if (expected !== view.level) {
@@ -1142,6 +1304,7 @@ describe('zoom properties', () => {
   type Removal =
     | 'focus element'
     | 'focus element lane'
+    | 'focus element detail'
     | 'focus stage'
     | 'selected element'
     | 'move focus element'
@@ -1151,6 +1314,7 @@ describe('zoom properties', () => {
   const REMOVALS: readonly Removal[] = [
     'focus element',
     'focus element lane',
+    'focus element detail',
     'focus stage',
     'selected element',
     'move focus element',
@@ -1162,6 +1326,7 @@ describe('zoom properties', () => {
   const LEVEL_FOR: Record<Removal, Level> = {
     'focus element': 3,
     'focus element lane': 3,
+    'focus element detail': 4,
     'focus stage': 2,
     'selected element': 1,
     'move focus element': 3,
@@ -1169,13 +1334,47 @@ describe('zoom properties', () => {
     journey: 1,
   };
 
-  /** The command for a change, `'drop'` to drop the focus journey, or `null` when it can't apply. */
-  function commandFor(
+  /**
+   * The commands for a change, `'drop'` to drop the focus journey, or `null` when it can't
+   * apply. Taking a step's detail away removes each of its pages and detaches its child journey.
+   */
+  function commandsFor(
     state: WorkspaceState,
     view: ViewState,
     removal: Removal,
     pick: number,
-  ): AnyCommand | 'drop' | null {
+  ): AnyCommand[] | 'drop' | null {
+    if (removal === 'journey') {
+      return view.level < LEVEL_FOR[removal] ? null : 'drop';
+    }
+    const { focus } = view;
+    const snapshot = focus.journeyId === null ? undefined : state.journeys[focus.journeyId]?.draft;
+    const focusElement = focus.elementId === null ? undefined : snapshot?.elements[focus.elementId];
+    if (removal === 'focus element detail') {
+      if (view.level < 4 || focusElement === undefined) {
+        return null;
+      }
+      return [
+        ...(focusElement.detailIds ?? []).map((pageId): AnyCommand => ({
+          type: 'removeDetailPage',
+          pageId,
+        })),
+        ...(focusElement.childJourneyId === undefined
+          ? []
+          : [{ type: 'detachChildJourney', elementId: focusElement.id } satisfies AnyCommand]),
+      ];
+    }
+    const command = commandFor(state, view, removal, pick);
+    return command === null ? null : [command];
+  }
+
+  /** The one command for a change other than taking detail away or dropping the journey. */
+  function commandFor(
+    state: WorkspaceState,
+    view: ViewState,
+    removal: Exclude<Removal, 'focus element detail' | 'journey'>,
+    pick: number,
+  ): AnyCommand | null {
     const { focus } = view;
     const snapshot = focus.journeyId === null ? undefined : state.journeys[focus.journeyId]?.draft;
     if (snapshot === undefined || view.level < LEVEL_FOR[removal]) {
@@ -1217,19 +1416,17 @@ describe('zoom properties', () => {
           slot: 0,
         };
       }
-      case 'journey':
-        return 'drop';
     }
   }
 
-  /** What `reconcile` must do for each change (7.4). */
+  /** What `reconcile` must do for each change (7.4, and DEPTH-CONTRACT 6.1 at level 4). */
   function expectReconciled(
     view: ViewState,
     after: ViewState,
     next: WorkspaceState,
     old: JourneySnapshot,
     removal: Removal,
-    command: AnyCommand | 'drop',
+    commands: AnyCommand[] | 'drop',
   ): void {
     const { focus } = view;
     const oldFocusElement = focus.elementId === null ? undefined : old.elements[focus.elementId];
@@ -1250,6 +1447,14 @@ describe('zoom properties', () => {
         expect(after.level).toBe(2);
         expect(after.selection).toStrictEqual({ kind: 'stage', stageId: focus.stageId });
         return;
+      case 'focus element detail':
+        // Back to the step, fitted as the breadcrumb would fit it.
+        expect(after.level).toBe(3);
+        expect(after.focus).toStrictEqual(focus);
+        expect(after.selection).toStrictEqual({ kind: 'element', elementId: focus.elementId });
+        expect(after.camera).toStrictEqual(goTo(after, next, 3, {}).camera);
+        expectTransition(view, after);
+        return;
       case 'focus stage': {
         expect(after.level).toBe(1);
         expect(after.focus).toStrictEqual({ ...focus, stageId: null, elementId: null });
@@ -1263,7 +1468,7 @@ describe('zoom properties', () => {
           view.selection?.kind === 'element' ? old.elements[view.selection.elementId] : undefined,
           'the selected element',
         );
-        expect(after.level).toBe(view.level === 3 ? 2 : view.level);
+        expect(after.level).toBe(view.level >= 3 ? 2 : view.level);
         expect(after.selection).toStrictEqual({
           kind: 'cell',
           stageId: selected.stageId,
@@ -1273,13 +1478,20 @@ describe('zoom properties', () => {
       }
       case 'move focus element':
       case 'move selected element': {
-        if (command === 'drop' || command.type !== 'moveElement') {
+        const command = commands === 'drop' ? undefined : commands[0];
+        if (command?.type !== 'moveElement') {
           throw new Error('Expected a move.');
         }
         expect(after.level).toBe(view.level);
         expect(after.focus.stageId).toBe(command.stageId);
-        expect(after.selection).toStrictEqual({ kind: 'element', elementId: command.elementId });
         expect(after.camera).toBe(view.camera);
+        if (view.level === 4) {
+          // The frame doesn't change with the stage: the focus follows quietly.
+          expect(after.selection).toBe(view.selection);
+          expect(after.transition).toBe(view.transition);
+          return;
+        }
+        expect(after.selection).toStrictEqual({ kind: 'element', elementId: command.elementId });
         expectTransition(view, after);
         return;
       }
@@ -1311,27 +1523,27 @@ describe('zoom properties', () => {
                   : (Math.max(picks.level, LEVEL_FOR[removal]) as Level);
               let view = buildView(state, { ...picks, level }, viewport);
               if (removal === 'selected element' || removal === 'move selected element') {
-                // Select an element: the expanded one at level 3, any card otherwise.
+                // Select an element: the focus one at levels 3 and 4, any card otherwise.
                 const layout = must(levelLayout(state, view.level, view.focus), 'a layout');
                 const cards = targets(layout).filter((target) => target.entity.kind === 'element');
                 const card: LayoutEntity | undefined =
-                  view.level === 3 && view.focus.elementId !== null
+                  view.level >= 3 && view.focus.elementId !== null
                     ? { kind: 'element', elementId: view.focus.elementId }
                     : pickOf(cards, pick)?.entity;
                 view = { ...view, selection: card ?? null };
               }
               expectValid(state, view);
-              const command = commandFor(state, view, removal, pick);
+              const commands = commandsFor(state, view, removal, pick);
               const journeyId = view.focus.journeyId;
-              if (command === null || journeyId === null) {
+              if (commands === null || journeyId === null) {
                 count(counts, 'not applicable');
                 continue;
               }
               let next: WorkspaceState;
-              if (command === 'drop') {
+              if (commands === 'drop') {
                 next = changed(state, view, { kind: 'drop journey' });
               } else {
-                const result = applyToWorkspace(state, journeyId, [command], LOCAL_USER);
+                const result = applyToWorkspace(state, journeyId, commands, LOCAL_USER);
                 if (!result.ok) {
                   count(counts, 'rejected');
                   continue;
@@ -1343,7 +1555,7 @@ describe('zoom properties', () => {
               expectValid(next, after);
               expectUnchanged(next, after);
               const old = must(state.journeys[journeyId], 'the journey').draft;
-              expectReconciled(view, after, next, old, removal, command);
+              expectReconciled(view, after, next, old, removal, commands);
             }
           },
         ),

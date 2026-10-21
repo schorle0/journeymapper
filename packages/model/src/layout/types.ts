@@ -107,6 +107,25 @@ export interface ServiceLayout {
   rows: ServiceRow[];
 }
 
+// Level 4 (docs/DEPTH-CONTRACT.md section 2.2): a step's detail pages and its child journey.
+
+export interface DetailMetrics {
+  padding: number; // around everything
+  width: number; // the header and each page
+  headerHeight: number;
+  pageHeight: number; // each page's box; its body scrolls inside
+  pageGap: number; // between the header, the pages and the child journey
+  childHeadingHeight: number; // the band over the child journey's grid
+}
+
+export interface DetailLayout {
+  elementId: Id;
+  bounds: Rect; // x 0, y 0
+  header: Rect;
+  pages: { pageId: Id; rect: Rect }[]; // in the element's detailIds order
+  child?: { journeyId: Id; heading: Rect; origin: Point; grid: GridLayout }; // the child journey at level 1 metrics
+}
+
 export interface Connector {
   linkId: Id;
   kind: Link['kind'];

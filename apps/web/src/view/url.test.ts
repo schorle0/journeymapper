@@ -49,6 +49,13 @@ describe('formatUrl', () => {
     expect(formatUrl(viewOf(3, focus))).toBe(`?level=3&${FULL}`);
   });
 
+  it("writes level 4 with level 3's keys", () => {
+    expect(formatUrl(viewOf(4, focus))).toBe(`?level=4&${FULL}`);
+    expect(formatUrl(viewOf(4, { ...focus, elementId: null }))).toBe(
+      `?level=4&service=${SERVICE}&journey=${JOURNEY}&stage=${STAGE}`,
+    );
+  });
+
   it('leaves out ids that are missing or are not ULIDs', () => {
     expect(formatUrl(viewOf(0, {}))).toBe('?level=0');
     expect(
@@ -80,6 +87,23 @@ describe('parseUrl', () => {
     });
   });
 
+  it("reads level 4 with level 3's keys, and gives it back as it was written", () => {
+    const level4 = {
+      level: 4,
+      serviceId: SERVICE,
+      journeyId: JOURNEY,
+      stageId: STAGE,
+      elementId: ELEMENT,
+    };
+    expect(parseUrl(`?level=4&${FULL}`)).toStrictEqual(level4);
+    expect(parseUrl(`level=4&element=${ELEMENT}&stage=${STAGE}&${FULL}`)).toStrictEqual(level4);
+    expect(parseUrl(formatUrl(viewOf(4, level4)))).toStrictEqual(level4);
+    expect(parseUrl(`?level=4&service=${SERVICE}&element=bad`)).toStrictEqual({
+      level: 4,
+      serviceId: SERVICE,
+    });
+  });
+
   it('reads keys in any order, with or without the leading "?"', () => {
     expect(
       parseUrl(`element=${ELEMENT}&stage=${STAGE}&level=3&journey=${JOURNEY}&service=${SERVICE}`),
@@ -107,7 +131,9 @@ describe('parseUrl', () => {
       '',
       '?',
       `?service=${SERVICE}`,
-      `?level=4&service=${SERVICE}`,
+      `?level=5&service=${SERVICE}`,
+      `?level=4.0&service=${SERVICE}`,
+      `?level=04&service=${SERVICE}`,
       `?level=-1&service=${SERVICE}`,
       `?level=1.0&service=${SERVICE}`,
       `?level=%201&service=${SERVICE}`,

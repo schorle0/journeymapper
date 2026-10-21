@@ -1,5 +1,12 @@
-import { applyToWorkspace, LEVEL_METRICS, LOCAL_USER } from '@journeymapper/model';
+import {
+  applyToWorkspace,
+  layoutDetail,
+  layoutGrid,
+  LEVEL_METRICS,
+  LOCAL_USER,
+} from '@journeymapper/model';
 import type {
+  DetailLayout,
   GridLayout,
   Id,
   JourneySnapshot,
@@ -11,9 +18,10 @@ import { describe, expect, it } from 'vitest';
 import { seedWorkspace } from '../test/seed-state';
 import { levelLayout } from './index';
 import type { Focus, LevelLayout } from './index';
+import { levelEntityRect, levelHitTest } from './levels';
 
-// levelLayout on the frailty demo (contract 7.1): which layout each level gets, when there is
-// none, and the cache.
+// levelLayout on the frailty demo (contract 7.1, and level 4 from DEPTH-CONTRACT 6.1): which
+// layout each level gets, when there is none, and the cache.
 
 const state = seedWorkspace();
 
@@ -46,6 +54,19 @@ function elementTitled(snapshot: JourneySnapshot, title: string): Id {
 const accessCare = stageNamed(frailty, 'Access care');
 const caredFor = stageNamed(frailty, 'Cared for');
 const takeFirstCall = elementTitled(frailty, 'Take the first call');
+// The seed's two steps with detail: one detail page, and the medicines journey as a child.
+const openRecord = elementTitled(frailty, 'Open the shared care record');
+const reconcileList = elementTitled(frailty, 'Reconcile the medicines list');
+const recordPage = must(Object.values(frailty.detailPages)[0], 'the detail page').id;
+
+/** The focus of an element at levels 3 and 4: its journey, its stage and itself. */
+function atElement(elementId: Id, workspace: WorkspaceState = state): Focus {
+  const element = must(
+    workspace.journeys[frailtyId]?.draft.elements[elementId],
+    `the element ${elementId}`,
+  );
+  return focus({ journeyId: frailtyId, stageId: element.stageId, elementId });
+}
 
 function focus(partial: Partial<Focus>): Focus {
   return {
@@ -66,8 +87,15 @@ function serviceLayoutOf(layout: LevelLayout | null): ServiceLayout {
 }
 function gridOf(layout: LevelLayout | null): GridLayout {
   const value = must(layout, 'a layout');
-  if (value.level === 0) {
+  if (value.level === 0 || value.level === 4) {
     throw new Error('Expected a grid layout.');
+  }
+  return value.layout;
+}
+function detailOf(layout: LevelLayout | null): DetailLayout {
+  const value = must(layout, 'a layout');
+  if (value.level !== 4) {
+    throw new Error('Expected a detail layout.');
   }
   return value.layout;
 }
@@ -120,6 +148,43 @@ describe('levelLayout', () => {
     expect(expanded[0]?.rect.height).toBe(LEVEL_METRICS[3].expandedCardHeight);
   });
 
+  it("lays out the focus element's detail pages at level 4", () => {
+    const layout = levelLayout(state, 4, atElement(openRecord));
+    expect(layout).toMatchObject({ level: 4, journeyId: frailtyId, elementId: openRecord });
+    expect(detailOf(layout)).toStrictEqual(layoutDetail(frailty, openRecord));
+    expect(detailOf(layout).pages.map((page) => page.pageId)).toStrictEqual([recordPage]);
+    expect(detailOf(layout).child).toBeUndefined();
+  });
+
+  it("lays out the focus element's child journey from that journey's draft at level 4", () => {
+    const layout = levelLayout(state, 4, atElement(reconcileList));
+    expect(layout).toMatchObject({ level: 4, journeyId: frailtyId, elementId: reconcileList });
+    const detail = detailOf(layout);
+    expect(detail).toStrictEqual(layoutDetail(frailty, reconcileList, medicines));
+    expect(detail.pages).toStrictEqual([]);
+    expect(detail.child?.journeyId).toBe(medicinesId);
+    expect(detail.child?.grid).toStrictEqual(layoutGrid(medicines, { metrics: LEVEL_METRICS[1] }));
+  });
+
+  it('is null at level 4 for an element with no detail, or a child journey that is not there', () => {
+    expect(levelLayout(state, 4, atElement(takeFirstCall))).toBeNull();
+    // Without the medicines journey in the workspace, the element has nothing to show.
+    const without: WorkspaceState = {
+      ...state,
+      journeys: Object.fromEntries(
+        Object.entries(state.journeys).filter(([journeyId]) => journeyId !== medicinesId),
+      ),
+    };
+    expect(levelLayout(without, 4, atElement(reconcileList))).toBeNull();
+    // Level 4 needs what level 3 needs: the element in the focus stage.
+    const elsewhere = must(
+      frailty.journey.stageIds.find((stageId) => stageId !== atElement(openRecord).stageId),
+      'another stage',
+    );
+    expect(levelLayout(state, 4, { ...atElement(openRecord), stageId: elsewhere })).toBeNull();
+    expect(levelLayout(state, 4, { ...atElement(openRecord), elementId: null })).toBeNull();
+  });
+
   it('is null when the focus does not name what the level needs', () => {
     expect(levelLayout(state, 0, focus({ serviceId: null }))).toBeNull();
     expect(levelLayout(state, 0, focus({ serviceId: frailtyId }))).toBeNull();
@@ -147,6 +212,8 @@ describe('levelLayout', () => {
       [1, () => focus({ journeyId: frailtyId })],
       [2, atStage],
       [3, () => ({ ...atStage(), elementId: takeFirstCall })],
+      [4, () => atElement(reconcileList)],
+      [4, () => atElement(takeFirstCall)],
     ] as const) {
       expect(levelLayout(state, level, make())).toBe(levelLayout(state, level, make()));
     }
@@ -195,5 +262,69 @@ describe('levelLayout', () => {
     // The service layout is rebuilt for the new snapshot: its inputs changed.
     expect(levelLayout(next, 0, focus({}))).not.toBe(beforeService);
     expect(levelLayout(next, 0, focus({}))).toStrictEqual(beforeService);
+  });
+});
+
+describe('levelLayout at level 4 and its child journey', () => {
+  it("gives a new layout when the child journey's draft changes, and never an older one", () => {
+    const before = must(levelLayout(state, 4, atElement(reconcileList)), 'a layout');
+    const firstMedicinesStage = must(medicines.journey.stageIds[0], 'a medicines stage');
+    const result = applyToWorkspace(
+      state,
+      medicinesId,
+      [{ type: 'renameStage', stageId: firstMedicinesStage, name: 'Gather everything' }],
+      LOCAL_USER,
+    );
+    if (!result.ok) {
+      throw new Error(result.error.message);
+    }
+    const next = result.state;
+    // The frailty draft is the same object; only its child journey changed.
+    expect(next.journeys[frailtyId]?.draft).toBe(frailty);
+    const after = must(levelLayout(next, 4, atElement(reconcileList, next)), 'a layout');
+    expect(after).not.toBe(before);
+    expect(levelLayout(next, 4, atElement(reconcileList, next))).toBe(after);
+    expect(levelLayout(state, 4, atElement(reconcileList))).toStrictEqual(before);
+  });
+
+  it('follows the element when its detail goes', () => {
+    const result = applyToWorkspace(
+      state,
+      frailtyId,
+      [{ type: 'removeDetailPage', pageId: recordPage }],
+      LOCAL_USER,
+    );
+    if (!result.ok) {
+      throw new Error(result.error.message);
+    }
+    expect(levelLayout(state, 4, atElement(openRecord))).not.toBeNull();
+    expect(levelLayout(result.state, 4, atElement(openRecord, result.state))).toBeNull();
+  });
+});
+
+describe('the level 4 helpers the view modules share', () => {
+  it('hit the step anywhere inside its frame, and nothing outside', () => {
+    const layout = must(levelLayout(state, 4, atElement(reconcileList)), 'a layout');
+    const { width, height } = detailOf(layout).bounds;
+    const step = { kind: 'element', elementId: reconcileList };
+    for (const point of [
+      { x: 0, y: 0 },
+      { x: width / 2, y: 40 },
+      { x: width, y: height },
+    ]) {
+      expect(levelHitTest(layout, point)).toStrictEqual(step);
+    }
+    expect(levelHitTest(layout, { x: width + 1, y: 10 })).toBeNull();
+    expect(levelHitTest(layout, { x: 10, y: -1 })).toBeNull();
+  });
+
+  it('give the step its frame as its rect, and nothing else a rect', () => {
+    const layout = must(levelLayout(state, 4, atElement(reconcileList)), 'a layout');
+    expect(levelEntityRect(layout, { kind: 'element', elementId: reconcileList })).toStrictEqual(
+      detailOf(layout).bounds,
+    );
+    expect(levelEntityRect(layout, { kind: 'element', elementId: takeFirstCall })).toBeNull();
+    expect(levelEntityRect(layout, { kind: 'journey', journeyId: frailtyId })).toBeNull();
+    expect(levelEntityRect(layout, { kind: 'stage', stageId: caredFor })).toBeNull();
   });
 });

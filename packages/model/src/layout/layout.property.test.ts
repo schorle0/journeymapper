@@ -5,6 +5,7 @@ import { apply } from '../apply/index.js';
 import { sortById } from '../snapshot.js';
 import {
   arbIntents,
+  childJourneyPoolId,
   deepFreeze,
   emptyJourneySnapshot,
   fixedActor,
@@ -15,11 +16,14 @@ import {
 } from '../testing/index.js';
 import type { Intent, IntentType } from '../testing/index.js';
 import type { Id, Journey, JourneySnapshot, Link } from '../types.js';
+import { layoutDetail } from './detail.js';
 import { layoutGrid } from './grid.js';
 import {
+  detailEntityRect,
   dropIndicator,
   dropTarget,
   gridEntityRect,
+  hitTestDetail,
   hitTestGrid,
   hitTestService,
   pointInRect,
@@ -32,6 +36,7 @@ import { layoutService } from './service.js';
 import type {
   CardBox,
   Connector,
+  DetailLayout,
   GridLayout,
   GridLayoutOptions,
   Point,
@@ -43,7 +48,9 @@ import type {
 // builds a random valid snapshot by folding random intents through `apply` from the empty, small
 // or rich journey, then lays it out at levels 1, 2 and 3, each with its own random stage filter
 // and expanded element. Snapshots come deep-frozen from `runIntents` and the options are frozen,
-// so a layout function that changed its input would throw.
+// so a layout function that changed its input would throw. Level 4 (docs/DEPTH-CONTRACT.md
+// section 2.2) lays out every element's detail of snapshots that also gain and lose detail pages
+// and child journeys.
 
 const RUNS = 200;
 const MAX_INTENTS = 40;
@@ -680,6 +687,167 @@ describe('the service layout, as a property over random journeys', () => {
         ),
         { numRuns: RUNS },
       );
+    },
+  );
+});
+
+describe('the detail layout, as a property over random snapshots at level 4', () => {
+  /** The layout intents, and those that give elements detail pages and child journeys. */
+  const DETAIL_TYPES: readonly IntentType[] = [
+    ...LAYOUT_TYPES,
+    'addDetailPage',
+    'addDetailPage',
+    'updateDetailPage',
+    'removeDetailPage',
+    'attachChildJourney',
+    'detachChildJourney',
+  ];
+
+  const arbDetailed: fc.Arbitrary<JourneySnapshot> = fc
+    .tuple(
+      fc.constantFrom(emptyJourneySnapshot, smallJourneySnapshot, richJourneySnapshot),
+      arbIntents({ maxLength: MAX_INTENTS, types: DETAIL_TYPES }),
+    )
+    .map(([start, intents]) => build(start, intents));
+
+  /** A random journey under the given id, as an element's child journey would be. */
+  function asJourney(snapshot: JourneySnapshot, id: Id): JourneySnapshot {
+    return deepFreeze({ ...snapshot, journey: { ...snapshot.journey, id } });
+  }
+
+  /** Every number anywhere in a value. */
+  function numbersIn(value: unknown): number[] {
+    if (typeof value === 'number') {
+      return [value];
+    }
+    if (value !== null && typeof value === 'object') {
+      return Object.values(value).flatMap(numbersIn);
+    }
+    return [];
+  }
+
+  /** The boxes of a detail layout that must never overlap: the header, pages, band and grid. */
+  function detailBoxes(layout: DetailLayout): Rect[] {
+    const boxes = [layout.header, ...layout.pages.map((page) => page.rect)];
+    if (layout.child !== undefined) {
+      const { heading, origin, grid } = layout.child;
+      boxes.push(heading, { ...grid.bounds, x: origin.x, y: origin.y });
+    }
+    return boxes;
+  }
+
+  it(
+    'stacks the header, the pages and the child journey inside the bounds, in integers',
+    { timeout: TIMEOUT_MS },
+    () => {
+      const m = LEVEL_METRICS[4];
+      let laidOut = 0;
+      let withChild = 0;
+      fc.assert(
+        fc.property(
+          arbDetailed,
+          arbSnapshot(MAX_INTENTS / 2),
+          fc.boolean(),
+          arbPointPicks,
+          (snapshot, childBase, giveChild, picks) => {
+            for (const element of sortById(Object.values(snapshot.elements))) {
+              // The element's own child journey, or (now and then) a journey that isn't it.
+              const childId =
+                element.childJourneyId ?? (giveChild ? childJourneyPoolId(0) : undefined);
+              const child = childId === undefined ? undefined : asJourney(childBase, childId);
+              const own = child !== undefined && element.childJourneyId === child.journey.id;
+              const pageIds = element.detailIds ?? [];
+              const layout = layoutDetail(snapshot, element.id, child);
+              expect(layoutDetail(snapshot, element.id, child)).toStrictEqual(layout);
+              if (pageIds.length === 0 && !own) {
+                expect(layout).toBeNull();
+                continue;
+              }
+              if (layout === null) {
+                throw new Error(`Expected the detail of ${element.id}.`);
+              }
+              laidOut += 1;
+
+              expect(layout.elementId).toBe(element.id);
+              expect(layout.header).toStrictEqual({
+                x: m.padding,
+                y: m.padding,
+                width: m.width,
+                height: m.headerHeight,
+              });
+              expect(layout.pages.map((page) => page.pageId)).toStrictEqual(pageIds);
+              let bottom = layout.header.y + layout.header.height;
+              for (const page of layout.pages) {
+                expect(page.rect).toStrictEqual({
+                  x: m.padding,
+                  y: bottom + m.pageGap,
+                  width: m.width,
+                  height: m.pageHeight,
+                });
+                bottom = page.rect.y + page.rect.height;
+              }
+
+              let contentWidth = m.width;
+              if (own) {
+                withChild += 1;
+                const placed = layout.child;
+                if (placed === undefined) {
+                  throw new Error('Expected the child journey.');
+                }
+                expect(placed.journeyId).toBe(child.journey.id);
+                expect(placed.grid).toStrictEqual(layoutGrid(child, { metrics: LEVEL_METRICS[1] }));
+                contentWidth = Math.max(m.width, placed.grid.bounds.width);
+                expect(placed.heading).toStrictEqual({
+                  x: m.padding,
+                  y: bottom + m.pageGap,
+                  width: contentWidth,
+                  height: m.childHeadingHeight,
+                });
+                expect(placed.origin).toStrictEqual({
+                  x: m.padding,
+                  y: placed.heading.y + placed.heading.height,
+                });
+                bottom = placed.origin.y + placed.grid.bounds.height;
+              } else {
+                expect('child' in layout).toBe(false);
+              }
+              expect(layout.bounds).toStrictEqual({
+                x: 0,
+                y: 0,
+                width: 2 * m.padding + contentWidth,
+                height: bottom + m.padding,
+              });
+
+              const boxes = detailBoxes(layout);
+              for (const [i, box] of boxes.entries()) {
+                expect(rectContains(layout.bounds, box)).toBe(true);
+                for (const other of boxes.slice(i + 1)) {
+                  expect(interiorsOverlap(box, other)).toBe(false);
+                }
+              }
+              for (const value of numbersIn(layout)) {
+                expect(Number.isInteger(value)).toBe(true);
+              }
+
+              // Anywhere inside the bounds is the element, whose rect is the bounds.
+              for (const pick of picks) {
+                const point = pointFor(layout.bounds, boxes, pick);
+                const hit = hitTestDetail(layout, point);
+                expect(hit !== null).toBe(pointInRect(layout.bounds, point));
+                if (hit !== null) {
+                  expect(hit).toStrictEqual({ kind: 'element', elementId: element.id });
+                  const rect = detailEntityRect(layout, hit);
+                  expect(rect).toStrictEqual(layout.bounds);
+                }
+              }
+            }
+          },
+        ),
+        { numRuns: RUNS },
+      );
+      // Enough of them lay out, and enough of those with a child journey, to mean something.
+      expect(laidOut).toBeGreaterThanOrEqual(RUNS);
+      expect(withChild).toBeGreaterThanOrEqual(RUNS / 4);
     },
   );
 });

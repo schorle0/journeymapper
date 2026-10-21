@@ -1,13 +1,17 @@
 import {
+  detailEntityRect,
   gridEntityRect,
+  hitTestDetail,
   hitTestGrid,
   hitTestService,
+  layoutDetail,
   layoutGrid,
   layoutService,
   LEVEL_METRICS,
   serviceEntityRect,
 } from '@journeymapper/model';
 import type {
+  DetailLayout,
   GridLayout,
   Id,
   JourneySnapshot,
@@ -19,15 +23,17 @@ import type {
 } from '@journeymapper/model';
 
 // The zoom levels and their layouts (docs/APP-CONTRACT.md section 7.1): level 0 is the service,
-// level 1 the whole journey, level 2 the focus stage and level 3 the focus stage with the focus
-// element's card expanded. Pure, apart from a small cache of layouts.
+// level 1 the whole journey, level 2 the focus stage, level 3 the focus stage with the focus
+// element's card expanded, and level 4 that element's detail (docs/DEPTH-CONTRACT.md section
+// 6.1). Pure, apart from a small cache of layouts.
 
-/** 0 service, 1 journey, 2 stage, 3 element. */
-export type Level = 0 | 1 | 2 | 3;
+/** 0 service, 1 journey, 2 stage, 3 element, 4 the element's detail. */
+export type Level = 0 | 1 | 2 | 3 | 4;
 
 /**
  * What a level is about. Level 0 needs `serviceId`, level 1 adds `journeyId`, level 2 `stageId`
- * and level 3 `elementId`; the fields a level doesn't use are `null`.
+ * and level 3 `elementId`; level 4 uses level 3's fields. The fields a level doesn't use are
+ * `null`.
  */
 export interface Focus {
   serviceId: Id | null;
@@ -42,25 +48,31 @@ export const SCALE_RANGE: Record<Level, { min: number; max: number }> = Object.f
   1: Object.freeze({ min: 0.4, max: 2 }),
   2: Object.freeze({ min: 0.5, max: 2 }),
   3: Object.freeze({ min: 0.5, max: 2 }),
+  4: Object.freeze({ min: 0.5, max: 2 }),
 });
 
-/** A level's layout: the service's at level 0, the focus journey's grid at levels 1 to 3. */
+/**
+ * A level's layout: the service's at level 0, the focus journey's grid at levels 1 to 3, and the
+ * focus element's detail at level 4.
+ */
 export type LevelLayout =
   | { level: 0; serviceId: Id; layout: ServiceLayout }
-  | { level: 1 | 2 | 3; journeyId: Id; layout: GridLayout };
+  | { level: 1 | 2 | 3; journeyId: Id; layout: GridLayout }
+  | { level: 4; journeyId: Id; elementId: Id; layout: DetailLayout };
 
 // --- The cache ---------------------------------------------------------------------------------
 
 // The canvas asks for the same layout on every render, so recent layouts are kept. An entry
 // matches only when its key matches and every input it was built from is the very same object,
-// so a new snapshot (or service) always gets a new layout and never an older one.
+// so a new snapshot (or service) always gets a new layout and never an older one. Level 4 keeps
+// `null` too, for an element without detail: the view asks that whenever it might zoom in.
 
 const CACHE_SIZE = 16;
 
 interface CacheEntry {
   key: string;
   inputs: readonly unknown[];
-  value: LevelLayout;
+  value: LevelLayout | null;
 }
 
 /** Most recently used first. */
@@ -70,7 +82,11 @@ function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((item, index) => item === b[index]);
 }
 
-function cached(key: string, inputs: readonly unknown[], build: () => LevelLayout): LevelLayout {
+function cached(
+  key: string,
+  inputs: readonly unknown[],
+  build: () => LevelLayout | null,
+): LevelLayout | null {
   const index = cache.findIndex((entry) => entry.key === key && sameInputs(entry.inputs, inputs));
   const hit = index === -1 ? undefined : cache[index];
   if (hit !== undefined) {
@@ -102,10 +118,12 @@ export function focusSnapshot(state: WorkspaceState, focus: Focus): JourneySnaps
 
 /**
  * The layout of a level for a focus, with `LEVEL_METRICS`: level 0 lays out the focus service's
- * journeys, level 1 the whole focus journey, level 2 the focus stage only, and level 3 the focus
- * stage with the focus element expanded. `null` when the focus doesn't name what the level needs
- * in `state`: a service, a journey, a stage of that journey, or an element of that stage.
- * Cached by the snapshot's identity, the level and the focus.
+ * journeys, level 1 the whole focus journey, level 2 the focus stage only, level 3 the focus
+ * stage with the focus element expanded, and level 4 the focus element's detail, with its child
+ * journey's draft when it has one that exists. `null` when the focus doesn't name what the level
+ * needs in `state`: a service, a journey, a stage of that journey, or an element of that stage;
+ * and at level 4 when the element has neither detail pages nor a child journey. Cached by the
+ * snapshots' identity, the level and the focus.
  */
 export function levelLayout(state: WorkspaceState, level: Level, focus: Focus): LevelLayout | null {
   if (level === 0) {
@@ -154,32 +172,58 @@ export function levelLayout(state: WorkspaceState, level: Level, focus: Focus): 
   }
 
   const elementId = focus.elementId;
-  if (elementId === null || snapshot.elements[elementId]?.stageId !== stageId) {
+  const element = elementId === null ? undefined : snapshot.elements[elementId];
+  if (elementId === null || element?.stageId !== stageId) {
     return null;
   }
-  return cached(`3|${journeyId}|${stageId}|${elementId}`, [snapshot], () => ({
-    level: 3,
-    journeyId,
-    layout: layoutGrid(snapshot, {
-      metrics: LEVEL_METRICS[3],
-      stageIds: [stageId],
-      expandedElementId: elementId,
-    }),
-  }));
+  if (level === 3) {
+    return cached(`3|${journeyId}|${stageId}|${elementId}`, [snapshot], () => ({
+      level: 3,
+      journeyId,
+      layout: layoutGrid(snapshot, {
+        metrics: LEVEL_METRICS[3],
+        stageIds: [stageId],
+        expandedElementId: elementId,
+      }),
+    }));
+  }
+
+  const childId = element.childJourneyId;
+  const child = childId === undefined ? undefined : state.journeys[childId]?.draft;
+  return cached(`4|${journeyId}|${stageId}|${elementId}`, [snapshot, child], () => {
+    const layout = layoutDetail(snapshot, elementId, child);
+    return layout === null ? null : { level: 4, journeyId, elementId, layout };
+  });
 }
 
 // --- Internal helpers for the view modules ----------------------------------------------------
 
-/** The world rect of an entity in a level's layout, or `null` when the level doesn't show it. */
+/**
+ * The world rect of an entity in a level's layout, or `null` when the level doesn't show it. At
+ * level 4 only the focus element is shown, and its rect is the whole detail's bounds.
+ */
 export function levelEntityRect(layout: LevelLayout, entity: LayoutEntity): Rect | null {
-  return layout.level === 0
-    ? serviceEntityRect(layout.layout, entity)
-    : gridEntityRect(layout.layout, entity);
+  switch (layout.level) {
+    case 0:
+      return serviceEntityRect(layout.layout, entity);
+    case 4:
+      return detailEntityRect(layout.layout, entity);
+    default:
+      return gridEntityRect(layout.layout, entity);
+  }
 }
 
-/** The deepest entity at a world point of a level's layout, or `null` over nothing. */
+/**
+ * The deepest entity at a world point of a level's layout, or `null` over nothing. At level 4 it
+ * is the focus element anywhere inside the detail's bounds.
+ */
 export function levelHitTest(layout: LevelLayout, point: Point): LayoutEntity | null {
-  return layout.level === 0
-    ? hitTestService(layout.layout, point)
-    : hitTestGrid(layout.layout, point);
+  switch (layout.level) {
+    case 0:
+      return hitTestService(layout.layout, point);
+    case 4:
+      return hitTestDetail(layout.layout, point);
+    default:
+      return hitTestGrid(layout.layout, point);
+  }
 }

@@ -38,11 +38,18 @@ export const LEVEL_NAMES: Readonly<Record<Level, string>> = {
   1: 'Journey',
   2: 'Stage',
   3: 'Element',
+  4: 'Detail',
 };
 
-/** What the announcer says when the level or focus changes: "Stage: Access care". */
+/** The breadcrumb's last step at level 4, after the element (DEPTH-CONTRACT 6.1). */
+export const DETAIL_CRUMB = LEVEL_NAMES[4];
+
+/**
+ * What the announcer says when the level or focus changes: "Stage: Access care". Level 4's crumb
+ * is the level's own name, so it is said once: "Detail".
+ */
 export function levelAnnouncement(level: Level, name: string): string {
-  return `${LEVEL_NAMES[level]}: ${name}`;
+  return level === 4 ? name : `${LEVEL_NAMES[level]}: ${name}`;
 }
 
 /** The page title: the journey in focus, if there is one, then the app's name. */

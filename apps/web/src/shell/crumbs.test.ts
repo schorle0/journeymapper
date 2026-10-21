@@ -6,7 +6,7 @@ import { seedWorkspace } from '../test/seed-state';
 import { initialView } from '../view';
 import type { Level, ViewState } from '../view';
 import { focusCrumbs, focusJourneyName } from './crumbs';
-import { levelAnnouncement, pageTitle } from './words';
+import { DETAIL_CRUMB, LEVEL_NAMES, levelAnnouncement, pageTitle } from './words';
 
 const workspace = seedWorkspace();
 const SERVICE = Object.keys(workspace.services)[0] ?? '';
@@ -46,6 +46,50 @@ describe('focusCrumbs', () => {
     ]);
   });
 
+  it('ends "… › <element> › Detail" at level 4, the Detail crumb last', () => {
+    // "Open the shared care record" has a detail page, so the URL's level 4 opens.
+    const opened = Object.values(draft.elements).find(
+      (item) => item.title === 'Open the shared care record',
+    );
+    if (opened === undefined) throw new Error('Expected the element with a detail page.');
+    const view = initialView(
+      workspace,
+      {
+        level: 4,
+        serviceId: SERVICE,
+        journeyId: FRAILTY,
+        stageId: opened.stageId,
+        elementId: opened.id,
+      },
+      { width: 1000, height: 800 },
+    );
+    expect(view.level).toBe(4);
+    const stageName = draft.stages[opened.stageId]?.name ?? '';
+    expect(focusCrumbs(workspace, view)).toStrictEqual([
+      { level: 0, name: serviceName },
+      { level: 1, name: draft.journey.name },
+      { level: 2, name: stageName },
+      { level: 3, name: 'Open the shared care record' },
+      { level: 4, name: 'Detail' },
+    ]);
+    // One level up, the element is the last crumb again.
+    expect(focusCrumbs(workspace, { ...view, level: 3 }).at(-1)).toStrictEqual({
+      level: 3,
+      name: 'Open the shared care record',
+    });
+  });
+
+  it('has no Detail crumb when the element is gone', () => {
+    const view = viewAt(3);
+    expect(
+      focusCrumbs(workspace, {
+        ...view,
+        level: 4,
+        focus: { ...view.focus, elementId: 'gone' },
+      }),
+    ).toHaveLength(3);
+  });
+
   it('ignores focus fields deeper than the level', () => {
     const view = viewAt(3);
     expect(focusCrumbs(workspace, { ...view, level: 1 })).toHaveLength(2);
@@ -78,5 +122,11 @@ describe('focusJourneyName and the page title', () => {
     expect(levelAnnouncement(1, 'Frailty')).toBe('Journey: Frailty');
     expect(levelAnnouncement(2, 'Access care')).toBe('Stage: Access care');
     expect(levelAnnouncement(3, 'Ask for help')).toBe('Element: Ask for help');
+  });
+
+  it('calls level 4 Detail, and says its crumb once', () => {
+    expect(LEVEL_NAMES[4]).toBe('Detail');
+    expect(DETAIL_CRUMB).toBe('Detail');
+    expect(levelAnnouncement(4, DETAIL_CRUMB)).toBe('Detail');
   });
 });

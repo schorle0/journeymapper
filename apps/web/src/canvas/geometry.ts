@@ -1,5 +1,7 @@
 import {
+  detailEntityRect,
   gridEntityRect,
+  hitTestDetail,
   hitTestGrid,
   hitTestService,
   serviceEntityRect,
@@ -27,19 +29,35 @@ import {
 // Where things are on screen, for the canvas's input (docs/APP-CONTRACT.md 8.1 and 8.6). Pure.
 // Hit testing works in world coordinates through the layout, never through DOM targets.
 
-/** The deepest entity under a screen point of a level, or `null` over nothing. */
+/**
+ * The deepest entity under a screen point of a level, or `null` over nothing. At level 4 that is
+ * the focus element anywhere inside the detail (DEPTH-CONTRACT 6.1).
+ */
 export function hitAt(layout: LevelLayout, camera: Camera, point: Point): LayoutEntity | null {
   const world = screenToWorld(camera, point);
-  return layout.level === 0
-    ? hitTestService(layout.layout, world)
-    : hitTestGrid(layout.layout, world);
+  switch (layout.level) {
+    case 0:
+      return hitTestService(layout.layout, world);
+    case 4:
+      return hitTestDetail(layout.layout, world);
+    default:
+      return hitTestGrid(layout.layout, world);
+  }
 }
 
-/** An entity's world rect in a level's layout, or `null` when the level doesn't show it. */
+/**
+ * An entity's world rect in a level's layout, or `null` when the level doesn't show it. At
+ * level 4 only the focus element is shown, as the detail's bounds.
+ */
 export function entityRect(layout: LevelLayout, entity: LayoutEntity): Rect | null {
-  return layout.level === 0
-    ? serviceEntityRect(layout.layout, entity)
-    : gridEntityRect(layout.layout, entity);
+  switch (layout.level) {
+    case 0:
+      return serviceEntityRect(layout.layout, entity);
+    case 4:
+      return detailEntityRect(layout.layout, entity);
+    default:
+      return gridEntityRect(layout.layout, entity);
+  }
 }
 
 /** The selection's rect on screen at the view's level, or `null` when the level doesn't show it. */
@@ -116,7 +134,10 @@ export function revealHovered(
     return view;
   }
   const layout = levelLayout(state, view.level, view.focus);
-  const box = layout === null || layout.level === 0 ? null : hoveredBox(layout.layout, hovered);
+  const box =
+    layout === null || layout.level === 0 || layout.level === 4
+      ? null
+      : hoveredBox(layout.layout, hovered);
   if (box === null) {
     return view;
   }

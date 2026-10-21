@@ -35,7 +35,8 @@ function elementTitled(title: string): LayoutEntity {
 function level1(): { view: ViewState; layout: GridLayout } {
   const view = initialView(state, { level: 1, serviceId: SERVICE, journeyId: FRAILTY }, VIEWPORT);
   const layout = levelLayout(state, 1, view.focus);
-  if (layout === null || layout.level === 0) throw new Error('Expected a grid at level 1.');
+  if (layout === null || layout.level === 0 || layout.level === 4)
+    throw new Error('Expected a grid at level 1.');
   return { view, layout: layout.layout };
 }
 
@@ -55,7 +56,8 @@ describe('hitAt and entityRect', () => {
   it('hit test a grid level through the camera', () => {
     const { view } = level1();
     const layout = levelLayout(state, 1, view.focus);
-    if (layout === null || layout.level === 0) throw new Error('Expected a grid.');
+    if (layout === null || layout.level === 0 || layout.level === 4)
+      throw new Error('Expected a grid.');
     const card = elementTitled('Take the first call');
     const rect = gridEntityRect(layout.layout, card);
     expect(hitAt(layout, view.camera, screenCentre(view.camera, rect))).toStrictEqual(card);
@@ -187,7 +189,8 @@ describe('hoveredBox', () => {
       VIEWPORT,
     );
     const layout = levelLayout(state, 2, view.focus);
-    if (layout === null || layout.level === 0) throw new Error('Expected a grid at level 2.');
+    if (layout === null || layout.level === 0 || layout.level === 4)
+      throw new Error('Expected a grid at level 2.');
     // Level 2 draws Access care only: a card and a stage elsewhere have no box there.
     const elsewhere = elementTitled('Keep up daily routines');
     const lane = laneNamed('Person');

@@ -15,10 +15,11 @@ import { focusSnapshot, levelEntityRect, levelHitTest, levelLayout, SCALE_RANGE 
 import type { Focus, Level, LevelLayout } from './levels';
 import type { UrlView } from './url';
 
-// The view state and every way it changes (docs/APP-CONTRACT.md sections 7.1 to 7.4): continuous
-// zoom with level changes and the anchor rule, keyboard and breadcrumb zooms, selection, and
-// reconciling after the workspace changes. Pure: no React, no DOM, no clock, and nothing passed
-// in is changed. Every function returns the same object when nothing changes.
+// The view state and every way it changes (docs/APP-CONTRACT.md sections 7.1 to 7.4, and level 4
+// from docs/DEPTH-CONTRACT.md section 6.1): continuous zoom with level changes and the anchor
+// rule, keyboard and breadcrumb zooms, selection, and reconciling after the workspace changes.
+// Pure: no React, no DOM, no clock, and nothing passed in is changed. Every function returns the
+// same object when nothing changes.
 
 /** Everything the canvas needs to know about where the person is looking. */
 export interface ViewState {
@@ -42,7 +43,7 @@ const NO_FOCUS: Focus = Object.freeze({
 
 // --- Building blocks ---------------------------------------------------------------------------
 
-/** The focus with the fields deeper than `level` set to `null`. */
+/** The focus with the fields deeper than `level` set to `null`. Level 4 uses level 3's fields. */
 function focusAt(level: Level, focus: Focus): Focus {
   return {
     serviceId: focus.serviceId,
@@ -101,7 +102,11 @@ function change(view: ViewState, next: ViewChange, focusTransition = false): Vie
   };
 }
 
-/** The camera that fits a level into the viewport (7.4, `goTo`). */
+/**
+ * The camera that fits a level into the viewport (7.4, `goTo`): levels 0 and 1 fit the whole
+ * layout; level 3 centres the expanded card at scale 1; levels 2 and 4 show the layout at scale 1
+ * from the top, centred across when it fits.
+ */
 function fitCamera(layout: LevelLayout, viewport: { width: number; height: number }): Camera {
   const range = SCALE_RANGE[layout.level];
   const bounds = layout.layout.bounds;
@@ -150,7 +155,8 @@ function firstServiceId(state: WorkspaceState): Id | null {
 /**
  * The deepest level up to `level` whose focus exists in `state`, top down: a missing or unknown
  * service becomes the first service; then the journey must be one of the service's, the stage
- * one of the journey's, and the element one of the stage's. No services: level 0, no focus.
+ * one of the journey's, and the element one of the stage's; level 4 also needs the element to
+ * have detail. No services: level 0, no focus.
  */
 function resolveFocus(
   state: WorkspaceState,
@@ -180,7 +186,15 @@ function resolveFocus(
   if (level === 2 || elementId === null || snapshot.elements[elementId]?.stageId !== stageId) {
     return { level: 2, focus: atStage };
   }
-  return { level: 3, focus: { ...atStage, elementId } };
+  const atElement: Focus = { ...atStage, elementId };
+  return level === 4 && hasDetail(state, atElement)
+    ? { level: 4, focus: atElement }
+    : { level: 3, focus: atElement };
+}
+
+/** Whether the focus element has detail to show at level 4: pages or a child journey. */
+function hasDetail(state: WorkspaceState, focus: Focus): boolean {
+  return levelLayout(state, 4, focus) !== null;
 }
 
 /** Moves to a level and focus, fitted as `goTo` fits, with the given selection. */
@@ -206,9 +220,9 @@ interface Step {
 /**
  * The step into the level below for an entity of the current level (7.2, 7.4): a journey or
  * segment at level 0 → level 1; a stage, cell or (with the pointer) element at level 1 →
- * level 2; an element at level 1 with `direct` (the keyboard), or at level 2 → level 3. The
- * selection becomes the entity, a segment becoming its stage. `null` when the entity allows no
- * step.
+ * level 2; an element at level 1 with `direct` (the keyboard), or at level 2 → level 3; the
+ * expanded element at level 3 → level 4 when it has detail (DEPTH-CONTRACT 6.1). The selection
+ * becomes the entity, a segment becoming its stage. `null` when the entity allows no step.
  */
 function stepInto(
   view: ViewState,
@@ -230,8 +244,16 @@ function stepInto(
       selection,
     };
   }
+  if (view.level === 3) {
+    // Only the expanded card opens its detail; the other cards just select (7.4).
+    return entity.kind === 'element' &&
+      entity.elementId === focus.elementId &&
+      hasDetail(state, focus)
+      ? { level: 4, focus, anchor: entity, selection: entity }
+      : null;
+  }
   const snapshot = focusSnapshot(state, focus);
-  if (snapshot === undefined || view.level === 3) {
+  if (snapshot === undefined || view.level === 4) {
     return null;
   }
   const stageId = entityStageId(snapshot, entity);
@@ -259,8 +281,9 @@ function stepInto(
 
 /**
  * The step out to the level above (7.2, 7.4), anchored on `hit` or, over nothing, on the focus:
- * the focus element at level 3, the focus stage at level 2, the focus journey at level 1. The
- * selection becomes the focus element (3 → 2), stays (2 → 1), or becomes the journey (1 → 0).
+ * the focus element at levels 3 and 4, the focus stage at level 2, the focus journey at level 1.
+ * The selection becomes the focus element (4 → 3 and 3 → 2), stays (2 → 1), or becomes the
+ * journey (1 → 0).
  */
 function stepOut(view: ViewState, hit: LayoutEntity | null): Step | null {
   const { focus } = view;
@@ -291,6 +314,13 @@ function stepOut(view: ViewState, hit: LayoutEntity | null): Step | null {
       }
       const element: LayoutEntity = { kind: 'element', elementId: focus.elementId };
       return { level: 2, focus: focusAt(2, focus), anchor: hit ?? element, selection: element };
+    }
+    case 4: {
+      if (focus.elementId === null) {
+        return null;
+      }
+      const element: LayoutEntity = { kind: 'element', elementId: focus.elementId };
+      return { level: 3, focus, anchor: hit ?? element, selection: element };
     }
   }
 }
@@ -351,9 +381,9 @@ function zoomCamera(view: ViewState, scale: number, point: Point): ViewState {
 
 /**
  * The view for an app opening on a URL (7.4): the URL's level and focus as far as they exist in
- * the state (a missing element falls back to level 2, a missing stage to level 1, and so on),
- * fitted as `goTo` fits, with the focus element selected at level 3 and nothing selected
- * otherwise. No state or no services: level 0 with no focus.
+ * the state (an element without detail falls back to level 3, a missing element to level 2, a
+ * missing stage to level 1, and so on), fitted as `goTo` fits, with the focus element selected at
+ * levels 3 and 4 and nothing selected otherwise. No state or no services: level 0 with no focus.
  */
 export function initialView(
   state: WorkspaceState | null,
@@ -383,7 +413,7 @@ export function initialView(
     level: target.level,
     focus: target.focus,
     selection:
-      target.level === 3 && target.focus.elementId !== null
+      target.level >= 3 && target.focus.elementId !== null
         ? { kind: 'element', elementId: target.focus.elementId }
         : null,
     camera: layout === null ? base.camera : fitCamera(layout, base.viewport),
@@ -413,8 +443,9 @@ export function panBy(view: ViewState, dx: number, dy: number): ViewState {
  * Continuous zoom by `factor` around a screen point (7.2). Within the level's scale range the
  * world point under the pointer stays under it. Past the top it goes one level deeper when what
  * is under the pointer allows it (a segment or journey row at level 0; an element, cell or stage
- * at level 1; an element at level 2), else clamps at the top. Past the bottom it goes one level
- * out, and clamps at level 0. Level changes follow the anchor rule (7.3).
+ * at level 1; an element at level 2; the expanded card at level 3 when its element has detail),
+ * else clamps at the top, as it always does at level 4. Past the bottom it goes one level out,
+ * and clamps at level 0. Level changes follow the anchor rule (7.3).
  */
 export function zoomAt(
   view: ViewState,
@@ -449,11 +480,12 @@ export function zoomAt(
 
 /**
  * Zooms into an entity, by default the selection (7.4): a journey or segment at level 0 →
- * level 1; a stage or cell at level 1 → level 2; an element at level 1 or 2 → level 3 directly.
- * The entity's screen centre stays put (7.3), and it becomes the selection (a segment becomes its
+ * level 1; a stage or cell at level 1 → level 2; an element at level 1 or 2 → level 3 directly;
+ * the expanded element at level 3 → level 4 when it has detail (the open-detail button). The
+ * entity's screen centre stays put (7.3), and it becomes the selection (a segment becomes its
  * stage). A journey row is the exception: it opens level 1 fitted, as the breadcrumb does. Nothing
- * changes at level 3, for a lane or the journey below level 0, or for an entity the level
- * doesn't show.
+ * changes at level 4, for anything else at level 3, for a lane or the journey below level 0, or
+ * for an entity the level doesn't show.
  */
 export function zoomInto(
   view: ViewState,
@@ -476,9 +508,9 @@ export function zoomInto(
 }
 
 /**
- * Zooms out one level (7.4), keeping the focus's screen centre still: 3 → 2 with the focus
- * element selected, 2 → 1 keeping the selection, 1 → 0 with the journey selected. Nothing at
- * level 0. A focus that doesn't resolve fits the level above instead.
+ * Zooms out one level (7.4), keeping the focus's screen centre still: 4 → 3 and 3 → 2 with the
+ * focus element selected, 2 → 1 keeping the selection, 1 → 0 with the journey selected. Nothing
+ * at level 0. A focus that doesn't resolve fits the level above instead.
  */
 export function zoomOut(view: ViewState, state: WorkspaceState): ViewState {
   if (view.level === 0) {
@@ -494,10 +526,11 @@ export function zoomOut(view: ViewState, state: WorkspaceState): ViewState {
 /**
  * Goes to a level and focus (the breadcrumb, the URL), fitting instead of anchoring (7.4). The
  * given focus fields replace the current ones; the result is the deepest level up to `level`
- * whose focus exists. Levels 0 and 1 fit the whole layout, level 2 shows the stage at scale 1
- * from the top, and level 3 centres the expanded card at scale 1. The selection stays when the
- * new level shows it; otherwise it becomes the journey just left at level 0, the focus element
- * at level 3, and nothing at levels 1 and 2.
+ * whose focus exists (level 4 needs an element with detail). Levels 0 and 1 fit the whole
+ * layout, levels 2 and 4 show the layout at scale 1 from the top, and level 3 centres the
+ * expanded card at scale 1. The selection stays when the new level shows it; otherwise it
+ * becomes the journey just left at level 0, the focus element at levels 3 and 4, and nothing at
+ * levels 1 and 2.
  */
 export function goTo(
   view: ViewState,
@@ -542,8 +575,9 @@ function carrySelection(
     }
     return null;
   }
-  if (target.level === 3 && target.focus.elementId !== null) {
-    // At level 3 the selected element is the expanded one, as `select` keeps it.
+  if (target.level >= 3 && target.focus.elementId !== null) {
+    // At level 3 the selected element is the expanded one, as `select` keeps it; level 4 shows
+    // nothing else.
     return selection !== null && selection.kind !== 'element' && shown(selection)
       ? selection
       : { kind: 'element', elementId: target.focus.elementId };
@@ -557,9 +591,10 @@ function carrySelection(
  * Selects an entity (7.4), or nothing with `null`. At level 0 a journey or segment selects the
  * journey. At level 2 an entity in another stage makes that stage the focus. At level 3 another
  * element becomes the expanded one (its stage the focus stage), and anything else in the focus
- * stage just selects; a cell or stage of another stage goes to level 2 of that stage. The camera
- * never moves, and a focus or level change sets a transition. Entities that don't exist in the
- * focus journey (or, at level 0, journeys not in the service) change nothing.
+ * stage just selects; a cell or stage of another stage goes to level 2 of that stage. At level 4
+ * only the focus element can be selected. The camera never moves, and a focus or level change
+ * sets a transition. Entities that don't exist in the focus journey (or, at level 0, journeys
+ * not in the service) change nothing.
  */
 export function select(
   view: ViewState,
@@ -584,6 +619,11 @@ export function select(
       return view;
     }
     return change(view, { selection: { kind: 'journey', journeyId: entity.journeyId } });
+  }
+  if (view.level === 4) {
+    return entity.kind === 'element' && entity.elementId === focus.elementId
+      ? change(view, { selection: entity })
+      : view;
   }
 
   const snapshot = focusSnapshot(state, focus);
@@ -711,10 +751,12 @@ function settleSelection(
 /**
  * Keeps the view valid after every state change (7.4): a service that's gone → level 0 of the
  * first service; a focus journey that's gone → level 0; a focus stage that's gone → level 1; a
- * focus element that's gone → level 2 with its old cell selected (from `previous`), or its stage.
- * These level changes are fitted as `goTo` fits. A focus element that moved to another stage
- * takes the focus stage with it, through `select`. A selection that's gone becomes its old cell,
- * else its stage, else nothing.
+ * focus element that's gone → level 2 with its old cell selected (from `previous`), or its stage;
+ * at level 4, a focus element without detail any more → level 3 with it selected
+ * (DEPTH-CONTRACT 6.1). These level changes are fitted as `goTo` fits. A focus element that moved
+ * to another stage takes the focus stage with it, through `select` at level 3, and quietly at
+ * level 4, whose frame doesn't change. A selection that's gone becomes its old cell, else its
+ * stage, else nothing.
  */
 export function reconcile(
   view: ViewState,
@@ -765,6 +807,15 @@ export function reconcile(
         ? cellOrStage(snapshot, { stageId: old.stageId, laneId: old.laneId })
         : { kind: 'stage' as const, stageId: focus.stageId };
     return moveTo(view, levelLayout(state, 2, atStage), 2, atStage, selection);
+  }
+  if (view.level === 4) {
+    const atElement: Focus = { ...focus, stageId: element.stageId };
+    const selected: LayoutEntity = { kind: 'element', elementId: element.id };
+    if (!hasDetail(state, atElement)) {
+      return moveTo(view, levelLayout(state, 3, atElement), 3, atElement, selected);
+    }
+    // Nothing but the focus element is selectable here.
+    return change(view, { focus: atElement, selection: view.selection === null ? null : selected });
   }
   if (element.stageId !== focus.stageId) {
     return settleSelection(

@@ -2,6 +2,7 @@ import type { Id } from '../types.js';
 import type {
   CardBox,
   CellBox,
+  DetailLayout,
   DropTarget,
   GridLayout,
   LayoutEntity,
@@ -10,9 +11,10 @@ import type {
   ServiceLayout,
 } from './types.js';
 
-// Hit testing, entity rects and dropping (docs/APP-CONTRACT.md section 4.7). Points on an edge
-// count as inside, so a point on a card's border hits the card. The zoom anchor rule (section
-// 7.3) relies on these: whatever a point hits, the entity's rect contains that point.
+// Hit testing, entity rects and dropping (docs/APP-CONTRACT.md section 4.7, and level 4 from
+// docs/DEPTH-CONTRACT.md section 6.1). Points on an edge count as inside, so a point on a card's
+// border hits the card. The zoom anchor rule (section 7.3) relies on these: whatever a point
+// hits, the entity's rect contains that point.
 
 // --- Rects -------------------------------------------------------------------------------------
 
@@ -134,6 +136,25 @@ export function serviceEntityRect(layout: ServiceLayout, entity: LayoutEntity): 
     default:
       return null;
   }
+}
+
+// --- Detail (level 4) --------------------------------------------------------------------------
+
+/**
+ * What a point in a step's detail is over: the step's element anywhere inside the bounds, since
+ * the whole frame stands for the step and nothing else there can be selected; else `null`.
+ */
+export function hitTestDetail(layout: DetailLayout, point: Point): LayoutEntity | null {
+  return pointInRect(layout.bounds, point)
+    ? { kind: 'element', elementId: layout.elementId }
+    : null;
+}
+
+/** The rect of the detail's own element, its bounds; `null` for anything else. */
+export function detailEntityRect(layout: DetailLayout, entity: LayoutEntity): Rect | null {
+  return entity.kind === 'element' && entity.elementId === layout.elementId
+    ? copyRect(layout.bounds)
+    : null;
 }
 
 // --- Dropping ----------------------------------------------------------------------------------

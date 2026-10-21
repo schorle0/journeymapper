@@ -12,6 +12,7 @@ import {
   DECISION_MISSING_TEXT,
   DECISIONS_BUTTON_LABEL,
   decisionsButtonName,
+  DETAIL_CRUMB,
   draftMatchesText,
   HANDLED_ELSEWHERE_TEXT,
   levelAnnouncement,
@@ -44,6 +45,9 @@ import {
 describe('the shell’s words', () => {
   it('announce a level and name the page', () => {
     expect(levelAnnouncement(2, 'Access care')).toBe('Stage: Access care');
+    // Level 4's crumb is the level's name, said once (DEPTH-CONTRACT 6.1).
+    expect(DETAIL_CRUMB).toBe('Detail');
+    expect(levelAnnouncement(4, DETAIL_CRUMB)).toBe('Detail');
     expect(pageTitle(null)).toBe('journeymapper');
     expect(pageTitle('Frailty pathway')).toBe('Frailty pathway · journeymapper');
   });
