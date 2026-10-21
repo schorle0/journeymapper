@@ -19,7 +19,7 @@ pnpm seed --reset
 pnpm start
 ```
 
-- `pnpm seed --reset` **deletes** `data/blueprint.sqlite` and the exports beside it in `data/exports/`, and loads the demo again: version 1 of the frailty journey (and version 2 of the medicines journey, from a past decision), three shared branches, one pending account, Claude's open proposal and an open investigation. If you have data you want to keep, skip it. The app then asks you to release version 1 in My step before anyone can branch.
+- `pnpm seed --reset` **deletes** `data/blueprint.sqlite` and the files journeymapper wrote in `data/exports/`, and loads the demo again: version 1 of the frailty journey (and version 2 of the medicines journey, from a past decision), three shared branches, one pending account, Claude's open proposal and an open investigation. If you have data you want to keep, skip it. Version 1 of the frailty journey is already released, so branching works at once.
 - `pnpm start` builds everything and serves the app and the API together at http://127.0.0.1:4280. Use it instead of `pnpm dev` for this check, so the links Claude gives you open the right page.
 
 ## 2. Connect Claude
