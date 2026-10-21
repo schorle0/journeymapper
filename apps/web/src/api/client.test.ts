@@ -237,6 +237,12 @@ const FLOW = {
 const EXPORT_FILES: ExportFile[] = [
   { path: 'README.md', kind: 'index', title: 'Index (README.md)', text: '# Index\n' },
   {
+    path: 'journey.mmd',
+    kind: 'diagram',
+    title: 'Journey diagram (Mermaid)',
+    text: '%% Frailty pathway, from journeymapper\nflowchart LR\n  %% No stages are recorded.\n',
+  },
+  {
     path: 'skills/frailty-access-care/SKILL.md',
     kind: 'skill',
     title: 'Access care (SKILL.md)',
@@ -2308,6 +2314,19 @@ describe('fetchExports', () => {
     expect(result).toStrictEqual({ ok: true, value: EXPORTS });
   });
 
+  it('accepts every kind of file the server writes: index, diagram, skill and manual', async () => {
+    expect(EXPORT_FILES.map((file) => file.kind)).toStrictEqual([
+      'index',
+      'diagram',
+      'skill',
+      'manual',
+    ]);
+
+    const result = await createClient(answering(jsonResponse(EXPORTS))).fetchExports('V');
+
+    expect(result).toStrictEqual({ ok: true, value: EXPORTS });
+  });
+
   it('accepts a version with no files', async () => {
     const empty = { ...EXPORTS, files: [] };
 
@@ -2353,6 +2372,10 @@ describe('fetchExports', () => {
       { ...EXPORTS, files: [{ ...index, path: 7 }] },
       { ...EXPORTS, files: [{ ...index, path: undefined }] },
       { ...EXPORTS, files: [{ ...index, kind: 'readme' }] },
+      { ...EXPORTS, files: [{ ...index, kind: 'mermaid' }] },
+      { ...EXPORTS, files: [{ ...index, kind: 'Diagram' }] },
+      { ...EXPORTS, files: [{ ...index, kind: 'diagrams' }] },
+      { ...EXPORTS, files: [{ ...index, kind: ['diagram'] }] },
       { ...EXPORTS, files: [{ ...index, kind: undefined }] },
       { ...EXPORTS, files: [{ ...index, title: 7 }] },
       { ...EXPORTS, files: [{ ...index, title: undefined }] },

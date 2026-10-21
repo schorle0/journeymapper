@@ -12,6 +12,7 @@ describe('@journeymapper/exports', () => {
       'EXPORTS_PACKAGE',
       'deliveryManual',
       'exportVersion',
+      'journeyMermaid',
       'manualRoles',
       'slug',
       'stageSkill',

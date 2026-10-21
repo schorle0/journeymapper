@@ -471,7 +471,7 @@ function isBoardResponse(body: unknown): body is BoardResponse {
   return isRecord(body) && isBoardData(body.board);
 }
 
-const EXPORT_KINDS: readonly unknown[] = ['index', 'skill', 'manual'];
+const EXPORT_KINDS: readonly unknown[] = ['index', 'diagram', 'skill', 'manual'];
 
 function isExportFile(value: unknown): value is ExportFile {
   return (

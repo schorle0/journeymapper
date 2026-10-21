@@ -80,7 +80,7 @@ describe('GET /api/versions/:id/exports', () => {
     expect(body.journeySlug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
     expect(body.files[0]).toMatchObject({ path: 'README.md', kind: 'index' });
     expect(new Set(body.files.map((file) => file.kind))).toStrictEqual(
-      new Set(['index', 'skill', 'manual']),
+      new Set(['index', 'diagram', 'skill', 'manual']),
     );
     for (const file of body.files) {
       expect(Object.keys(file).sort()).toStrictEqual(['kind', 'path', 'text', 'title']);

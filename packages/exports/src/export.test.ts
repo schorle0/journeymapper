@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { exportVersion } from './export.js';
 import type { ExportFile } from './types.js';
 import { deliveryManual, manualRoles } from './manual.js';
+import { journeyMermaid } from './mermaid.js';
 import { stageSkill } from './skill.js';
 import {
   journeyOf,
@@ -15,8 +16,8 @@ import {
   versionOf,
 } from './test-kit.js';
 
-// The files of a released version (DEPTH-CONTRACT 3): the index, the skills and the manuals, in
-// order, at their paths, the same every time.
+// The files of a released version (DEPTH-CONTRACT 3, PACKAGING-CONTRACT 4.2): the index, the
+// diagram, the skills and the manuals, in order, at their paths, the same every time.
 
 /** The files of a version, or a thrown error. */
 function filesOf(state: WorkspaceState, versionId: string): ExportFile[] {
@@ -91,9 +92,10 @@ describe('exportVersion: the files', () => {
   const version = small(journey);
   const files = filesOf(stateOf(version), version.id);
 
-  it('starts with the index, then the skills by stage, then the manuals by role', () => {
+  it('starts with the index, then the diagram, then the skills by stage, then the manuals by role', () => {
     expect(files.map((file) => `${file.kind} ${file.path}`)).toStrictEqual([
       'index README.md',
+      'diagram journey.mmd',
       'skill skills/hospital-discharge-arrive/SKILL.md',
       'skill skills/hospital-discharge-leave/SKILL.md',
       'manual manuals/porter.md',
@@ -121,6 +123,18 @@ describe('exportVersion: the files', () => {
     );
   });
 
+  it('gives the diagram the text journeyMermaid writes for the version’s snapshot', () => {
+    const diagram = files.filter((file) => file.kind === 'diagram');
+    expect(diagram).toStrictEqual([
+      {
+        path: 'journey.mmd',
+        kind: 'diagram',
+        title: 'Journey diagram (Mermaid)',
+        text: journeyMermaid(version.snapshot),
+      },
+    ]);
+  });
+
   it('gives each skill and manual the text its own function writes', () => {
     const skills = files.filter((file) => file.kind === 'skill');
     const manuals = files.filter((file) => file.kind === 'manual');
@@ -143,6 +157,7 @@ describe('exportVersion: the files', () => {
   it('gives each file its title', () => {
     expect(files.map((file) => file.title)).toStrictEqual([
       'Index (README.md)',
+      'Journey diagram (Mermaid)',
       'Arrive (SKILL.md)',
       'Leave (SKILL.md)',
       'Delivery manual: Porter',
@@ -379,6 +394,9 @@ describe('exportVersion: the index', () => {
         '',
         'Note: The first release',
         '',
+        '## Diagram',
+        '- [Journey diagram (Mermaid)](journey.mmd)',
+        '',
         '## Skills',
         '- [Arrive (SKILL.md)](skills/hospital-discharge-arrive/SKILL.md)',
         '- [Leave (SKILL.md)](skills/hospital-discharge-leave/SKILL.md)',
@@ -416,15 +434,20 @@ describe('exportVersion: the index', () => {
     });
     const version = small(snapshot);
     const [index, ...rest] = filesOf(stateOf(version), version.id);
-    expect(rest.map((file) => file.kind)).toStrictEqual(['skill']);
+    expect(rest.map((file) => file.kind)).toStrictEqual(['diagram', 'skill']);
     expect(index?.text).toContain('## Skills\n');
     expect(index?.text).not.toContain('## Delivery manuals');
     const empty = journeyOf({ stages: [], steps: [] });
     const emptyVersion = small(empty);
     const files = filesOf(stateOf(emptyVersion), emptyVersion.id);
-    expect(files.map((file) => file.path)).toStrictEqual(['README.md']);
+    expect(files.map((file) => file.path)).toStrictEqual(['README.md', 'journey.mmd']);
     expect(files[0]?.text).toBe(
-      '# Hospital discharge\n\nVersion 4, released 21 Oct 2026.\n\nNote: The first release\n',
+      '# Hospital discharge\n\nVersion 4, released 21 Oct 2026.\n\nNote: The first release\n\n' +
+        '## Diagram\n- [Journey diagram (Mermaid)](journey.mmd)\n',
+    );
+    // A journey with no stages still has its diagram, which says so.
+    expect(files[1]?.text).toBe(
+      '%% Hospital discharge, from journeymapper\nflowchart LR\n  %% No stages are recorded.\n',
     );
   });
 
@@ -455,9 +478,10 @@ describe('exportVersion: the index', () => {
 describe('exportVersion: the seed', () => {
   const { state, frailty, medicines } = seedState();
 
-  it('exports the frailty journey as an index, five skills and nineteen manuals', () => {
+  it('exports the frailty journey as an index, a diagram, five skills and nineteen manuals', () => {
     const files = filesOf(state, frailty.id);
     expect(files.filter((file) => file.kind === 'index')).toHaveLength(1);
+    expect(files.filter((file) => file.kind === 'diagram')).toHaveLength(1);
     expect(files.filter((file) => file.kind === 'skill').map((file) => file.path)).toStrictEqual([
       'skills/frailty-pathway-end-to-end-demo-stay-well/SKILL.md',
       'skills/frailty-pathway-end-to-end-demo-access-care/SKILL.md',
@@ -487,6 +511,7 @@ describe('exportVersion: the seed', () => {
   it('exports the medicines journey, with its own roles', () => {
     expect(filesOf(state, medicines.id).map((file) => file.path)).toStrictEqual([
       'README.md',
+      'journey.mmd',
       'skills/medication-reconciliation-demo-gather/SKILL.md',
       'skills/medication-reconciliation-demo-compare/SKILL.md',
       'skills/medication-reconciliation-demo-agree/SKILL.md',
@@ -496,6 +521,71 @@ describe('exportVersion: the seed', () => {
       'manuals/older-person.md',
       'manuals/records-team.md',
     ]);
+  });
+});
+
+describe('exportVersion: the diagram', () => {
+  const { state, frailty, medicines } = seedState();
+
+  it('comes right after the index, for both seed journeys', () => {
+    for (const version of [frailty, medicines]) {
+      const files = filesOf(state, version.id);
+      expect(files[0]?.path).toBe('README.md');
+      expect(files[1]).toStrictEqual({
+        path: 'journey.mmd',
+        kind: 'diagram',
+        title: 'Journey diagram (Mermaid)',
+        text: journeyMermaid(version.snapshot),
+      });
+      expect(files.slice(2).every((file) => file.kind === 'skill' || file.kind === 'manual')).toBe(
+        true,
+      );
+      expect(files.filter((file) => file.path === 'journey.mmd')).toHaveLength(1);
+    }
+  });
+
+  it('is the diagram of the version, not of the draft the journey has become', () => {
+    const journeyState = state.journeys[frailty.journeyId];
+    const [firstId] = Object.keys(frailty.snapshot.elements);
+    const first = firstId === undefined ? undefined : frailty.snapshot.elements[firstId];
+    if (journeyState === undefined || first === undefined) {
+      throw new Error('Expected the journey and a step.');
+    }
+    const changed: WorkspaceState = {
+      ...state,
+      journeys: {
+        ...state.journeys,
+        [frailty.journeyId]: {
+          ...journeyState,
+          draft: {
+            ...journeyState.draft,
+            journey: { ...journeyState.draft.journey, name: 'A new name' },
+            elements: {
+              ...journeyState.draft.elements,
+              [first.id]: { ...first, title: 'A new title' },
+            },
+          },
+        },
+      },
+    };
+    const text = filesOf(changed, frailty.id)[1]?.text ?? '';
+    expect(text).toBe(journeyMermaid(frailty.snapshot));
+    expect(text.startsWith('%% Frailty pathway, end to end (demo), from journeymapper\n')).toBe(
+      true,
+    );
+    expect(text).not.toContain('A new title');
+  });
+
+  it('is linked by the index between the header and the skills, and by nothing else', () => {
+    for (const version of [frailty, medicines]) {
+      const [index] = filesOf(state, version.id);
+      const sections = (index?.text ?? '').split('\n\n');
+      const at = sections.indexOf('## Diagram\n- [Journey diagram (Mermaid)](journey.mmd)');
+      expect(at).toBeGreaterThan(0);
+      expect(sections[at - 1]).toMatch(/^Version 1, released 17 Oct 2026\.|^Note: /u);
+      expect(sections[at + 1]?.startsWith('## Skills\n')).toBe(true);
+      expect(index?.text.match(/journey\.mmd/gu)).toHaveLength(1);
+    }
   });
 });
 

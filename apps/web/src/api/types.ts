@@ -259,15 +259,16 @@ export interface BoardResponse {
 }
 
 /**
- * One file of a version's exports (depth contract 3): the index, a SKILL.md for each stage or a
- * delivery manual for each role. `path` is relative to the version's folder, such as `README.md`
- * or `skills/access-care/SKILL.md`; `title` is the file in words, such as `Access care (SKILL.md)`.
+ * One file of a version's exports (depth contract 3, packaging contract 4.2): the index, the
+ * journey's Mermaid diagram, a SKILL.md for each stage or a delivery manual for each role. `path`
+ * is relative to the version's folder, such as `README.md`, `journey.mmd` or
+ * `skills/access-care/SKILL.md`; `title` is the file in words, such as `Access care (SKILL.md)`.
  */
 export interface ExportFile {
   path: string;
-  kind: 'index' | 'skill' | 'manual';
+  kind: 'index' | 'diagram' | 'skill' | 'manual';
   title: string;
-  /** The file's Markdown, as it is saved. */
+  /** The file's text as it is saved: Markdown, or Mermaid for the diagram. */
   text: string;
 }
 
