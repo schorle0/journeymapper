@@ -207,7 +207,7 @@ Type words as `ELEMENT_TYPE_LABELS`; kind words `Technical`, `Manual`, `Note`. T
 
 ### 6.2 The level 4 renderer
 
-`levels/DetailLevel.tsx`, positioned by `DetailLayout`, read-only (nothing at level 4 edits):
+`levels/DetailLevel.tsx`, positioned by `DetailLayout`, read-only (nothing on the canvas at level 4 edits; the side panel works as at every other level, for the step itself):
 
 - **Header:** the element's title as a heading, `Detail of "<title>" in <stage>.`
 - **Each page:** its title, the kind word, `For: <audience roles>` (or `For everyone`), freshness as on cards, its references, and its body rendered by `details/markdown.tsx`, scrolling inside the page's box.
@@ -216,7 +216,7 @@ Type words as `ELEMENT_TYPE_LABELS`; kind words `Technical`, `Manual`, `Note`. T
 
 ### 6.3 Markers and the way in
 
-- Cards at levels 1 to 3 whose element has detail pages or a child journey carry a small marker (an icon, word drawn by CSS at levels 2 and 3: `Detail`), and their names end `, has detail`; like the investigation marker, never moving a box (B23).
+- Cards at levels 1 to 3 whose element has detail pages or a child journey carry a small marker (an icon, word drawn by CSS at levels 2 and 3: `Detail`), and their names end `, has detail` (after `, under investigation` when both apply); like the investigation marker, never moving a box (B23). Unlike it, the marker also shows in previews, overlays and side by side, since detail is part of the step.
 - The expanded card at level 3 gains `Open detail` with what's there: `Open detail: 1 page and a child journey`. It zooms in (6.1).
 
 ### 6.4 Exports under each version

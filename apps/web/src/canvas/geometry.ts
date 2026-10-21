@@ -7,6 +7,7 @@ import {
   serviceEntityRect,
 } from '@journeymapper/model';
 import type {
+  DetailLayout,
   GridLayout,
   Id,
   LayoutEntity,
@@ -83,6 +84,34 @@ export function revealSelection(
   }
   const offset = revealOffset(rect, view.viewport, margin);
   return panBy(view, offset.x, offset.y);
+}
+
+/**
+ * The view panned the least that brings a world rect inside the viewport with `margin` to spare;
+ * a rect too big for that is panned the least that makes it cover the viewport. The same view
+ * when the rect is already inside, or before the viewport is measured.
+ */
+export function revealRect(view: ViewState, rect: Rect, margin: number = REVEAL_MARGIN): ViewState {
+  if (view.viewport.width <= 0 || view.viewport.height <= 0) {
+    return view;
+  }
+  const offset = revealOffset(worldRectToScreen(view.camera, rect), view.viewport, margin);
+  return panBy(view, offset.x, offset.y);
+}
+
+/**
+ * The world rect of a part of a step's detail at level 4 (DEPTH-CONTRACT 6.2), by the name its
+ * `data-detail-box` attribute gives: `header`, `child` for the child journey's heading band with
+ * its button, or a page's id for that page's box. `null` for a name the layout has no part for.
+ */
+export function detailBoxRect(layout: DetailLayout, box: string): Rect | null {
+  if (box === 'header') {
+    return layout.header;
+  }
+  if (box === 'child') {
+    return layout.child?.heading ?? null;
+  }
+  return layout.pages.find((page) => page.pageId === box)?.rect ?? null;
 }
 
 /**

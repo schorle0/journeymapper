@@ -11,13 +11,15 @@ import type {
 import type { CSSProperties, ReactNode } from 'react';
 
 import { stageOutcomes } from '../../details';
+import { NO_DETAIL } from '../detail';
 import { NO_INVESTIGATIONS } from '../flow';
 import { hasMarks, isGhost, NO_MARKS, reviewMarkOf } from '../marks';
 import type { CanvasMarks, MarksContext } from '../marks';
 import { Card } from './Card';
 import { Connectors } from './Connectors';
 import { LaneHeader } from './LaneHeader';
-import { classNames, focusableMarks, gridTabStop } from './roving';
+import { classNames, focusableMarks, gridTabStop, staticMarks } from './roving';
+import type { ItemMarks } from './roving';
 import { StageHeader } from './StageHeader';
 import './Level.css';
 import './GridLevel.css';
@@ -54,8 +56,19 @@ export interface GridLevelProps {
    * `hasMarks`): not in a preview, an overlay or a compare.
    */
   investigations?: ReadonlySet<Id>;
+  /**
+   * The elements with detail pages or a child journey (DEPTH-CONTRACT 6.3); none by default. Their
+   * cards carry the "Detail" marker, marks or not.
+   */
+  details?: ReadonlySet<Id>;
   /** Nothing in the grid can be changed: the grid says so with `aria-readonly`. */
   readOnly?: boolean;
+  /**
+   * Whether its items take focus. True by default. False for the child journey drawn at level 4
+   * (DEPTH-CONTRACT 6.2), which is there to be seen: no item is in the tab order or takes focus at
+   * all, and none is selected, whatever `selection` says.
+   */
+  focusable?: boolean;
 }
 
 /** A key for a cell; the separator can't appear in an id. */
@@ -120,7 +133,8 @@ function linksToOtherStages(snapshot: JourneySnapshot): Map<Id, number> {
  *
  * `investigations` adds a marker to the cards of the elements under investigation, without moving
  * any box (DECISION-CONTRACT 6.6). The marker belongs to the plain grid: with marks of any kind the
- * cards carry those instead.
+ * cards carry those instead. `details` adds the "Detail" marker to the cards of the elements with
+ * detail, in a place of its own, with marks or without (DEPTH-CONTRACT 6.3).
  */
 export function GridLevel({
   level,
@@ -137,12 +151,19 @@ export function GridLevel({
   marks: preview = NO_MARKS,
   marksContext = 'suggestion',
   investigations = NO_INVESTIGATIONS,
+  details = NO_DETAIL,
   readOnly = false,
+  focusable = true,
 }: GridLevelProps) {
   const { metrics, bounds } = layout;
   const showInvestigations = !hasMarks(preview);
   const ghostSelected = selection?.kind === 'element' && isGhost(preview, selection.elementId);
   const tabStop = gridTabStop(layout, ghostSelected ? null : selection);
+  /** An item's id, kind and place in the tab order, or only its id and kind when nothing focuses. */
+  const marksOf = (entity: LayoutEntity): ItemMarks =>
+    focusable
+      ? focusableMarks(entity, tabStop, selection, idSuffix, idPrefix)
+      : staticMarks(entity, idSuffix, idPrefix);
   const cardsInCell = cardsByCell(layout.cards);
   const cells = cellsByKey(layout.cells);
   const otherStageLinks = level === 1 ? new Map<Id, number>() : linksToOtherStages(snapshot);
@@ -201,13 +222,7 @@ export function GridLevel({
                 outcomes={stageOutcomes(snapshot, stage.id)}
                 gridRow={1}
                 gridColumn={column.index + 2}
-                marks={focusableMarks(
-                  { kind: 'stage', stageId: stage.id },
-                  tabStop,
-                  selection,
-                  idSuffix,
-                  idPrefix,
-                )}
+                marks={marksOf({ kind: 'stage', stageId: stage.id })}
                 review={reviewMarkOf(preview, stage.id)}
                 marksContext={marksContext}
               />
@@ -227,13 +242,7 @@ export function GridLevel({
                 lane={lane}
                 gridRow={gridRow}
                 gridColumn={1}
-                marks={focusableMarks(
-                  { kind: 'lane', laneId: lane.id },
-                  tabStop,
-                  selection,
-                  idSuffix,
-                  idPrefix,
-                )}
+                marks={marksOf({ kind: 'lane', laneId: lane.id })}
                 review={reviewMarkOf(preview, lane.id)}
                 marksContext={marksContext}
               />
@@ -244,13 +253,7 @@ export function GridLevel({
                   return null;
                 }
                 const boxes = cardsInCell.get(cellKey(stage.id, lane.id)) ?? [];
-                const marks = focusableMarks(
-                  { kind: 'cell', stageId: stage.id, laneId: lane.id },
-                  tabStop,
-                  selection,
-                  idSuffix,
-                  idPrefix,
-                );
+                const marks = marksOf({ kind: 'cell', stageId: stage.id, laneId: lane.id });
                 return (
                   <div
                     key={stage.id}
@@ -274,19 +277,14 @@ export function GridLevel({
                           cellOrigin={cell.rect}
                           now={now}
                           otherStageLinks={otherStageLinks.get(element.id) ?? 0}
-                          marks={focusableMarks(
-                            { kind: 'element', elementId: element.id },
-                            tabStop,
-                            selection,
-                            idSuffix,
-                            idPrefix,
-                          )}
+                          marks={marksOf({ kind: 'element', elementId: element.id })}
                           dimmed={level === 3 && !box.expanded}
                           dragging={draggingElementId === element.id}
                           expandedBody={box.expanded ? expandedBody : undefined}
                           review={reviewMarkOf(preview, element.id)}
                           marksContext={marksContext}
                           investigating={showInvestigations && investigations.has(element.id)}
+                          hasDetail={details.has(element.id)}
                         />
                       );
                     })}

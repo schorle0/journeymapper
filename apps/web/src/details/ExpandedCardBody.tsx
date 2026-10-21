@@ -8,6 +8,8 @@ import type {
 import { EvidenceList } from './EvidenceList';
 import { elementEvidence, stageOutcomes } from './helpers';
 import { HistoryList } from './HistoryList';
+import { OpenDetailButton } from './OpenDetailButton';
+import type { OpenDetailButtonProps } from './OpenDetailButton';
 import { OutcomeList } from './OutcomeList';
 import './ExpandedCardBody.css';
 
@@ -32,6 +34,11 @@ export interface ExpandedCardBodyProps {
   now: string;
   /** The time zone dates are written in. Defaults to the browser's own. */
   timeZone?: string;
+  /**
+   * What the element's detail holds and how to open it, when it has any (DEPTH-CONTRACT 6.3): the
+   * body then starts with the Open detail button. Left out, there is no button.
+   */
+  detail?: OpenDetailButtonProps;
 }
 
 /**
@@ -39,7 +46,8 @@ export interface ExpandedCardBodyProps {
  * the description, the element's evidence, the metrics of its stage's outcomes, and its history,
  * each under an `h3`. A section with nothing in it is left out. The history shows while loading,
  * on an error, or when it has entries. When the description, evidence and metrics are all absent
- * it says so. It renders only the body, not the card's header or frame.
+ * it says so. An element with detail starts with the Open detail button, when the canvas passes
+ * `detail` (DEPTH-CONTRACT 6.3). It renders only the body, not the card's header or frame.
  */
 export function ExpandedCardBody({
   element,
@@ -47,6 +55,7 @@ export function ExpandedCardBody({
   records,
   history,
   timeZone,
+  detail,
 }: ExpandedCardBodyProps) {
   const description = element.description?.trim() ?? '';
   const evidence = elementEvidence(records, element.id);
@@ -61,6 +70,7 @@ export function ExpandedCardBody({
 
   return (
     <div className="jm-card-body">
+      {detail !== undefined && <OpenDetailButton {...detail} />}
       {description !== '' && (
         <section className="jm-card-body__section">
           <h3 className="jm-card-body__heading">Description</h3>

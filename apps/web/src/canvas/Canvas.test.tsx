@@ -6,9 +6,17 @@ import {
   LOCAL_USER,
   routeConnectors,
 } from '@journeymapper/model';
-import type { Command, Id, LayoutEntity, Point, Rect, WorkspaceState } from '@journeymapper/model';
+import type {
+  Command,
+  DetailPage,
+  Id,
+  LayoutEntity,
+  Point,
+  Rect,
+  WorkspaceState,
+} from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
@@ -21,6 +29,7 @@ import { moveElementBy } from '../editing/moves';
 import { SEED_NOW, seedWorkspace } from '../test/seed-state';
 import {
   endTransition,
+  goTo,
   initialView,
   levelLayout,
   panBy,
@@ -51,6 +60,7 @@ vi.mock('../view', async (importOriginal) => {
   return {
     ...actual,
     endTransition: vi.fn(actual.endTransition),
+    goTo: vi.fn(actual.goTo),
     panBy: vi.fn(actual.panBy),
     select: vi.fn(actual.select),
     setViewport: vi.fn(actual.setViewport),
@@ -1969,5 +1979,553 @@ describe('bringing the hovered item into view', () => {
     for (const zoom of [zoomAt, zoomInto, zoomOut, select]) {
       expect(zoom).not.toHaveBeenCalled();
     }
+  });
+});
+
+// --- Level 4: a step's detail (DEPTH-CONTRACT 6) ----------------------------------------------
+
+describe('level 4: a step’s detail', () => {
+  const record = element('Open the shared care record');
+  const reconcile = element('Reconcile the medicines list');
+  const idOf = (entity: LayoutEntity): Id => (entity.kind === 'element' ? entity.elementId : '');
+  const medicinesName = workspace.journeys[MEDICINES]?.draft.journey.name ?? '';
+
+  /** The fitted view of a level for one step of the frailty journey, as its URL opens it. */
+  function stepView(level: Level, step: LayoutEntity, state: WorkspaceState = workspace) {
+    const found = state.journeys[FRAILTY]?.draft.elements[idOf(step)];
+    if (found === undefined) throw new Error('Expected the step.');
+    return initialView(
+      state,
+      {
+        level,
+        serviceId: SERVICE,
+        journeyId: FRAILTY,
+        stageId: found.stageId,
+        elementId: found.id,
+      },
+      VIEWPORT,
+    );
+  }
+
+  /** The workspace with one element of the frailty draft changed, and pages added to its draft. */
+  function withStep(
+    step: LayoutEntity,
+    patch: { childJourneyId?: Id; pages?: DetailPage[] },
+    state: WorkspaceState = workspace,
+  ): WorkspaceState {
+    const journey = state.journeys[FRAILTY];
+    const found = journey?.draft.elements[idOf(step)];
+    if (journey === undefined || found === undefined) throw new Error('Expected the step.');
+    const pages = patch.pages ?? [];
+    const changed = {
+      ...found,
+      ...(patch.childJourneyId === undefined ? {} : { childJourneyId: patch.childJourneyId }),
+      ...(pages.length === 0
+        ? {}
+        : { detailIds: [...(found.detailIds ?? []), ...pages.map((page) => page.id)] }),
+    };
+    const draftWith = {
+      ...journey.draft,
+      elements: { ...journey.draft.elements, [found.id]: changed },
+      detailPages: {
+        ...journey.draft.detailPages,
+        ...Object.fromEntries(pages.map((page) => [page.id, page])),
+      },
+    };
+    return {
+      ...state,
+      journeys: { ...state.journeys, [FRAILTY]: { ...journey, draft: draftWith } },
+    };
+  }
+
+  /** The workspace with no detail anywhere: no pages and no child journeys. */
+  function withoutDetail(state: WorkspaceState): WorkspaceState {
+    const journeys = Object.fromEntries(
+      Object.entries(state.journeys).map(([id, journey]) => [
+        id,
+        {
+          ...journey,
+          draft: {
+            ...journey.draft,
+            detailPages: {},
+            elements: Object.fromEntries(
+              Object.entries(journey.draft.elements).map(([elementId, item]) => {
+                const rest = { ...item };
+                delete rest.detailIds;
+                delete rest.childJourneyId;
+                return [elementId, rest];
+              }),
+            ),
+          },
+        },
+      ]),
+    );
+    return { ...state, journeys };
+  }
+
+  const technicalPage = Object.values(draft.detailPages)[0];
+  if (technicalPage === undefined) throw new Error('Expected the seed’s technical page.');
+  const secondPage: DetailPage = {
+    ...technicalPage,
+    id: '0000000000PAGE000000000002',
+    kind: 'manual',
+    title: 'How to read the record',
+    refs: [],
+    body: 'Open it from the call screen.',
+  };
+
+  /** Every DOM id the canvas writes, in document order. */
+  const idsIn = (root: ParentNode): string[] =>
+    [...root.querySelectorAll('[id]')].map((node) => node.id);
+  function expectUniqueIds(root: ParentNode): void {
+    const ids = idsIn(root);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toStrictEqual([]);
+  }
+
+  /** Every box the canvas draws, as the inline styles say. */
+  const boxes = (root: HTMLElement): [string, string | null][] =>
+    [
+      ...root.querySelectorAll<HTMLElement>(
+        '.jm-canvas__layer, .jm-level, .jm-grid, [data-entity]',
+      ),
+    ].map((item) => [item.id || item.className, item.getAttribute('style')]);
+
+  describe('drawing', () => {
+    it('draws the step’s header and pages at level 4, and says what the keys do there', () => {
+      const h = setup(stepView(4, record));
+
+      expect(h.view().level).toBe(4);
+      const layer = h.container.querySelector('.jm-canvas__layer--current');
+      expect(layer).toHaveAttribute('data-level', '4');
+      expect(layer?.querySelector('.jm-level--4')).not.toBeNull();
+      expect(byEntity(record)).toHaveAccessibleName('System: Open the shared care record');
+      expect(byEntity(record)).toHaveAttribute('tabindex', '0');
+      expect(
+        screen.getByRole('article', { name: 'How the shared care record connects' }),
+      ).toBeInTheDocument();
+      expect(screen.getByText('For: Digital lead and Integration engineer')).toBeInTheDocument();
+      expect(h.viewport).toHaveAccessibleDescription(
+        /^This is the step's detail, which is read-only/,
+      );
+      expect(h.viewport).not.toHaveAccessibleDescription(/N adds an element/);
+    });
+
+    it('draws the child journey read-only for “Reconcile the medicines list”', () => {
+      const h = setup(stepView(4, reconcile));
+
+      expect(
+        screen.getByRole('heading', { name: `Blueprinted in detail: ${medicinesName}` }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Open this journey' })).toBeInTheDocument();
+      const grid = screen.getByRole('grid', { name: `${medicinesName} blueprint` });
+      expect(grid).toHaveAttribute('aria-readonly', 'true');
+      expect(grid.querySelectorAll('[data-entity="element"]').length).toBeGreaterThan(3);
+      // Nothing in it takes focus: the level's tab stops are the header and the button.
+      expect(h.container.querySelector('.jm-detail-child__grid [tabindex]')).toBeNull();
+    });
+
+    it('writes no DOM id twice at level 4', () => {
+      for (const step of [record, reconcile]) {
+        const h = setup(stepView(4, step));
+        expectUniqueIds(h.container);
+        h.unmount();
+      }
+      const both = withStep(record, { childJourneyId: MEDICINES, pages: [secondPage] });
+      const h = setup(stepView(4, record, both), { state: both });
+      expect(h.container.querySelectorAll('article')).toHaveLength(2);
+      expect(h.container.querySelector('.jm-detail-child__grid')).not.toBeNull();
+      expectUniqueIds(h.container);
+    });
+
+    it('writes no DOM id twice through the cross-fades into, out of and on from level 4', () => {
+      vi.useFakeTimers();
+      const h = setup(stepView(3, reconcile));
+      const fade = () => {
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+      };
+
+      // In: the expanded card fades out under the detail, with the child journey's grid.
+      fireEvent.click(screen.getByRole('button', { name: 'Open detail: a child journey' }));
+      expect(h.view().level).toBe(4);
+      expect(h.container.querySelector('.jm-canvas__layer--leaving .jm-level--3')).not.toBeNull();
+      expectUniqueIds(h.container);
+      fade();
+
+      // On: the detail fades out under the child journey's level 1, whose cards carry the plain
+      // ids the detail's copy of them does not.
+      fireEvent.click(screen.getByRole('button', { name: 'Open this journey' }));
+      expect(h.view().level).toBe(1);
+      expect(h.container.querySelector('.jm-canvas__layer--leaving .jm-level--4')).not.toBeNull();
+      expectUniqueIds(h.container);
+      fade();
+
+      // Out: back at level 4 by its URL, then Esc.
+      act(() => {
+        h.live().setView((v) =>
+          goTo(v, workspace, 4, {
+            serviceId: SERVICE,
+            journeyId: FRAILTY,
+            stageId: stepView(3, reconcile).focus.stageId,
+            elementId: idOf(reconcile),
+          }),
+        );
+      });
+      fade();
+      focusOn(byEntity(reconcile));
+      press('Escape');
+      expect(h.view().level).toBe(3);
+      expect(h.container.querySelector('.jm-canvas__layer--leaving .jm-level--4')).not.toBeNull();
+      expectUniqueIds(h.container);
+      fade();
+    });
+  });
+
+  describe('the way in: Open detail', () => {
+    it.each([
+      ['the shared care record step', 'Open detail: 1 page', record],
+      ['“Reconcile the medicines list”', 'Open detail: a child journey', reconcile],
+    ])('is on the expanded card of %s, saying "%s"', (_name, label, step) => {
+      setup(stepView(3, step));
+
+      const button = within(byEntity(step)).getByRole('button', { name: label });
+      expect(button.closest('.jm-card__body')).not.toBeNull();
+    });
+
+    it.each([
+      ['1 page and a child journey', { childJourneyId: MEDICINES }],
+      ['2 pages', { pages: [secondPage] }],
+      ['2 pages and a child journey', { childJourneyId: MEDICINES, pages: [secondPage] }],
+    ])('says "Open detail: %s" for what the step has', (words, patch) => {
+      const state = withStep(record, patch);
+      setup(stepView(3, record, state), { state });
+
+      expect(
+        within(byEntity(record)).getByRole('button', { name: `Open detail: ${words}` }),
+      ).toBeInTheDocument();
+    });
+
+    it('is not there for a step without detail', () => {
+      setup(viewAt(3));
+      expect(screen.queryByRole('button', { name: /^Open detail/ })).toBeNull();
+    });
+
+    it('zooms into the step through zoomInto when clicked, and focus lands on its header', async () => {
+      const user = userEvent.setup();
+      const h = setup(stepView(3, record));
+      const before = h.view();
+
+      await user.click(screen.getByRole('button', { name: 'Open detail: 1 page' }));
+
+      expect(zoomInto).toHaveBeenCalledWith(before, workspace, record);
+      expect(h.view().level).toBe(4);
+      expect(h.view().focus.elementId).toBe(idOf(record));
+      expect(h.view().selection).toStrictEqual(record);
+      expect(document.activeElement).toBe(byEntity(record));
+      expect(document.activeElement?.closest('.jm-level--4')).not.toBeNull();
+      expectNothingAsked(h.spies);
+    });
+
+    it.each(['{Enter}', ' '])('zooms in with %s on the button, which never edits', async (key) => {
+      const user = userEvent.setup();
+      const h = setup(stepView(3, reconcile));
+      const button = screen.getByRole('button', { name: 'Open detail: a child journey' });
+      focusOn(button);
+
+      await user.keyboard(key);
+
+      expect(zoomInto).toHaveBeenCalledWith(expect.anything(), workspace, reconcile);
+      expect(h.view().level).toBe(4);
+      expectNothingAsked(h.spies);
+    });
+
+    it('leaves a press on the button to the button: nothing is selected or panned', () => {
+      const h = setup(stepView(3, record));
+      const button = screen.getByRole('button', { name: 'Open detail: 1 page' });
+      const before = h.view();
+      const at = screenCentre(before, record);
+
+      pointer('pointerDown', button, at);
+      pointer('pointerMove', button, { x: at.x + 30, y: at.y });
+      pointer('pointerUp', button, { x: at.x + 30, y: at.y });
+
+      expect(select).not.toHaveBeenCalled();
+      expect(panBy).not.toHaveBeenCalled();
+      expect(h.view()).toBe(before);
+    });
+
+    it('still edits with Enter on the expanded card itself (B25)', () => {
+      const h = setup(stepView(3, record));
+      focusOn(byEntity(record));
+
+      expect(press('Enter')).toBe(false);
+
+      expect(h.spies.onRequestEdit).toHaveBeenCalledWith(idOf(record));
+      expect(h.view().level).toBe(3);
+    });
+
+    it('zooms into the detail with Enter when the canvas is read-only', () => {
+      const h = setup(stepView(3, record), { preview: READ_ONLY });
+      focusOn(byEntity(record));
+
+      press('Enter');
+
+      expect(h.view().level).toBe(4);
+      expectNothingAsked(h.spies);
+    });
+  });
+
+  describe('the keys', () => {
+    it('Esc goes back to level 3 with the step selected and its card focused', () => {
+      const h = setup(stepView(4, record));
+      focusOn(byEntity(record));
+
+      expect(press('Escape')).toBe(false);
+
+      expect(zoomOut).toHaveBeenCalled();
+      expect(h.view().level).toBe(3);
+      expect(h.view().focus.elementId).toBe(idOf(record));
+      expect(h.view().selection).toStrictEqual(record);
+      expect(byEntity(record)).toHaveClass('jm-card--expanded');
+      expect(document.activeElement).toBe(byEntity(record));
+    });
+
+    it('Esc goes back from inside a page’s text too', () => {
+      const h = setup(stepView(4, record));
+      focusOn(screen.getByRole('region', { name: 'Text of How the shared care record connects' }));
+
+      press('Escape');
+
+      expect(h.view().level).toBe(3);
+    });
+
+    it('zooming past the bottom of the range goes back to level 3', () => {
+      const h = setup(stepView(4, record));
+
+      fireEvent.wheel(h.viewport, { deltaY: 400, ctrlKey: true, clientX: 300, clientY: 100 });
+
+      expect(h.view().level).toBe(3);
+      expect(h.view().selection).toStrictEqual(record);
+    });
+
+    it('keeps Alt + arrows, Delete, Backspace and Enter, and does nothing with them', async () => {
+      const h = setup(stepView(4, record));
+      focusOn(byEntity(record));
+      const before = h.view();
+
+      for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
+        expect(press(key, { altKey: true })).toBe(false);
+        expect(press(key)).toBe(false);
+      }
+      expect(press('Delete')).toBe(false);
+      expect(press('Backspace')).toBe(false);
+      expect(press('Enter')).toBe(false);
+      await flush();
+
+      expectNothingAsked(h.spies);
+      expect(zoomInto).not.toHaveBeenCalled();
+      expect(h.live().state).toBe(workspace);
+      expect(h.view()).toBe(before);
+      expect(document.activeElement).toBe(byEntity(record));
+    });
+
+    it('moves nothing with the arrows, even on a frame taller than the window', () => {
+      const tall = withStep(record, { childJourneyId: MEDICINES, pages: [secondPage] });
+      const h = setup(stepView(4, record, tall), { state: tall });
+      focusOn(byEntity(record));
+      const before = h.view();
+      const layout = levelLayout(tall, 4, before.focus);
+      if (layout?.level !== 4) throw new Error('Expected level 4.');
+      expect(layout.layout.bounds.height).toBeGreaterThan(VIEWPORT.height);
+
+      for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
+        expect(press(key)).toBe(false);
+      }
+
+      expect(select).not.toHaveBeenCalled();
+      expect(h.view()).toBe(before);
+    });
+
+    it('leaves N and typing alone: no input opens', () => {
+      const h = setup(stepView(4, record));
+      focusOn(byEntity(record));
+      const before = h.view();
+
+      for (const key of ['n', 'N', 'a', 'x']) {
+        expect(press(key)).toBe(true);
+      }
+
+      expect(screen.queryByLabelText('New element title')).toBeNull();
+      expectNothingAsked(h.spies);
+      expect(h.view()).toBe(before);
+    });
+
+    it('leaves the arrows to a page’s text, which scrolls', () => {
+      const h = setup(stepView(4, record));
+      focusOn(screen.getByRole('region', { name: 'Text of How the shared care record connects' }));
+      const before = h.view();
+
+      expect(press('ArrowDown')).toBe(true);
+      expect(press('ArrowUp')).toBe(true);
+      expect(h.view()).toBe(before);
+    });
+
+    it('does not zoom on a double-click in a page’s text, where it selects a word', () => {
+      const h = setup(stepView(4, record));
+      const text = screen.getByRole('region', {
+        name: 'Text of How the shared care record connects',
+      });
+      const before = h.view();
+
+      fireEvent.doubleClick(text, { clientX: 300, clientY: 400 });
+
+      expect(zoomAt).not.toHaveBeenCalled();
+      expect(h.view().camera).toBe(before.camera);
+    });
+
+    it('keeps focus in a page’s text after a click there, so its keys scroll it', () => {
+      setup(stepView(4, record));
+      const text = screen.getByRole('region', {
+        name: 'Text of How the shared care record connects',
+      });
+      focusOn(text);
+
+      click(text, { x: 300, y: 400 });
+
+      expect(document.activeElement).toBe(text);
+    });
+  });
+
+  describe('Open this journey', () => {
+    it('goes to the child journey’s level 1 through goTo', async () => {
+      const user = userEvent.setup();
+      const h = setup(stepView(4, reconcile));
+      const before = h.view();
+
+      await user.click(screen.getByRole('button', { name: 'Open this journey' }));
+
+      expect(goTo).toHaveBeenCalledWith(before, workspace, 1, {
+        serviceId: SERVICE,
+        journeyId: MEDICINES,
+      });
+      expect(h.view().level).toBe(1);
+      expect(h.view().focus).toStrictEqual({
+        serviceId: SERVICE,
+        journeyId: MEDICINES,
+        stageId: null,
+        elementId: null,
+      });
+      expect(h.container.querySelector('.jm-canvas__layer--current .jm-level--1')).not.toBeNull();
+      expectNothingAsked(h.spies);
+    });
+
+    it('goes there with Enter on the button too', async () => {
+      const user = userEvent.setup();
+      const h = setup(stepView(4, reconcile));
+      focusOn(screen.getByRole('button', { name: 'Open this journey' }));
+
+      await user.keyboard('{Enter}');
+
+      expect(h.view().level).toBe(1);
+      expect(h.view().focus.journeyId).toBe(MEDICINES);
+    });
+  });
+
+  describe('bringing a part into view when Tab reaches it', () => {
+    const both = withStep(record, { childJourneyId: MEDICINES, pages: [secondPage] });
+    const rectOf = (view: ViewState, box: Rect): Rect => worldRectToScreen(view.camera, box);
+    const detailOf = (view: ViewState) => {
+      const layout = levelLayout(both, 4, view.focus);
+      if (layout?.level !== 4) throw new Error('Expected level 4.');
+      return layout.layout;
+    };
+
+    it('pans the least that brings an off-screen page on screen with 24px to spare', () => {
+      const h = setup(stepView(4, record, both), { state: both });
+      const second = detailOf(h.view()).pages[1]?.rect;
+      if (second === undefined) throw new Error('Expected the second page.');
+      // The window shows the header and the first page; the second runs off its bottom edge.
+      const start = rectOf(h.view(), second);
+      expect(start.y + start.height).toBeGreaterThan(VIEWPORT.height);
+      const text = screen.getByRole('region', { name: 'Text of How to read the record' });
+
+      focusOn(text);
+      fireEvent.keyUp(text, { key: 'Tab' });
+
+      const shown = rectOf(h.view(), second);
+      expect(shown.y + shown.height).toBeCloseTo(VIEWPORT.height - 24, 9);
+      expect(h.view().camera.x).toBe(stepView(4, record, both).camera.x);
+      expect(h.view().level).toBe(4);
+    });
+
+    it('brings the child journey’s button on screen', () => {
+      const h = setup(stepView(4, record, both), { state: both });
+      const band = detailOf(h.view()).child?.heading;
+      if (band === undefined) throw new Error('Expected the child journey’s heading.');
+      const button = screen.getByRole('button', { name: 'Open this journey' });
+
+      focusOn(button);
+      fireEvent.keyUp(button, { key: 'Tab' });
+
+      const shown = rectOf(h.view(), band);
+      expect(shown.y).toBeGreaterThanOrEqual(24);
+      expect(shown.y + shown.height).toBeLessThanOrEqual(VIEWPORT.height - 24);
+    });
+
+    it('moves nothing for a part already on screen, for other keys, or without Tab', () => {
+      const h = setup(stepView(4, record, both), { state: both });
+      const before = h.view();
+      const text = screen.getByRole('region', { name: 'Text of How to read the record' });
+
+      fireEvent.keyUp(byEntity(record), { key: 'Tab' });
+      focusOn(text);
+      fireEvent.keyUp(text, { key: 'a' });
+
+      expect(h.view()).toBe(before);
+    });
+  });
+
+  describe('markers at levels 1 to 3', () => {
+    const views: [string, () => ViewState, LayoutEntity[]][] = [
+      ['1', () => viewAt(1), [record, reconcile]],
+      ['2', () => stepView(2, record), [record]],
+      ['3, on a dimmed card', () => viewAt(3), [record]],
+      ['3, on the expanded card', () => stepView(3, record), [record]],
+    ];
+
+    it.each(views)('marks exactly the steps with detail at level %s', (_name, view, marked) => {
+      const { container } = setup(view());
+
+      expect(container.querySelectorAll('.jm-detail-tag')).toHaveLength(marked.length);
+      for (const step of marked) {
+        expect(byEntity(step)).toHaveClass('jm-card--has-detail');
+        expect(byEntity(step)).toHaveAccessibleName(/, has detail$/);
+      }
+      expect(byEntity(urgent)).not.toHaveClass('jm-card--has-detail');
+      expect(byEntity(urgent)).not.toHaveAccessibleName(/has detail/);
+    });
+
+    it.each(views)('moves no box at level %s, with detail or without', (_name, view) => {
+      const plain = setup(view(), { state: withoutDetail(workspace) });
+      expect(plain.container.querySelector('.jm-detail-tag')).toBeNull();
+      const before = boxes(plain.container);
+      plain.unmount();
+
+      const marked = setup(view());
+
+      expect(marked.container.querySelector('.jm-detail-tag')).not.toBeNull();
+      expect(before.length).toBeGreaterThan(5);
+      expect(boxes(marked.container)).toStrictEqual(before);
+    });
+
+    it('ends the name with it after the investigation words', () => {
+      setup(viewAt(1), { preview: { investigations: new Set([idOf(record)]) } });
+
+      expect(byEntity(record)).toHaveAccessibleName(
+        'System: Open the shared care record, under investigation, has detail',
+      );
+    });
   });
 });

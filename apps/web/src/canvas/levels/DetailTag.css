@@ -1,0 +1,64 @@
+/* The marker on a card whose element has detail (DEPTH-CONTRACT 6.3). Placed absolutely, so it
+   takes no room in the card's flow and no box moves (B23). The top right corner belongs to the
+   investigation marker and the review tags, so this one sits in the bottom right corner of a full
+   card, where the card's last lines are short and end well before it, and of the expanded card's
+   header (Card.css makes the header its containing block). Calm, like the investigation marker:
+   the muted surface inside a thin grey edge, the text colour for the word and the icon (14.1:1,
+   which the test reads from the tokens). Positioned after the card's text, it paints over it,
+   never under. */
+.jm-detail-tag {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  max-width: 100%;
+  min-height: 16px;
+  padding: 0 var(--jm-space-1);
+  overflow: hidden;
+  background: var(--jm-color-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--jm-color-border-strong);
+  border-top-left-radius: var(--jm-radius-1);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.jm-detail-tag__icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.jm-detail-tag__word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The word itself, "Detail", from the markup's `data-word` (see DetailTag.tsx). */
+.jm-detail-tag__word::after {
+  content: attr(data-word);
+}
+
+/* Level 1: the icon alone, with no chip, in the middle of the card's right edge. The 48px card
+   has three places on that edge: the top for a tag, the investigation ring, the decision's diamond
+   and the stale dot; the bottom for the diamond and the dot when a tag or the ring takes the top;
+   and the middle for this icon, 12px tall, which stays clear of the diamond's tips at the top or
+   at the bottom. The title leaves it room (Card.css). The muted text colour on the card's white is
+   7.5:1. */
+.jm-detail-tag--icon-only {
+  top: 50%;
+  right: 2px;
+  bottom: auto;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--jm-color-text-muted);
+  transform: translateY(-50%);
+}

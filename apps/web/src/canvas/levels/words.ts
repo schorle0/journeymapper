@@ -1,3 +1,5 @@
+import type { DetailPage } from '@journeymapper/model';
+
 import type { CanvasMark, MarksContext } from '../marks';
 
 // The words the level renderers write themselves. Plain English, UK spelling, sentence case
@@ -74,8 +76,72 @@ export function reviewNameText(
 /** The small marker on an element with an open or reporting investigation (DECISION-CONTRACT 6.6). */
 export const INVESTIGATION_TAG_WORD = 'Investigating';
 
-/** What that adds to the element's accessible name, after any other words. */
+/**
+ * What that adds to the element's accessible name, after any other words but ", has detail"
+ * (`DETAIL_NAME_TEXT`), which comes last.
+ */
 export const INVESTIGATION_NAME_TEXT = ', under investigation';
+
+/** The small marker on an element with detail pages or a child journey (DEPTH-CONTRACT 6.3). */
+export const DETAIL_TAG_WORD = 'Detail';
+
+/**
+ * What that adds to the element's accessible name. Always last, after ", under investigation", so
+ * every name of a step with detail ends with it.
+ */
+export const DETAIL_NAME_TEXT = ', has detail';
+
+/** Items as a sentence lists them: "A", "A and B", "A, B and C". */
+export function andList(items: readonly string[]): string {
+  const last = items.at(-1);
+  if (last === undefined) {
+    return '';
+  }
+  return items.length === 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
+}
+
+// --- Level 4: a step's detail (DEPTH-CONTRACT 6.2) ----------------------------------------------
+
+/**
+ * The line under the step's title: `Detail of "Ask for help" in Access care.`, or without the
+ * stage when it has no name to give.
+ */
+export function detailLineText(title: string, stageName: string): string {
+  const stage = stageName.trim();
+  return stage === '' ? `Detail of "${title}".` : `Detail of "${title}" in ${stage}.`;
+}
+
+/** A detail page's kind in a word, as the delivery manual writes it (DEPTH-CONTRACT 3.2). */
+export const DETAIL_KIND_WORDS: Readonly<Record<DetailPage['kind'], string>> = {
+  technical: 'Technical',
+  manual: 'Manual',
+  note: 'Note',
+};
+
+/**
+ * Who a page is for: "For: Digital lead and Integration engineer", or "For everyone" when it names
+ * nobody. Blank roles are left out.
+ */
+export function audienceText(roles: readonly string[]): string {
+  const named = roles.map((role) => role.trim()).filter((role) => role !== '');
+  return named.length === 0 ? 'For everyone' : `For: ${andList(named)}`;
+}
+
+/** The label over a page's references. */
+export const REFERENCES_LABEL = 'References';
+
+/** The name of a page's scrolling text, which holds its references and its body. */
+export function pageTextLabel(title: string): string {
+  return `Text of ${title}`;
+}
+
+/** The heading over the child journey's grid. */
+export function childJourneyHeading(name: string): string {
+  return `Blueprinted in detail: ${name}`;
+}
+
+/** The button beside it, which goes to the child journey's level 1. */
+export const OPEN_JOURNEY_LABEL = 'Open this journey';
 
 /** A level 0 summary line: "Gaps: 3", or "Gaps: none" for none (DECISION-CONTRACT 6.6). */
 function summaryLineText(label: string, count: number): string {

@@ -375,8 +375,9 @@ describe('SideBySide panes', () => {
     expect(branchCard(NEW_ELEMENT)).toHaveAccessibleName(
       'Action: Ring the family back, added in this branch',
     );
+    // The step has a detail page, so its name ends with that, after the mark (DEPTH-CONTRACT 6.3).
     expect(branchCard(record.id)).toHaveAccessibleName(
-      'System: Open the shared care record, moved',
+      'System: Open the shared care record, moved, has detail',
     );
     expect(nodeIn(h.branchPane(), { kind: 'stage', stageId: NEW_STAGE })).toHaveAccessibleName(
       'Check in after, added in this branch',
@@ -410,7 +411,7 @@ describe('SideBySide marksContext (DECISION-CONTRACT 6.6)', () => {
     );
     // Removed and moved read the same as for a branch.
     expect(officialCard(h, transport.id)).toHaveAccessibleName(/, removed$/);
-    expect(branchCard(h, record.id)).toHaveAccessibleName(/, moved$/);
+    expect(branchCard(h, record.id)).toHaveAccessibleName(/, moved, has detail$/);
     expect(document.body).not.toHaveTextContent('in this branch');
     expect(document.querySelector('[aria-label*="this branch"]')).toBeNull();
   });

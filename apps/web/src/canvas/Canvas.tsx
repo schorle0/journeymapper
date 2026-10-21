@@ -13,7 +13,16 @@ import type {
   Point,
   WorkspaceState,
 } from '@journeymapper/model';
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {
   CSSProperties,
   FocusEvent as ReactFocusEvent,
@@ -29,6 +38,7 @@ import { moveElementBy } from '../editing/moves';
 import { moveJourneySelection, moveSelection } from '../editing/navigation';
 import {
   endTransition,
+  goTo,
   levelLayout,
   panBy,
   SCALE_RANGE,
@@ -41,12 +51,20 @@ import {
 } from '../view';
 import type { Camera, LevelLayout, ViewState } from '../view';
 import { AddInput } from './AddInput';
+import { detailContents, elementsWithDetail, hasDetail, NO_DETAIL } from './detail';
 import { entityDomId, prefixedDomId, sameEntity } from './dom-ids';
 import { dragFrame, dropCommand } from './drag';
 import { useLevelFade, usePrefersReducedMotion } from './fade';
 import { NO_COUNTS, NO_INVESTIGATIONS } from './flow';
 import type { JourneyCounts } from './flow';
-import { hitAt, keyZoomPoint, revealHovered, revealSelection } from './geometry';
+import {
+  detailBoxRect,
+  hitAt,
+  keyZoomPoint,
+  revealHovered,
+  revealRect,
+  revealSelection,
+} from './geometry';
 import {
   deeperZoomFactor,
   distance,
@@ -57,7 +75,7 @@ import {
   wheelZoomFactor,
 } from './input';
 import { canvasKeyAction } from './keys';
-import { GridLevel, ServiceLevel } from './levels';
+import { DETAIL_BOX_ATTRIBUTE, DetailLevel, GridLevel, ServiceLevel } from './levels';
 import { classNames } from './levels/roving';
 import { NO_MARKS, sameIds } from './marks';
 import type { CanvasMarks, MarksContext } from './marks';
@@ -146,6 +164,9 @@ const HELP = {
   readOnly:
     'Arrow keys move the selection. Enter zooms in and Escape zooms out; plus and minus zoom ' +
     'too. The canvas is read-only, so nothing can be added, moved, edited or deleted here.',
+  detail:
+    "This is the step's detail, which is read-only. Escape goes back to the step, and plus and " +
+    'minus zoom.',
 } as const;
 
 /** The fading layer's history when it shows another element than the one the shell loaded. */
@@ -155,8 +176,14 @@ const NO_HISTORY: ExpandedCardHistory = Object.freeze({
   error: null,
 });
 
-/** The scrolling body of the level 3 card, which keeps the wheel and arrow keys for itself. */
-const CARD_BODY = '.jm-card__body';
+/**
+ * The scrolling bodies, which keep the wheel and the arrow keys for themselves: the level 3 card's
+ * and each detail page's at level 4.
+ */
+const SCROLL_BODY = '.jm-card__body, .jm-detail-page__body';
+
+/** The controls inside the canvas that are their own: the detail buttons, a page's links. */
+const CONTROL = 'button, a[href]';
 
 type DropLine = { x: number; y: number; width: number } | null;
 
@@ -229,8 +256,16 @@ function isTextField(target: EventTarget | null): boolean {
   );
 }
 
-function inCardBody(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(CARD_BODY) !== null;
+function inScrollBody(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(SCROLL_BODY) !== null;
+}
+
+/**
+ * Whether the target is a button or a link: Enter and a press are its own, so the canvas leaves
+ * them alone and the control does what it says.
+ */
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(CONTROL) !== null;
 }
 
 function sameLine(a: DropLine, b: DropLine): boolean {
@@ -238,11 +273,11 @@ function sameLine(a: DropLine, b: DropLine): boolean {
 }
 
 /**
- * Lets the wheel scroll the expanded card's body when it can move that way, instead of panning.
- * The canvas has already cancelled the event, so it scrolls the body itself.
+ * Lets the wheel scroll the expanded card's body, or a detail page's, when it can move that way,
+ * instead of panning. The canvas has already cancelled the event, so it scrolls the body itself.
  */
-function scrollCardBody(target: EventTarget | null, delta: Point): boolean {
-  const body = target instanceof Element ? target.closest<HTMLElement>(CARD_BODY) : null;
+function scrollBody(target: EventTarget | null, delta: Point): boolean {
+  const body = target instanceof Element ? target.closest<HTMLElement>(SCROLL_BODY) : null;
   if (body === null) {
     return false;
   }
@@ -306,12 +341,17 @@ interface LevelContentProps {
   investigations: ReadonlySet<Id>;
   counts: ReadonlyMap<Id, JourneyCounts>;
   readOnly: boolean;
+  /** Zooms into an element's detail: the expanded card's Open detail button. Stable. */
+  onOpenDetail: (elementId: Id) => void;
+  /** Goes to a child journey's level 1: level 4's Open this journey button. Stable. */
+  onOpenJourney: (journeyId: Id) => void;
 }
 
 /**
  * The renderer for one level's layout. Memoised, and the camera isn't one of its props, so
  * panning and zooming within a level redraw nothing but the layer's transform; the connectors
- * are routed again only when the layout or the links change.
+ * are routed again only when the layout or the links change, and the cards with detail are found
+ * again only when the journeys change.
  */
 const LevelContent = memo(function LevelContent({
   state,
@@ -329,6 +369,8 @@ const LevelContent = memo(function LevelContent({
   investigations,
   counts,
   readOnly,
+  onOpenDetail,
+  onOpenJourney,
 }: LevelContentProps) {
   const grid = layout.level === 0 || layout.level === 4 ? null : layout.layout;
   const journey = layout.level === 0 ? undefined : state.journeys[layout.journeyId];
@@ -336,6 +378,16 @@ const LevelContent = memo(function LevelContent({
   const connectors = useMemo(
     () => (grid === null || links === undefined ? [] : routeConnectors(grid, Object.values(links))),
     [grid, links],
+  );
+  // The journey whose cards this level draws: the focus journey at levels 1 to 3, and the child
+  // journey at level 4. Its cards with detail carry the marker (DEPTH-CONTRACT 6.3).
+  const childId = layout.level === 4 ? layout.layout.child?.journeyId : undefined;
+  const child = childId === undefined ? undefined : state.journeys[childId];
+  const cardsDraft = layout.level === 4 ? child?.draft : journey?.draft;
+  const { journeys } = state;
+  const details = useMemo(
+    () => (cardsDraft === undefined ? NO_DETAIL : elementsWithDetail(journeys, cardsDraft)),
+    [journeys, cardsDraft],
   );
 
   if (layout.level === 0) {
@@ -353,13 +405,30 @@ const LevelContent = memo(function LevelContent({
       />
     );
   }
-  // Level 4 has its own renderer (DEPTH-CONTRACT 6.2), still to come: until then it draws nothing.
-  if (layout.level === 4 || journey === undefined) {
+  if (journey === undefined) {
     return null;
+  }
+  if (layout.level === 4) {
+    return (
+      <DetailLevel
+        layout={layout.layout}
+        snapshot={journey.draft}
+        child={child}
+        selection={selection}
+        now={now}
+        idSuffix={idSuffix}
+        idPrefix={idPrefix}
+        onOpenJourney={onOpenJourney}
+        investigations={investigations}
+        childDetails={details}
+      />
+    );
   }
   const { draft, records } = journey;
   const expanded =
     layout.level === 3 && focusElementId !== null ? draft.elements[focusElementId] : undefined;
+  // The expanded card opens its element's detail when there is some (DEPTH-CONTRACT 6.3).
+  const contents = expanded === undefined ? null : detailContents(journeys, draft, expanded);
   return (
     <GridLevel
       level={layout.level}
@@ -377,6 +446,17 @@ const LevelContent = memo(function LevelContent({
             records={records}
             history={history}
             now={now}
+            detail={
+              contents === null || !hasDetail(contents)
+                ? undefined
+                : {
+                    pages: contents.pageIds.length,
+                    childJourney: contents.childJourneyId !== null,
+                    onOpen: () => {
+                      onOpenDetail(expanded.id);
+                    },
+                  }
+            }
           />
         )
       }
@@ -387,6 +467,7 @@ const LevelContent = memo(function LevelContent({
       marks={marks}
       marksContext={marksContext}
       investigations={investigations}
+      details={details}
       readOnly={readOnly}
     />
   );
@@ -412,6 +493,13 @@ const LevelContent = memo(function LevelContent({
  * The plain grid also shows what the decision flow knows (DECISION-CONTRACT 6.6): `investigations`
  * puts a marker on the cards under investigation, and `counts` gives level 0's rows their gaps and
  * waiting proposals. Neither changes any box.
+ *
+ * A step with detail pages or a child journey goes one level deeper (DEPTH-CONTRACT 6): its cards
+ * carry a "Detail" marker at levels 1 to 3, the expanded card's Open detail button zooms into it,
+ * and level 4 draws its pages and its child journey. Nothing at level 4 can be changed, whatever
+ * `readOnly` says: no moves, no deleting, no adding and no editing. Esc goes back to the step, and
+ * Open this journey goes to the child journey's level 1. When Tab moves focus to a part of the
+ * detail off screen, the camera pans the least that brings it on.
  */
 export function Canvas({
   state,
@@ -459,6 +547,18 @@ export function Canvas({
   useLayoutEffect(() => {
     latest.current = { state, view, setView, adding };
   });
+
+  // The detail's two buttons, stable so the memoised levels don't draw again on every render.
+  const openDetail = useCallback((elementId: Id) => {
+    const { state: current, setView: update } = latest.current;
+    update((v) => zoomInto(v, current, { kind: 'element', elementId }));
+  }, []);
+  const openJourney = useCallback((childJourneyId: Id) => {
+    const { state: current, setView: update } = latest.current;
+    // The child journey's own service, which is the step's in every journey the app makes.
+    const serviceId = current.journeys[childJourneyId]?.draft.journey.serviceId;
+    update((v) => goTo(v, current, 1, { serviceId, journeyId: childJourneyId }));
+  }, []);
 
   const gesture = useRef<Gesture | null>(null);
   const touches = useRef(new Map<number, Point>());
@@ -544,7 +644,7 @@ export function Canvas({
         update((v) => zoomAt(v, current, factor, point));
         return;
       }
-      if (scrollCardBody(event.target, delta)) {
+      if (scrollBody(event.target, delta)) {
         return;
       }
       update((v) => panBy(v, -delta.x, -delta.y));
@@ -823,9 +923,13 @@ export function Canvas({
 
   const clickAt = (point: Point) => {
     if (selectAt(view, point) === view) {
-      // Nothing changes, so no render will move focus: put it on the selection now.
+      // Nothing changes, so no render will move focus: put it on the selection now. At level 4 a
+      // press on a page's text has already focused it, and focus stays there, so its keys scroll it.
       const viewport = viewportRef.current;
-      if (viewport !== null) {
+      const active = document.activeElement;
+      const kept =
+        view.level === 4 && active !== null && active !== viewport && viewport?.contains(active);
+      if (viewport !== null && kept !== true) {
         focusSelection(viewport, view.selection, idPrefix);
       }
       return;
@@ -835,7 +939,12 @@ export function Canvas({
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if ((event.pointerType === 'mouse' && event.button !== 0) || isTextField(event.target)) {
+    // A button or a link takes its own presses: no gesture, and no capture to take its click away.
+    if (
+      (event.pointerType === 'mouse' && event.button !== 0) ||
+      isTextField(event.target) ||
+      isControl(event.target)
+    ) {
       return;
     }
     const point = pointOf(event);
@@ -861,7 +970,7 @@ export function Canvas({
       return;
     }
     pressMoved.current = false;
-    const native = inCardBody(event.target);
+    const native = inScrollBody(event.target);
     let card: PressedCard | null = null;
     const hit = hitAt(layout, view.camera, point);
     // Read-only cards don't drag: a press on one pans or clicks, as at level 3.
@@ -991,7 +1100,16 @@ export function Canvas({
   };
 
   const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (pressMoved.current || isTextField(event.target) || layout === null) {
+    if (
+      pressMoved.current ||
+      isTextField(event.target) ||
+      isControl(event.target) ||
+      layout === null
+    ) {
+      return;
+    }
+    // A double-click in a detail page's text selects a word, as in any text, and doesn't zoom.
+    if (view.level === 4 && inScrollBody(event.target)) {
       return;
     }
     const point = pointOf(event);
@@ -1019,15 +1137,27 @@ export function Canvas({
     if (action === null) {
       return;
     }
-    // Inside the expanded card's body the plain arrows scroll it, as in any scrolling region.
-    if (action.kind === 'select' && inCardBody(event.target)) {
+    // Inside a scrolling body (the expanded card's, a detail page's) the plain arrows scroll it,
+    // as in any scrolling region.
+    if (action.kind === 'select' && inScrollBody(event.target)) {
+      return;
+    }
+    // Enter on a button or a link presses it: the Open detail button, a page's link.
+    if (action.kind === 'enter' && isControl(event.target)) {
       return;
     }
     event.preventDefault();
     const { selection } = view;
+    // Nothing at level 4 can be changed (B72): the keys that would change something stay the
+    // canvas's there, and do nothing, as when the canvas is read-only.
+    const changeable = !readOnly && view.level !== 4;
 
     switch (action.kind) {
       case 'select': {
+        // Level 4 shows one step, which is already the selection: there is nowhere to move to.
+        if (view.level === 4) {
+          return;
+        }
         let next: LayoutEntity | null = null;
         if (view.level === 0) {
           const service =
@@ -1048,7 +1178,7 @@ export function Canvas({
       case 'move': {
         // One move at a time: the next is worked out from the state the last one leaves.
         if (
-          readOnly ||
+          !changeable ||
           journeyId === null ||
           snapshot === undefined ||
           selection?.kind !== 'element' ||
@@ -1069,8 +1199,12 @@ export function Canvas({
         return;
       }
       case 'enter': {
+        // Level 4 is the deepest, and nothing there edits: Enter does nothing.
+        if (view.level === 4) {
+          return;
+        }
         if (
-          !readOnly &&
+          changeable &&
           view.level === 3 &&
           selection?.kind === 'element' &&
           selection.elementId === view.focus.elementId
@@ -1078,7 +1212,8 @@ export function Canvas({
           onRequestEdit(selection.elementId);
           return;
         }
-        // Read-only, Enter at level 3 is a zoom like any other, which changes nothing there.
+        // Read-only, Enter at level 3 is a zoom like any other: into the step's detail when it
+        // has some (DEPTH-CONTRACT 6.1), else it changes nothing there.
         setView((v) => zoomInto(v, state));
         return;
       }
@@ -1102,8 +1237,8 @@ export function Canvas({
         return;
       }
       case 'delete': {
-        // Read-only, the key is still the canvas's, so it does nothing else either.
-        if (readOnly) {
+        // Read-only or at level 4, the key is still the canvas's, so it does nothing else either.
+        if (!changeable) {
           return;
         }
         if (
@@ -1115,6 +1250,23 @@ export function Canvas({
         }
         return;
       }
+    }
+  };
+
+  /**
+   * When Tab moves focus to a part of a step's detail (its header, a page's text or the child
+   * journey's button), the camera pans the least that brings that part on screen, so focus is
+   * never out of sight. Only for Tab: a press on a page's text leaves the camera where it is.
+   */
+  const onKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab' || layout?.level !== 4 || !(event.target instanceof Element)) {
+      return;
+    }
+    const part = event.target.closest(`[${DETAIL_BOX_ATTRIBUTE}]`);
+    const box = part?.getAttribute(DETAIL_BOX_ATTRIBUTE);
+    const rect = box === null || box === undefined ? null : detailBoxRect(layout.layout, box);
+    if (rect !== null) {
+      setView((v) => (v.level === 4 ? revealRect(v, rect) : v));
     }
   };
 
@@ -1151,6 +1303,7 @@ export function Canvas({
       // roving tabindex puts exactly one item of the level in the tab order.
       tabIndex={-1}
       onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -1168,7 +1321,7 @@ export function Canvas({
       {layout !== null && (
         <>
           <p id={helpId} className="jm-visually-hidden">
-            {readOnly ? HELP.readOnly : HELP.editable}
+            {view.level === 4 ? HELP.detail : readOnly ? HELP.readOnly : HELP.editable}
           </p>
           {fromLayout !== null && transition !== null && (
             <div
@@ -1194,6 +1347,8 @@ export function Canvas({
                 investigations={investigations}
                 counts={counts}
                 readOnly={readOnly}
+                onOpenDetail={openDetail}
+                onOpenJourney={openJourney}
               />
             </div>
           )}
@@ -1224,6 +1379,8 @@ export function Canvas({
               investigations={investigations}
               counts={counts}
               readOnly={readOnly}
+              onOpenDetail={openDetail}
+              onOpenJourney={openJourney}
             />
             {addOpen !== null && addLine !== null && (
               <AddInput

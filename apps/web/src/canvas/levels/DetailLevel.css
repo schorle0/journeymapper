@@ -1,0 +1,152 @@
+/* Zoom level 4: a step's detail (DEPTH-CONTRACT 2.2 and 6.2, B72). Every part is placed inline at
+   the layout's rect and keeps exactly that size: the header and each page are fixed boxes, a page's
+   text scrolls inside its box, and anything else that doesn't fit is clipped. Text is the text
+   colour or the muted text colour on the surface, 4.5:1 or better. */
+.jm-detail-header,
+.jm-detail-page,
+.jm-detail-child,
+.jm-detail-child__grid {
+  position: absolute;
+}
+
+/* The header stands for the step: its title, and where the step is. */
+.jm-detail-header {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--jm-space-1);
+  overflow: hidden;
+  padding: var(--jm-space-2) var(--jm-space-4);
+  background: var(--jm-color-surface);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-2);
+}
+
+.jm-detail-header__title {
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 600;
+}
+
+.jm-detail-header__line {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+/* A page: its title, kind, audience and freshness, then its text, which scrolls. */
+.jm-detail-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  overflow: hidden;
+  padding: var(--jm-space-4) var(--jm-space-4) 0;
+  background: var(--jm-color-surface);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-2);
+}
+
+.jm-detail-page__title {
+  flex: none;
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+.jm-detail-page__meta {
+  flex: none;
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+}
+
+.jm-detail-page .jm-freshness {
+  flex: none;
+}
+
+.jm-detail-page__body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  min-height: 0;
+  overflow: auto;
+  margin-top: var(--jm-space-2);
+  padding: var(--jm-space-3) 0 var(--jm-space-4);
+  border-top: 1px solid var(--jm-color-border);
+  font-size: var(--jm-text-md);
+  line-height: 1.4;
+}
+
+/* The focus ring goes inside the text, where the page's clipping cannot cut it off. */
+.jm-detail-page__body:focus-visible {
+  outline-offset: -2px;
+}
+
+.jm-detail-page__refs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-detail-page__refs-label {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+.jm-detail-page__refs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--jm-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.jm-detail-page__ref-where,
+.jm-detail-page__empty {
+  color: var(--jm-color-text-muted);
+}
+
+.jm-detail-page__empty {
+  margin: 0;
+}
+
+/* The child journey: a heading band with the way to open it, over its grid. */
+.jm-detail-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-3);
+  overflow: hidden;
+}
+
+.jm-detail-child__heading {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--jm-text-lg);
+  font-weight: 600;
+}
+
+/* Quiet, like the top bar's buttons: the text colour on the surface inside a 3:1 border. The base
+   styles give it the focus ring. */
+.jm-detail-child__open {
+  flex: none;
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jm-detail-child__open:hover {
+  background: var(--jm-color-surface-muted);
+}

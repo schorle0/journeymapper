@@ -13,7 +13,7 @@
   /* Every touch gesture is the canvas's: one finger pans or drags, two pinch. */
   touch-action: none;
   background: var(--jm-color-bg);
-  /* Pressing and moving pans or drags; it never selects text, except in the card body below. */
+  /* Pressing and moving pans or drags; it never selects text, except in the bodies below. */
   user-select: none;
   -webkit-user-select: none;
 }
@@ -23,7 +23,9 @@
   outline-offset: -2px;
 }
 
-.jm-canvas .jm-card__body {
+/* The level 3 card's body and a detail page's text at level 4 can be selected and copied. */
+.jm-canvas .jm-card__body,
+.jm-canvas .jm-detail-page__body {
   user-select: text;
   -webkit-user-select: text;
 }

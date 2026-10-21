@@ -10,12 +10,13 @@ import type {
   Stage,
 } from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
 import { stageOutcomes } from '../../details';
 import { SEED_NOW, seedWorkspace } from '../../test/seed-state';
+import { elementsWithDetail } from '../detail';
 import { entityDomId } from '../dom-ids';
 import { NO_MARKS } from '../marks';
 import type { CanvasMarks, MarksContext } from '../marks';
@@ -1947,5 +1948,206 @@ describe('GridLevel investigations', () => {
 
     const out = byEntity({ kind: 'element', elementId: urgent.id }, '-out');
     expect(out.querySelector(':scope > .jm-investigation-tag')).not.toBeNull();
+  });
+});
+
+// The detail markers (DEPTH-CONTRACT 6.3): a small "Detail" marker on the cards of the elements
+// with detail pages or a child journey, with or without marks, and ", has detail" last in their
+// names. On the seed that is the shared care record step and "Reconcile the medicines list".
+describe('GridLevel details', () => {
+  const record = elementTitled('Open the shared care record');
+  const reconcile = elementTitled('Reconcile the medicines list');
+  const askForHelp = elementTitled('Ask for help');
+  const details = elementsWithDetail(workspace.journeys, draft);
+  const card = (item: Element): HTMLElement => byEntity({ kind: 'element', elementId: item.id });
+  const markerOf = (node: HTMLElement): HTMLElement | null =>
+    node.querySelector<HTMLElement>('.jm-detail-tag');
+  /** Every box the level draws, as the inline styles say. */
+  const boxes = (root: ParentNode): [string, string | null][] =>
+    [...root.querySelectorAll<HTMLElement>('.jm-level, .jm-grid, [data-entity]')].map((item) => [
+      item.id || item.className,
+      item.getAttribute('style'),
+    ]);
+  /** Level 3 with the shared care record step's card expanded, at level 3's metrics. */
+  function expandedRecord(overrides: Partial<GridLevelProps> = {}): GridLevelProps {
+    const layout = layoutGrid(draft, {
+      metrics: LEVEL_METRICS[3],
+      stageIds: [accessCare.id],
+      expandedElementId: record.id,
+    });
+    return {
+      ...propsFor(3),
+      layout,
+      connectors: routeConnectors(layout, Object.values(draft.links)),
+      ...overrides,
+    };
+  }
+
+  it('finds the seed’s two steps with detail', () => {
+    expect([...details].sort()).toStrictEqual([record.id, reconcile.id].sort());
+  });
+
+  it.each([1, 2, 3] as const)(
+    'puts the marker on the cards with detail, and no other, at level %i',
+    (level) => {
+      // Level 1 draws the whole journey; levels 2 and 3 draw Access care, which holds the record.
+      const { container } = render(<GridLevel {...propsFor(level, { details })} />);
+      const shown = level === 1 ? [record, reconcile] : [record];
+
+      for (const item of shown) {
+        expect(card(item)).toHaveClass('jm-card--has-detail');
+        const marker = markerOf(card(item));
+        expect(marker).toHaveAttribute('aria-hidden', 'true');
+        expect(marker?.querySelector('.jm-detail-tag__icon')).not.toBeNull();
+        // Level 1 draws the icon alone; levels 2 and 3 add the word.
+        expect(marker?.querySelector('.jm-detail-tag__word')?.getAttribute('data-word')).toBe(
+          level === 1 ? undefined : 'Detail',
+        );
+        expect(marker?.classList.contains('jm-detail-tag--icon-only')).toBe(level === 1);
+        expect(marker).toHaveTextContent(/^$/);
+        expect(card(item)).toHaveAccessibleName(/, has detail$/);
+      }
+      expect(container.querySelectorAll('.jm-detail-tag')).toHaveLength(shown.length);
+      expect(card(askForHelp)).not.toHaveClass('jm-card--has-detail');
+      expect(card(askForHelp)).not.toHaveAccessibleName(/has detail/);
+    },
+  );
+
+  it('names a compact card with ", has detail" last, after its other words', () => {
+    render(<GridLevel {...propsFor(1, { details, investigations: new Set([record.id]) })} />);
+
+    expect(card(reconcile)).toHaveAccessibleName(
+      'Action: Reconcile the medicines list, has detail',
+    );
+    expect(card(record)).toHaveAccessibleName(
+      'System: Open the shared care record, under investigation, has detail',
+    );
+    // The label holds the only text the card shows, the title: the marker draws no text.
+    expect(card(reconcile)).toHaveTextContent(/^Reconcile the medicines list$/);
+  });
+
+  it('ends a full card’s name with it, read and not shown, so the name starts with the title', () => {
+    render(<GridLevel {...propsFor(2, { details, investigations: new Set([record.id]) })} />);
+
+    expect(card(record)).not.toHaveAttribute('aria-label');
+    expect(card(record)).toHaveAccessibleName(
+      /^Open the shared care record.*, under investigation, has detail$/,
+    );
+    expect(within(card(record)).getByText(', has detail')).toHaveClass('jm-visually-hidden');
+  });
+
+  it('marks the expanded card at level 3 in its header, and names it with it', () => {
+    render(<GridLevel {...expandedRecord({ details })} />);
+
+    expect(card(record)).toHaveAttribute('role', 'group');
+    expect(card(record)).toHaveAccessibleName('System: Open the shared care record, has detail');
+    const header = card(record).querySelector('.jm-card__header');
+    expect(header?.querySelector(':scope > .jm-detail-tag')).not.toBeNull();
+    expect(card(record).querySelectorAll('.jm-detail-tag')).toHaveLength(1);
+  });
+
+  it('draws no marker by default, for an empty set, or for ids the journey does not hold', () => {
+    const { container, rerender } = render(<GridLevel {...propsFor(1)} />);
+    expect(container.querySelector('.jm-detail-tag')).toBeNull();
+    expect(card(record)).toHaveAccessibleName('System: Open the shared care record');
+
+    rerender(<GridLevel {...propsFor(1, { details: new Set() })} />);
+    expect(container.querySelector('.jm-detail-tag')).toBeNull();
+
+    rerender(<GridLevel {...propsFor(1, { details: new Set(['not-an-element']) })} />);
+    expect(container.querySelector('.jm-detail-tag, .jm-card--has-detail')).toBeNull();
+  });
+
+  it('keeps the marker beside marks, but never on a ghost', () => {
+    const GHOST: Id = '0000000000GHST0000000000D1';
+    const frontstage = laneNamed('Frontstage');
+    const display: JourneySnapshot = {
+      ...draft,
+      elements: {
+        ...draft.elements,
+        [GHOST]: {
+          id: GHOST,
+          stageId: accessCare.id,
+          laneId: frontstage.id,
+          slot: 0,
+          type: record.type,
+          title: record.title,
+          freshness: record.freshness,
+        },
+      },
+    };
+    const marks: CanvasMarks = {
+      ...NO_MARKS,
+      moved: new Set([record.id]),
+      ghosts: new Map([[GHOST, record.id]]),
+    };
+    render(
+      <GridLevel
+        {...propsFor(1, { details: new Set([record.id, GHOST]), marks, readOnly: true }, display)}
+      />,
+    );
+
+    expect(card(record)).toHaveAccessibleName(
+      'System: Open the shared care record, moved, has detail',
+    );
+    expect(markerOf(card(record))).not.toBeNull();
+    const ghost = byEntity({ kind: 'element', elementId: GHOST });
+    expect(ghost).toHaveAccessibleName('Open the shared care record, moved from here');
+    expect(markerOf(ghost)).toBeNull();
+    expect(ghost).not.toHaveClass('jm-card--has-detail');
+  });
+
+  it.each([1, 2, 3] as const)(
+    'keeps every box where the level %i layout puts it, with detail or without',
+    (level) => {
+      for (const props of [propsFor(level), expandedRecord()].slice(0, level === 3 ? 2 : 1)) {
+        const plain = render(<GridLevel {...props} />);
+        const before = boxes(plain.container);
+        plain.unmount();
+        render(<GridLevel {...props} details={details} />);
+
+        expect(before.length).toBeGreaterThan(10);
+        expect(boxes(document.body)).toStrictEqual(before);
+        // The record's card is exactly the layout's box, relative to its cell.
+        const box = props.layout.cards.find((candidate) => candidate.elementId === record.id);
+        const cell = props.layout.cells.find(
+          (candidate) => candidate.stageId === box?.stageId && candidate.laneId === box.laneId,
+        );
+        if (box === undefined || cell === undefined) throw new Error('Expected the card’s box.');
+        expect(card(record)).toHaveStyle({
+          left: `${box.rect.x - cell.rect.x}px`,
+          top: `${box.rect.y - cell.rect.y}px`,
+          width: `${box.rect.width}px`,
+          height: `${box.rect.height}px`,
+        });
+        // The marker is placed by the stylesheet, not by an inline box of its own.
+        expect(markerOf(card(record))).not.toHaveAttribute('style');
+        cleanup();
+      }
+    },
+  );
+});
+
+// The child journey drawn at level 4 (DEPTH-CONTRACT 6.2) is there to be seen: nothing in it takes
+// focus or is selected.
+describe('GridLevel that takes no focus', () => {
+  it('gives no item a tabindex or a selection, whatever is selected', () => {
+    const { container } = render(
+      <GridLevel {...propsFor(1, { focusable: false, selection: element('Ask for help') })} />,
+    );
+
+    const items = container.querySelectorAll('[data-entity]');
+    expect(items.length).toBeGreaterThan(20);
+    expect(container.querySelectorAll('[tabindex]')).toHaveLength(0);
+    expect(container.querySelectorAll('[aria-current], .jm-selected')).toHaveLength(0);
+    // Every item keeps its id and kind.
+    for (const item of items) {
+      expect(item.id).not.toBe('');
+    }
+  });
+
+  it('takes focus as before by default', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+    expect(tabStops(container)).toHaveLength(1);
   });
 });

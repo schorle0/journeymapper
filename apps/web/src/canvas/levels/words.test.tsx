@@ -5,7 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { HealthBadge } from '../../details';
 import type { CanvasMark, MarksContext } from '../marks';
 import {
+  andList,
+  audienceText,
+  childJourneyHeading,
   countText,
+  DETAIL_KIND_WORDS,
+  DETAIL_NAME_TEXT,
+  DETAIL_TAG_WORD,
+  detailLineText,
   gapsText,
   HEALTH_WORDS,
   INVESTIGATION_NAME_TEXT,
@@ -15,6 +22,9 @@ import {
   otherStageLinksText,
   REVIEW_TAG_WORDS,
   reviewNameText,
+  OPEN_JOURNEY_LABEL,
+  pageTextLabel,
+  REFERENCES_LABEL,
   waitingText,
 } from './words';
 
@@ -178,5 +188,60 @@ describe('gapsText and waitingText', () => {
   it('say "none" for a count that is not a positive number', () => {
     expect(gapsText(-1)).toBe('Gaps: none');
     expect(waitingText(Number.NaN)).toBe('Decisions waiting: none');
+  });
+});
+
+describe('the detail marker’s words (DEPTH-CONTRACT 6.3)', () => {
+  it('are "Detail" on the marker and ", has detail" in the name', () => {
+    expect(DETAIL_TAG_WORD).toBe('Detail');
+    expect(DETAIL_NAME_TEXT).toBe(', has detail');
+  });
+});
+
+describe('andList', () => {
+  it('lists items as a sentence does', () => {
+    expect(andList([])).toBe('');
+    expect(andList(['Digital lead'])).toBe('Digital lead');
+    expect(andList(['Digital lead', 'Integration engineer'])).toBe(
+      'Digital lead and Integration engineer',
+    );
+    expect(andList(['A', 'B', 'C', 'D'])).toBe('A, B, C and D');
+  });
+});
+
+describe('the words of level 4 (DEPTH-CONTRACT 6.2)', () => {
+  it('says where the step is under its title', () => {
+    expect(detailLineText('Open the shared care record', 'Access care')).toBe(
+      'Detail of "Open the shared care record" in Access care.',
+    );
+    expect(detailLineText('Ask for help', '  ')).toBe('Detail of "Ask for help".');
+  });
+
+  it('says who a page is for, or that it is for everyone', () => {
+    expect(audienceText(['Digital lead', 'Integration engineer'])).toBe(
+      'For: Digital lead and Integration engineer',
+    );
+    expect(audienceText([' Duty nurse ', ''])).toBe('For: Duty nurse');
+    expect(audienceText([])).toBe('For everyone');
+    expect(audienceText(['  '])).toBe('For everyone');
+  });
+
+  it('writes each kind of page as the delivery manual does', () => {
+    expect(DETAIL_KIND_WORDS).toStrictEqual({
+      technical: 'Technical',
+      manual: 'Manual',
+      note: 'Note',
+    });
+  });
+
+  it('names the parts of a page and of the child journey', () => {
+    expect(REFERENCES_LABEL).toBe('References');
+    expect(pageTextLabel('How the shared care record connects')).toBe(
+      'Text of How the shared care record connects',
+    );
+    expect(childJourneyHeading('Medicines at home')).toBe(
+      'Blueprinted in detail: Medicines at home',
+    );
+    expect(OPEN_JOURNEY_LABEL).toBe('Open this journey');
   });
 });

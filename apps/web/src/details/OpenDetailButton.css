@@ -1,0 +1,23 @@
+/* The expanded card's Open detail button (DEPTH-CONTRACT 6.3), quiet like the top bar's buttons:
+   the text colour on the surface, well over 4.5:1, inside a 3:1 border. The base styles give it the focus
+   ring. It sits in the card's scrolling body, where text can be selected, so its own words can't
+   be. */
+.jm-open-detail {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.jm-open-detail:hover {
+  background: var(--jm-color-surface-muted);
+}

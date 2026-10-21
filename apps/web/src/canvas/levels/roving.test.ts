@@ -4,7 +4,7 @@ import { seedId } from '@journeymapper/seed';
 import { describe, expect, it } from 'vitest';
 
 import { seedWorkspace } from '../../test/seed-state';
-import { classNames, focusableMarks, gridTabStop, serviceTabStop } from './roving';
+import { classNames, focusableMarks, gridTabStop, serviceTabStop, staticMarks } from './roving';
 
 // The pure rules for which item is in the tab order (contract 8.1).
 
@@ -171,5 +171,18 @@ describe('classNames', () => {
   it('joins the names and skips the false and empty ones', () => {
     expect(classNames('a', false, 'b', undefined, '', 'c')).toBe('a b c');
     expect(classNames(false)).toBe('');
+  });
+});
+
+describe('staticMarks', () => {
+  it('keeps an item’s id and kind, with no tabindex, and never selects it', () => {
+    const entity: LayoutEntity = { kind: 'stage', stageId: firstStageId };
+
+    expect(staticMarks(entity, '-out', 'left-')).toStrictEqual({
+      attributes: { id: `left-jm-stage-${firstStageId}-out`, 'data-entity': 'stage' },
+      selected: false,
+    });
+    expect(staticMarks(entity, '').attributes).not.toHaveProperty('tabIndex');
+    expect(staticMarks(entity, '').attributes).not.toHaveProperty('aria-current');
   });
 });

@@ -13,5 +13,7 @@ export { elementEvidence, historyLabel, historySource, stageOutcomes, targetText
 export { Markdown, type MarkdownProps } from './markdown';
 export { MetricSummary } from './MetricSummary';
 export type { MetricSummaryProps } from './MetricSummary';
+export { OpenDetailButton, openDetailLabel } from './OpenDetailButton';
+export type { OpenDetailButtonProps, OpenDetailContents } from './OpenDetailButton';
 export { OutcomeList } from './OutcomeList';
 export type { OutcomeListProps } from './OutcomeList';

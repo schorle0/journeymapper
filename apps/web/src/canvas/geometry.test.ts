@@ -7,11 +7,13 @@ import { seedWorkspace } from '../test/seed-state';
 import { initialView, levelLayout, worldRectToScreen } from '../view';
 import type { Camera, ViewState } from '../view';
 import {
+  detailBoxRect,
   entityRect,
   hitAt,
   hoveredBox,
   keyZoomPoint,
   revealHovered,
+  revealRect,
   revealSelection,
   selectionScreenRect,
 } from './geometry';
@@ -257,5 +259,78 @@ describe('revealHovered', () => {
     expect(revealHovered(off, state, new Set(['nothing']))).toBe(off);
     const unmeasured: ViewState = { ...off, viewport: { width: 0, height: 0 } };
     expect(revealHovered(unmeasured, state, hovered)).toBe(unmeasured);
+  });
+});
+
+// Level 4 (DEPTH-CONTRACT 6.2): the parts Tab can reach, and the pan that brings one on screen.
+describe('detailBoxRect', () => {
+  function detailOf(title: string) {
+    const element = elementTitled(title);
+    const found = element.kind === 'element' ? draft?.elements[element.elementId] : undefined;
+    if (found === undefined) throw new Error(`Expected ${title}.`);
+    const layout = levelLayout(state, 4, {
+      serviceId: SERVICE,
+      journeyId: FRAILTY,
+      stageId: found.stageId,
+      elementId: found.id,
+    });
+    if (layout?.level !== 4) throw new Error(`Expected ${title} to have detail.`);
+    return { layout: layout.layout, element: found };
+  }
+
+  it('gives the header, each page and the child journey’s heading band by name', () => {
+    const { layout, element } = detailOf('Open the shared care record');
+    const [pageId = ''] = element.detailIds ?? [];
+
+    expect(detailBoxRect(layout, 'header')).toStrictEqual(layout.header);
+    expect(detailBoxRect(layout, pageId)).toStrictEqual(layout.pages[0]?.rect);
+    // This step has no child journey.
+    expect(detailBoxRect(layout, 'child')).toBeNull();
+
+    const medicines = detailOf('Reconcile the medicines list').layout;
+    expect(detailBoxRect(medicines, 'child')).toStrictEqual(medicines.child?.heading);
+  });
+
+  it('gives null for a name the layout has no part for', () => {
+    const { layout } = detailOf('Open the shared care record');
+    expect(detailBoxRect(layout, 'not-a-page')).toBeNull();
+    expect(detailBoxRect(layout, '')).toBeNull();
+  });
+});
+
+describe('revealRect', () => {
+  const view = level1().view;
+
+  it('leaves a rect already inside the margin alone', () => {
+    const inside = { x: 100, y: 100, width: 50, height: 50 };
+    const world = {
+      x: (inside.x - view.camera.x) / view.camera.scale,
+      y: (inside.y - view.camera.y) / view.camera.scale,
+      width: inside.width / view.camera.scale,
+      height: inside.height / view.camera.scale,
+    };
+    expect(revealRect(view, world)).toBe(view);
+  });
+
+  it('pans the least that brings a rect below the window on, with 24px to spare', () => {
+    const atScale1 = { ...view, camera: { scale: 1, x: 0, y: 0 } };
+    const below = { x: 100, y: 900, width: 200, height: 100 };
+
+    const next = revealRect(atScale1, below);
+
+    expect(next.camera).toStrictEqual({ scale: 1, x: 0, y: -(900 + 100 - (800 - 24)) });
+    expect(next.level).toBe(atScale1.level);
+  });
+
+  it('puts the top of a rect taller than the window at the margin', () => {
+    const atScale1 = { ...view, camera: { scale: 1, x: 0, y: 0 } };
+    const tall = { x: 100, y: 900, width: 200, height: 2000 };
+
+    expect(revealRect(atScale1, tall).camera.y).toBe(24 - 900);
+  });
+
+  it('leaves a view alone before the viewport is measured', () => {
+    const unmeasured = { ...view, viewport: { width: 0, height: 0 } };
+    expect(revealRect(unmeasured, { x: 5000, y: 5000, width: 10, height: 10 })).toBe(unmeasured);
   });
 });

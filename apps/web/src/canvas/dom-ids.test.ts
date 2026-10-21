@@ -1,7 +1,14 @@
 import type { LayoutEntity } from '@journeymapper/model';
 import { describe, expect, it } from 'vitest';
 
-import { arrowheadDomId, entityDomId, prefixedDomId, sameEntity } from './dom-ids';
+import {
+  arrowheadDomId,
+  childGridPrefix,
+  detailDomId,
+  entityDomId,
+  prefixedDomId,
+  sameEntity,
+} from './dom-ids';
 
 // One example of every kind, and for each kind the entities that differ from it in exactly one
 // field, so a comparison that forgets a field fails.
@@ -131,5 +138,21 @@ describe('arrowheadDomId', () => {
   it('puts the prefix in front and the layer’s suffix after', () => {
     expect(arrowheadDomId(false, 'branch-', '-out')).toBe('branch-jm-connector-arrow-out');
     expect(arrowheadDomId(true, 'official-')).toBe('official-jm-connector-arrow-accent');
+  });
+});
+
+describe('the ids of level 4 (DEPTH-CONTRACT 6.2)', () => {
+  it('names a part of the detail jm-detail-<name>, after the canvas’s prefix', () => {
+    expect(detailDomId('page-p1')).toBe('jm-detail-page-p1');
+    expect(detailDomId('page-p1', 'left-')).toBe('left-jm-detail-page-p1');
+  });
+
+  it('gives the child journey’s grid a prefix of its own, after the canvas’s', () => {
+    expect(childGridPrefix()).toBe('jm-child-');
+    expect(childGridPrefix('left-')).toBe('left-jm-child-');
+    const card: LayoutEntity = { kind: 'element', elementId: 'e1' };
+    expect(entityDomId(card, childGridPrefix())).toBe('jm-child-jm-element-e1');
+    // Never the id the canvas looks the selection up by.
+    expect(entityDomId(card, childGridPrefix())).not.toBe(entityDomId(card));
   });
 });

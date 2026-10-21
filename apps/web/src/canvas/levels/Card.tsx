@@ -6,11 +6,17 @@ import { FreshnessBadge } from '../../details';
 import { AUTHORITY_LABELS, ELEMENT_TYPE_LABELS } from '../../labels';
 import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
 import type { MarksContext, ReviewMark } from '../marks';
+import { DetailName, DetailTag } from './DetailTag';
 import { InvestigationName, InvestigationTag } from './InvestigationTag';
 import { ReviewName, ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
-import { INVESTIGATION_NAME_TEXT, otherStageLinksText, reviewNameText } from './words';
+import {
+  DETAIL_NAME_TEXT,
+  INVESTIGATION_NAME_TEXT,
+  otherStageLinksText,
+  reviewNameText,
+} from './words';
 import './Card.css';
 
 export interface CardProps {
@@ -43,6 +49,12 @@ export interface CardProps {
    * default.
    */
   investigating?: boolean;
+  /**
+   * The element has detail pages or a child journey (DEPTH-CONTRACT 6.3): the card carries the
+   * "Detail" marker (the icon alone at level 1) and its name ends with ", has detail", after every
+   * other word. A ghost never does. False by default.
+   */
+  hasDetail?: boolean;
 }
 
 /** "Care navigator", or "No owner" in muted text when the element has none. */
@@ -83,8 +95,10 @@ function TypeAndOwner({ element }: { element: Element }) {
  * alone, is named "<title>, moved from here", and is never in the tab order (the grid sees to
  * that), nor is its body when it is expanded. A card whose element is under investigation
  * (DECISION-CONTRACT 6.6) carries a small "Investigating" marker in the same corner (the ring
- * alone on the compact card, which has no room for the word), and its name ends with ", under
- * investigation", after any other words. The box never changes.
+ * alone on the compact card, which has no room for the word), and its name adds ", under
+ * investigation" after any other words. A card whose element has detail (DEPTH-CONTRACT 6.3)
+ * carries a "Detail" marker in a place of its own (the icon alone on the compact card), and its
+ * name ends with ", has detail", last of all. The box never changes.
  *
  * The compact card is a button named by its type and title, so the type never rests on colour.
  * The full card is a button named by its content, in the order it reads: the title, the type and
@@ -107,17 +121,20 @@ export function Card({
   review = NO_REVIEW_MARK,
   marksContext = 'suggestion',
   investigating = false,
+  hasDetail = false,
 }: CardProps) {
   // A ghost stands for a place, not an element: it shows the title alone, with no type, owner,
   // freshness or links of its own.
   const ghost = review.mark === 'ghost';
   const stale = !ghost && isStale(element.freshness, now);
+  const detail = !ghost && hasDetail;
   const name = ghost
     ? element.title + reviewNameText('ghost')
     : `${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}` +
       (stale ? `, not verified for ${DEFAULT_NOT_VERIFIED_DAYS} days` : '') +
       reviewNameText(review.mark, marksContext) +
-      (investigating ? INVESTIGATION_NAME_TEXT : '');
+      (investigating ? INVESTIGATION_NAME_TEXT : '') +
+      (detail ? DETAIL_NAME_TEXT : '');
   const style: CSSProperties = {
     left: box.rect.x - cellOrigin.x,
     top: box.rect.y - cellOrigin.y,
@@ -130,6 +147,7 @@ export function Card({
     element.type === 'decision' && !ghost && 'jm-card--decision',
     stale && 'jm-card--stale',
     investigating && 'jm-card--investigating',
+    detail && 'jm-card--has-detail',
     box.expanded && 'jm-card--expanded',
     dimmed && 'jm-card--dimmed',
     dragging && 'jm-card--dragging',
@@ -148,6 +166,7 @@ export function Card({
               <FreshnessBadge freshness={element.freshness} now={now} />
             </>
           )}
+          {detail && <DetailTag />}
         </div>
         <div
           className="jm-card__body"
@@ -178,6 +197,7 @@ export function Card({
         {stale && <span className="jm-card__stale-dot" aria-hidden="true" />}
         <ReviewTag mark={review.mark} />
         {investigating && <InvestigationTag ringOnly />}
+        {detail && <DetailTag iconOnly />}
       </div>
     );
   }
@@ -203,8 +223,10 @@ export function Card({
       )}
       <ReviewName mark={review.mark} context={marksContext} />
       {investigating && <InvestigationName />}
+      {detail && <DetailName />}
       <ReviewTag mark={review.mark} />
       {investigating && <InvestigationTag />}
+      {detail && <DetailTag />}
     </div>
   );
 }

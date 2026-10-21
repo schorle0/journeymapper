@@ -67,7 +67,8 @@ export function serviceTabStop(
 export interface ItemAttributes {
   id: string;
   'data-entity': LayoutEntity['kind'];
-  tabIndex: 0 | -1;
+  /** Left out only for an item drawn to be seen, which takes no focus at all (`staticMarks`). */
+  tabIndex?: 0 | -1;
   'aria-current'?: 'true';
 }
 
@@ -98,6 +99,18 @@ export function focusableMarks(
       ...(selected ? { 'aria-current': 'true' as const } : {}),
     },
     selected,
+  };
+}
+
+/**
+ * The marks of an item drawn only to be seen: the child journey's grid at level 4 (DEPTH-CONTRACT
+ * 6.2). It keeps its id and kind, but has no tabindex, so neither Tab nor a click focuses it, and it
+ * is never the selection.
+ */
+export function staticMarks(entity: LayoutEntity, idSuffix: string, idPrefix = ''): ItemMarks {
+  return {
+    attributes: { id: entityDomId(entity, idPrefix) + idSuffix, 'data-entity': entity.kind },
+    selected: false,
   };
 }
 

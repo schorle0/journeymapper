@@ -115,7 +115,9 @@
   padding: 0;
 }
 
+/* The header is the containing block of the detail marker (DetailTag.css). */
 .jm-card__header {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -285,4 +287,27 @@
 
 .jm-card--level-1.jm-card--decision.jm-card--investigating .jm-card__stale-dot {
   bottom: 6px;
+}
+
+/* An element with detail (DEPTH-CONTRACT 6.3). Its marker has a place of its own, so it never meets
+   the investigation marker or a review tag in the top right corner (DetailTag.css): the bottom
+   right corner of a full card and of the expanded card's header, and the middle of the compact
+   card's right edge.
+
+   At level 1 the icon is 12px wide, 2px in from the edge, so the title needs 20px from the edge,
+   as beside the investigation ring: the icon and 4px of air. The card's own padding there is 8px,
+   or 16px beside a decision's diamond or a stale dot, or 32px beside both, and counts toward it. A
+   marked card already leaves a tag's width, more than that, so these rules stand aside for it. */
+.jm-card--level-1.jm-card--has-detail:not([data-mark]) .jm-card__title {
+  margin-right: var(--jm-space-3);
+}
+
+.jm-card--level-1.jm-card--has-detail.jm-card--decision:not([data-mark]) .jm-card__title,
+.jm-card--level-1.jm-card--has-detail.jm-card--stale:not([data-mark]) .jm-card__title {
+  margin-right: var(--jm-space-1);
+}
+
+.jm-card--level-1.jm-card--has-detail.jm-card--decision.jm-card--stale:not([data-mark])
+  .jm-card__title {
+  margin-right: 0;
 }

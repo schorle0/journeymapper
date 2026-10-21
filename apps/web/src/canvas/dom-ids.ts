@@ -29,6 +29,23 @@ export function entityDomId(entity: LayoutEntity, prefix = ''): string {
 }
 
 /**
+ * The id of a part of a step's detail at level 4 (DEPTH-CONTRACT 6.2), `jm-detail-<name>`, such as
+ * `jm-detail-page-<page id>`, with the canvas's prefix in front.
+ */
+export function detailDomId(name: string, prefix = ''): string {
+  return prefixedDomId(prefix, `jm-detail-${name}`);
+}
+
+/**
+ * The prefix of the child journey's grid at level 4: the canvas's own, then `jm-child-`. So none of
+ * the grid's ids repeats one the canvas writes, and looking the selection up by `entityDomId`
+ * never finds a card of the child journey (DEPTH-CONTRACT 6.2).
+ */
+export function childGridPrefix(prefix = ''): string {
+  return prefixedDomId(prefix, 'jm-child-');
+}
+
+/**
  * The id of a connector layer's arrowhead marker, grey or accent: `jm-connector-arrow` and
  * `jm-connector-arrow-accent`, with the canvas's prefix in front and the layer's suffix after (the
  * fading layer of a cross-fade has its own).
