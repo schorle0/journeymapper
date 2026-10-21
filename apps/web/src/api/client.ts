@@ -32,6 +32,8 @@ import type {
   DiscardResponse,
   EditProposalPatch,
   EditProposalResponse,
+  ExportFile,
+  ExportsResponse,
   FileProposalResponse,
   FileReleaseProposalInput,
   FlowResponse,
@@ -48,10 +50,10 @@ import type {
 } from './types';
 
 // A typed client for the local server's HTTP API (contract 3.4 and 6.4, MCP contract 5 and 8.1,
-// branches contract 4 and 6.1, and decisions contract 4 and 6.1). URLs are relative, so every
-// call goes to the app's own origin and nowhere else. No function throws: a failed call is an
-// `ApiResult` with an `ApiError`, and a server's error keeps its own message because the app
-// shows it to the user as it is (8.7).
+// branches contract 4 and 6.1, decisions contract 4 and 6.1, and depth contract 4.2). URLs are
+// relative, so every call goes to the app's own origin and nowhere else. No function throws: a
+// failed call is an `ApiResult` with an `ApiError`, and a server's error keeps its own message
+// because the app shows it to the user as it is (8.7).
 
 /** The words for a call that got no response at all. */
 const NETWORK_MESSAGE = "Can't reach the local server. Start it with pnpm dev.";
@@ -95,6 +97,14 @@ export interface ApiClient {
   ) => Promise<ApiResult<InvestigationResponse>>;
   clearNarrative: (journeyId: Id) => Promise<ApiResult<ClearNarrativeResponse>>;
   fetchBoard: (journeyId: Id) => Promise<ApiResult<BoardResponse>>;
+}
+
+/**
+ * The call the workspace store doesn't hold: the Versions tab makes it itself, when a person first
+ * opens a version's exports, so it sits beside `ApiClient` rather than in the store's dependencies.
+ */
+export interface ExportsApi {
+  fetchExports: (versionId: Id) => Promise<ApiResult<ExportsResponse>>;
 }
 
 // --- Checking a response -----------------------------------------------------------------------
@@ -461,6 +471,30 @@ function isBoardResponse(body: unknown): body is BoardResponse {
   return isRecord(body) && isBoardData(body.board);
 }
 
+const EXPORT_KINDS: readonly unknown[] = ['index', 'skill', 'manual'];
+
+function isExportFile(value: unknown): value is ExportFile {
+  return (
+    isRecord(value) &&
+    typeof value.path === 'string' &&
+    EXPORT_KINDS.includes(value.kind) &&
+    typeof value.title === 'string' &&
+    typeof value.text === 'string'
+  );
+}
+
+function isExportsResponse(body: unknown): body is ExportsResponse {
+  return (
+    isRecord(body) &&
+    typeof body.versionId === 'string' &&
+    typeof body.journeyId === 'string' &&
+    typeof body.number === 'number' &&
+    typeof body.journeySlug === 'string' &&
+    Array.isArray(body.files) &&
+    body.files.every(isExportFile)
+  );
+}
+
 interface HistoryBody {
   entries: LogEntry[];
 }
@@ -584,6 +618,10 @@ function investigationPath(id: Id, rest: string): string {
   return `/api/investigations/${encodeURIComponent(id)}/${rest}`;
 }
 
+function versionPath(id: Id, rest: string): string {
+  return `/api/versions/${encodeURIComponent(id)}/${rest}`;
+}
+
 /**
  * A decide body with only the keys its outcome has (decisions contract 3.2), because the server
  * refuses any other key. An optional field that is undefined is left out.
@@ -621,7 +659,7 @@ function decideBody(input: DecideInput): DecideInput {
  * A client that sends its requests with `fetchFn`, which defaults to the browser's `fetch`
  * (looked up on each call, so a replaced global is picked up).
  */
-export function createClient(fetchFn?: FetchLike): ApiClient {
+export function createClient(fetchFn?: FetchLike): ApiClient & ExportsApi {
   const doFetch: FetchLike = fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const post = <T>(
     path: string,
@@ -747,6 +785,8 @@ export function createClient(fetchFn?: FetchLike): ApiClient {
       post(journeyPath(journeyId, 'narrative/clear'), isClearNarrativeResponse, {}),
     fetchBoard: (journeyId) =>
       call(doFetch, journeyPath(journeyId, 'board'), { method: 'GET' }, isBoardResponse),
+    fetchExports: (versionId) =>
+      call(doFetch, versionPath(versionId, 'exports'), { method: 'GET' }, isExportsResponse),
   };
 }
 
@@ -947,4 +987,13 @@ export function clearNarrative(journeyId: Id): Promise<ApiResult<ClearNarrativeR
 /** `GET /api/journeys/:journeyId/board`: everything the journey's board page shows. */
 export function fetchBoard(journeyId: Id): Promise<ApiResult<BoardResponse>> {
   return defaultClient.fetchBoard(journeyId);
+}
+
+/**
+ * `GET /api/versions/:id/exports`: the files of one released version (an index, a SKILL.md for
+ * each stage and a delivery manual for each role), with the journey's slug and the version's
+ * number to name a download by.
+ */
+export function fetchExports(versionId: Id): Promise<ApiResult<ExportsResponse>> {
+  return defaultClient.fetchExports(versionId);
 }

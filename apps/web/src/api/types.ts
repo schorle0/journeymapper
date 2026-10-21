@@ -15,9 +15,9 @@ import type {
 } from '@journeymapper/model';
 
 // What the local server's HTTP API sends and what the client makes of it (contract 3.4, 3.5
-// and 6.4, MCP contract 5 and 8.1, branches contract 4 and 6.1, and decisions contract 3.2, 4 and
-// 6.1). The server's own copies of the response types live in apps/server; the web app can't
-// import them (they pull in Node), so the shapes are repeated here.
+// and 6.4, MCP contract 5 and 8.1, branches contract 4 and 6.1, decisions contract 3.2, 4 and 6.1,
+// and depth contract 4.2). The server's own copies of the response types live in apps/server; the
+// web app can't import them (they pull in Node), so the shapes are repeated here.
 
 /**
  * `GET /api/state`: the whole workspace, versions included, and the last log seq (0 when the log
@@ -256,4 +256,31 @@ export type ClearNarrativeResponse = Record<string, unknown>;
 /** `GET /api/journeys/:journeyId/board`: everything one journey's board page shows. */
 export interface BoardResponse {
   board: BoardData;
+}
+
+/**
+ * One file of a version's exports (depth contract 3): the index, a SKILL.md for each stage or a
+ * delivery manual for each role. `path` is relative to the version's folder, such as `README.md`
+ * or `skills/access-care/SKILL.md`; `title` is the file in words, such as `Access care (SKILL.md)`.
+ */
+export interface ExportFile {
+  path: string;
+  kind: 'index' | 'skill' | 'manual';
+  title: string;
+  /** The file's Markdown, as it is saved. */
+  text: string;
+}
+
+/**
+ * `GET /api/versions/:id/exports` (depth contract 4.2): the files of one released version, in the
+ * order the server makes them. `journeySlug` is the journey's name as the server slugs it, so a
+ * download is named without the exports package.
+ */
+export interface ExportsResponse {
+  versionId: Id;
+  journeyId: Id;
+  /** The version's number, such as 2. */
+  number: number;
+  journeySlug: string;
+  files: ExportFile[];
 }

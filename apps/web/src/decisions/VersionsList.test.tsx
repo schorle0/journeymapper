@@ -6,13 +6,19 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
+import { fetchExports } from '../api/client.js';
+import type { ApiResult, ExportsResponse } from '../api/types.js';
 import { formatDate } from '../format.js';
 import { SEED_NOW, seedWorkspace } from '../test/seed-state.js';
 import { VersionsList } from './VersionsList.js';
 import type { VersionsListProps } from './VersionsList.js';
 
 // The Versions tab (DECISION-CONTRACT 6.4) on the frailty demo: one version, then three with the
-// decisions that released them, Show changes, and Compare with its defaults and its checks.
+// decisions that released them, Show changes, Compare with its defaults and its checks, and each
+// version's Exports (DEPTH-CONTRACT 6.4) against a fake API.
+
+vi.mock('../api/client.js', () => ({ fetchExports: vi.fn() }));
+const fetchExportsMock = vi.mocked(fetchExports);
 
 const seeded = seedWorkspace(SEED_NOW);
 const FRAILTY = seedId('journey.frailty');
@@ -146,7 +152,12 @@ function setup(props: Partial<VersionsListProps> = {}) {
 }
 
 function items(): HTMLElement[] {
-  return within(screen.getByRole('list')).getAllByRole('listitem');
+  // The versions are the first list; an open Exports has a list of files inside its version.
+  const [versions] = screen.getAllByRole('list');
+  if (versions === undefined) throw new Error('Expected the list of versions.');
+  return within(versions)
+    .getAllByRole('listitem')
+    .filter((entry) => entry.parentElement === versions);
 }
 
 /** The list item of this version number. */
@@ -175,13 +186,53 @@ function optionNames(select: HTMLElement): (string | null)[] {
 }
 
 let consoleError: MockInstance<typeof console.error>;
+let savedNames: string[];
 beforeEach(() => {
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  fetchExportsMock.mockReset();
+  // Every version's files, as the server would name them: its own id and number.
+  fetchExportsMock.mockImplementation((id): Promise<ApiResult<ExportsResponse>> => {
+    const number = id === v1.id ? 1 : id === v2Id ? 2 : 3;
+    return Promise.resolve({
+      ok: true,
+      value: {
+        versionId: id,
+        journeyId: FRAILTY,
+        number,
+        journeySlug: 'frailty-pathway-end-to-end-demo',
+        files: [
+          {
+            path: 'README.md',
+            kind: 'index',
+            title: 'Index (README.md)',
+            text: `# Index ${number}`,
+          },
+          {
+            path: 'skills/access-care/SKILL.md',
+            kind: 'skill',
+            title: 'Access care (SKILL.md)',
+            text: `# Skill ${number}`,
+          },
+        ],
+      },
+    });
+  });
+  // jsdom has no object URLs and doesn't follow links, so both are replaced.
+  savedNames = [];
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:file' });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => undefined });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    savedNames.push(this.download);
+  });
 });
 afterEach(() => {
   cleanup();
   const errors = consoleError.mock.calls.map((call) => String(call[0]));
   vi.restoreAllMocks();
+  Reflect.deleteProperty(URL, 'createObjectURL');
+  Reflect.deleteProperty(URL, 'revokeObjectURL');
   expect(errors).toStrictEqual([]);
 });
 
@@ -428,5 +479,122 @@ describe('VersionsList: Compare with fewer versions', () => {
     const { user } = setup({ state: seeded });
     await user.selectOptions(toSelect(), 'Version 1');
     expect(compareButton()).toBeDisabled();
+  });
+});
+
+describe('VersionsList: Exports', () => {
+  function exportsButton(number: number): HTMLElement {
+    return within(item(number)).getByRole('button', { name: 'Exports' });
+  }
+
+  it('is on every version, the first and the only one included, each closed to begin with', () => {
+    setup();
+    for (const number of [1, 2, 3]) {
+      expect(within(item(number)).getAllByRole('button', { name: 'Exports' })).toHaveLength(1);
+      expect(exportsButton(number)).toHaveAttribute('aria-expanded', 'false');
+      expect(exportsButton(number)).toHaveAccessibleDescription(`Version ${number}`);
+    }
+    expect(screen.getAllByRole('button', { name: 'Exports' })).toHaveLength(3);
+  });
+
+  it('is on the only version too', () => {
+    setup({ state: seeded });
+    expect(screen.getAllByRole('button', { name: 'Exports' })).toHaveLength(1);
+  });
+
+  it('is not there without a journey or without versions', () => {
+    const { unmount } = setup({ journeyId: null });
+    expect(screen.queryByRole('button', { name: 'Exports' })).not.toBeInTheDocument();
+    unmount();
+    setup({ state: { ...seeded, versions: {} } });
+    expect(screen.queryByRole('button', { name: 'Exports' })).not.toBeInTheDocument();
+  });
+
+  it('asks for nothing until one is opened', async () => {
+    const { user } = setup();
+    expect(fetchExportsMock).not.toHaveBeenCalled();
+
+    await user.click(within(item(3)).getByRole('button', { name: 'Show changes' }));
+    expect(fetchExportsMock).not.toHaveBeenCalled();
+  });
+
+  it('comes after the decision and Show changes in each version, in the tab order', () => {
+    setup();
+    expect(
+      within(item(2))
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toStrictEqual(['Merged: Move the pharmacy call', 'Show changes', 'Exports']);
+    expect(
+      within(item(1))
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toStrictEqual(['Exports']);
+  });
+
+  it('opens one version’s files and asks for that version’s only', async () => {
+    const { user } = setup();
+
+    await user.click(exportsButton(2));
+
+    expect(fetchExportsMock).toHaveBeenCalledExactlyOnceWith(v2Id);
+    expect(exportsButton(2)).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      await within(item(2)).findByRole('button', { name: 'Download Index (README.md)' }),
+    ).toBeInTheDocument();
+    expect(exportsButton(3)).toHaveAttribute('aria-expanded', 'false');
+    expect(exportsButton(1)).toHaveAttribute('aria-expanded', 'false');
+    expect(within(item(3)).queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
+    expect(within(item(1)).queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps one version open while another is opened, each with its own files', async () => {
+    const { user } = setup();
+
+    await user.click(exportsButton(3));
+    await user.click(exportsButton(2));
+
+    expect(fetchExportsMock.mock.calls).toStrictEqual([[v3Id], [v2Id]]);
+    expect(
+      await within(item(3)).findByRole('button', { name: 'Download Access care (SKILL.md)' }),
+    ).toBeInTheDocument();
+    expect(
+      await within(item(2)).findByRole('button', { name: 'Download Access care (SKILL.md)' }),
+    ).toBeInTheDocument();
+
+    // Closing one leaves the other, and opening it again asks for nothing more.
+    await user.click(exportsButton(3));
+    expect(within(item(3)).queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
+    expect(within(item(2)).getAllByRole('button', { name: /Download/ })).toHaveLength(2);
+    await user.click(exportsButton(3));
+    expect(within(item(3)).getAllByRole('button', { name: /Download/ })).toHaveLength(2);
+    expect(fetchExportsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves a version’s file under that version’s number', async () => {
+    const { user } = setup();
+    await user.click(exportsButton(3));
+    await user.click(
+      await within(item(3)).findByRole('button', { name: 'Download Access care (SKILL.md)' }),
+    );
+    await user.click(exportsButton(1));
+    await user.click(
+      await within(item(1)).findByRole('button', { name: 'Download Index (README.md)' }),
+    );
+
+    expect(savedNames).toStrictEqual([
+      'frailty-pathway-end-to-end-demo-version-3-skills-access-care-SKILL.md',
+      'frailty-pathway-end-to-end-demo-version-1-README.md',
+    ]);
+  });
+
+  it('keeps Show changes and the decision working beside it', async () => {
+    const { spies, user } = setup();
+    await user.click(exportsButton(3));
+    await user.click(within(item(3)).getByRole('button', { name: 'Show changes' }));
+    await user.click(within(item(3)).getByRole('button', { name: /Merged/ }));
+
+    expect(spies.onCompare).toHaveBeenCalledExactlyOnceWith(v2Id, v3Id);
+    expect(spies.onOpenDecision).toHaveBeenCalledExactlyOnceWith(decision3.id);
   });
 });

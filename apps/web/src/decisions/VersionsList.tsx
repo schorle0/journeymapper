@@ -19,6 +19,7 @@ import {
   SHOW_CHANGES_LABEL,
   versionText,
 } from './panel-words.js';
+import { VersionExports } from './VersionExports.js';
 import './DecisionsPanel.css';
 
 export interface VersionsListProps {
@@ -34,7 +35,10 @@ export interface VersionsListProps {
   onCompare: (fromVersionId: Id, to: Id) => void;
 }
 
-/** One version: its number, date and note, the decision that released it, and Show changes. */
+/**
+ * One version: its number, date and note, the decision that released it, Show changes, and its
+ * Exports.
+ */
 function VersionItem({
   version,
   previous,
@@ -93,6 +97,7 @@ function VersionItem({
           </Button>
         </div>
       )}
+      <VersionExports versionId={version.id} describedBy={titleId} />
     </li>
   );
 }
@@ -173,9 +178,10 @@ function CompareForm({
 
 /**
  * The Versions tab (DECISION-CONTRACT 6.4): the journey's versions, newest first, each with the
- * decision that released it (version 1 has none) and Show changes, which compares it with the one
- * before; and below them Compare, for any two versions or a version and the draft. It fetches
- * nothing; everything arrives through its props.
+ * decision that released it (version 1 has none), Show changes, which compares it with the one
+ * before, and Exports (DEPTH-CONTRACT 6.4); and below them Compare, for any two versions or a
+ * version and the draft. Everything arrives through its props, except a version's export files,
+ * which Exports fetches itself the first time a person opens it.
  */
 export function VersionsList({
   state,

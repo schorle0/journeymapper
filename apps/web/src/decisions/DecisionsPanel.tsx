@@ -212,7 +212,8 @@ function DecidedItem({
  * with a form to propose releasing the focus journey's draft when it has unreleased changes;
  * `Decided` lists the decisions, newest first; `Versions` lists the focus journey's versions and
  * compares them; `Investigations` lists every investigation. Every item is a button, or has
- * buttons, that the shell wires. It fetches nothing; everything arrives through its props.
+ * buttons, that the shell wires. Everything arrives through its props, except each version's
+ * exports, which `VersionExports` fetches when they are first opened (DEPTH-CONTRACT 6.4).
  *
  * The tabs follow the ARIA tabs pattern: one tab stop, arrow keys, Home and End move and select.
  * All four tab panels are always there, the hidden ones with `hidden`, so each tab's

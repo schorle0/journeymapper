@@ -1,0 +1,93 @@
+/* The exports under a version (DEPTH-CONTRACT 6.4): a disclosure button, and under it the files,
+   each with its title and a Download button. It sits inside a version's card in the Versions tab
+   (DecisionsPanel.css), so it takes that card's width. Colours, spacing and type are tokens only;
+   nothing moves, so there is nothing for prefers-reduced-motion to turn off. The base styles give
+   everything focusable a visible ring. Text here has at least 4.5:1 contrast. */
+.jm-version-exports {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  align-self: stretch;
+}
+
+/* The same look as the button that opens the decision above it: at least 44 px tall, with the
+   surface's border so it reads as something to press. The chevron is drawn, not typed, so it
+   doesn't depend on a font having it; aria-expanded says the same in words. */
+.jm-version-exports__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border-strong);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-version-exports__toggle:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-version-exports__toggle::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  transform: rotate(-45deg);
+}
+
+.jm-version-exports__toggle[aria-expanded='true']::before {
+  transform: rotate(45deg);
+}
+
+.jm-version-exports__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-version-exports__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A file: its title, wrapping where it has to, and its button at the end of the row. */
+.jm-version-exports__file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+  padding: var(--jm-space-1) 0;
+  border-bottom: 1px solid var(--jm-color-border);
+}
+
+.jm-version-exports__file:last-child {
+  border-bottom: 0;
+}
+
+.jm-version-exports__title {
+  min-width: 0;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-version-exports__file > button {
+  flex: none;
+}
+
+.jm-version-exports__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}

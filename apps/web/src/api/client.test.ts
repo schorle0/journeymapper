@@ -29,6 +29,7 @@ import {
   fetchBoard,
   fetchBranches,
   fetchDecision,
+  fetchExports,
   fetchFlow,
   fetchGaps,
   fetchHistory,
@@ -49,7 +50,13 @@ import {
   undoBranch,
 } from './client';
 import type { FetchLike } from './client';
-import type { ApiResult, DecideInput, InvestigationInput } from './types';
+import type {
+  ApiResult,
+  DecideInput,
+  ExportFile,
+  ExportsResponse,
+  InvestigationInput,
+} from './types';
 
 // A fake `fetch` answers each test's request, and the test reads back what was sent.
 
@@ -226,6 +233,28 @@ const FLOW = {
   investigations: [INVESTIGATION],
   narratives: [NARRATIVE],
   gapLabels: [GAP_LABEL],
+};
+const EXPORT_FILES: ExportFile[] = [
+  { path: 'README.md', kind: 'index', title: 'Index (README.md)', text: '# Index\n' },
+  {
+    path: 'skills/frailty-access-care/SKILL.md',
+    kind: 'skill',
+    title: 'Access care (SKILL.md)',
+    text: '---\nname: frailty-access-care\n---\n',
+  },
+  {
+    path: 'manuals/community-nurse.md',
+    kind: 'manual',
+    title: 'Delivery manual: Community nurse',
+    text: '# Delivery manual: Community nurse\n',
+  },
+];
+const EXPORTS: ExportsResponse = {
+  versionId: '01VERSION2',
+  journeyId: JOURNEY,
+  number: 2,
+  journeySlug: 'frailty-pathway',
+  files: EXPORT_FILES,
 };
 const BOARD_METRIC: BoardMetric = {
   metricId: '01METRIC',
@@ -2266,6 +2295,78 @@ describe('fetchBoard', () => {
   });
 });
 
+describe('fetchExports', () => {
+  it('gets the version’s exports and returns them whole, files in the server’s order', async () => {
+    const fake = answering(jsonResponse(EXPORTS));
+
+    const result = await createClient(fake).fetchExports('01VERSION2');
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/versions/01VERSION2/exports');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(result).toStrictEqual({ ok: true, value: EXPORTS });
+  });
+
+  it('accepts a version with no files', async () => {
+    const empty = { ...EXPORTS, files: [] };
+
+    const result = await createClient(answering(jsonResponse(empty))).fetchExports('V');
+
+    expect(result).toStrictEqual({ ok: true, value: empty });
+  });
+
+  it('encodes the id in the path', async () => {
+    const fake = answering(jsonResponse(EXPORTS));
+
+    await createClient(fake).fetchExports('a/b c');
+
+    expect(sentRequest(fake).url).toBe('/api/versions/a%2Fb%20c/exports');
+  });
+
+  it('passes a 404 through in the server’s words', async () => {
+    const error = { code: 'NOT_FOUND', message: 'There is no version with the id V.' };
+
+    const result = await createClient(answering(jsonResponse({ error }, 404))).fetchExports('V');
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 404, ...error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not a version’s exports', async () => {
+    const [index] = EXPORT_FILES;
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      { files: EXPORT_FILES },
+      { ...EXPORTS, versionId: 7 },
+      { ...EXPORTS, versionId: undefined },
+      { ...EXPORTS, journeyId: null },
+      { ...EXPORTS, number: '2' },
+      { ...EXPORTS, journeySlug: undefined },
+      { ...EXPORTS, files: undefined },
+      { ...EXPORTS, files: null },
+      { ...EXPORTS, files: 'README.md' },
+      { ...EXPORTS, files: [null] },
+      { ...EXPORTS, files: [...EXPORT_FILES, 'README.md'] },
+      { ...EXPORTS, files: [{ ...index, path: 7 }] },
+      { ...EXPORTS, files: [{ ...index, path: undefined }] },
+      { ...EXPORTS, files: [{ ...index, kind: 'readme' }] },
+      { ...EXPORTS, files: [{ ...index, kind: undefined }] },
+      { ...EXPORTS, files: [{ ...index, title: 7 }] },
+      { ...EXPORTS, files: [{ ...index, title: undefined }] },
+      { ...EXPORTS, files: [{ ...index, text: 7 }] },
+      { ...EXPORTS, files: [{ ...index, text: undefined }] },
+    ];
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).fetchExports('V')).toStrictEqual(
+        unreadable(),
+      );
+    }
+  });
+});
+
 describe('a server error', () => {
   it('passes its status, code, message and index through in the server’s own words', async () => {
     const fake = answering(
@@ -2477,6 +2578,7 @@ describe('a server error', () => {
     expect(await makeClient().setInvestigationStatus('I', 'closed')).toStrictEqual(expected);
     expect(await makeClient().clearNarrative(JOURNEY)).toStrictEqual(expected);
     expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(expected);
+    expect(await makeClient().fetchExports('V')).toStrictEqual(expected);
   });
 
   it('passes the issues of a proposal through as the server sent them, from the calls that file and edit one', async () => {
@@ -2551,6 +2653,7 @@ describe('no response at all', () => {
     expect(await client.setInvestigationStatus('I', 'open')).toStrictEqual(NETWORK_FAILURE);
     expect(await client.clearNarrative(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchBoard(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchExports('V')).toStrictEqual(NETWORK_FAILURE);
   });
 
   it('is NETWORK when fetch throws before it returns a promise', async () => {
@@ -2610,6 +2713,7 @@ describe('no response at all', () => {
     expect(await makeClient().setInvestigationStatus('I', 'open')).toStrictEqual(unreachable);
     expect(await makeClient().clearNarrative(JOURNEY)).toStrictEqual(unreachable);
     expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(unreachable);
+    expect(await makeClient().fetchExports('V')).toStrictEqual(unreachable);
   });
 
   it('is NETWORK when the connection drops while the body is read', async () => {
@@ -2883,6 +2987,42 @@ describe('the default client', () => {
       { url: `/api/journeys/${JOURNEY}/narrative/clear`, method: 'POST', body: {} },
       { url: `/api/journeys/${JOURNEY}/board`, method: 'GET', body: undefined },
     ]);
+  });
+
+  it('exports fetchExports, which asks for the version’s exports', async () => {
+    const fake = answering(jsonResponse(EXPORTS));
+    vi.stubGlobal('fetch', fake);
+
+    const result = await fetchExports('01VERSION2');
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/versions/01VERSION2/exports');
+    expect(init.method).toBe('GET');
+    expect(result).toStrictEqual({ ok: true, value: EXPORTS });
+  });
+
+  it('keeps fetchExports on its own origin whatever the id holds', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchLike>().mockImplementation((url) => {
+        urls.push(url);
+        return Promise.resolve(jsonResponse(null, 500));
+      }),
+    );
+
+    await fetchExports('http://evil.example/x');
+    await fetchExports('//evil.example');
+    await fetchExports('../../state');
+
+    expect(urls).toHaveLength(3);
+    for (const url of urls) {
+      expect(url.startsWith('/api/versions/')).toBe(true);
+      expect(new URL(url, 'http://app.test').origin).toBe('http://app.test');
+    }
+    expect(new URL(urls[2] ?? '', 'http://app.test').pathname).toBe(
+      '/api/versions/..%2F..%2Fstate/exports',
+    );
   });
 
   it('keeps the decision calls on its own origin whatever the id or query holds', async () => {
@@ -3194,6 +3334,15 @@ describe('never throwing', () => {
           fc.record({ board: fc.jsonValue() }).map((body) => JSON.stringify(body)),
           fc
             .record({
+              versionId: fc.jsonValue(),
+              journeyId: fc.jsonValue(),
+              number: fc.jsonValue(),
+              journeySlug: fc.jsonValue(),
+              files: fc.array(fc.jsonValue(), { maxLength: 3 }),
+            })
+            .map((body) => JSON.stringify(body)),
+          fc
+            .record({
               error: fc.record({
                 code: fc.string(),
                 message: fc.string(),
@@ -3216,6 +3365,7 @@ describe('never throwing', () => {
             await makeClient().setInvestigationStatus('I', 'closed'),
             await makeClient().clearNarrative(JOURNEY),
             await makeClient().fetchBoard(JOURNEY),
+            await makeClient().fetchExports('V'),
           ];
 
           for (const result of results) {
