@@ -1,0 +1,23 @@
+{
+  "name": "@journeymapper/exports",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@journeymapper/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@journeymapper/model": "workspace:*"
+  },
+  "devDependencies": {
+    "@journeymapper/seed": "workspace:*"
+  }
+}

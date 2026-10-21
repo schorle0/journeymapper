@@ -1,0 +1,240 @@
+import { applyToWorkspace, emptyWorkspace, LOCAL_USER } from '@journeymapper/model';
+import type {
+  AgentBinding,
+  AnyCommand,
+  Command,
+  DetailPage,
+  ElementType,
+  Id,
+  JourneyRecords,
+  JourneySnapshot,
+  LaneKind,
+  Link,
+  Version,
+  WorkspaceState,
+} from '@journeymapper/model';
+import {
+  emptyJourneySnapshot,
+  fixedFreshness,
+  fixtureId,
+  mustApplyAll,
+} from '@journeymapper/model/testing';
+import { buildFrailtySeed, createSeedContext } from '@journeymapper/seed';
+
+// Fixtures for the tests: the frailty demo as the server would hold it, and small versions built
+// from a snapshot. Tests only, so it imports the seed, a dev dependency; the build leaves it out.
+
+/** The time the demo is built and released at, so every test sees the same dates. */
+export const SEED_NOW = '2026-10-17T12:00:00.000Z';
+
+/** The frailty seed with version 1 of both of its journeys released, the way `loadSeed` does it. */
+export function seedState(now: string = SEED_NOW): {
+  state: WorkspaceState;
+  frailty: Version;
+  medicines: Version;
+} {
+  const plan = buildFrailtySeed(createSeedContext(now));
+  let state = emptyWorkspace();
+  const step = (journeyId: Id | null, command: AnyCommand, where: string): void => {
+    const result = applyToWorkspace(state, journeyId, [command], LOCAL_USER);
+    if (!result.ok) {
+      throw new Error(`${where}: ${result.error.message}`);
+    }
+    state = result.state;
+  };
+
+  step(null, { type: 'createService', service: plan.service }, 'creating the service');
+  for (const { key, journey } of plan.journeys) {
+    step(null, { type: 'createJourney', journey }, `creating the journey "${key}"`);
+  }
+  for (const { key, journey, records, commands } of plan.journeys) {
+    for (const command of [...records, ...commands]) {
+      step(journey.id, command, `running "${command.type}" in the journey "${key}"`);
+    }
+  }
+  const versionIds: Record<string, Id> = {};
+  for (const { journeyKey, id, note } of plan.versions) {
+    const journey = plan.journeys.find((entry) => entry.key === journeyKey)?.journey;
+    if (journey === undefined) {
+      throw new Error(`The seed releases a version of the unknown journey "${journeyKey}".`);
+    }
+    step(
+      null,
+      {
+        type: 'releaseVersion',
+        version: { id, journeyId: journey.id, number: 1, note, releasedAt: now },
+      },
+      `releasing version 1 of "${journeyKey}"`,
+    );
+    versionIds[journeyKey] = id;
+  }
+  const versionOfJourney = (key: string): Version => {
+    const id = versionIds[key];
+    const version = id === undefined ? undefined : state.versions[id];
+    if (version === undefined) {
+      throw new Error(`The seed has no version 1 for the journey "${key}".`);
+    }
+    return version;
+  };
+  return { state, frailty: versionOfJourney('frailty'), medicines: versionOfJourney('medicines') };
+}
+
+/** A released version of a snapshot, with the number, date and note a test names. */
+export function versionOf(
+  snapshot: JourneySnapshot,
+  details: { number?: number; releasedAt?: string; note?: string } = {},
+): Version {
+  return {
+    id: snapshot.journey.id,
+    journeyId: snapshot.journey.id,
+    number: details.number ?? 1,
+    snapshot,
+    note: details.note ?? '',
+    releasedAt: details.releasedAt ?? SEED_NOW,
+  };
+}
+
+/** A workspace holding just these versions, as far as an export needs one. */
+export function stateOf(...versions: Version[]): WorkspaceState {
+  return {
+    ...emptyWorkspace(),
+    versions: Object.fromEntries(versions.map((version) => [version.id, version])),
+  };
+}
+
+/** No evidence and no metrics. */
+export const NO_RECORDS: JourneyRecords = { evidence: {}, metrics: {} };
+
+// --- Small journeys ----------------------------------------------------------------------------
+
+/** A step of a small journey. `n` names it in links and limits: its id is `stepId(n)`. */
+export interface StepSpec {
+  n: number;
+  /** The stage's place in `JourneySpec.stages`. */
+  stage: number;
+  /** The lane's place in the journey's lanes (person, frontstage, agent); the frontstage lane if left out. */
+  lane?: 0 | 1 | 2;
+  title: string;
+  type?: ElementType;
+  description?: string;
+  owner?: string;
+  agent?: AgentBinding;
+}
+
+/** A detail page of a small journey, on the step `step`. */
+export interface PageSpec {
+  n: number;
+  step: number;
+  kind?: DetailPage['kind'];
+  title: string;
+  body?: string;
+  audience?: string[];
+  refs?: DetailPage['refs'];
+}
+
+export interface JourneySpec {
+  stages: { name: string; intended?: string }[];
+  steps: StepSpec[];
+  /** Links between steps, by their `n`. */
+  links?: [kind: Link['kind'], from: number, to: number][];
+  pages?: PageSpec[];
+  /** Hard limits: what they say, and the ids of the stages or steps they apply to. */
+  limits?: { text: string; appliesTo: Id[] }[];
+}
+
+/** The id of the stage at a place in `JourneySpec.stages`. */
+export const stageId = (index: number): Id => fixtureId(10 + index);
+/** The id of the step with the number `n`. */
+export const stepId = (n: number): Id => fixtureId(100 + n);
+
+const LANES: { kind: LaneKind; name: string }[] = [
+  { kind: 'person', name: 'Person' },
+  { kind: 'frontstage', name: 'Ward' },
+  { kind: 'agent', name: 'Agents' },
+];
+
+/**
+ * A small journey called "Hospital discharge" (the model's fixture journey), built by applying commands so it satisfies the model's
+ * invariants: the stages and the three lanes, each step in its cell in the order given, then the
+ * links, the pages and the hard limits.
+ */
+export function journeyOf(spec: JourneySpec): JourneySnapshot {
+  const slots = new Map<string, number>();
+  const commands: Command[] = [
+    ...spec.stages.map((stage, order): Command => ({
+      type: 'addStage',
+      stage: {
+        id: stageId(order),
+        name: stage.name,
+        intendedOutcome: stage.intended ?? '',
+        order,
+      },
+    })),
+    ...LANES.map((lane, order): Command => ({
+      type: 'addLane',
+      lane: { id: fixtureId(20 + order), kind: lane.kind, name: lane.name, order },
+    })),
+    ...spec.steps.flatMap((step): Command[] => {
+      const lane = step.lane ?? 1;
+      const cell = `${step.stage}/${lane}`;
+      const slot = slots.get(cell) ?? 0;
+      slots.set(cell, slot + 1);
+      const isAgentTask = step.type === 'agentTask';
+      return [
+        {
+          type: 'addElement',
+          element: {
+            id: stepId(step.n),
+            stageId: stageId(step.stage),
+            laneId: fixtureId(20 + lane),
+            slot,
+            type: step.type ?? 'action',
+            title: step.title,
+            ...(step.description === undefined ? {} : { description: step.description }),
+            ...(step.owner === undefined ? {} : { ownerRole: step.owner }),
+            freshness: fixedFreshness,
+            ...(isAgentTask && step.agent !== undefined ? { agent: step.agent } : {}),
+          },
+        },
+        ...(!isAgentTask && step.agent !== undefined
+          ? [{ type: 'bindAgent', elementId: stepId(step.n), binding: step.agent } as const]
+          : []),
+      ];
+    }),
+    ...(spec.links ?? []).map(([kind, from, to], index): Command => ({
+      type: 'linkElements',
+      link: { id: fixtureId(200 + index), from: stepId(from), to: stepId(to), kind },
+    })),
+    ...(spec.pages ?? []).map((page): Command => ({
+      type: 'addDetailPage',
+      page: {
+        id: fixtureId(300 + page.n),
+        elementId: stepId(page.step),
+        kind: page.kind ?? 'note',
+        title: page.title,
+        body: page.body ?? '',
+        audienceRoles: page.audience ?? [],
+        refs: page.refs ?? [],
+        freshness: fixedFreshness,
+      },
+    })),
+    ...(spec.limits === undefined
+      ? []
+      : [
+          {
+            type: 'setPurpose',
+            purpose: {
+              id: fixtureId(500),
+              identity: 'Identity',
+              intent: 'Intent',
+              operations: 'Operations',
+            },
+          } as const,
+          ...spec.limits.map((limit, index): Command => ({
+            type: 'addHardLimit',
+            hardLimit: { id: fixtureId(400 + index), ...limit },
+          })),
+        ]),
+  ];
+  return mustApplyAll(emptyJourneySnapshot, commands);
+}

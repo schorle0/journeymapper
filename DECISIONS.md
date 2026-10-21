@@ -352,3 +352,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B75. Keyboard moves between levels 3 and 4 fit
 
 21 Oct 2026. Opening a step's detail with the keyboard or the Open detail button (`zoomInto` from 3 to 4) fits level 4 as `goTo` does, and leaving it with Esc (`zoomOut` from 4 to 3) fits level 3 as `goTo` does. A frame with two pages is 1,248 px tall, so keeping its centre where the card's centre was would put the header off screen, and after panning down to the child journey, keeping the frame's centre would put the card off screen on the way back. This is the journey row's exception (APP-CONTRACT 7.4) applied both ways. Pointer zooms keep the anchor rule (B72).
+
+### B76. SKILL.md files load in a strict skill loader
+
+21 Oct 2026. The contract's description sentence holds `): `, which a strict YAML parser reads as a mapping, and a stage or journey name could hold `: ` or ` #` too. So `description` is written as a single-quoted YAML scalar with every `'` doubled, which any name survives. The Agent Skills format also wants a skill's `name` to match its folder, so each file is `skills/<name>/SKILL.md` (`<journey slug>-<stage slug>`), not `skills/<stage slug>/SKILL.md`, and names are made unique within an export. A folder can then be copied as it is into a skills directory, and skills from two journeys never collide there.
