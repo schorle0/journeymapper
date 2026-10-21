@@ -48,6 +48,7 @@ import type {
   WorkspaceState,
 } from '@journeymapper/model';
 
+import type { Backup, BackupRow, JsonValue } from './backup.js';
 import {
   failure,
   formatIssues,
@@ -57,6 +58,7 @@ import {
   parseActor,
   parseRow,
   parseStamp,
+  parseTime,
   revOf,
   shown,
   text,
@@ -88,7 +90,8 @@ import type {
   ProposalFilter,
   ProposalPatch,
 } from './flow.js';
-import { migrate } from './schema.js';
+import { BACKUP_FORMAT, BACKUP_FORMAT_VERSION, migrate, SCHEMA_VERSION, TABLES } from './schema.js';
+import type { TableName } from './schema.js';
 
 // The local store (contract section 10): one SQLite file holding the append-only command log
 // and the current state. Every write is one transaction through the model's pure functions.
@@ -112,6 +115,9 @@ import { migrate } from './schema.js';
 // counter (B56). The operations live in flow.ts; each runs here in one transaction. Only a merge
 // writes the log: the proposal's commands and the next version's release, both recorded with the
 // decision as their source (D32, B58).
+//
+// From M6 (PACKAGING-CONTRACT section 3) it writes a JSON backup of every row of every table, in
+// one read transaction (B78). Restoring one into a new file is in backup.ts.
 
 export type { StoreResult, WriteResult } from './common.js';
 
@@ -400,6 +406,48 @@ function discardFromRow(row: Row): DiscardedBranch {
   const id = text(row, 'id', 'A branch_discards row');
   const where = `The branch_discards row ${id}`;
   return { rev: revOf(row, where), id, journeyId: text(row, 'journey_id', where) };
+}
+
+/** Every `meta` row as the backup holds it, by key (PACKAGING-CONTRACT 3.1). */
+function metaRows(db: DatabaseSync): Backup['tables']['meta'] {
+  return db
+    .prepare('SELECT key, value FROM meta ORDER BY key')
+    .all()
+    .map((row) => {
+      const key = text(row, 'key', 'A meta row');
+      return { key, value: text(row, 'value', `The meta row ${key}`) };
+    });
+}
+
+/**
+ * Every row of a table as the backup holds it (PACKAGING-CONTRACT 3.1): each column by name, the
+ * JSON text in it parsed, NULL as null, in primary key order. Throws a plain error naming the row
+ * when a JSON column doesn't hold JSON text, or a column holds neither text nor a number.
+ */
+function backupRows(db: DatabaseSync, name: TableName): BackupRow[] {
+  const table = TABLES.find((each) => each.name === name);
+  if (table === undefined) {
+    throw new Error(`The backup has no table ${name}.`);
+  }
+  return db
+    .prepare(`SELECT * FROM ${table.name} ORDER BY ${table.key}`)
+    .all()
+    .map((row) => {
+      const where = `The ${table.name} row ${String(row[table.key])}`;
+      const copy: BackupRow = {};
+      for (const [column, value] of Object.entries(row)) {
+        if (value !== null && own(table.json, column) !== undefined) {
+          copy[column] = json(row, column, where) as JsonValue;
+        } else if (value === null || typeof value === 'string' || typeof value === 'number') {
+          copy[column] = value;
+        } else {
+          throw new Error(
+            `${where} is corrupt: the column ${column} holds neither text nor a number.`,
+          );
+        }
+      }
+      return copy;
+    });
 }
 
 /** Newest first: by `createdAt`, then by id, both descending (contract 4.2). */
@@ -1352,6 +1400,51 @@ export class BlueprintStore {
   /** Replays the whole log from an empty workspace. Reads only the log, never the state tables. */
   rebuild(): WorkspaceState {
     return replayLog(this.readLog());
+  }
+
+  // --- The backup (PACKAGING-CONTRACT 3.2) -----------------------------------------------------
+
+  /**
+   * Every row of every table as the JSON backup holds them, stamped `at` (PACKAGING-CONTRACT
+   * 3.1): tables in the contract's order, rows in primary key order, JSON text parsed. Reads
+   * inside one transaction, so a write from another connection can't land halfway through.
+   * Throws a plain error for a time that isn't an ISO 8601 datetime in UTC, or a corrupt row.
+   */
+  exportBackup(at: string): Backup {
+    const stamp = parseTime(at);
+    if (!stamp.ok) {
+      throw new Error(stamp.error.message);
+    }
+    this.#db.exec('BEGIN');
+    try {
+      const read = (name: TableName): BackupRow[] => backupRows(this.#db, name);
+      const tables: Backup['tables'] = {
+        meta: metaRows(this.#db),
+        command_log: read('command_log'),
+        services: read('services'),
+        journeys: read('journeys'),
+        suggestions: read('suggestions'),
+        versions: read('versions'),
+        branches: read('branches'),
+        branch_discards: read('branch_discards'),
+        proposals: read('proposals'),
+        decisions: read('decisions'),
+        investigations: read('investigations'),
+        board_narratives: read('board_narratives'),
+        gap_labels: read('gap_labels'),
+      };
+      this.#db.exec('COMMIT');
+      return {
+        format: BACKUP_FORMAT,
+        formatVersion: BACKUP_FORMAT_VERSION,
+        schemaVersion: SCHEMA_VERSION,
+        exportedAt: stamp.value,
+        tables,
+      };
+    } catch (error) {
+      this.#rollback();
+      throw error;
+    }
   }
 
   // --- Internals -------------------------------------------------------------------------------

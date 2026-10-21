@@ -6,10 +6,66 @@ import type { DatabaseSync } from 'node:sqlite';
 // from opening. Version 2 (MCP contract 4.1) adds the suggestions table and the log's `source`.
 // Version 3 (BRANCH-CONTRACT 3.1) adds released versions, branches, and the discarded branches'
 // ids and revs. Version 4 (DECISION-CONTRACT 3.1) adds the decision flow: proposals, decisions,
-// investigations, board summaries and gap labels.
+// investigations, board summaries and gap labels. The JSON backup (PACKAGING-CONTRACT 3) lists
+// the tables in the order of TABLES, and restoring one creates the schema at its version.
 
 /** The schema version this code reads and writes. */
 export const SCHEMA_VERSION = 4;
+
+/** The JSON backup's format and the version of that format (PACKAGING-CONTRACT 3.1). */
+export const BACKUP_FORMAT = 'journeymapper-backup';
+export const BACKUP_FORMAT_VERSION = 1;
+
+/** A table of the store, by the name SQLite knows it by. */
+export type TableName =
+  | 'meta'
+  | 'command_log'
+  | 'services'
+  | 'journeys'
+  | 'suggestions'
+  | 'versions'
+  | 'branches'
+  | 'branch_discards'
+  | 'proposals'
+  | 'decisions'
+  | 'investigations'
+  | 'board_narratives'
+  | 'gap_labels';
+
+/** What a column that holds JSON text holds once it's parsed. */
+export type JsonKind = 'object' | 'array';
+
+/**
+ * A table as the JSON backup reads and writes it: its primary key, whose order the rows are in,
+ * and each column that holds JSON text with what that JSON is. The columns themselves, their
+ * types and the version that added each come from the migrations below.
+ */
+export interface TableSpec {
+  name: TableName;
+  key: string;
+  json: Readonly<Record<string, JsonKind>>;
+}
+
+/** Every table, in the order the backup lists them (PACKAGING-CONTRACT 3.1). */
+export const TABLES: readonly TableSpec[] = [
+  { name: 'meta', key: 'key', json: {} },
+  {
+    name: 'command_log',
+    key: 'seq',
+    json: { actor: 'object', commands: 'array', inverse: 'array', source: 'object' },
+  },
+  { name: 'services', key: 'id', json: { data: 'object' } },
+  { name: 'journeys', key: 'id', json: { draft: 'object', records: 'object' } },
+  { name: 'suggestions', key: 'id', json: { data: 'object' } },
+  { name: 'versions', key: 'id', json: { data: 'object' } },
+  { name: 'branches', key: 'id', json: { data: 'object' } },
+  { name: 'branch_discards', key: 'id', json: {} },
+  { name: 'proposals', key: 'id', json: { data: 'object' } },
+  { name: 'decisions', key: 'id', json: { data: 'object' } },
+  { name: 'investigations', key: 'id', json: { data: 'object' } },
+  { name: 'board_narratives', key: 'journey_id', json: { data: 'object' } },
+  { name: 'gap_labels', key: 'gap_id', json: { data: 'object' } },
+];
 
 /**
  * `MIGRATIONS[v]` takes a database from version `v` to `v + 1`. Version 0 is an empty database.
@@ -146,6 +202,23 @@ export function readSchemaVersion(db: DatabaseSync): number {
       `but this version of journeymapper knows versions 1 to ${SCHEMA_VERSION}. ` +
       'Open it with the version of journeymapper that wrote it.',
   );
+}
+
+/**
+ * Creates the tables of schema `version` in an empty database, exactly as migrating up to that
+ * version does, but records no version: restoring a backup inserts its own `meta` rows, which
+ * hold it (PACKAGING-CONTRACT 3.2). Runs inside the caller's transaction, if there is one.
+ */
+export function createSchema(db: DatabaseSync, version: number): void {
+  if (!Number.isInteger(version) || version < 1 || version > SCHEMA_VERSION) {
+    throw new Error(
+      `There is no schema version ${version}: this version of journeymapper knows versions 1 ` +
+        `to ${SCHEMA_VERSION}.`,
+    );
+  }
+  for (const step of MIGRATIONS.slice(0, version)) {
+    db.exec(step);
+  }
 }
 
 /**
