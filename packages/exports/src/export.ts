@@ -3,7 +3,7 @@ import type { CommandError, Id, WorkspaceState } from '@journeymapper/model';
 
 import { deliveryManual, manualRoles } from './manual.js';
 import { orderedStages } from './order.js';
-import { stageSkill } from './skill.js';
+import { MAX_NAME_LENGTH, skillName, stageSkill } from './skill.js';
 import { uniqueSlugs } from './slug.js';
 import { formatReleased, oneLine } from './text.js';
 import type { ExportFile } from './types.js';
@@ -49,9 +49,11 @@ function indexFile(
 }
 
 /**
- * The files of one released version, in this order: `README.md`, then `skills/<stage slug>/SKILL.md`
- * for each stage in journey order, then `manuals/<role slug>.md` for each of `manualRoles`.
- * Two stages or two roles with the same slug get `-2`, `-3` and so on, in that order.
+ * The files of one released version, in this order: `README.md`, then `skills/<name>/SKILL.md`
+ * for each stage in journey order (the name is the journey's slug and the stage's), then
+ * `manuals/<role slug>.md` for each of `manualRoles`. Two stages with the same name, or two roles
+ * with the same slug, get `-2`, `-3` and so on, in that order. A skill's name stays within 64
+ * characters, suffix included, and is the folder as well as the `name:` line.
  *
  * The files are the version's own: the journey's name is the one in the version's snapshot, not the
  * journey's name now, so a rename later doesn't change a version's export.
@@ -78,12 +80,11 @@ export function exportVersion(
     ? (state.journeys[version.journeyId]?.records ?? emptyRecords())
     : emptyRecords();
 
-  const skills = uniqueSlugs(orderedStages(snapshot), (stage) => stage.name).map(
-    ({ item, slug }): ExportFile => ({
-      ...stageSkill(version, journeyName, item.id),
-      path: `skills/${slug}/SKILL.md`,
-    }),
-  );
+  const skills = uniqueSlugs(
+    orderedStages(snapshot),
+    (stage) => skillName(journeyName, stage.name),
+    MAX_NAME_LENGTH,
+  ).map(({ item, slug }): ExportFile => stageSkill(version, journeyName, item.id, slug));
   const manuals = uniqueSlugs(manualRoles(snapshot), (role) => role).map(
     ({ item, slug }): ExportFile => ({
       ...deliveryManual(version, records, item),

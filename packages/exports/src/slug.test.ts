@@ -133,6 +133,41 @@ describe('uniqueSlugs', () => {
     expect(slugsOf('A', 'A', 'A 2', 'A')).toStrictEqual(['a', 'a-2', 'a-2-2', 'a-3']);
   });
 
+  it('lets a suffixed slug run past 64 characters when it is given no limit', () => {
+    const long = 'a'.repeat(64);
+    expect(slugsOf(long, long, long)).toStrictEqual([long, `${long}-2`, `${long}-3`]);
+  });
+
+  it('keeps a suffixed slug within a limit, cutting the slug to leave room for the suffix', () => {
+    const long = 'a'.repeat(64);
+    const slugs = uniqueSlugs([long, long, long], (text) => text, 64).map((entry) => entry.slug);
+    expect(slugs).toStrictEqual([long, `${'a'.repeat(62)}-2`, `${'a'.repeat(62)}-3`]);
+  });
+
+  it('leaves room for a suffix of more digits, and none for a slug that is not repeated', () => {
+    const long = 'a'.repeat(64);
+    const slugs = uniqueSlugs(
+      Array.from({ length: 101 }, () => long),
+      (text) => text,
+      64,
+    ).map((entry) => entry.slug);
+    expect(slugs[0]).toBe(long);
+    expect(slugs[1]).toBe(`${'a'.repeat(62)}-2`);
+    expect(slugs[9]).toBe(`${'a'.repeat(61)}-10`);
+    expect(slugs[10]).toBe(`${'a'.repeat(61)}-11`);
+    expect(slugs[100]).toBe(`${'a'.repeat(60)}-101`);
+    expect(new Set(slugs).size).toBe(101);
+    expect(Math.max(...slugs.map((entry) => entry.length))).toBe(64);
+  });
+
+  it('cuts a hyphen off the slug before the suffix', () => {
+    // 61 letters, a hyphen, then more: cut to 62 for "-2", it ends in the hyphen.
+    const slugs = uniqueSlugs(['x', 'y'], () => `${'a'.repeat(61)} bb`, 64).map(
+      (entry) => entry.slug,
+    );
+    expect(slugs).toStrictEqual([`${'a'.repeat(61)}-bb`, `${'a'.repeat(61)}-2`]);
+  });
+
   it('keeps each item with its slug', () => {
     const items = [{ name: 'Care' }, { name: 'Care' }];
     expect(uniqueSlugs(items, (item) => item.name)).toStrictEqual([

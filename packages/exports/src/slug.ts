@@ -38,17 +38,22 @@ export function slug(text: string): string {
  * Gives each item the slug of its text, and the second item with a slug the suffix `-2`, the
  * third `-3` and so on, in the order the items come in. A suffixed slug another item already
  * has (`A`, `A`, `A 2`) is stepped on to the next free one, so no two items share a slug.
+ *
+ * With a `maxLength`, a suffixed slug stays within it: the slug is cut to leave room for the
+ * suffix, and a hyphen the cut leaves at its end goes, so the suffix never follows one.
  */
 export function uniqueSlugs<T>(
   items: readonly T[],
   textOf: (item: T) => string,
+  maxLength: number = Number.POSITIVE_INFINITY,
 ): { item: T; slug: string }[] {
   const taken = new Set<string>();
   return items.map((item) => {
     const base = slug(textOf(item));
     let candidate = base;
     for (let count = 2; taken.has(candidate); count += 1) {
-      candidate = `${base}-${count}`;
+      const suffix = `-${count}`;
+      candidate = `${base.slice(0, maxLength - suffix.length).replace(/-+$/u, '')}${suffix}`;
     }
     taken.add(candidate);
     return { item, slug: candidate };

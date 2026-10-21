@@ -184,17 +184,23 @@ describe('the roles and skills of the frailty seed', () => {
     ]);
   });
 
-  it('names each stage skill for the journey and the stage', () => {
-    const names = frailty.snapshot.journey.stageIds.map((id) => {
-      const first = stageSkill(frailty, frailty.snapshot.journey.name, id).text.split('\n')[1];
-      return first;
-    });
-    expect(names).toStrictEqual([
+  it('names each stage skill for the journey and the stage, and puts it in the folder of that name', () => {
+    const skills = frailty.snapshot.journey.stageIds.map((id) =>
+      stageSkill(frailty, frailty.snapshot.journey.name, id),
+    );
+    expect(skills.map((skill) => skill.text.split('\n')[1])).toStrictEqual([
       'name: frailty-pathway-end-to-end-demo-stay-well',
       'name: frailty-pathway-end-to-end-demo-access-care',
       'name: frailty-pathway-end-to-end-demo-cared-for',
       'name: frailty-pathway-end-to-end-demo-manage-change',
       'name: frailty-pathway-end-to-end-demo-return-home',
+    ]);
+    expect(skills.map((skill) => skill.path)).toStrictEqual([
+      'skills/frailty-pathway-end-to-end-demo-stay-well/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-access-care/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-cared-for/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-manage-change/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-return-home/SKILL.md',
     ]);
   });
 });

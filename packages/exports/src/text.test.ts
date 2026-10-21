@@ -12,7 +12,9 @@ describe('oneLine', () => {
     expect(oneLine('one\ntwo')).toBe('one two');
     expect(oneLine('one\r\ntwo')).toBe('one two');
     expect(oneLine('one\n\n\ntwo')).toBe('one two');
-    expect(oneLine('one\vtwo\ftwo\u0085three four five')).toBe('one two two three four five');
+    expect(oneLine('one\vtwo\ftwo\u0085three\u2028four\u2029five')).toBe(
+      'one two two three four five',
+    );
   });
 
   it('trims the ends and the lines', () => {

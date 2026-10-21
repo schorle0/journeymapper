@@ -6,7 +6,14 @@ import { exportVersion } from './export.js';
 import type { ExportFile } from './types.js';
 import { deliveryManual, manualRoles } from './manual.js';
 import { stageSkill } from './skill.js';
-import { journeyOf, NO_RECORDS, seedState, stateOf, versionOf } from './test-kit.js';
+import {
+  journeyOf,
+  NO_RECORDS,
+  seedState,
+  stateOf,
+  strictFrontMatter,
+  versionOf,
+} from './test-kit.js';
 
 // The files of a released version (DEPTH-CONTRACT 3): the index, the skills and the manuals, in
 // order, at their paths, the same every time.
@@ -24,6 +31,28 @@ function filesOf(state: WorkspaceState, versionId: string): ExportFile[] {
 function small(snapshot: JourneySnapshot, note = 'The first release'): Version {
   return versionOf(snapshot, { number: 4, note, releasedAt: '2026-10-21T09:00:00.000Z' });
 }
+
+/**
+ * Reads every skill of an export strictly, and checks what the format asks of the set: each
+ * skill's folder is its `name`, no two skills share a name, and every name is 64 characters at
+ * most. Returns the name and the description (unescaped) of each, in order.
+ */
+function skillsOf(files: readonly ExportFile[]): { name: string; description: string }[] {
+  const skills = files
+    .filter((file) => file.kind === 'skill')
+    .map((file) => {
+      const { name, description } = strictFrontMatter(file.text);
+      expect(file.path).toBe(`skills/${name}/SKILL.md`);
+      return { name, description };
+    });
+  expect(new Set(skills.map((skill) => skill.name)).size).toBe(skills.length);
+  return skills;
+}
+
+/** The sentence a skill's description holds, written out here for names as the file shows them. */
+const sentence = (stage: string, journeyName: string, version: number): string =>
+  `How to act in the stage "${stage}" of "${journeyName}" (version ${version}): ` +
+  'what good looks like, who does what, agent authority, when to escalate and the hard limits.';
 
 const journey: JourneySnapshot = journeyOf({
   stages: [{ name: 'Arrive' }, { name: 'Leave' }],
@@ -65,8 +94,8 @@ describe('exportVersion: the files', () => {
   it('starts with the index, then the skills by stage, then the manuals by role', () => {
     expect(files.map((file) => `${file.kind} ${file.path}`)).toStrictEqual([
       'index README.md',
-      'skill skills/arrive/SKILL.md',
-      'skill skills/leave/SKILL.md',
+      'skill skills/hospital-discharge-arrive/SKILL.md',
+      'skill skills/hospital-discharge-leave/SKILL.md',
       'manual manuals/porter.md',
       'manual manuals/ward-nurse.md',
     ]);
@@ -80,7 +109,10 @@ describe('exportVersion: the files', () => {
     const paths = filesOf(stateOf(small(reordered)), small(reordered).id)
       .filter((file) => file.kind === 'skill')
       .map((file) => file.path);
-    expect(paths).toStrictEqual(['skills/zebra/SKILL.md', 'skills/apple/SKILL.md']);
+    expect(paths).toStrictEqual([
+      'skills/hospital-discharge-zebra/SKILL.md',
+      'skills/hospital-discharge-apple/SKILL.md',
+    ]);
   });
 
   it('lists the manuals as manualRoles gives the roles', () => {
@@ -99,6 +131,13 @@ describe('exportVersion: the files', () => {
     expect(manuals.map((file) => file.text)).toStrictEqual(
       manualRoles(version.snapshot).map((role) => deliveryManual(version, NO_RECORDS, role).text),
     );
+  });
+
+  it('puts each skill in the folder its name gives', () => {
+    expect(skillsOf(files).map((skill) => skill.name)).toStrictEqual([
+      'hospital-discharge-arrive',
+      'hospital-discharge-leave',
+    ]);
   });
 
   it('gives each file its title', () => {
@@ -121,10 +160,10 @@ describe('exportVersion: slugs that collide', () => {
     const version = small(snapshot);
     const skills = filesOf(stateOf(version), version.id).filter((file) => file.kind === 'skill');
     expect(skills.map((file) => file.path)).toStrictEqual([
-      'skills/care/SKILL.md',
-      'skills/other/SKILL.md',
-      'skills/care-2/SKILL.md',
-      'skills/care-3/SKILL.md',
+      'skills/hospital-discharge-care/SKILL.md',
+      'skills/hospital-discharge-other/SKILL.md',
+      'skills/hospital-discharge-care-2/SKILL.md',
+      'skills/hospital-discharge-care-3/SKILL.md',
     ]);
     // The files are still each their own stage's.
     expect(skills.map((file) => file.title)).toStrictEqual([
@@ -167,8 +206,161 @@ describe('exportVersion: slugs that collide', () => {
     });
     const version = small(snapshot);
     const [index] = filesOf(stateOf(version), version.id);
-    expect(index?.text).toContain('- [Care (SKILL.md)](skills/care/SKILL.md)\n');
-    expect(index?.text).toContain('- [care (SKILL.md)](skills/care-2/SKILL.md)\n');
+    expect(index?.text).toContain('- [Care (SKILL.md)](skills/hospital-discharge-care/SKILL.md)\n');
+    expect(index?.text).toContain(
+      '- [care (SKILL.md)](skills/hospital-discharge-care-2/SKILL.md)\n',
+    );
+  });
+});
+
+describe('exportVersion: skill names that collide', () => {
+  /** The version of a journey with these stage names, named `journeyName` as the snapshot has it. */
+  function versionWith(journeyName: string, stages: string[]): Version {
+    const snapshot = journeyOf({
+      stages: stages.map((name) => ({ name })),
+      steps: [{ n: 1, stage: 0, title: 'Check', owner: 'Ward nurse' }],
+    });
+    return small({ ...snapshot, journey: { ...snapshot.journey, name: journeyName } });
+  }
+
+  const namesOf = (version: Version): string[] =>
+    skillsOf(filesOf(stateOf(version), version.id)).map((skill) => skill.name);
+
+  it('gives the later of two stages with the same name -2, then -3, in stage order', () => {
+    const version = versionWith('Hospital discharge', ['Care', 'Other', 'care!', 'CARE?']);
+    expect(namesOf(version)).toStrictEqual([
+      'hospital-discharge-care',
+      'hospital-discharge-other',
+      'hospital-discharge-care-2',
+      'hospital-discharge-care-3',
+    ]);
+  });
+
+  it('writes the suffixed name on the name line, in the folder and nowhere else', () => {
+    const version = versionWith('Hospital discharge', ['Care', 'care']);
+    const [, second] = filesOf(stateOf(version), version.id).filter(
+      (file) => file.kind === 'skill',
+    );
+    expect(second?.path).toBe('skills/hospital-discharge-care-2/SKILL.md');
+    expect(second?.text.split('\n')[1]).toBe('name: hospital-discharge-care-2');
+    expect(second?.text).toContain('# care\n');
+    expect(second?.text.match(/care-2/gu)).toHaveLength(1);
+  });
+
+  it('keeps the whole name within 64 characters when two cut names collide', () => {
+    // The journey slug is 50 characters, so each stage keeps 13 of its own and the three stages
+    // have the same name once cut. The second and third give up two characters for the suffix.
+    const version = versionWith('j'.repeat(50), [
+      'abcdefghijklm one',
+      'abcdefghijklm two',
+      'abcdefghijklm three',
+    ]);
+    const names = namesOf(version);
+    expect(names).toStrictEqual([
+      `${'j'.repeat(50)}-abcdefghijklm`,
+      `${'j'.repeat(50)}-abcdefghijk-2`,
+      `${'j'.repeat(50)}-abcdefghijk-3`,
+    ]);
+    expect(names.map((name) => name.length)).toStrictEqual([64, 64, 64]);
+  });
+
+  it('never leaves a hyphen before the suffix', () => {
+    // The 64-character name has its hyphen at position 62, which is where the suffix needs room.
+    const version = versionWith('a'.repeat(61), ['bb', 'bb']);
+    expect(namesOf(version)).toStrictEqual([`${'a'.repeat(61)}-bb`, `${'a'.repeat(61)}-2`]);
+  });
+
+  it('gives a name that is another stage name with a suffix the next free one', () => {
+    const version = versionWith('Hospital discharge', ['Care', 'Care', 'Care 2']);
+    expect(namesOf(version)).toStrictEqual([
+      'hospital-discharge-care',
+      'hospital-discharge-care-2',
+      'hospital-discharge-care-2-2',
+    ]);
+  });
+
+  it('gives every stage of a journey whose slug fills the name its own', () => {
+    const version = versionWith('j'.repeat(70), ['One', 'Two', 'Three']);
+    expect(namesOf(version)).toStrictEqual([
+      'j'.repeat(64),
+      `${'j'.repeat(62)}-2`,
+      `${'j'.repeat(62)}-3`,
+    ]);
+  });
+
+  it('links the index to the suffixed folders', () => {
+    const version = versionWith('j'.repeat(50), ['abcdefghijklm one', 'abcdefghijklm two']);
+    const [index] = filesOf(stateOf(version), version.id);
+    expect(index?.text).toContain(
+      `- [abcdefghijklm one (SKILL.md)](skills/${'j'.repeat(50)}-abcdefghijklm/SKILL.md)\n`,
+    );
+    expect(index?.text).toContain(
+      `- [abcdefghijklm two (SKILL.md)](skills/${'j'.repeat(50)}-abcdefghijk-2/SKILL.md)\n`,
+    );
+  });
+});
+
+describe('exportVersion: stage names that are hard on YAML', () => {
+  const stages = [
+    'Triage: urgent # now',
+    'It\'s a "quoted" stage',
+    'Two\nlines',
+    'x'.repeat(300),
+    'Care',
+    'care!',
+  ];
+  const version = small(
+    journeyOf({
+      stages: stages.map((name) => ({ name })),
+      steps: [{ n: 1, stage: 0, title: 'Check', owner: 'Ward nurse' }],
+    }),
+  );
+  const files = filesOf(stateOf(version), version.id);
+  const skills = skillsOf(files);
+
+  it('reads every front matter strictly, each skill in the folder of its name', () => {
+    expect(skills).toHaveLength(6);
+    expect(skills.map((skill) => skill.name)).toStrictEqual([
+      'hospital-discharge-triage-urgent-now',
+      'hospital-discharge-it-s-a-quoted-stage',
+      'hospital-discharge-two-lines',
+      `hospital-discharge-${'x'.repeat(45)}`,
+      'hospital-discharge-care',
+      'hospital-discharge-care-2',
+    ]);
+  });
+
+  it('keeps the colon and the hash of a name in the description', () => {
+    expect(skills[0]?.description).toBe(sentence('Triage: urgent # now', 'Hospital discharge', 4));
+  });
+
+  it('writes quotes in a name as apostrophes, doubled in the file', () => {
+    expect(skills[1]?.description).toBe(sentence("It's a 'quoted' stage", 'Hospital discharge', 4));
+    const line = files
+      .find((file) => file.title === 'It\'s a "quoted" stage (SKILL.md)')
+      ?.text.split('\n')[2];
+    expect(line).toContain("\"It''s a ''quoted'' stage\"");
+  });
+
+  it('puts a line break in a name on one line', () => {
+    expect(skills[2]?.description).toBe(sentence('Two lines', 'Hospital discharge', 4));
+  });
+
+  it('holds a name of 300 characters whole, with its name cut to 64', () => {
+    expect(skills[3]?.description).toBe(sentence('x'.repeat(300), 'Hospital discharge', 4));
+    expect(skills[3]?.name).toHaveLength(64);
+  });
+
+  it('gives the two stages whose slugs collide different names', () => {
+    expect(skills.at(-2)?.description).toBe(sentence('Care', 'Hospital discharge', 4));
+    expect(skills.at(-1)?.description).toBe(sentence('care!', 'Hospital discharge', 4));
+  });
+
+  it('leaves each brief as the stage brief writes it', () => {
+    const second = files.find((file) => file.title === 'It\'s a "quoted" stage (SKILL.md)');
+    expect(second?.text).toContain('\n# It\'s a "quoted" stage\n');
+    const third = files.find((file) => file.title === 'Two lines (SKILL.md)');
+    expect(third?.text).toContain('\n# Two lines\n');
   });
 });
 
@@ -188,8 +380,8 @@ describe('exportVersion: the index', () => {
         'Note: The first release',
         '',
         '## Skills',
-        '- [Arrive (SKILL.md)](skills/arrive/SKILL.md)',
-        '- [Leave (SKILL.md)](skills/leave/SKILL.md)',
+        '- [Arrive (SKILL.md)](skills/hospital-discharge-arrive/SKILL.md)',
+        '- [Leave (SKILL.md)](skills/hospital-discharge-leave/SKILL.md)',
         '',
         '## Delivery manuals',
         '- [Delivery manual: Porter](manuals/porter.md)',
@@ -243,7 +435,7 @@ describe('exportVersion: the index', () => {
     });
     const version = small(snapshot);
     expect(filesOf(stateOf(version), version.id)[0]?.text).toContain(
-      '- [Step \\[1\\] \\\\ start (SKILL.md)](skills/step-1-start/SKILL.md)\n',
+      '- [Step \\[1\\] \\\\ start (SKILL.md)](skills/hospital-discharge-step-1-start/SKILL.md)\n',
     );
   });
 
@@ -267,23 +459,37 @@ describe('exportVersion: the seed', () => {
     const files = filesOf(state, frailty.id);
     expect(files.filter((file) => file.kind === 'index')).toHaveLength(1);
     expect(files.filter((file) => file.kind === 'skill').map((file) => file.path)).toStrictEqual([
-      'skills/stay-well/SKILL.md',
-      'skills/access-care/SKILL.md',
-      'skills/cared-for/SKILL.md',
-      'skills/manage-change/SKILL.md',
-      'skills/return-home/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-stay-well/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-access-care/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-cared-for/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-manage-change/SKILL.md',
+      'skills/frailty-pathway-end-to-end-demo-return-home/SKILL.md',
     ]);
     expect(files.filter((file) => file.kind === 'manual').map((file) => file.path)).toHaveLength(
       19,
     );
   });
 
+  it('writes a skill for each stage that a strict reading of the front matter accepts', () => {
+    for (const version of [frailty, medicines]) {
+      const skills = skillsOf(filesOf(state, version.id));
+      const journeyName = version.snapshot.journey.name;
+      const stages = version.snapshot.journey.stageIds.map(
+        (id) => version.snapshot.stages[id]?.name ?? '',
+      );
+      expect(stages.length).toBeGreaterThan(0);
+      expect(skills.map((skill) => skill.description)).toStrictEqual(
+        stages.map((stage) => sentence(stage, journeyName, 1)),
+      );
+    }
+  });
+
   it('exports the medicines journey, with its own roles', () => {
     expect(filesOf(state, medicines.id).map((file) => file.path)).toStrictEqual([
       'README.md',
-      'skills/gather/SKILL.md',
-      'skills/compare/SKILL.md',
-      'skills/agree/SKILL.md',
+      'skills/medication-reconciliation-demo-gather/SKILL.md',
+      'skills/medication-reconciliation-demo-compare/SKILL.md',
+      'skills/medication-reconciliation-demo-agree/SKILL.md',
       'manuals/community-pharmacist.md',
       'manuals/digital-lead.md',
       'manuals/gp.md',

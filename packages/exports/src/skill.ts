@@ -7,10 +7,11 @@ import type { ExportFile } from './types.js';
 
 // The SKILL.md of one stage (DEPTH-CONTRACT 3.1): the stage's brief in the Agent Skills format,
 // which is YAML front matter and then the instructions. Every release writes one per stage, so
-// the text says that it is generated.
+// the text says that it is generated. The skill's folder is its `name`, and the `description` is
+// a single-quoted YAML scalar, so a strict loader reads the file whatever the names hold (B76).
 
 /** The longest `name` the format allows. */
-const MAX_NAME_LENGTH = 64;
+export const MAX_NAME_LENGTH = 64;
 
 /** The longest `description` the format allows. */
 const MAX_DESCRIPTION_LENGTH = 1024;
@@ -21,18 +22,34 @@ const ELLIPSIS = '…';
  * The skill's `name`: the journey's slug and the stage's, cut to 64 characters without leaving a
  * hyphen at the end, so it is always lower-case letters and digits in hyphen-separated words.
  */
-function skillName(journeyName: string, stageName: string): string {
+export function skillName(journeyName: string, stageName: string): string {
   return `${slug(journeyName)}-${slug(stageName)}`.slice(0, MAX_NAME_LENGTH).replace(/-+$/u, '');
 }
 
-/** A name as it goes inside the description: on one line, with `"` written as `'`. */
+// What YAML can't hold in a quoted scalar: every control character but the tab (and the line
+// breaks, which `oneLine` takes out first), the delete character, a lone surrogate and the two
+// last code points of the Basic Multilingual Plane.
+const NOT_YAML =
+  // eslint-disable-next-line no-control-regex -- control characters are what this looks for
+  /[\u0000-\u0008\u000e-\u001f\u007f\u0080-\u0084\u0086-\u009f\ud800-\udfff\ufffe\uffff]/gu;
+
+/**
+ * A name as it goes inside the description: on one line, with `"` written as `'`. A character
+ * YAML can't hold counts as a line break, so it becomes a space.
+ */
 function inDescription(name: string): string {
-  return oneLine(name).replaceAll('"', "'");
+  return oneLine(name.replace(NOT_YAML, '\n')).replaceAll('"', "'");
+}
+
+/** `text` as a single-quoted YAML scalar: in quotes, every quote inside doubled. */
+function yamlQuoted(text: string): string {
+  return `'${text.replaceAll("'", "''")}'`;
 }
 
 /**
  * `text` as it fits in a `description`: as it is when it fits, else cut so that it, with an
- * ellipsis, is 1,024 characters. A cut never splits a surrogate pair.
+ * ellipsis, is 1,024 characters. A cut never splits a surrogate pair. The limit is on the text
+ * itself, not on what it grows to once its quotes are doubled.
  */
 function fitted(text: string): string {
   if (text.length <= MAX_DESCRIPTION_LENGTH) {
@@ -49,13 +66,21 @@ function fitted(text: string): string {
 /**
  * The SKILL.md for one stage of a released version. `journeyName` is the journey as the file names
  * it; the stage brief is the version's own, so the file says what the version said and never
- * changes. `path` is `skills/<stage slug>/SKILL.md`: when two stages share a slug, `exportVersion`
- * gives the later one its suffix.
+ * changes.
+ *
+ * The skill's folder is its `name`, so `path` is `skills/<name>/SKILL.md` and the `name:` line is
+ * the same text. `name` is the journey's slug and the stage's, cut to 64 characters, unless the
+ * caller gives one: `exportVersion` does, to keep the names of one export apart.
  *
  * Throws a `RangeError` for a stage the version doesn't have, which a caller that takes the stage
  * from the version itself never meets.
  */
-export function stageSkill(version: Version, journeyName: string, stageId: Id): ExportFile {
+export function stageSkill(
+  version: Version,
+  journeyName: string,
+  stageId: Id,
+  name?: string,
+): ExportFile {
   const { snapshot } = version;
   const brief = stageBrief(snapshot, stageId);
   const stage = snapshot.stages[stageId];
@@ -68,10 +93,8 @@ export function stageSkill(version: Version, journeyName: string, stageId: Id): 
   }
   const stageName = stage.name;
   const journey = oneLine(journeyName);
+  const skill = name ?? skillName(journeyName, stageName);
 
-  // The sentence is the contract's (DEPTH-CONTRACT 3.1) word for word. A strict YAML parser reads
-  // the `: ` after "(version n)" as the start of a mapping, so this line is not valid YAML until
-  // the contract changes the sentence.
   const description = fitted(
     `How to act in the stage "${inDescription(stageName)}" of "${inDescription(journeyName)}" ` +
       `(version ${version.number}): what good looks like, who does what, agent authority, ` +
@@ -79,8 +102,8 @@ export function stageSkill(version: Version, journeyName: string, stageId: Id): 
   );
   const text = [
     '---',
-    `name: ${skillName(journeyName, stageName)}`,
-    `description: ${description}`,
+    `name: ${skill}`,
+    `description: ${yamlQuoted(description)}`,
     '---',
     '',
     // The brief ends in a newline, so this one gives the blank line before the rule.
@@ -93,7 +116,7 @@ export function stageSkill(version: Version, journeyName: string, stageId: Id): 
   ].join('\n');
 
   return {
-    path: `skills/${slug(stageName)}/SKILL.md`,
+    path: `skills/${skill}/SKILL.md`,
     kind: 'skill',
     title: `${oneLine(stageName)} (SKILL.md)`,
     text,

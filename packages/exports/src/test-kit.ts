@@ -238,3 +238,72 @@ export function journeyOf(spec: JourneySpec): JourneySnapshot {
   ];
   return mustApplyAll(emptyJourneySnapshot, commands);
 }
+
+// --- Reading a SKILL.md as strictly as a YAML parser ---------------------------------------------
+
+/** Whether YAML can hold the code point in a quoted scalar on one line. A line break can't be in one. */
+function yamlPrintable(codePoint: number): boolean {
+  return (
+    codePoint === 0x09 ||
+    (codePoint >= 0x20 && codePoint <= 0x7e) ||
+    (codePoint >= 0xa0 && codePoint <= 0xd7ff && codePoint !== 0x2028 && codePoint !== 0x2029) ||
+    (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+    (codePoint >= 0x10000 && codePoint <= 0x10ffff)
+  );
+}
+
+/**
+ * Reads the front matter of a SKILL.md the way a strict YAML parser would read the one shape the
+ * export writes, and throws on anything else. The repo has no YAML library, so this checks
+ * exactly that shape:
+ *
+ *     ---
+ *     name: <lower-case letters and digits in hyphen-separated words, at most 64 characters>
+ *     description: '<text, with every quote doubled>'
+ *     ---
+ *
+ * The description is a single-quoted scalar on one line: no quote in it stands alone (only `''`
+ * pairs), and it holds no character YAML can't. It comes back unescaped, at most 1,024 characters.
+ * `rest` is everything after the closing rule.
+ */
+export function strictFrontMatter(text: string): {
+  name: string;
+  description: string;
+  rest: string;
+} {
+  const lines = text.split('\n');
+  const [open, nameLine, descriptionLine, close] = lines;
+  if (
+    open !== '---' ||
+    close !== '---' ||
+    nameLine === undefined ||
+    descriptionLine === undefined
+  ) {
+    throw new Error('The front matter is not two lines between two "---" rules.');
+  }
+  const name = /^name: ([a-z0-9]+(?:-[a-z0-9]+)*)$/u.exec(nameLine)?.[1];
+  if (name === undefined || name.length > 64) {
+    throw new Error(
+      `Not a valid name line (at most 64 characters of words and hyphens): ${nameLine}`,
+    );
+  }
+  const inside = /^description: '(.*)'$/u.exec(descriptionLine)?.[1];
+  if (inside === undefined) {
+    throw new Error(`The description is not a single-quoted scalar: ${descriptionLine}`);
+  }
+  if (inside.replaceAll("''", '').includes("'")) {
+    throw new Error(`The description has a quote that is not doubled: ${descriptionLine}`);
+  }
+  for (const character of inside) {
+    if (!yamlPrintable(character.codePointAt(0) ?? -1)) {
+      throw new Error(
+        `The description holds a character YAML can't: U+${character.codePointAt(0)?.toString(16) ?? '?'}`,
+      );
+    }
+  }
+  const description = inside.replaceAll("''", "'");
+  if (description.length > 1024) {
+    throw new Error(`The description is ${description.length} characters; the most is 1,024.`);
+  }
+  return { name, description, rest: lines.slice(4).join('\n') };
+}

@@ -4,7 +4,7 @@ import { deepFreeze } from '@journeymapper/model/testing';
 import { describe, expect, it } from 'vitest';
 
 import { stageSkill } from './skill.js';
-import { journeyOf, seedState, stageId, versionOf } from './test-kit.js';
+import { journeyOf, seedState, stageId, strictFrontMatter, versionOf } from './test-kit.js';
 
 // The SKILL.md of a stage (DEPTH-CONTRACT 3.1): front matter, the stage brief, the footer.
 
@@ -28,27 +28,13 @@ function briefOf(snapshot: JourneySnapshot, id: Id): string {
   return result.brief;
 }
 
-/**
- * Reads a SKILL.md the plain way: a first line of `---`, `key: value` lines, a second `---`, then
- * the rest. Fails on anything else, so it also checks the front matter is laid out as the format
- * needs.
- */
-function parse(text: string): { keys: string[]; fields: Record<string, string>; rest: string } {
-  const lines = text.split('\n');
-  expect(lines[0]).toBe('---');
-  const close = lines.indexOf('---', 1);
-  expect(close).toBeGreaterThan(1);
-  const keys: string[] = [];
-  const fields: Record<string, string> = {};
-  for (const line of lines.slice(1, close)) {
-    const match = /^([a-z]+): (.+)$/u.exec(line);
-    if (match?.[1] === undefined || match[2] === undefined) {
-      throw new Error(`Not a "key: value" line in the front matter: ${line}`);
-    }
-    keys.push(match[1]);
-    fields[match[1]] = match[2];
-  }
-  return { keys, fields, rest: lines.slice(close + 1).join('\n') };
+/** The front matter and body of a SKILL.md, read strictly (`strictFrontMatter`). */
+function parse(text: string): {
+  fields: { name: string; description: string };
+  rest: string;
+} {
+  const { name, description, rest } = strictFrontMatter(text);
+  return { fields: { name, description }, rest };
 }
 
 /** A copy of the frailty version whose journey, and its first stage, have these names. */
@@ -70,9 +56,9 @@ describe('stageSkill: the file', () => {
   const access = stageIdNamed(frailty.snapshot, 'Access care');
   const file = stageSkill(frailty, JOURNEY, access);
 
-  it('is a skill with the stage slug in its path and the stage in its title', () => {
+  it('is a skill in the folder named for it, with the stage in its title', () => {
     expect(file.kind).toBe('skill');
-    expect(file.path).toBe('skills/access-care/SKILL.md');
+    expect(file.path).toBe('skills/frailty-pathway-end-to-end-demo-access-care/SKILL.md');
     expect(file.title).toBe('Access care (SKILL.md)');
   });
 
@@ -82,9 +68,9 @@ describe('stageSkill: the file', () => {
       [
         '---',
         'name: frailty-pathway-end-to-end-demo-access-care',
-        'description: How to act in the stage "Access care" of "Frailty pathway, end to end (demo)" ' +
+        'description: \'How to act in the stage "Access care" of "Frailty pathway, end to end (demo)" ' +
           '(version 1): what good looks like, who does what, agent authority, when to escalate and ' +
-          'the hard limits.',
+          "the hard limits.'",
         '---',
         '',
         brief,
@@ -97,10 +83,13 @@ describe('stageSkill: the file', () => {
   });
 
   it('has the front matter first, with name and description', () => {
-    const { keys, fields } = parse(file.text);
-    expect(keys).toStrictEqual(['name', 'description']);
-    expect(fields['name']).toBe('frailty-pathway-end-to-end-demo-access-care');
-    expect(fields['description']).toMatch(/^How to act in the stage "Access care" of /u);
+    const { fields } = parse(file.text);
+    expect(fields.name).toBe('frailty-pathway-end-to-end-demo-access-care');
+    expect(fields.description).toMatch(/^How to act in the stage "Access care" of /u);
+  });
+
+  it('puts the skill in the folder its name gives', () => {
+    expect(file.path).toBe(`skills/${parse(file.text).fields.name}/SKILL.md`);
   });
 
   it('has the stage brief of the version as its body, between the front matter and the footer', () => {
@@ -124,9 +113,7 @@ describe('stageSkill: the file', () => {
     for (const id of frailty.snapshot.journey.stageIds) {
       const stage = stageSkill(frailty, JOURNEY, id);
       const { fields } = parse(stage.text);
-      expect(fields['name']).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/u);
-      expect(fields['name']?.length).toBeLessThanOrEqual(64);
-      expect(fields['description']?.length).toBeLessThanOrEqual(1024);
+      expect(stage.path).toBe(`skills/${fields.name}/SKILL.md`);
       expect(stage.text).toContain(briefOf(frailty.snapshot, id));
     }
   });
@@ -135,14 +122,14 @@ describe('stageSkill: the file', () => {
 describe('stageSkill: the name', () => {
   it('is the journey slug, a hyphen and the stage slug', () => {
     const { version, stage } = renamed('Hjemmepleje på Ærø', 'Første besøg!');
-    expect(parse(stageSkill(version, 'Hjemmepleje på Ærø', stage).text).fields['name']).toBe(
+    expect(parse(stageSkill(version, 'Hjemmepleje på Ærø', stage).text).fields.name).toBe(
       'hjemmepleje-pa-aero-forste-besog',
     );
   });
 
   it('is cut to 64 characters', () => {
     const { version, stage } = renamed('j'.repeat(40), 'k'.repeat(40));
-    const name = parse(stageSkill(version, 'j'.repeat(40), stage).text).fields['name'];
+    const name = parse(stageSkill(version, 'j'.repeat(40), stage).text).fields.name;
     expect(name).toBe(`${'j'.repeat(40)}-${'k'.repeat(23)}`);
     expect(name).toHaveLength(64);
   });
@@ -150,7 +137,7 @@ describe('stageSkill: the name', () => {
   it('leaves no hyphen at the end when the cut falls on one', () => {
     const journey = 'j'.repeat(63);
     const { version, stage } = renamed(journey, 'Stage');
-    const name = parse(stageSkill(version, journey, stage).text).fields['name'];
+    const name = parse(stageSkill(version, journey, stage).text).fields.name;
     expect(name).toBe(journey);
   });
 
@@ -158,8 +145,8 @@ describe('stageSkill: the name', () => {
     const access = stageIdNamed(frailty.snapshot, 'Access care');
     const file = stageSkill(frailty, 'Renamed journey', access);
     const { fields } = parse(file.text);
-    expect(fields['name']).toBe('renamed-journey-access-care');
-    expect(fields['description']).toContain('of "Renamed journey" (version 1)');
+    expect(fields.name).toBe('renamed-journey-access-care');
+    expect(fields.description).toContain('of "Renamed journey" (version 1)');
     expect(file.text).toContain('from version 1 of "Renamed journey", released');
     // The brief is the version's own, so it still names the journey as the version had it.
     expect(file.text).toContain(`Part of ${JOURNEY}.`);
@@ -167,45 +154,88 @@ describe('stageSkill: the name', () => {
 
   it('is "untitled" for a name with nothing usable in it', () => {
     const { version, stage } = renamed('???', '日本語');
-    expect(parse(stageSkill(version, '???', stage).text).fields['name']).toBe('untitled-untitled');
+    expect(parse(stageSkill(version, '???', stage).text).fields.name).toBe('untitled-untitled');
   });
 });
 
 describe('stageSkill: the description', () => {
-  it('writes " as \' inside the names, so the YAML stays a plain scalar', () => {
+  it('writes " as \' inside the names', () => {
     const { version, stage } = renamed('The "Ward" journey', 'The "best" stage');
     const { fields } = parse(stageSkill(version, 'The "Ward" journey', stage).text);
-    expect(fields['description']).toBe(
+    expect(fields.description).toBe(
       'How to act in the stage "The \'best\' stage" of "The \'Ward\' journey" (version 1): ' +
         'what good looks like, who does what, agent authority, when to escalate and the hard limits.',
     );
     // Only the four quotes of the template are left.
-    expect(fields['description']?.match(/"/gu)).toHaveLength(4);
+    expect(fields.description.match(/"/gu)).toHaveLength(4);
+  });
+
+  it('is a single-quoted YAML scalar, with every quote inside doubled', () => {
+    const { version, stage } = renamed('Nurse\'s "ward"', 'It\'s the "best" stage');
+    const line = stageSkill(version, 'Nurse\'s "ward"', stage).text.split('\n')[2];
+    // The two names have an apostrophe and two written-as-apostrophe quotes each, all doubled.
+    expect(line).toBe(
+      "description: 'How to act in the stage \"It''s the ''best'' stage\" of " +
+        "\"Nurse''s ''ward''\" (version 1): what good looks like, who does what, " +
+        "agent authority, when to escalate and the hard limits.'",
+    );
+    expect(strictFrontMatter(stageSkill(version, 'Nurse\'s "ward"', stage).text).description).toBe(
+      "How to act in the stage \"It's the 'best' stage\" of \"Nurse's 'ward'\" (version 1): " +
+        'what good looks like, who does what, agent authority, when to escalate and the hard limits.',
+    );
+  });
+
+  it('holds a colon and a hash inside the quotes, where they are plain text', () => {
+    const { version, stage } = renamed('Ward: east # wing', 'Triage: urgent # now');
+    const file = stageSkill(version, 'Ward: east # wing', stage);
+    expect(file.text.split('\n')[2]).toBe(
+      'description: \'How to act in the stage "Triage: urgent # now" of "Ward: east # wing" ' +
+        '(version 1): what good looks like, who does what, agent authority, when to escalate and ' +
+        "the hard limits.'",
+    );
+    expect(parse(file.text).fields.name).toBe('ward-east-wing-triage-urgent-now');
+  });
+
+  it('turns a character YAML cannot hold into a space', () => {
+    const { version, stage } = renamed(
+      'Ward\u0000\ufffe',
+      'Bell\u0007ring\u007f\u0085\ud800x\tend',
+    );
+    const { fields } = parse(stageSkill(version, 'Ward\u0000\ufffe', stage).text);
+    expect(fields.description).toContain('the stage "Bell ring x\tend" of "Ward"');
   });
 
   it('keeps the front matter to two lines when a name has line breaks', () => {
     const { version, stage } = renamed('Ward\njourney', 'Two\r\nlines');
     const file = stageSkill(version, 'Ward\njourney', stage);
-    const { keys, fields } = parse(file.text);
-    expect(keys).toStrictEqual(['name', 'description']);
-    expect(fields['description']).toContain('the stage "Two lines" of "Ward journey"');
+    // The strict reading also checks that the front matter is still two lines.
+    const { fields } = parse(file.text);
+    expect(fields.description).toContain('the stage "Two lines" of "Ward journey"');
     expect(file.title).toBe('Two lines (SKILL.md)');
     expect(file.text).toContain('from version 1 of "Ward journey", released');
+  });
+
+  it('turns every character at the edges of the ranges YAML cannot hold into a space', () => {
+    const { version, stage } = renamed(
+      'Ward',
+      'a\u0001b\u0008c\u000ed\u001fe\u0080f\u0084g\u0086h\u009fi\uffffj\u00a0k',
+    );
+    const { fields } = parse(stageSkill(version, 'Ward', stage).text);
+    // U+00A0, the no-break space, is allowed and stays.
+    expect(fields.description).toContain('the stage "a b c d e f g h i j\u00a0k" of "Ward"');
   });
 
   it('says which version it is', () => {
     const access = stageIdNamed(frailty.snapshot, 'Access care');
     const file = stageSkill({ ...frailty, number: 12 }, JOURNEY, access);
-    expect(parse(file.text).fields['description']).toContain('(version 12)');
+    expect(parse(file.text).fields.description).toContain('(version 12)');
     expect(file.text).toContain('from version 12 of');
   });
 
   /** The description for a stage and a journey with names of the given lengths. */
   function lengthWith(stageLength: number, journeyLength: number): string {
     const { version, stage } = renamed('b'.repeat(journeyLength), 'a'.repeat(stageLength));
-    return parse(stageSkill(version, 'b'.repeat(journeyLength), stage).text).fields[
-      'description'
-    ] as string;
+    return parse(stageSkill(version, 'b'.repeat(journeyLength), stage).text).fields.description;
   }
 
   it('keeps a description of exactly 1,024 characters as it is', () => {
@@ -224,16 +254,60 @@ describe('stageSkill: the description', () => {
     expect(lengthWith(900, 900)).toHaveLength(1024);
   });
 
+  it('limits the text, not the quoted text, which is longer once its quotes are doubled', () => {
+    // About 860 characters, which become about 1,560 inside the quotes.
+    const { version, stage } = renamed('Ward', "'".repeat(700));
+    const file = stageSkill(version, 'Ward', stage);
+    const { description } = parse(file.text).fields;
+    expect(description.length).toBeGreaterThan(800);
+    expect(description.length).toBeLessThanOrEqual(1024);
+    expect(description.endsWith('hard limits.')).toBe(true);
+    expect(file.text.split('\n')[2]?.length).toBeGreaterThan(1024 + 'description: '.length);
+  });
+
+  it('cuts a text full of quotes to 1,024 characters before it doubles them', () => {
+    const { version, stage } = renamed('Ward', "'".repeat(1000));
+    const file = stageSkill(version, 'Ward', stage);
+    const { description } = parse(file.text).fields;
+    expect(description).toHaveLength(1024);
+    expect(description.endsWith("'…")).toBe(true);
+    expect(file.text.split('\n')[2]).toMatch(/''…'$/u);
+  });
+
   it('never cuts a character in two', () => {
     // One letter, then 600 emoji of two code units each: a cut at 1,023 units falls between them.
     const { version, stage } = renamed('Ward', `x${'😀'.repeat(600)}`);
-    const description = parse(stageSkill(version, 'Ward', stage).text).fields[
-      'description'
-    ] as string;
+    const description = parse(stageSkill(version, 'Ward', stage).text).fields.description;
     expect(description.length).toBeLessThanOrEqual(1024);
     expect(description.endsWith('…')).toBe(true);
     expect(description).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/u);
     expect(description).not.toMatch(/(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+  });
+});
+
+describe('stageSkill: the name it is given', () => {
+  const access = stageIdNamed(frailty.snapshot, 'Access care');
+
+  it('writes it as the name and as the folder', () => {
+    const file = stageSkill(frailty, JOURNEY, access, 'frailty-access-care-2');
+    expect(parse(file.text).fields.name).toBe('frailty-access-care-2');
+    expect(file.path).toBe('skills/frailty-access-care-2/SKILL.md');
+  });
+
+  it('leaves everything else as it was', () => {
+    const plain = stageSkill(frailty, JOURNEY, access);
+    const named = stageSkill(frailty, JOURNEY, access, 'other-name');
+    expect(named.text.replace('name: other-name', `name: ${parse(plain.text).fields.name}`)).toBe(
+      plain.text,
+    );
+    expect(named.title).toBe(plain.title);
+    expect(named.kind).toBe(plain.kind);
+  });
+
+  it('is the journey slug and the stage slug when it is left out', () => {
+    expect(stageSkill(frailty, JOURNEY, access).path).toBe(
+      'skills/frailty-pathway-end-to-end-demo-access-care/SKILL.md',
+    );
   });
 });
 

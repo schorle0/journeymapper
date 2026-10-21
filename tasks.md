@@ -199,5 +199,5 @@ Contract for every M5 task: [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Ch
 | M5-11 | M5 | End-to-end and gate tests | 4 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
 | M5-12 | M5 | M5 gate run | 5 | Orch | none | QUEUED | 0 | |
 | M5-13 | M5 | Keyboard moves 3 ↔ 4 fit (B75, contract 6.1) | 2 | Opus | `apps/web/src/view/*` | PASS | 0 | Same builder as M5-03. 161 view tests; each half reverted to anchoring is caught (4 tests each). The frame's top lands at FIT_MARGIN, its header one padding below |
-| M5-14 | M5 | SKILL.md as strict YAML and folder = name (B76, contract 3.1) | 2 | Sonnet | `packages/exports/*` | IN-FLIGHT | 0 | Same builder as M5-06 |
+| M5-14 | M5 | SKILL.md as strict YAML and folder = name (B76, contract 3.1) | 2 | Sonnet | `packages/exports/*` | PASS | 0 | Same builder as M5-06. 202 tests; every seed SKILL.md read by a strict front-matter check, plus hostile names (`: `, ` #`, quotes, line breaks, 300 characters, slug and cut-name collisions); 28 mutants caught. Characters YAML can't hold become a space. A name such as `2026-10-21` would still read as a date in a YAML 1.1 loader: accepted, too unlikely to guard |
 
