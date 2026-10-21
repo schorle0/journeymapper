@@ -191,9 +191,9 @@ Contract for every M5 task: [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Ch
 | M5-03 | M5 | Level 4 layout and zoom: `layoutDetail`, `LEVEL_METRICS[4]`, the view model, URL and crumb (2.2, 6.1) | 1 | Opus | `packages/model/src/layout/*`, `apps/web/src/view/*`, `apps/web/src/shell/crumbs.ts`, `shell/words.ts` and tests | IN-FLIGHT | 0 | |
 | M5-04 | M5 | The safe Markdown renderer (6.2, B71) | 1 | Sonnet | `apps/web/src/details/markdown.tsx` and tests | IN-FLIGHT | 0 | |
 | M5-05 | M5 | The brief test kit: five scenarios, what a good answer does, the protocol (7) | 1 | Sonnet | `docs/BRIEF-TEST.md` | PASS | 0 | Five scenarios (Stay well, Access care, Cared for, Manage change, Return home), 13 points (26 per condition), facts checked against the seed and against the in-flight stage briefs. B pastes the SKILL.md with MCP off (contract 7 aligned). Export paths and Versions wording to re-check at the gate |
-| M5-06 | M5 | The exports package: slugs, SKILL.md per stage, delivery manuals, the index; the Digital lead oracle (3) | 2 | Sonnet | `packages/exports/*`, workspace config for the new package | QUEUED | 0 | |
+| M5-06 | M5 | The exports package: slugs, SKILL.md per stage, delivery manuals, the index; the Digital lead oracle (3) | 2 | Sonnet | `packages/exports/*`, workspace config for the new package | IN-FLIGHT | 0 | |
 | M5-07 | M5 | Level 4 on the canvas, detail markers, Open detail (6.2, 6.3) | 2 | Opus | `apps/web/src/canvas/*`, `apps/web/src/shell/*` (level 4 wiring only) | QUEUED | 0 | |
-| M5-08 | M5 | MCP: `brief` in `get_blueprint_context`, the guide v4, version 0.5.0 (5) | 2 | Sonnet | `apps/mcp/src/**`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
+| M5-08 | M5 | MCP: `brief` in `get_blueprint_context`, the guide v4, version 0.5.0 (5) | 2 | Sonnet | `apps/mcp/src/**`, `apps/mcp/fixtures/*` | IN-FLIGHT | 0 | |
 | M5-09 | M5 | Server: the exports writer and route (4) | 3 | Sonnet | `apps/server/src/exports/*`, `http/versions.ts`, `main.ts`, server options, `apps/server/package.json`, `pnpm-lock.yaml` | QUEUED | 0 | |
 | M5-10 | M5 | Exports under each version in the Versions tab (6.4) | 3 | Sonnet | `apps/web/src/decisions/VersionsList*`, `apps/web/src/api/*` | QUEUED | 0 | |
 | M5-11 | M5 | End-to-end and gate tests | 4 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
