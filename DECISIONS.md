@@ -319,3 +319,32 @@ The contract is [docs/DECISION-CONTRACT.md](docs/DECISION-CONTRACT.md). Product 
 ### B68. Links open their mode in a layout effect, never while rendering
 
 21 Oct 2026. Found by M4-18 and fixed in M4-21. A bare link such as `/?proposal=<id>`, the link Claude gives after `propose_change`, sometimes opened its mode with the grid left at level 0, and M2's `/?suggestion=` and M3's `/?branch=` links had the same flaw (21 of 160 runs failed before the fix). The canvas's first resize sends a view update that changes nothing; React holds it back without rendering, and when the data then arrives through the store, React later rebuilds the view from its state before that held-back update, dropping any change made while rendering. So the shell's "the data is here, open the link" and "this can't be shown any more" steps now run in a layout effect, once, before paint: updates made there are queued like any other and survive the rebase. The bare-link end-to-end spec opens each kind 40 times over four workers without a failure.
+
+## M5 Depth and agent context
+
+The contract is [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Product decision D36 is in PLANNING.
+
+### B69. M5 changes no stored type, and the exports package arrives
+
+21 Oct 2026. Level 4, the stage brief and the exports are all projections of what is already stored: detail pages and child journeys (D21), purpose and hard limits, released versions. `packages/exports` arrives now, as B4 planned, as a pure package beside the model: the server writes its files, and Claude and the app read the same output.
+
+### B70. Each version's exports are written once, beside the database
+
+21 Oct 2026. A released version never changes (B47), so its exports never need rewriting: the server writes `data/exports/<journey>/version-<n>/` once, through a temporary folder renamed into place, at start and in every live-updates sync. That covers versions released by another process, such as `pnpm seed`, without a hook in the store. The app and tests read the same files through `GET /api/versions/:id/exports`, computed on demand, so an in-memory server needs no folder.
+
+### B71. Our own Markdown renderer
+
+21 Oct 2026. Detail pages are Markdown. A small renderer of a safe subset (headings, paragraphs, lists, bold, italic, code, http links) builds React elements directly, never an HTML string, so nothing in a page can run or style the app and no dependency is needed. Anything outside the subset shows as the text it is.
+
+### B72. Level 4 is read-only, and anchored by its frame
+
+21 Oct 2026. Level 4 shows a step's detail pages and its child journey; nothing there edits, since detail changes through commands (suggestions from Claude) and the child journey has its own levels 1 to 3, one button away. Its layout uses fixed page boxes whose bodies scroll, as level 3's expanded card does (B23), so the layout stays a pure function and the anchor rule holds from 3 to 4 with the whole frame standing for the step, as the grid stands for a journey row from 0 to 1.
+
+### B73. The brief test compares a plain prompt with the brief
+
+21 Oct 2026. The spec's "with and without the brief" is read as phase 3's question in small: does a stage's compiled brief make Claude act better than the same question with nothing from journeymapper? So condition A is the scenario alone and B is the scenario after the stage's SKILL.md, each in a fresh conversation, scored against points written down beforehand from the blueprint.
+
+### B74. The brief test's result
+
+Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRIEF-TEST.md`. The scores, what the brief changed and the verdict go here.
+

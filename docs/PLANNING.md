@@ -1,7 +1,7 @@
 # journeymapper planning: a tool for the AI-era service blueprint
 
 > **Status: early thinking, expected to change.**
-> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026 and M1 Grid and zoom on 18 Oct 2026. M2 MCP and suggestions and M3 Branches are built, with their live checks in Claude still to run (D26, D30). M4 Decisions passed its gate on 21 Oct 2026; M5 is next. The repo stays private until the licence is settled.
+> First written on 16 Oct 2026 from Sebastian Nause-Blüml's Claude Doc of the same day, [Building a tool for the AI-era service blueprint](https://claude.ai/artifact/QHcfj1QVSawmP8M7eriEyJ): the main tab, its two diagrams and the "MVP build spec" tab. M0 Foundations passed its gate on 17 Oct 2026 and M1 Grid and zoom on 18 Oct 2026. M2 MCP and suggestions and M3 Branches are built, with their live checks in Claude still to run (D26, D30). M4 Decisions passed its gate on 21 Oct 2026; M5 Depth and agent context started the same day (D36). The repo stays private until the licence is settled.
 >
 > **Source of truth:** decisions are now made in Claude Code conversations in this repo and recorded in these docs in the same session. The Claude Doc is no longer updated (D18).
 >
@@ -90,7 +90,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Thirty-five decisions are numbered: twenty-seven settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Thirty-six decisions are numbered: twenty-eight settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -123,6 +123,7 @@ Thirty-five decisions are numbered: twenty-seven settled and eight open. Settled
 | D33 | Board summary and gap labels | One board summary per journey, `{ journeyId, text, author, writtenAt }`, replaced each time Claude writes it and removable in the app. One label per gap, `{ gapId, journeyId, label, author, labelledAt }`; gaps with the same label show as a group. Neither keeps history. Settled 20 Oct 2026 | `set_board_narrative` and `label_gaps` write text the spec gives no type for; the latest is all the board and the gap list need |
 | D34 | Investigating keeps a proposal open | A decision to investigate opens an investigation and leaves the proposal open, marked as being investigated, with its branches still proposed. Once the investigation reports, a second decision merges or declines it. Both decisions stay on record. Settled 20 Oct 2026 | An investigation is a step towards a decision, not the end of one |
 | D35 | Testing waits for the finished MVP | Sebastian runs the live checks with Claude (M2, M3 and M4's optional steps in `docs/LIVE-CHECK.md`) and an end-to-end run in Edge once the MVP is done, after M6. M5 and M6 are built and gated on their automated checks meanwhile, and anything the live checks find is fixed then. `main` was pushed to GitHub at M4's gate. Settled 21 Oct 2026 | Sebastian prefers to test the whole MVP in one sitting |
+| D36 | M5's three choices | The brief test (five seed scenarios with and without the stage brief) is run by Sebastian in Claude Desktop with the other live checks when the MVP is done (D35); M5 builds the scenarios, what a good answer must do and the protocol. Every release writes its exports as files beside the database (`data/exports/`), and the app lists them under the version. One SKILL.md per stage, as the build spec says; per step and role can come later. Settled 21 Oct 2026 | Sebastian took the recommended defaults |
 
 ### Open
 
@@ -577,7 +578,7 @@ Open decisions (D10 to D17) are in [Decisions](#decisions). The three open quest
 
 **Still open** (raised while writing this doc, not in the notes; keep, answer or delete)
 
-- **SKILL.md granularity:** the notes say one skill per step and role; the build spec exports one per stage. Is per stage the MVP step towards per step and role, or the target?
+- **SKILL.md granularity:** answered by D36: one per stage in the MVP, as the build spec says; per step and role can come later.
 - **`comment_on`:** the notes list it as an MCP tool; the build spec's MCP tools don't include it. Dropped, or later?
 - **Electric:** the architecture diagram's data plane pairs Postgres with Electric, but the stack table doesn't list it. Is it part of the target stack?
 
@@ -664,3 +665,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 20 Oct 2026 | M4 Decisions started in a cloud session, before the M2 and M3 live checks (D31). Settled D32 (proposal title and date, investigation journey and date, the merge's log source), D33 (one board summary per journey, one label per gap) and D34 (investigating keeps a proposal open). Added `docs/DECISION-CONTRACT.md` and build choices B55 onwards. |
 | 21 Oct 2026 | M4 Decisions passed its gate: proposals with an impact summary, the decision inbox, deciding (merge, decline, investigate), versions and compare, investigations on the grid, the board page on one A4 page, and Claude's tools to propose, add evidence, label gaps and write the board summary. 21 tasks, 7,106 unit and component tests and 78 end-to-end tests. Build choices B55 to B68. The live checks for M2 and M3, with M4's optional steps, still wait in `docs/LIVE-CHECK.md`. |
 | 21 Oct 2026 | Settled D35: the live checks with Claude and an Edge run wait until the MVP is done; M5 and M6 go ahead on their automated gates. `main` pushed to GitHub at M4's gate (5ab2c8f). |
+| 21 Oct 2026 | M5 Depth and agent context started. Settled D36 (the brief test runs live at the end; exports as files beside the database, listed in the app; one SKILL.md per stage). Added `docs/DEPTH-CONTRACT.md` and build choices B69 to B73. |

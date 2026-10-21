@@ -175,3 +175,27 @@ Contract for every M4 task: [docs/DECISION-CONTRACT.md](docs/DECISION-CONTRACT.m
 | M4-19 | M4 | M4 gate run, the live-check steps for M4, doc sweep | 7 | Orch | `docs/*`, `README.md` | PASS | 0 | 21 Oct: frozen install, no dependency changed; pnpm check exit 0 (199 files, 7,106 tests); e2e 78/78 twice on Chromium; seed --reset loads the decision flow; network scan clean; LIVE-CHECK M4 steps and the doc sweep done (995692b) |
 | M4-20 | M4 | `resolveDraft` names what it files: a suggestion, a branch or a proposal (found in M4-08's review) | 4 | Sonnet | `packages/model/src/suggestions/draft.ts`, the store's call sites, tests that pin the messages | PASS | 0 | Messages name a branch or a proposal; suggestions read as before; id-field descriptions say 'this call' (suggest_changes schema 29.6 KB). 26 mutations caught; one MCP test re-pinned. Orchestrator noted `subject` in the three contracts |
 | M4-21 | M4 | Opening a mode from a bare link (`/?proposal=`, `/?decision=`, `/?suggestion=`, `/?branch=`) lands at level 0 about 1 time in 10 (found by M4-18) | 6 | Opus | `apps/web/src/shell/*`, `apps/web/e2e/*` | PASS | 0 | Root cause confirmed in a patched React (a held-back no-op resize update makes React rebuild the view without render-phase updates); fixed in the review, branch and decision hooks with layout effects (B68). 8 new unit tests fail on the old code; mode-links.spec 160/160 twice (old code 21 failures); e2e 78 passed twice. Orchestrator re-ran the bare links 60/60 |
+
+## M5 Depth and agent context
+
+Gate (spec): zooming into an element opens its detail or child journey without leaving the zoom; the delivery manual for one seed role is complete and correct; exports regenerate on every release; the comparison is written up in `DECISIONS.md`.
+
+Started 21 Oct 2026 in the cloud session on `claude/m3-code-review-vt0gkx`, from main at 39acdde (on GitHub). Baseline: M4's gate (`pnpm check` 7,106 tests; e2e 78/78 twice on Chromium). The fourth criterion's run waits for the end of the MVP (D35, D36); M5 builds its kit.
+
+Contract for every M5 task: [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Choices: B69 to B74 in [DECISIONS.md](DECISIONS.md); D36 settled by Sebastian on 21 Oct 2026. `packages/model/src/index.ts`, `brief/index.ts` and `packages/exports/src/index.ts` are the orchestrator's.
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M5-01 | M5 | Depth contract, D36, B69 to B74, ledger | 1 | Orch | `docs/DEPTH-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `tasks.md`, `CLAUDE.md` | PASS | 0 | Sebastian took the three defaults |
+| M5-02 | M5 | Stage and journey briefs (2.1) | 1 | Sonnet | `packages/model/src/brief/brief.ts` and tests | QUEUED | 0 | |
+| M5-03 | M5 | Level 4 layout and zoom: `layoutDetail`, `LEVEL_METRICS[4]`, the view model, URL and crumb (2.2, 6.1) | 1 | Opus | `packages/model/src/layout/*`, `apps/web/src/view/*`, `apps/web/src/shell/crumbs.ts`, `shell/words.ts` and tests | QUEUED | 0 | |
+| M5-04 | M5 | The safe Markdown renderer (6.2, B71) | 1 | Sonnet | `apps/web/src/details/markdown.tsx` and tests | QUEUED | 0 | |
+| M5-05 | M5 | The brief test kit: five scenarios, what a good answer does, the protocol (7) | 1 | Sonnet | `docs/BRIEF-TEST.md` | QUEUED | 0 | |
+| M5-06 | M5 | The exports package: slugs, SKILL.md per stage, delivery manuals, the index; the Digital lead oracle (3) | 2 | Sonnet | `packages/exports/*`, workspace config for the new package | QUEUED | 0 | |
+| M5-07 | M5 | Level 4 on the canvas, detail markers, Open detail (6.2, 6.3) | 2 | Opus | `apps/web/src/canvas/*`, `apps/web/src/shell/*` (level 4 wiring only) | QUEUED | 0 | |
+| M5-08 | M5 | MCP: `brief` in `get_blueprint_context`, the guide v4, version 0.5.0 (5) | 2 | Sonnet | `apps/mcp/src/**`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
+| M5-09 | M5 | Server: the exports writer and route (4) | 3 | Sonnet | `apps/server/src/exports/*`, `http/versions.ts`, `main.ts`, server options, `apps/server/package.json`, `pnpm-lock.yaml` | QUEUED | 0 | |
+| M5-10 | M5 | Exports under each version in the Versions tab (6.4) | 3 | Sonnet | `apps/web/src/decisions/VersionsList*`, `apps/web/src/api/*` | QUEUED | 0 | |
+| M5-11 | M5 | End-to-end and gate tests | 4 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
+| M5-12 | M5 | M5 gate run | 5 | Orch | none | QUEUED | 0 | |
+
