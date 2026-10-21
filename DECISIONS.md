@@ -371,7 +371,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 
 ### B80. The network check watches every Node process from inside
 
-21 Oct 2026. A packet capture needs administrator rights and a quiet machine, so the automated check loads a small hook into each of journeymapper's Node processes (the server, the MCP server, the restore command) that logs every connection, UDP send and DNS lookup they try, and blocks anything not on this computer. The browser's side is the end-to-end guards, which already fail any request off the app's own origin. The README still says how to watch connections with Windows' own tools.
+21 Oct 2026. A packet capture needs administrator rights and a quiet machine, so the automated check loads a small hook into each of journeymapper's Node processes (the server, the MCP server, the restore command) that logs every connection, UDP send and DNS lookup they try, and blocks anything not on this computer. The browser's side is the end-to-end guards, which already fail any request off the app's own origin. The README still says how to watch connections with Windows' own tools. The hook can't see worker threads (Node doesn't preload into them), native addons or non-Node child processes; journeymapper's own code uses none of them, which is why the operating system's tools remain the last word.
 
 ### B81. `pnpm start` seeds only an empty database
 
