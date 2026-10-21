@@ -70,7 +70,7 @@ type Row = Record<string, string | number | null | JsonValue>;
 ### 3.2 The store
 
 - `BlueprintStore.exportBackup(at: string): Backup` reads every table inside one read transaction, so a write from another connection can't land halfway.
-- `restoreBackup(backup: unknown, path: string): StoreResult<RestoreSummary>`, a function beside the store:
+- `restoreBackup(backup: unknown, path: string): RestoreResult`, a function beside the store, with a result of its own so the model's error codes don't change: `{ ok: true; value: RestoreSummary } | { ok: false; error: { code: 'BAD_BACKUP' | 'EXISTS'; message: string } }`:
   - Checks the document first, with plain messages, and writes nothing when it fails: not JSON-shaped as above → `BAD_BACKUP` (`This file isn't a journeymapper backup: <what is wrong>.`); `formatVersion` other than 1 or `schemaVersion` above the store's → `BAD_BACKUP` (`This backup comes from a newer journeymapper (schema <n>). Update journeymapper, then restore it.`).
   - `path` must not exist: else `EXISTS`.
   - Builds the database in `<path>.restoring-<pid>`: creates the schema at the backup's `schemaVersion`, inserts every row in one transaction, then migrates to the current version the way opening an older file does. A backup from an older journeymapper therefore restores too.
