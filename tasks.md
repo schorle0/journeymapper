@@ -224,10 +224,10 @@ Contract for every M6 task: [docs/PACKAGING-CONTRACT.md](docs/PACKAGING-CONTRACT
 | ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M6-01 | M6 | Packaging contract, D37, B78 to B81, ledger | 1 | Orch | `docs/PACKAGING-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `docs/MVP-BUILD-SPEC.md`, `tasks.md`, `vitest.config.ts` | PASS | 0 | Sebastian took the four defaults |
-| M6-02 | M6 | The backup in the store: `exportBackup`, `restoreBackup` (3.1, 3.2) | 1 | Opus | `apps/server/src/store/*` | QUEUED | 0 | |
-| M6-03 | M6 | Mermaid: `journeyMermaid`, `journey.mmd` in each version's exports, the `diagram` kind in the web's types and check (4.1, 4.2) | 1 | Sonnet | `packages/exports/src/*`, `apps/web/src/api/types.ts`, `client.ts` and `client.test.ts` (the kind only) | QUEUED | 0 | |
-| M6-04 | M6 | The network hook and its tests (5.1) | 1 | Sonnet | `scripts/network/*` | QUEUED | 0 | |
-| M6-05 | M6 | One-command start: preflight, root scripts, the start lines, quiet seeding (2) | 1 | Sonnet | `scripts/preflight.mjs` and test, root `package.json` scripts, `apps/server/src/main.ts` and its tests | QUEUED | 0 | |
+| M6-02 | M6 | The backup in the store: `exportBackup`, `restoreBackup` (3.1, 3.2) | 1 | Opus | `apps/server/src/store/*` | IN-FLIGHT | 0 | |
+| M6-03 | M6 | Mermaid: `journeyMermaid`, `journey.mmd` in each version's exports, the `diagram` kind in the web's types and check (4.1, 4.2) | 1 | Sonnet | `packages/exports/src/*`, `apps/web/src/api/types.ts`, `client.ts` and `client.test.ts` (the kind only) | IN-FLIGHT | 0 | |
+| M6-04 | M6 | The network hook and its tests (5.1) | 1 | Sonnet | `scripts/network/*` | IN-FLIGHT | 0 | |
+| M6-05 | M6 | One-command start: preflight, root scripts, the start lines, quiet seeding (2) | 1 | Sonnet | `scripts/preflight.mjs` and test, root `package.json` scripts, `apps/server/src/main.ts` and its tests | IN-FLIGHT | 0 | |
 | M6-06 | M6 | The backup route and `pnpm restore` (3.3, 3.4) | 2 | Sonnet | `apps/server/src/http/backup.ts`, `routes.ts`, `apps/server/src/restore/*` and tests | QUEUED | 0 | |
 | M6-07 | M6 | The Export menu: Mermaid and the JSON backup (3.5, 4.3) | 2 | Sonnet | `apps/web/src/shell/*` (export only), `apps/web/src/export/*`, `apps/web/src/api/*` (fetchBackup) | QUEUED | 0 | |
 | M6-08 | M6 | The README (6) | 2 | Sonnet | `README.md` | QUEUED | 0 | |
