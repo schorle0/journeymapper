@@ -360,3 +360,19 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B77. Export folders follow the database and keep their journey
 
 21 Oct 2026. Export folders are named by journey slug and version number, and a folder that exists is never written again (B70). Two things could then leave the wrong files in place. If two journeys share a slug and the one with the lower id releases first after the other, a rule by journey id alone would hand it the other's folder; so folders go to journeys in the order of their first release under that slug, then by id, and a newcomer always gets the next free suffix. And `pnpm seed --reset` makes a new database whose version 1 would find the old database's folder; so the reset deletes the exports folder beside the database too.
+
+### B78. The backup is every row, restored only into a new file
+
+21 Oct 2026. The JSON backup (D37) holds every row of every table, with JSON columns parsed so a person can read it, rather than a tidier view of the state: only the rows themselves restore to the same database, flow revs and discarded branches included. A restore builds the database beside its target, checks that replaying its log gives the state it holds, and only then renames it into place; it never overwrites a database, and it clears the exports folder beside the target, which belongs to whatever database was there before (as B77 does for `seed --reset`). A backup from an older schema restores and migrates, as opening an older file does.
+
+### B79. The Mermaid diagram draws the grid as nested groups
+
+21 Oct 2026. Mermaid has no grid, so each stage is a group with its lanes as groups inside it, in order, and each element's shape says its type. Link kinds keep their meaning in words on the arrow. Labels escape Mermaid's own characters as numeric codes, and no model id appears, so the file reads the same in any Mermaid renderer and says nothing an export elsewhere doesn't.
+
+### B80. The network check watches every Node process from inside
+
+21 Oct 2026. A packet capture needs administrator rights and a quiet machine, so the automated check loads a small hook into each of journeymapper's Node processes (the server, the MCP server, the restore command) that logs every connection, UDP send and DNS lookup they try, and blocks anything not on this computer. The browser's side is the end-to-end guards, which already fail any request off the app's own origin. The README still says how to watch connections with Windows' own tools.
+
+### B81. `pnpm start` seeds only an empty database
+
+21 Oct 2026. On a fresh clone `pnpm start` loads the demo journey so there is something to see (D37); on any database that holds a service it changes nothing and says nothing about seeding, so starting never touches your data.

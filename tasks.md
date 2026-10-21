@@ -212,3 +212,25 @@ Contract for every M5 task: [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Ch
 
 Carried to M6: e2e still ran on Chromium, not Edge (B55); the kind words (`Technical`, `Manual`, `Note`) live in the canvas words and, privately, in the exports package; the version exports' words are constants in `VersionExports.tsx`, not `panel-words.ts`; a skill name such as `2026-10-21` would read as a date in a YAML 1.1 loader; an export folder deleted while the server runs comes back at the next start, not the next sync; M5-07 passed review before the end-to-end suite ran, which then needed one out-of-date overlay test fixed, so web tasks that change names or markers get an end-to-end run at review from now on.
 
+
+## M6 Local packaging
+
+Gate (spec): on a fresh clone the README gets you to a working demo in under 15 minutes; a network capture shows no outbound calls from the tool.
+
+Started 21 Oct 2026 in the cloud session on `claude/m3-code-review-vt0gkx`, from main at 50c86f4 (on GitHub). Baseline: M5's gate (`pnpm check` 7,850 tests; e2e 91/91 twice on Chromium). Sebastian's own fresh-clone run in Edge waits for the end of the MVP with the live checks (D35).
+
+Contract for every M6 task: [docs/PACKAGING-CONTRACT.md](docs/PACKAGING-CONTRACT.md). Choices: D37 settled by Sebastian on 21 Oct 2026; B78 to B81 in [DECISIONS.md](DECISIONS.md). The root `vitest.config.ts` runs `scripts/**/*.test.mjs` in the node project (orchestrator's edit).
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M6-01 | M6 | Packaging contract, D37, B78 to B81, ledger | 1 | Orch | `docs/PACKAGING-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `docs/MVP-BUILD-SPEC.md`, `tasks.md`, `vitest.config.ts` | PASS | 0 | Sebastian took the four defaults |
+| M6-02 | M6 | The backup in the store: `exportBackup`, `restoreBackup` (3.1, 3.2) | 1 | Opus | `apps/server/src/store/*` | QUEUED | 0 | |
+| M6-03 | M6 | Mermaid: `journeyMermaid`, `journey.mmd` in each version's exports, the `diagram` kind in the web's types and check (4.1, 4.2) | 1 | Sonnet | `packages/exports/src/*`, `apps/web/src/api/types.ts`, `client.ts` and `client.test.ts` (the kind only) | QUEUED | 0 | |
+| M6-04 | M6 | The network hook and its tests (5.1) | 1 | Sonnet | `scripts/network/*` | QUEUED | 0 | |
+| M6-05 | M6 | One-command start: preflight, root scripts, the start lines, quiet seeding (2) | 1 | Sonnet | `scripts/preflight.mjs` and test, root `package.json` scripts, `apps/server/src/main.ts` and its tests | QUEUED | 0 | |
+| M6-06 | M6 | The backup route and `pnpm restore` (3.3, 3.4) | 2 | Sonnet | `apps/server/src/http/backup.ts`, `routes.ts`, `apps/server/src/restore/*` and tests | QUEUED | 0 | |
+| M6-07 | M6 | The Export menu: Mermaid and the JSON backup (3.5, 4.3) | 2 | Sonnet | `apps/web/src/shell/*` (export only), `apps/web/src/export/*`, `apps/web/src/api/*` (fetchBackup) | QUEUED | 0 | |
+| M6-08 | M6 | The README (6) | 2 | Sonnet | `README.md` | QUEUED | 0 | |
+| M6-09 | M6 | The network check end to end (5.2) | 3 | Opus | `apps/web/e2e/network.spec.ts`, `apps/web/e2e/*` helpers | QUEUED | 0 | |
+| M6-10 | M6 | End to end: backup download, restore and restart; Mermaid download | 3 | Sonnet | `apps/web/e2e/packaging.spec.ts`, helpers | QUEUED | 0 | |
+| M6-11 | M6 | M6 gate run: a timed fresh clone following the README; `pnpm check`; e2e twice; `pnpm check:network` | 4 | Orch | none | QUEUED | 0 | |

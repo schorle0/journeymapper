@@ -20,6 +20,9 @@
 | [`docs/MCP-CONTRACT.md`](MCP-CONTRACT.md) | The contract for M2: draft commands, suggestions, the MCP server, its tools, prompts and modelling guide |
 | [`docs/BRANCH-CONTRACT.md`](BRANCH-CONTRACT.md) | The contract for M3: versions, My step, branches, the overlay and gaps |
 | [`docs/DECISION-CONTRACT.md`](DECISION-CONTRACT.md) | The contract for M4: proposals, impact, the decision inbox, deciding, versions and compare, investigations, the board page |
+| [`docs/DEPTH-CONTRACT.md`](DEPTH-CONTRACT.md) | The contract for M5: the stage and journey briefs, zoom level 4, the SKILL.md and delivery manual exports |
+| [`docs/PACKAGING-CONTRACT.md`](PACKAGING-CONTRACT.md) | The contract for M6: the one-command start, the JSON backup and restore, the Mermaid export, the network check, the README |
+| [`docs/BRIEF-TEST.md`](BRIEF-TEST.md) | The kit for the brief test: five seed scenarios, what a good answer does, the protocol and the score sheet |
 | [`docs/LIVE-CHECK.md`](LIVE-CHECK.md) | The steps for the gate checks that need a real conversation with Claude |
 | [`DECISIONS.md`](../DECISIONS.md) | Build choices made where the spec is silent (B1, B2, …) |
 | [`tasks.md`](../tasks.md) | The orchestrator's task ledger: every task's milestone, wave, tier, files and state |
@@ -90,7 +93,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Thirty-six decisions are numbered: twenty-eight settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Thirty-seven decisions are numbered: twenty-nine settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -124,6 +127,7 @@ Thirty-six decisions are numbered: twenty-eight settled and eight open. Settled 
 | D34 | Investigating keeps a proposal open | A decision to investigate opens an investigation and leaves the proposal open, marked as being investigated, with its branches still proposed. Once the investigation reports, a second decision merges or declines it. Both decisions stay on record. Settled 20 Oct 2026 | An investigation is a step towards a decision, not the end of one |
 | D35 | Testing waits for the finished MVP | Sebastian runs the live checks with Claude (M2, M3 and M4's optional steps in `docs/LIVE-CHECK.md`) and an end-to-end run in Edge once the MVP is done, after M6. M5 and M6 are built and gated on their automated checks meanwhile, and anything the live checks find is fixed then. `main` was pushed to GitHub at M4's gate. Settled 21 Oct 2026 | Sebastian prefers to test the whole MVP in one sitting |
 | D36 | M5's three choices | The brief test (five seed scenarios with and without the stage brief) is run by Sebastian in Claude Desktop with the other live checks when the MVP is done (D35); M5 builds the scenarios, what a good answer must do and the protocol. Every release writes its exports as files beside the database (`data/exports/`), and the app lists them under the version. One SKILL.md per stage, as the build spec says; per step and role can come later. Settled 21 Oct 2026 | Sebastian took the recommended defaults |
+| D37 | M6's four choices | The JSON backup holds everything the database holds, is downloaded from the app, and `pnpm restore <file>` brings it back into a new database. A Mermaid diagram per journey is built in M6, in the Export menu and in each version's exports. `pnpm start` checks Node, builds, loads the demo only into an empty database and serves the app; it doesn't open a browser. `pnpm check:network` proves no outbound calls automatically, and the README says how to check by hand on Windows. Settled 21 Oct 2026 | Sebastian took the recommended defaults |
 
 ### Open
 
@@ -667,3 +671,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 21 Oct 2026 | Settled D35: the live checks with Claude and an Edge run wait until the MVP is done; M5 and M6 go ahead on their automated gates. `main` pushed to GitHub at M4's gate (5ab2c8f). |
 | 21 Oct 2026 | M5 Depth and agent context started. Settled D36 (the brief test runs live at the end; exports as files beside the database, listed in the app; one SKILL.md per stage). Added `docs/DEPTH-CONTRACT.md` and build choices B69 to B73. |
 | 21 Oct 2026 | M5 Depth and agent context passed its automated gate: zoom level 4 with a step's detail pages and child journey, detail markers and Open detail; the stage and journey briefs in `get_blueprint_context` (guide v4); a SKILL.md per stage and a delivery manual per role written to `data/exports/` on every release and listed in the Versions tab. 15 tasks, 7,850 unit and component tests and 91 end-to-end tests. Build choices B69 to B77. The brief test's write-up (the fourth criterion) waits for Sebastian's run with the live checks (D35, D36). |
+| 21 Oct 2026 | `main` pushed to GitHub at M5's gate (50c86f4). M6 Local packaging started. Settled D37 (a JSON backup with restore, Mermaid in M6, `pnpm start` seeds an empty database, an automated network check). Added `docs/PACKAGING-CONTRACT.md` and build choices B78 to B81. |

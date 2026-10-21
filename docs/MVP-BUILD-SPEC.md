@@ -390,10 +390,10 @@ claude mcp add blueprint -- node /path/to/repo/apps/mcp/dist/index.js
 
 One user, one machine, nothing leaving it except your own conversations with Claude.
 
-- **Start:** `pnpm install`, then `pnpm dev` starts the local server and the web app. `pnpm seed` loads the demo journey. Data lives in `./data/blueprint.sqlite`.
+- **Start:** `pnpm install`, then `pnpm start` builds everything, loads the demo journey into an empty database and serves the app at http://127.0.0.1:4280 (D37). `pnpm dev` starts the local server and the web app for development. `pnpm seed` loads the demo journey. Data lives in `./data/blueprint.sqlite`.
 - **Network:** the server binds to localhost only. No telemetry, no update checks, no outbound calls. The README says so in a section called "What leaves your machine".
 - **User:** a single local user, no login.
-- **Backup:** copy the SQLite file, or export everything as JSON from the app.
+- **Backup:** copy the SQLite file, or export everything as JSON from the app; `pnpm restore <file>` brings a JSON backup back into a new database (D37). The exact formats are in [PACKAGING-CONTRACT.md](PACKAGING-CONTRACT.md).
 - **Privacy defaults stay in the code** for later: private branches visible to their author only, shared branches showing role rather than name unless the author opts in.
 - **Licence:** the `LICENSE` file is a placeholder, and the repo stays private until the licence is chosen.
 

@@ -25,6 +25,8 @@ export default defineConfig({
             'packages/*/src/**/*.test.ts',
             'apps/*/src/**/*.test.ts',
             'seed/src/**/*.test.ts',
+            // The plain Node scripts' own tests (PACKAGING-CONTRACT 2 and 5.1).
+            'scripts/**/*.test.mjs',
           ],
           exclude: [...configDefaults.exclude, 'apps/web/**'],
         },
