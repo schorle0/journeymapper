@@ -348,7 +348,7 @@ describe('VersionExports: when the files can’t be loaded', () => {
   });
 
   it('shows a network error in the client’s words, as it is', async () => {
-    const message = "Can't reach the local server. Start it with pnpm dev.";
+    const message = "Can't reach the local server. Start it with pnpm start.";
     fetchExportsMock.mockResolvedValue({
       ok: false,
       error: { status: 0, code: 'NETWORK', message },

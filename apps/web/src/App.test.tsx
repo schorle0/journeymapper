@@ -172,6 +172,12 @@ function button(name: string): HTMLElement {
   return screen.getByRole('button', { name });
 }
 
+/** Opens the Export menu and chooses an item in it (PACKAGING-CONTRACT 3.5, B82). */
+async function chooseExport(user: ReturnType<typeof userEvent.setup>, item: string): Promise<void> {
+  await user.click(button('Export'));
+  await user.click(button(item));
+}
+
 function makeEntry(seq: number): LogEntry {
   return {
     seq,
@@ -250,8 +256,9 @@ describe('App: before the workspace is there', () => {
     await renderApp({ state: null, view: { status: 'error', live: 'connecting' } });
 
     expect(screen.getByRole('alert')).toHaveTextContent(
-      "Can't reach the local server. Start it with pnpm dev.",
+      "Can't reach the local server. Start it with pnpm start.",
     );
+    expect(screen.getByText('pnpm start').tagName).toBe('CODE');
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
 
@@ -602,18 +609,22 @@ describe('App: deleting', () => {
 // --- Export -----------------------------------------------------------------------------------
 
 describe('App: export', () => {
-  it('is not offered at level 0', async () => {
+  it('offers no journey export at level 0, with the Export menu open', async () => {
+    const user = userEvent.setup();
     await renderApp({ url: urlAt(0) });
+
+    await user.click(button('Export'));
 
     expect(screen.queryByRole('button', { name: 'Export as SVG' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Export as PNG' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Export as Mermaid' })).not.toBeInTheDocument();
   });
 
   it('saves the focus journey at level 1 metrics as SVG and PNG, loading the fonts once', async () => {
     const user = userEvent.setup();
     await renderApp({ url: urlAt(2) });
 
-    await user.click(button('Export as SVG'));
+    await chooseExport(user, 'Export as SVG');
     await waitFor(() => {
       expect(downloadBlob).toHaveBeenCalledTimes(1);
     });
@@ -629,7 +640,7 @@ describe('App: export', () => {
     expect(svgBlob?.type).toBe('image/svg+xml');
     expect(await svgBlob?.text()).toBe('<svg width="10" height="10"></svg>');
 
-    await user.click(button('Export as PNG'));
+    await chooseExport(user, 'Export as PNG');
     await waitFor(() => {
       expect(downloadBlob).toHaveBeenCalledTimes(2);
     });
@@ -644,7 +655,7 @@ describe('App: export', () => {
     const user = userEvent.setup();
     await renderApp({ url: urlAt(1, { journey: MEDICINES }) });
 
-    await user.click(button('Export as SVG'));
+    await chooseExport(user, 'Export as SVG');
     await waitFor(() => {
       expect(downloadBlob).toHaveBeenCalledTimes(1);
     });
@@ -661,11 +672,11 @@ describe('App: export', () => {
     );
     vi.mocked(loadFontCss).mockRejectedValueOnce(new Error('The fonts could not be loaded.'));
 
-    await user.click(button('Export as PNG'));
+    await chooseExport(user, 'Export as PNG');
     await waitFor(() => {
       expect(statusArea()).toHaveTextContent('The fonts could not be loaded.');
     });
-    await user.click(button('Export as PNG'));
+    await chooseExport(user, 'Export as PNG');
     await waitFor(() => {
       expect(statusArea()).toHaveTextContent(
         "The browser couldn't draw the SVG as an image, so no PNG was made.",

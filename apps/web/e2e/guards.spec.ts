@@ -123,6 +123,7 @@ test.describe('Nothing leaves the machine', () => {
     await page.keyboard.press('Escape');
     await waitForSettled(page, 2);
     // An export reads the bundled fonts.
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export as SVG' }).click();
     await (await download).path();

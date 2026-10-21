@@ -32,9 +32,9 @@ const PLAIN_LETTERS: Readonly<Record<string, string>> = {
  * characters turned into one hyphen and none at either end. Accented letters keep their base
  * letter first, so Danish names stay readable: "Hjemmepleje på Ærø" gives "hjemmepleje-pa-aero".
  * "Frailty pathway (demo)" gives "frailty-pathway-demo.svg"; a name with nothing usable in it
- * gives "journey".
+ * gives "journey". The extension is the format's: `svg`, `png`, or `mmd` for Mermaid.
  */
-export function exportFilename(journeyName: string, extension: 'svg' | 'png'): string {
+export function exportFilename(journeyName: string, extension: 'svg' | 'png' | 'mmd'): string {
   const slug = journeyName
     .toLowerCase()
     .replace(/[æøœßđł]/g, (letter) => PLAIN_LETTERS[letter] ?? letter)
@@ -43,4 +43,13 @@ export function exportFilename(journeyName: string, extension: 'svg' | 'png'): s
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   return `${slug === '' ? 'journey' : slug}.${extension}`;
+}
+
+/**
+ * The name a backup is saved under (packaging contract 3.1): `journeymapper-backup-2026-10-21.json`,
+ * with the date the server wrote it (`exportedAt`) in UTC, not the day the person's clock says.
+ * Throws a `RangeError` for text that isn't a date, which the client has already ruled out.
+ */
+export function backupFilename(exportedAt: string): string {
+  return `journeymapper-backup-${new Date(exportedAt).toISOString().slice(0, 10)}.json`;
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   acceptedText,
   ALREADY_HANDLED_TEXT,
+  BACKUP_LABEL,
   BOARD_LINK,
   CLOSE_PREVIEW_LABEL,
   COMPARE_MISSING_TEXT,
@@ -14,6 +15,10 @@ import {
   decisionsButtonName,
   DETAIL_CRUMB,
   draftMatchesText,
+  EXPORT_LABEL,
+  EXPORT_MERMAID_LABEL,
+  EXPORT_PNG_LABEL,
+  EXPORT_SVG_LABEL,
   HANDLED_ELSEWHERE_TEXT,
   levelAnnouncement,
   NO_OFFICIAL_TEXT,
@@ -35,6 +40,7 @@ import {
   SUGGESTIONS_LABEL,
   suggestionsButtonName,
   THE_DRAFT,
+  UNREACHABLE_TEXT,
   unreleasedText,
   versionName,
 } from './words';
@@ -50,6 +56,34 @@ describe('the shell’s words', () => {
     expect(levelAnnouncement(4, DETAIL_CRUMB)).toBe('Detail');
     expect(pageTitle(null)).toBe('journeymapper');
     expect(pageTitle('Frailty pathway')).toBe('Frailty pathway · journeymapper');
+  });
+});
+
+describe('the words for the screens before the app', () => {
+  it('tell the person to start the server with pnpm start, the command set as code', () => {
+    expect(UNREACHABLE_TEXT).toStrictEqual({
+      before: "Can't reach the local server. Start it with ",
+      command: 'pnpm start',
+      after: '.',
+    });
+  });
+});
+
+describe('the words for the Export menu', () => {
+  it('name the button and its four items as the contract does', () => {
+    expect([
+      EXPORT_LABEL,
+      EXPORT_SVG_LABEL,
+      EXPORT_PNG_LABEL,
+      EXPORT_MERMAID_LABEL,
+      BACKUP_LABEL,
+    ]).toStrictEqual([
+      'Export',
+      'Export as SVG',
+      'Export as PNG',
+      'Export as Mermaid',
+      'Back up everything (JSON)',
+    ]);
   });
 });
 

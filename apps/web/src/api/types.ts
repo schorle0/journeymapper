@@ -16,7 +16,7 @@ import type {
 
 // What the local server's HTTP API sends and what the client makes of it (contract 3.4, 3.5
 // and 6.4, MCP contract 5 and 8.1, branches contract 4 and 6.1, decisions contract 3.2, 4 and 6.1,
-// and depth contract 4.2). The server's own copies of the response types live in apps/server; the
+// depth contract 4.2, and packaging contract 3). The server's own copies of the response types live in apps/server; the
 // web app can't import them (they pull in Node), so the shapes are repeated here.
 
 /**
@@ -284,4 +284,19 @@ export interface ExportsResponse {
   number: number;
   journeySlug: string;
   files: ExportFile[];
+}
+
+/**
+ * `GET /api/backup` (packaging contract 3.1 and 3.3): every row of every table, as the server
+ * writes it. The app only saves it, under a name made from `exportedAt`, and never reads a row,
+ * so `tables` is left as a table name for each list of rows.
+ */
+export interface Backup {
+  format: 'journeymapper-backup';
+  formatVersion: 1;
+  /** The store's schema version when the backup was written. */
+  schemaVersion: number;
+  /** When the server made it, as an ISO date and time. */
+  exportedAt: string;
+  tables: Record<string, unknown[]>;
 }

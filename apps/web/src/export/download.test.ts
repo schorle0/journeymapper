@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
-import { downloadBlob, exportFilename } from './download';
+import { backupFilename, downloadBlob, exportFilename } from './download';
 
 // jsdom has no object URLs and doesn't follow links, so both are replaced for each test.
 
@@ -98,6 +98,12 @@ describe('exportFilename', () => {
     expect(exportFilename('Frailty pathway (demo)', 'png')).toBe('frailty-pathway-demo.png');
   });
 
+  it('names the Mermaid diagram with the .mmd extension, as it names the others', () => {
+    expect(exportFilename('Frailty pathway (demo)', 'mmd')).toBe('frailty-pathway-demo.mmd');
+    expect(exportFilename('Hjemmepleje på Ærø', 'mmd')).toBe('hjemmepleje-pa-aero.mmd');
+    expect(exportFilename('', 'mmd')).toBe('journey.mmd');
+  });
+
   it('lowercases and keeps letters and digits', () => {
     expect(exportFilename('Ward 7B Discharge', 'svg')).toBe('ward-7b-discharge.svg');
     expect(exportFilename('2026', 'png')).toBe('2026.png');
@@ -139,6 +145,54 @@ describe('exportFilename', () => {
     expect(exportFilename('Same name', 'svg')).toBe(exportFilename('Same name', 'svg'));
     for (const name of ['A', 'Z z', '', '!!!']) {
       expect(exportFilename(name, 'svg')).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*\.svg$/);
+      expect(exportFilename(name, 'mmd')).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*\.mmd$/);
     }
+  });
+});
+
+describe('backupFilename', () => {
+  it('names the backup by the date the server wrote it, as the contract does', () => {
+    expect(backupFilename('2026-10-21T14:03:22.123Z')).toBe('journeymapper-backup-2026-10-21.json');
+    expect(backupFilename('2024-02-29T00:00:00.000Z')).toBe('journeymapper-backup-2024-02-29.json');
+  });
+
+  it('takes the date from the text it is given, never from the clock', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2031-01-02T03:04:05.000Z'));
+      expect(backupFilename('2026-10-21T14:03:22.123Z')).toBe(
+        'journeymapper-backup-2026-10-21.json',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives the date in UTC, on either side of midnight', () => {
+    expect(backupFilename('2026-10-21T23:59:59.999Z')).toBe('journeymapper-backup-2026-10-21.json');
+    expect(backupFilename('2026-10-22T00:00:00.000Z')).toBe('journeymapper-backup-2026-10-22.json');
+    // 01:30 on the 22nd at +02:00 is 23:30 on the 21st in UTC.
+    expect(backupFilename('2026-10-22T01:30:00+02:00')).toBe(
+      'journeymapper-backup-2026-10-21.json',
+    );
+    // 23:30 on the 21st at -03:00 is 02:30 on the 22nd in UTC.
+    expect(backupFilename('2026-10-21T23:30:00-03:00')).toBe(
+      'journeymapper-backup-2026-10-22.json',
+    );
+  });
+
+  it('always ends in .json and has a plain date in it', () => {
+    for (const at of [
+      '2026-01-01T00:00:00.000Z',
+      '2026-12-31T23:59:59.999Z',
+      '1999-07-04T12:00:00Z',
+    ]) {
+      expect(backupFilename(at)).toMatch(/^journeymapper-backup-\d{4}-\d{2}-\d{2}\.json$/);
+    }
+  });
+
+  it('throws for text that is not a date, which the client rules out before the app gets here', () => {
+    expect(() => backupFilename('not a date')).toThrow(RangeError);
+    expect(() => backupFilename('')).toThrow(RangeError);
   });
 });

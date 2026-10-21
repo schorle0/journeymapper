@@ -826,9 +826,12 @@ describe('loading', () => {
     act(() => {
       store.set({ status: 'error' });
     });
-    expect(screen.getAllByRole('alert').some((item) => /pnpm dev/.test(item.textContent))).toBe(
-      true,
-    );
+    const message = screen
+      .getAllByRole('alert')
+      .find((item) => /pnpm start/.test(item.textContent));
+    expect(message?.textContent).toBe("Can't reach the local server. Start it with pnpm start.");
+    expect(within(message ?? document.body).getByText('pnpm start').tagName).toBe('CODE');
+    expect(screen.queryByText(/pnpm dev/)).not.toBeInTheDocument();
   });
 
   it('says when the branches didn’t load', () => {

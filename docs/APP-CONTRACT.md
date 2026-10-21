@@ -494,7 +494,7 @@ export function useWorkspace(store: WorkspaceStore): WorkspaceView; // useSyncEx
 
 - `start()` fetches the state and opens the live connection. `status` is `ready` after the first successful fetch, `error` if it fails before any success.
 - **Refetching.** A `change` with a seq above the current one, or a `hello` whose seq differs, triggers `refresh()`. Refreshes coalesce: while one is in flight, further triggers make exactly one more after it. A response older than the current seq is dropped, except right after a `hello` with a lower seq: the server's log was reset (for example `pnpm seed --reset`), so its next state is taken whatever its seq.
-- **Errors.** No response, or a 5xx whose body isn't JSON (a proxy such as Vite's while the server is down; the server itself always answers in JSON), is `NETWORK` with "Can't reach the local server. Start it with pnpm dev." Any other body the app can't read is `BAD_RESPONSE`. A server error body is passed on as it is.
+- **Errors.** No response, or a 5xx whose body isn't JSON (a proxy such as Vite's while the server is down; the server itself always answers in JSON), is `NETWORK` with "Can't reach the local server. Start it with pnpm start." Any other body the app can't read is `BAD_RESPONSE`. A server error body is passed on as it is.
 - `send`, `undo` and `redo` resolve after the refresh that follows a success, so the caller can act on the new state (for example select what it just added).
 - `send`, `undo` and `redo` count in `pending`, store `undo` state from the response, refresh on success, and set `lastError` on failure. They return the result either way, so the caller can show the message where it happened.
 - A journey's undo state is fetched the first time it's needed (`loadUndoState`) and refreshed after every write and every `change` for that journey.
@@ -687,7 +687,7 @@ Every rejected command shows the server's message: next to the input or form it 
 
 ### 9.1 Shell
 
-A top bar with the breadcrumb (Service › Journey › Stage › Element, each a button that calls `goTo`, the current one marked `aria-current`), Undo and Redo (disabled by the journey's undo state), Export (SVG and PNG, at levels 1 to 3), and the live status ("Live", or "Reconnecting…"). Below it, the canvas and, on the right, the side panel (360 px). A polite live region announces level changes ("Stage: Access care"). Before the first load: "Loading…"; when the server can't be reached: "Can't reach the local server. Start it with pnpm dev."; with no services: "No services yet. Run pnpm seed to load the demo."
+A top bar with the breadcrumb (Service › Journey › Stage › Element, each a button that calls `goTo`, the current one marked `aria-current`), Undo and Redo (disabled by the journey's undo state), Export (SVG and PNG, at levels 1 to 3), and the live status ("Live", or "Reconnecting…"). Below it, the canvas and, on the right, the side panel (360 px). A polite live region announces level changes ("Stage: Access care"). Before the first load: "Loading…"; when the server can't be reached: "Can't reach the local server. Start it with pnpm start."; with no services: "No services yet. Run pnpm seed to load the demo."
 
 ### 9.2 Level 0: service
 

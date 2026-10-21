@@ -21,6 +21,7 @@ import type {
   ApiError,
   ApiIssue,
   ApiResult,
+  Backup,
   BoardResponse,
   BranchResponse,
   BranchesQuery,
@@ -50,13 +51,13 @@ import type {
 } from './types';
 
 // A typed client for the local server's HTTP API (contract 3.4 and 6.4, MCP contract 5 and 8.1,
-// branches contract 4 and 6.1, decisions contract 4 and 6.1, and depth contract 4.2). URLs are
-// relative, so every call goes to the app's own origin and nowhere else. No function throws: a
-// failed call is an `ApiResult` with an `ApiError`, and a server's error keeps its own message
-// because the app shows it to the user as it is (8.7).
+// branches contract 4 and 6.1, decisions contract 4 and 6.1, depth contract 4.2, and packaging
+// contract 3.3). URLs are relative, so every call goes to the app's own origin and nowhere else.
+// No function throws: a failed call is an `ApiResult` with an `ApiError`, and a server's error
+// keeps its own message because the app shows it to the user as it is (8.7).
 
 /** The words for a call that got no response at all. */
-const NETWORK_MESSAGE = "Can't reach the local server. Start it with pnpm dev.";
+const NETWORK_MESSAGE = "Can't reach the local server. Start it with pnpm start.";
 /** The words for a response that isn't the JSON the app expects. */
 const BAD_RESPONSE_MESSAGE = "The local server sent a response the app can't read.";
 
@@ -100,11 +101,13 @@ export interface ApiClient {
 }
 
 /**
- * The call the workspace store doesn't hold: the Versions tab makes it itself, when a person first
- * opens a version's exports, so it sits beside `ApiClient` rather than in the store's dependencies.
+ * The calls the workspace store doesn't hold: the Versions tab makes the first itself, when a
+ * person first opens a version's exports, and the top bar's backup item makes the second, so they
+ * sit beside `ApiClient` rather than in the store's dependencies.
  */
 export interface ExportsApi {
   fetchExports: (versionId: Id) => Promise<ApiResult<ExportsResponse>>;
+  fetchBackup: () => Promise<ApiResult<Backup>>;
 }
 
 // --- Checking a response -----------------------------------------------------------------------
@@ -495,6 +498,21 @@ function isExportsResponse(body: unknown): body is ExportsResponse {
   );
 }
 
+function isBackup(body: unknown): body is Backup {
+  return (
+    isRecord(body) &&
+    body.format === 'journeymapper-backup' &&
+    body.formatVersion === 1 &&
+    typeof body.schemaVersion === 'number' &&
+    // The file is named from this date, so it has to be one.
+    typeof body.exportedAt === 'string' &&
+    !Number.isNaN(Date.parse(body.exportedAt)) &&
+    // Only the top level is checked: a table is a list of rows, and the app never reads a row.
+    isRecord(body.tables) &&
+    Object.values(body.tables).every(Array.isArray)
+  );
+}
+
 interface HistoryBody {
   entries: LogEntry[];
 }
@@ -787,6 +805,7 @@ export function createClient(fetchFn?: FetchLike): ApiClient & ExportsApi {
       call(doFetch, journeyPath(journeyId, 'board'), { method: 'GET' }, isBoardResponse),
     fetchExports: (versionId) =>
       call(doFetch, versionPath(versionId, 'exports'), { method: 'GET' }, isExportsResponse),
+    fetchBackup: () => call(doFetch, '/api/backup', { method: 'GET' }, isBackup),
   };
 }
 
@@ -996,4 +1015,12 @@ export function fetchBoard(journeyId: Id): Promise<ApiResult<BoardResponse>> {
  */
 export function fetchExports(versionId: Id): Promise<ApiResult<ExportsResponse>> {
   return defaultClient.fetchExports(versionId);
+}
+
+/**
+ * `GET /api/backup`: every row of the database, as one document the app saves as a file. Only the
+ * top level is checked; restoring it is the command line's job (packaging contract 3.4).
+ */
+export function fetchBackup(): Promise<ApiResult<Backup>> {
+  return defaultClient.fetchBackup();
 }

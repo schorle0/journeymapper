@@ -505,6 +505,7 @@ describe('Shell: the overlay', () => {
     const { user } = await renderApp();
     await openOverlay(user, 'Community nurse');
 
+    await user.click(screen.getByRole('button', { name: 'Export' }));
     await user.click(screen.getByRole('button', { name: 'Export as SVG' }));
     await flush();
 

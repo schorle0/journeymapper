@@ -321,11 +321,9 @@ describe('Shell: the Suggestions button', () => {
 
     const banner = screen.getByRole('banner');
     expect(banner).toContainElement(suggestionsButton());
-    if (level > 0) {
-      const exportPng = within(banner).getByRole('button', { name: 'Export as PNG' });
-      // Export's group comes just before it.
-      expect(exportPng.parentElement?.nextElementSibling).toBe(suggestionsButton());
-    }
+    // The Export menu comes just before it, at every level (PACKAGING-CONTRACT 3.5).
+    const exportButton = within(banner).getByRole('button', { name: 'Export' });
+    expect(exportButton.parentElement?.nextElementSibling).toBe(suggestionsButton());
   });
 
   it('opens the inbox in the side panel’s place and closes it again, keeping focus', async () => {
@@ -477,6 +475,7 @@ describe('Shell: reviewing a suggestion', () => {
     const { user } = await renderApp();
     await openReview(user, /Frailty pathway/);
 
+    await user.click(screen.getByRole('button', { name: 'Export' }));
     await user.click(screen.getByRole('button', { name: 'Export as SVG' }));
     await flush();
 

@@ -6,6 +6,7 @@ import { Breadcrumb } from './Breadcrumb';
 import type { Crumb } from './crumbs';
 import { DecisionsButton } from './DecisionsButton';
 import type { DecisionsButtonProps } from './DecisionsButton';
+import { ExportMenu } from './ExportMenu';
 import type { ExportFormat } from './export-journey';
 import { LiveStatus } from './LiveStatus';
 import { PageLink } from './PageLink';
@@ -24,11 +25,17 @@ export interface TopBarProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  /** Whether the export buttons show: at levels 1 to 3, where a journey is in focus. */
+  /**
+   * Whether the Export menu holds the journey's items (SVG, PNG and Mermaid): at levels 1 to 3,
+   * where a journey is in focus. The backup item is there whatever is in focus.
+   */
   canExport: boolean;
-  /** While a file is being made; both export buttons wait. */
+  /** While a journey's file is being made; the journey's items in the Export menu wait. */
   exporting: boolean;
   onExport: (format: ExportFormat) => void;
+  /** While the backup is being fetched; its item waits, and a second press does nothing. */
+  backingUp: boolean;
+  onBackup: () => void;
   /** The Suggestions button, at every level (MCP contract 8.5). */
   suggestions: SuggestionsButtonProps;
   /** The Branches button, beside Suggestions (BRANCH-CONTRACT 6.3). */
@@ -44,10 +51,11 @@ export interface TopBarProps {
 
 /**
  * The bar across the top (docs/APP-CONTRACT.md 9.1, MCP contract 8.5, BRANCH-CONTRACT 6.3 and
- * 6.7, DECISION-CONTRACT 6.2 and 6.9): the breadcrumb, Undo and Redo for the journey in focus,
- * the export buttons, the Suggestions, Branches and Decisions buttons, the links to My step and
- * the board, and the live status. The page's heading is here too, for screen readers; the
- * breadcrumb already says where you are.
+ * 6.7, DECISION-CONTRACT 6.2 and 6.9, PACKAGING-CONTRACT 3.5 and 4.3): the breadcrumb, Undo and
+ * Redo for the journey in focus, the Export menu (the journey as SVG, PNG and Mermaid, then the
+ * backup of everything, which is there with no journey open too), the Suggestions, Branches and
+ * Decisions buttons, the links to My step and the board, and the live status. The page's heading
+ * is here too, for screen readers; the breadcrumb already says where you are.
  */
 export function TopBar({
   crumbs,
@@ -59,6 +67,8 @@ export function TopBar({
   canExport,
   exporting,
   onExport,
+  backingUp,
+  onBackup,
   suggestions,
   branches,
   decisions,
@@ -83,26 +93,13 @@ export function TopBar({
             Redo
           </ToolButton>
         </div>
-        {canExport && (
-          <div className="jm-topbar__group">
-            <ToolButton
-              unavailable={exporting}
-              onClick={() => {
-                onExport('svg');
-              }}
-            >
-              Export as SVG
-            </ToolButton>
-            <ToolButton
-              unavailable={exporting}
-              onClick={() => {
-                onExport('png');
-              }}
-            >
-              Export as PNG
-            </ToolButton>
-          </div>
-        )}
+        <ExportMenu
+          canExport={canExport}
+          exporting={exporting}
+          onExport={onExport}
+          backingUp={backingUp}
+          onBackup={onBackup}
+        />
         <SuggestionsButton {...suggestions} />
         <BranchesButton {...branches} />
         <DecisionsButton {...decisions} />

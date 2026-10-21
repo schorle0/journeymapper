@@ -23,10 +23,10 @@ export const INTRO_TEXT =
 /** Before the first load of the workspace. */
 export const LOADING_TEXT = 'Loading…';
 
-/** When the workspace can't be loaded. "pnpm dev" is the command to run, set as code. */
+/** When the workspace can't be loaded. "pnpm start" is the command to run, set as code. */
 export const UNREACHABLE_TEXT = {
   before: "Can't reach the local server. Start it with ",
-  command: 'pnpm dev',
+  command: 'pnpm start',
   after: '.',
 };
 

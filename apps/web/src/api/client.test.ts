@@ -26,6 +26,7 @@ import {
   decideProposal,
   discardBranch,
   editProposal,
+  fetchBackup,
   fetchBoard,
   fetchBranches,
   fetchDecision,
@@ -52,6 +53,7 @@ import {
 import type { FetchLike } from './client';
 import type {
   ApiResult,
+  Backup,
   DecideInput,
   ExportFile,
   ExportsResponse,
@@ -60,7 +62,7 @@ import type {
 
 // A fake `fetch` answers each test's request, and the test reads back what was sent.
 
-const NETWORK_MESSAGE = "Can't reach the local server. Start it with pnpm dev.";
+const NETWORK_MESSAGE = "Can't reach the local server. Start it with pnpm start.";
 const BAD_RESPONSE_MESSAGE = "The local server sent a response the app can't read.";
 
 const JOURNEY = '01JOURNEY';
@@ -261,6 +263,27 @@ const EXPORTS: ExportsResponse = {
   number: 2,
   journeySlug: 'frailty-pathway',
   files: EXPORT_FILES,
+};
+const BACKUP: Backup = {
+  format: 'journeymapper-backup',
+  formatVersion: 1,
+  schemaVersion: 7,
+  exportedAt: '2026-10-21T14:03:22.123Z',
+  tables: {
+    meta: [{ key: 'schema_version', value: '7' }],
+    command_log: [
+      {
+        seq: 1,
+        journey_id: JOURNEY,
+        kind: 'do',
+        actor: { kind: 'person', userId: 'local' },
+        commands: [{ type: 'renameStage', stageId: 'S1', name: 'Arrival' }],
+        inverse: null,
+      },
+    ],
+    services: [],
+    journeys: [],
+  },
 };
 const BOARD_METRIC: BoardMetric = {
   metricId: '01METRIC',
@@ -2390,6 +2413,115 @@ describe('fetchExports', () => {
   });
 });
 
+describe('fetchBackup', () => {
+  it('gets /api/backup with no body and returns the backup whole', async () => {
+    const fake = answering(jsonResponse(BACKUP));
+
+    const result = await createClient(fake).fetchBackup();
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/backup');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(result).toStrictEqual({ ok: true, value: BACKUP });
+  });
+
+  it('keeps every table and row as the server sent them, and any other top-level field', async () => {
+    const more = { ...BACKUP, note: 'kept' };
+
+    const result = await createClient(answering(jsonResponse(more))).fetchBackup();
+
+    expect(result).toStrictEqual({ ok: true, value: more });
+  });
+
+  it('accepts tables with no rows in them', async () => {
+    const empty: Backup = {
+      ...BACKUP,
+      tables: { meta: [{ key: 'schema_version', value: '7' }], command_log: [], services: [] },
+    };
+
+    const result = await createClient(answering(jsonResponse(empty))).fetchBackup();
+
+    expect(result).toStrictEqual({ ok: true, value: empty });
+  });
+
+  it('accepts a date with an offset, since the file is named from it in UTC', async () => {
+    const offset = { ...BACKUP, exportedAt: '2026-10-22T01:30:00+02:00' };
+
+    const result = await createClient(answering(jsonResponse(offset))).fetchBackup();
+
+    expect(result).toStrictEqual({ ok: true, value: offset });
+  });
+
+  it('passes a server error through in the server’s words', async () => {
+    const error = { code: 'INTERNAL', message: 'The backup could not be read.' };
+
+    const result = await createClient(answering(jsonResponse({ error }, 500))).fetchBackup();
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 500, ...error } });
+  });
+
+  it('is BAD_RESPONSE when the body is not JSON', async () => {
+    const page = new Response('<html><body>Not a backup</body></html>', { status: 200 });
+
+    expect(await createClient(answering(page)).fetchBackup()).toStrictEqual(unreadable());
+  });
+
+  it('is BAD_RESPONSE when the body is not a backup', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      7,
+      BACKUP.tables,
+      { tables: BACKUP.tables },
+      // Another file of ours, or an export of another kind.
+      { ...BACKUP, format: 'journeymapper-export' },
+      { ...BACKUP, format: 'JourneyMapper-Backup' },
+      { ...BACKUP, format: ['journeymapper-backup'] },
+      { ...BACKUP, format: undefined },
+      // A format the app doesn't know how to name or read.
+      { ...BACKUP, formatVersion: 2 },
+      { ...BACKUP, formatVersion: 0 },
+      { ...BACKUP, formatVersion: '1' },
+      { ...BACKUP, formatVersion: 1.5 },
+      { ...BACKUP, formatVersion: undefined },
+      { ...BACKUP, schemaVersion: '7' },
+      { ...BACKUP, schemaVersion: null },
+      { ...BACKUP, schemaVersion: undefined },
+      // The date names the file, so it has to be one.
+      { ...BACKUP, exportedAt: 1792591402000 },
+      { ...BACKUP, exportedAt: null },
+      { ...BACKUP, exportedAt: undefined },
+      { ...BACKUP, exportedAt: '' },
+      { ...BACKUP, exportedAt: 'yesterday' },
+      { ...BACKUP, tables: undefined },
+      { ...BACKUP, tables: null },
+      { ...BACKUP, tables: [] },
+      { ...BACKUP, tables: [[]] },
+      { ...BACKUP, tables: 'meta' },
+      { ...BACKUP, tables: 7 },
+      { ...BACKUP, tables: { meta: {} } },
+      { ...BACKUP, tables: { meta: 'rows' } },
+      { ...BACKUP, tables: { meta: null } },
+      { ...BACKUP, tables: { meta: [], services: {} } },
+      { ...BACKUP, tables: { ...BACKUP.tables, journeys: 'none' } },
+    ];
+    for (const body of wrong) {
+      expect(await createClient(answering(jsonResponse(body))).fetchBackup()).toStrictEqual(
+        unreadable(),
+      );
+    }
+  });
+
+  it('is BAD_RESPONSE, with the status, when a failure carries a backup rather than an error', async () => {
+    const result = await createClient(answering(jsonResponse(BACKUP, 500))).fetchBackup();
+
+    expect(result).toStrictEqual(unreadable(500));
+  });
+});
+
 describe('a server error', () => {
   it('passes its status, code, message and index through in the server’s own words', async () => {
     const fake = answering(
@@ -2602,6 +2734,7 @@ describe('a server error', () => {
     expect(await makeClient().clearNarrative(JOURNEY)).toStrictEqual(expected);
     expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(expected);
     expect(await makeClient().fetchExports('V')).toStrictEqual(expected);
+    expect(await makeClient().fetchBackup()).toStrictEqual(expected);
   });
 
   it('passes the issues of a proposal through as the server sent them, from the calls that file and edit one', async () => {
@@ -2677,6 +2810,7 @@ describe('no response at all', () => {
     expect(await client.clearNarrative(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchBoard(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchExports('V')).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchBackup()).toStrictEqual(NETWORK_FAILURE);
   });
 
   it('is NETWORK when fetch throws before it returns a promise', async () => {
@@ -2737,6 +2871,7 @@ describe('no response at all', () => {
     expect(await makeClient().clearNarrative(JOURNEY)).toStrictEqual(unreachable);
     expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(unreachable);
     expect(await makeClient().fetchExports('V')).toStrictEqual(unreachable);
+    expect(await makeClient().fetchBackup()).toStrictEqual(unreachable);
   });
 
   it('is NETWORK when the connection drops while the body is read', async () => {
@@ -3022,6 +3157,18 @@ describe('the default client', () => {
     expect(url).toBe('/api/versions/01VERSION2/exports');
     expect(init.method).toBe('GET');
     expect(result).toStrictEqual({ ok: true, value: EXPORTS });
+  });
+
+  it('exports fetchBackup, which asks for the backup', async () => {
+    const fake = answering(jsonResponse(BACKUP));
+    vi.stubGlobal('fetch', fake);
+
+    const result = await fetchBackup();
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe('/api/backup');
+    expect(init.method).toBe('GET');
+    expect(result).toStrictEqual({ ok: true, value: BACKUP });
   });
 
   it('keeps fetchExports on its own origin whatever the id holds', async () => {

@@ -11,10 +11,10 @@ export const APP_NAME = 'journeymapper';
 /** Before the first load. */
 export const LOADING_TEXT = 'Loading…';
 
-/** When the first load fails. "pnpm dev" is the command to run, so the screen marks it as code. */
+/** When the first load fails. "pnpm start" is the command to run, so the screen marks it as code. */
 export const UNREACHABLE_TEXT = {
   before: "Can't reach the local server. Start it with ",
-  command: 'pnpm dev',
+  command: 'pnpm start',
   after: '.',
 };
 
@@ -59,6 +59,13 @@ export function pageTitle(journeyName: string | null): string {
 
 /** What the side panel's send answers when it shows no journey to send to. */
 export const NO_JOURNEY_TEXT = 'Choose a journey first.';
+
+/** The top bar's Export button and the items in the panel it opens (PACKAGING-CONTRACT 3.5). */
+export const EXPORT_LABEL = 'Export';
+export const EXPORT_SVG_LABEL = 'Export as SVG';
+export const EXPORT_PNG_LABEL = 'Export as PNG';
+export const EXPORT_MERMAID_LABEL = 'Export as Mermaid';
+export const BACKUP_LABEL = 'Back up everything (JSON)';
 
 /** The links between the app's pages (BRANCH-CONTRACT 6.7, DECISION-CONTRACT 6.9). */
 export const MY_STEP_LINK = 'My step';

@@ -116,7 +116,7 @@ For a full check in Claude Code and Claude Desktop, follow [docs/LIVE-CHECK.md](
 Everything you make lives in one file, `data/blueprint.sqlite`, in the journeymapper folder. The `data/exports/` folder beside it holds files made from it. Git ignores the `data` folder, so updating the code never touches it. `pnpm start` prints the file's full path, and loads the demo only into an empty database.
 
 - **Back up by copying.** Stop journeymapper with Ctrl+C, then copy `data/blueprint.sqlite` somewhere safe.
-- **Back up from the app.** In the top bar, choose **Back up everything (JSON)**. Your browser saves `journeymapper-backup-<date>.json`, such as `journeymapper-backup-2026-10-21.json`. It holds everything the database holds, and you can read it in any text editor. The button is there even when no journey is open.
+- **Back up from the app.** In the top bar, open **Export** and choose **Back up everything (JSON)**. Your browser saves `journeymapper-backup-<date>.json`, such as `journeymapper-backup-2026-10-21.json`. It holds everything the database holds, and you can read it in any text editor. It's there even when no journey is open.
 - **Restore a JSON backup.** Stop journeymapper. `pnpm restore` never overwrites a database, so if `data/blueprint.sqlite` exists, move or rename it first. Then restore and start again. On a new computer, restore before the first `pnpm start`, so the demo never loads:
 
   ```
@@ -130,8 +130,8 @@ Everything you make lives in one file, `data/blueprint.sqlite`, in the journeyma
 
 ## Exports
 
-- **A journey, as a picture or a diagram.** With a journey open, the top bar offers **Export as SVG**, **Export as PNG** and **Export as Mermaid**. Each file holds the whole journey, whatever zoom level is on screen, and is named after the journey, such as `frailty-pathway-end-to-end-demo.svg`. The Mermaid file is a text flowchart (`.mmd`) that any Mermaid tool can draw.
-- **Everything, as JSON.** **Back up everything (JSON)** in the top bar. See [Your data](#your-data).
+- **A journey, as a picture or a diagram.** With a journey open, **Export** in the top bar offers **Export as SVG**, **Export as PNG** and **Export as Mermaid**. Each file holds the whole journey, whatever zoom level is on screen, and is named after the journey, such as `frailty-pathway-end-to-end-demo.svg`. The Mermaid file is a text flowchart (`.mmd`) that any Mermaid tool can draw.
+- **Everything, as JSON.** **Export**, then **Back up everything (JSON)**. See [Your data](#your-data).
 - **A version's files.** Each released version has a diagram (`journey.mmd`), one `SKILL.md` per stage for the AI agents that work in that stage, and one delivery manual per role. In the app, open **Decisions**, then **Versions**, then **Exports** under a version, and choose **Download** beside a file.
 - **The same files on disk.** journeymapper writes them to `data/exports/<journey>/version-<number>/` when a version is released: `README.md` as an index, `journey.mmd`, `skills/` and `manuals/`. It never rewrites a version's folder.
 

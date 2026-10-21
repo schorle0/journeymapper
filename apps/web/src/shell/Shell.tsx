@@ -20,7 +20,7 @@ import { Announcer } from './Announcer';
 import { AdjustBanner, OverlayBanner } from './BranchBanners';
 import { focusCrumbs, focusJourneyName } from './crumbs';
 import { DecisionBanner } from './DecisionBanners';
-import { errorMessage, exportJourney } from './export-journey';
+import { errorMessage, exportBackup, exportJourney } from './export-journey';
 import type { ExportFormat } from './export-journey';
 import { OfficialLine } from './OfficialLine';
 import { ReviewBanner } from './ReviewBanner';
@@ -419,6 +419,8 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   }, []);
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const backingUpNow = useRef(false);
 
   // Export saves what the canvas shows, so while reviewing it saves the preview; with a branch on
   // the grid it saves the branch as it is, without the overlay's ghosts; with a proposal or a
@@ -438,6 +440,25 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
       .finally(() => {
         exportingNow.current = false;
         setExporting(false);
+      });
+  };
+
+  // The backup is the whole database from the server, whatever is on the canvas and with no
+  // journey in focus. While it is on its way the button is unavailable, and a second press, from
+  // the button or from a key, does nothing, so one press makes one request and one file.
+  const runBackup = () => {
+    if (backingUpNow.current) {
+      return;
+    }
+    backingUpNow.current = true;
+    setBackingUp(true);
+    void exportBackup()
+      .catch((error: unknown) => {
+        report(errorMessage(error));
+      })
+      .finally(() => {
+        backingUpNow.current = false;
+        setBackingUp(false);
       });
   };
 
@@ -596,6 +617,8 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
         canExport={focusJourneyId !== null}
         exporting={exporting}
         onExport={runExport}
+        backingUp={backingUp}
+        onBackup={runBackup}
         suggestions={{
           waiting: review.waiting,
           open: panel !== null,
