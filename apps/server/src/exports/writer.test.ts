@@ -400,17 +400,24 @@ describe('placeVersions', () => {
   })();
 
   /** A version of a journey, with the name its snapshot holds; its other parts don't matter here. */
-  function version(id: string, journeyId: string, number: number, name: string): Version {
+  function version(
+    id: string,
+    journeyId: string,
+    number: number,
+    name: string,
+    releasedAt: string = released.releasedAt,
+  ): Version {
     return {
       ...released,
       id,
       journeyId,
       number,
+      releasedAt,
       snapshot: { ...released.snapshot, journey: { ...released.snapshot.journey, name } },
     };
   }
 
-  it('gives a journey the slug of its name, and the lower journey id the plain slug on a clash', () => {
+  it('gives a journey the slug of its name, and the lower journey id the plain slug on a clash released together', () => {
     const placed = placeVersions([
       version('v-b', high, 1, 'Discharge'),
       version('v-a', low, 1, 'discharge!'),
@@ -444,18 +451,78 @@ describe('placeVersions', () => {
     ]);
   });
 
+  it('gives the plain slug to the journey released first, whatever the journey ids are (B77)', () => {
+    const placed = placeVersions([
+      version('v-new', low, 1, 'Discharge', '2026-10-20T09:00:00.000Z'),
+      version('v-old', higher, 1, 'Discharge', '2026-10-17T12:00:00.000Z'),
+    ]);
+    // The lower id is the newcomer: it takes the next free folder, not the one that exists.
+    expect(placed.map(({ version: v, folder }) => [v.id, folder])).toStrictEqual([
+      ['v-new', 'discharge-2'],
+      ['v-old', 'discharge'],
+    ]);
+  });
+
+  it('serves each clash in the order of first release, then by journey id, then by slug', () => {
+    const placed = placeVersions([
+      version('v-1', higher, 1, 'Discharge', '2026-10-25T00:00:00.000Z'),
+      version('v-2', high, 1, 'Discharge', '2026-10-19T00:00:00.000Z'),
+      version('v-3', low, 1, 'Discharge', '2026-10-19T00:00:00.000Z'),
+      version('v-4', higher, 2, 'Discharge', '2026-10-01T00:00:00.000Z'),
+    ]);
+    // `higher` released under the slug first (v-4, the earliest of its versions, though v-1 is
+    // the latest of all), then `low` and `high` together, which the journey ids settle.
+    expect(placed.map(({ version: v, folder }) => [v.id, folder])).toStrictEqual([
+      ['v-3', 'discharge-2'],
+      ['v-2', 'discharge-3'],
+      ['v-1', 'discharge'],
+      ['v-4', 'discharge'],
+    ]);
+  });
+
+  it('settles a tie in release time by journey id, and compares the times as text', () => {
+    const at = '2026-10-17T12:00:00.000Z';
+    const tied = placeVersions([
+      version('v-b', high, 1, 'Discharge', at),
+      version('v-a', low, 1, 'Discharge', at),
+    ]);
+    expect(tied.map(({ folder }) => folder)).toStrictEqual(['discharge', 'discharge-2']);
+    const apart = placeVersions([
+      version('v-b', high, 1, 'Discharge', '2026-10-17T12:00:00.001Z'),
+      version('v-a', low, 1, 'Discharge', '2026-10-17T12:00:00.002Z'),
+    ]);
+    expect(apart.map(({ version: v, folder }) => [v.id, folder])).toStrictEqual([
+      ['v-a', 'discharge-2'],
+      ['v-b', 'discharge'],
+    ]);
+  });
+
+  it('serves a journey renamed between versions each slug at its own first release', () => {
+    const placed = placeVersions([
+      version('v-1', low, 1, 'Discharge', '2026-10-01T00:00:00.000Z'),
+      version('v-2', low, 2, 'Home', '2026-10-10T00:00:00.000Z'),
+      version('v-3', high, 1, 'Home', '2026-10-05T00:00:00.000Z'),
+    ]);
+    // `high` took the slug `home` at its first release, before the rename made it `low`'s.
+    expect(placed.map(({ version: v, folder }) => [v.id, folder])).toStrictEqual([
+      ['v-1', 'discharge'],
+      ['v-2', 'home-2'],
+      ['v-3', 'home'],
+    ]);
+  });
+
   it('gives the same folders whatever order the versions come in', () => {
     const versions = [
-      version('v-1', low, 1, 'Discharge'),
-      version('v-2', low, 2, 'Discharge'),
-      version('v-3', high, 1, 'Discharge'),
+      version('v-1', low, 1, 'Discharge', '2026-10-02T00:00:00.000Z'),
+      version('v-2', low, 2, 'Discharge', '2026-10-09T00:00:00.000Z'),
+      version('v-3', high, 1, 'Discharge', '2026-10-01T00:00:00.000Z'),
       version('v-4', higher, 1, 'Home'),
     ];
     const expected = placeVersions(versions).map(({ version: v, folder }) => [v.id, folder]);
     expect(expected).toStrictEqual([
-      ['v-1', 'discharge'],
-      ['v-2', 'discharge'],
-      ['v-3', 'discharge-2'],
+      ['v-1', 'discharge-2'],
+      ['v-2', 'discharge-2'],
+      ['v-3', 'discharge'],
       ['v-4', 'home'],
     ]);
     for (const shuffled of [

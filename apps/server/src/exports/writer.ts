@@ -34,25 +34,42 @@ export interface PlacedVersion {
 
 /**
  * The folder each version's files go in. A version's folder is the slug of the journey's name in
- * the version's own snapshot, so a later rename never moves it. When two journeys with versions
- * have the same slug, the one with the lower journey id keeps it and the next gets `<slug>-2`,
- * then `-3`, and so on. That depends on the ids and the names alone, so a restart picks the same
- * folders. The result is in journey id order, then version number.
+ * the version's own snapshot, so a later rename never moves it. A journey holds a claim on each
+ * slug its versions carry, and claims are served in the order of their first release (the
+ * earliest `releasedAt` among the claim's versions), then by journey id, then by slug: the first
+ * claim on a slug gets it, the next `<slug>-2`, then `-3`, and so on. So a journey released for
+ * the first time under a slug always gets the next free folder, and one that exists never changes
+ * hands, whatever the journey ids are (B77). That depends on the versions alone, so a restart
+ * picks the same folders. The result is in journey id order, then version number.
  */
 export function placeVersions(versions: readonly Version[]): PlacedVersion[] {
   // A journey's versions share a claim on a slug; a journey renamed between versions has two.
-  const claims = new Map<string, { journeyId: Id; base: string; versions: Version[] }>();
+  const claims = new Map<
+    string,
+    { journeyId: Id; base: string; firstReleasedAt: string; versions: Version[] }
+  >();
   for (const version of versions) {
     const base = slug(version.snapshot.journey.name);
     const key = `${version.journeyId}\n${base}`;
-    const claim = claims.get(key) ?? { journeyId: version.journeyId, base, versions: [] };
+    const claim = claims.get(key) ?? {
+      journeyId: version.journeyId,
+      base,
+      firstReleasedAt: version.releasedAt,
+      versions: [],
+    };
+    if (version.releasedAt < claim.firstReleasedAt) {
+      claim.firstReleasedAt = version.releasedAt;
+    }
     claim.versions.push(version);
     claims.set(key, claim);
   }
   const taken = new Set<string>();
   const placed: PlacedVersion[] = [];
   const inOrder = [...claims.values()].sort(
-    (left, right) => compare(left.journeyId, right.journeyId) || compare(left.base, right.base),
+    (left, right) =>
+      compare(left.firstReleasedAt, right.firstReleasedAt) ||
+      compare(left.journeyId, right.journeyId) ||
+      compare(left.base, right.base),
   );
   for (const claim of inOrder) {
     let folder = claim.base;

@@ -1,4 +1,3 @@
-import { existsSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,10 +12,11 @@ import type { Gap, GapInput, GapView, Id } from '@journeymapper/model';
 
 import { BlueprintStore } from '../store/index.js';
 import { loadSeed } from './load.js';
+import { removeDatabase } from './reset.js';
 
 // `pnpm seed`: loads the frailty pathway demo into data/blueprint.sqlite at the repo root. It
-// refuses to touch a database that already holds a service, unless `--reset` deletes the file
-// first. It prints what it made: the journeys, their lint warnings, the official version of each,
+// refuses to touch a database that already holds a service, unless `--reset` deletes the file,
+// and the exports folder beside it (B77), first. It prints what it made: the journeys, their lint warnings, the official version of each,
 // the seed's branches, the gaps the shared ones make, and the decision flow's history (the
 // proposal waiting, the past decision and the open investigation). It makes no network calls.
 
@@ -27,9 +27,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 const DATABASE_PATH = resolve(REPO_ROOT, 'data', 'blueprint.sqlite');
 /** How the database is named in messages. */
 const DATABASE_NAME = 'data/blueprint.sqlite';
-
-/** The files SQLite may keep beside the database. */
-const SIBLING_SUFFIXES = ['-wal', '-shm', '-journal'];
+/** How the exports folder beside the database is named in messages. */
+const EXPORTS_NAME = 'data/exports';
 
 /** A gap's kind in the words the coordinator reads. */
 const GAP_KIND_WORDS: Record<Gap['kind'], string> = {
@@ -83,18 +82,6 @@ function decisionLines(store: BlueprintStore): string[] {
     return `Investigation: ${investigation.status}, ${investigation.ownerRole}${due}`;
   });
   return [...waiting, ...decided, ...investigating];
-}
-
-/** Deletes the database file and any SQLite files beside it. True when there was anything to delete. */
-function removeDatabase(): boolean {
-  let deleted = false;
-  for (const path of [DATABASE_PATH, ...SIBLING_SUFFIXES.map((suffix) => DATABASE_PATH + suffix)]) {
-    if (existsSync(path)) {
-      rmSync(path);
-      deleted = true;
-    }
-  }
-  return deleted;
 }
 
 /** Loads the seed into an open store, prints what it made, and returns the exit code. */
@@ -192,8 +179,14 @@ function main(args: readonly string[]): number {
     console.error(`Unknown option: ${unknown.join(' ')}. The only option is ${RESET_FLAG}.`);
     return 1;
   }
-  if (args.includes(RESET_FLAG) && removeDatabase()) {
-    console.log(`Deleted the existing database ${DATABASE_NAME}.`);
+  if (args.includes(RESET_FLAG)) {
+    const removed = removeDatabase(DATABASE_PATH);
+    if (removed.database) {
+      console.log(`Deleted the existing database ${DATABASE_NAME}.`);
+    }
+    if (removed.exports) {
+      console.log(`Deleted the exports beside it, ${EXPORTS_NAME}.`);
+    }
   }
 
   const store = BlueprintStore.open(DATABASE_PATH);

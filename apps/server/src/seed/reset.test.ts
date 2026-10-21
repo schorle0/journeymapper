@@ -1,0 +1,164 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { exportVersion, slug } from '@journeymapper/exports';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { exportsDirOf } from '../exports/writer.js';
+import { startServer } from '../http/server.js';
+import { BlueprintStore } from '../store/index.js';
+import { loadSeed } from './load.js';
+import { removeDatabase } from './reset.js';
+
+// What `pnpm seed --reset` deletes (B77): the database and the SQLite files beside it, and the
+// exports folder beside the database, and nothing else in the folder; and that a reseed then
+// finds no old exports in its way, so the next server start writes fresh ones.
+
+const FIRST = '2026-10-17T12:00:00.000Z';
+const SECOND = '2026-11-03T08:00:00.000Z';
+
+let data: string;
+let database: string;
+
+beforeEach(() => {
+  data = mkdtempSync(join(tmpdir(), 'journeymapper-reset-'));
+  database = join(data, 'blueprint.sqlite');
+});
+
+afterEach(() => {
+  rmSync(data, { recursive: true, force: true });
+});
+
+/** Puts something in the data folder that a reset must leave alone. */
+function keepSomething(): string[] {
+  mkdirSync(join(data, 'backups', 'monday'), { recursive: true });
+  writeFileSync(join(data, 'backups', 'monday', 'blueprint.sqlite'), 'an old copy', 'utf8');
+  writeFileSync(join(data, 'notes.txt'), 'kept', 'utf8');
+  writeFileSync(join(data, 'exports.txt'), 'kept too', 'utf8');
+  mkdirSync(join(data, 'exports-old'));
+  writeFileSync(join(data, 'exports-old', 'README.md'), 'kept as well', 'utf8');
+  return ['backups', 'exports-old', 'exports.txt', 'notes.txt'];
+}
+
+/** Loads the seed into a database file, serves it, and stops again, as one `pnpm seed` and `pnpm start` do. */
+async function seedAndStart(now: string): Promise<void> {
+  const store = BlueprintStore.open(database);
+  try {
+    const loaded = loadSeed(store, { now });
+    if (!loaded.ok) {
+      throw new Error(loaded.error.message);
+    }
+    const server = await startServer({ store, port: 0, exportsDir: exportsDirOf(database) });
+    await server.close();
+  } finally {
+    store.close();
+  }
+}
+
+describe('removeDatabase', () => {
+  it('deletes the database, the SQLite files beside it and the exports folder, and says so', async () => {
+    await seedAndStart(FIRST);
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      writeFileSync(database + suffix, 'sqlite', 'utf8');
+    }
+    const kept = keepSomething();
+    expect(existsSync(join(data, 'exports', 'frailty-pathway-end-to-end-demo'))).toBe(true);
+
+    expect(removeDatabase(database)).toStrictEqual({ database: true, exports: true });
+
+    expect(readdirSync(data).sort()).toStrictEqual(kept);
+    expect(readFileSync(join(data, 'backups', 'monday', 'blueprint.sqlite'), 'utf8')).toBe(
+      'an old copy',
+    );
+    expect(readFileSync(join(data, 'exports-old', 'README.md'), 'utf8')).toBe('kept as well');
+  });
+
+  it('leaves everything else in the data folder alone when there is nothing to delete', () => {
+    const kept = keepSomething();
+    expect(removeDatabase(database)).toStrictEqual({ database: false, exports: false });
+    expect(readdirSync(data).sort()).toStrictEqual(kept);
+  });
+
+  it('deletes exports whose database is already gone, and a database with no exports', () => {
+    mkdirSync(join(data, 'exports', 'discharge', 'version-1'), { recursive: true });
+    writeFileSync(join(data, 'exports', 'discharge', 'version-1', 'README.md'), 'old', 'utf8');
+    expect(removeDatabase(database)).toStrictEqual({ database: false, exports: true });
+    expect(existsSync(join(data, 'exports'))).toBe(false);
+
+    writeFileSync(database, 'a database', 'utf8');
+    expect(removeDatabase(database)).toStrictEqual({ database: true, exports: false });
+    expect(readdirSync(data)).toStrictEqual([]);
+  });
+
+  it('only touches the exports folder beside the database it is given', () => {
+    const other = join(data, 'other');
+    mkdirSync(join(other, 'exports'), { recursive: true });
+    writeFileSync(join(other, 'exports', 'README.md'), 'another database’s', 'utf8');
+    mkdirSync(join(data, 'exports'));
+    expect(removeDatabase(database)).toStrictEqual({ database: false, exports: true });
+    expect(readFileSync(join(other, 'exports', 'README.md'), 'utf8')).toBe('another database’s');
+  });
+});
+
+describe('a reseed after a reset', () => {
+  it('writes fresh exports at the next server start, not the old ones', async () => {
+    await seedAndStart(FIRST);
+    const folder = join(data, 'exports', 'frailty-pathway-end-to-end-demo', 'version-1');
+    const old = readFileSync(join(folder, 'README.md'), 'utf8');
+    expect(old).toContain('17 Oct 2026');
+
+    removeDatabase(database);
+    expect(existsSync(join(data, 'exports'))).toBe(false);
+    await seedAndStart(SECOND);
+
+    const fresh = readFileSync(join(folder, 'README.md'), 'utf8');
+    expect(fresh).toContain('3 Nov 2026');
+    expect(fresh).not.toContain('17 Oct 2026');
+    const store = BlueprintStore.open(database);
+    try {
+      const state = store.state();
+      for (const version of Object.values(state.versions)) {
+        const built = exportVersion(state, version.id);
+        if (!built.ok) {
+          throw new Error(built.error.message);
+        }
+        const versionFolder = join(
+          data,
+          'exports',
+          slug(version.snapshot.journey.name),
+          `version-${version.number}`,
+        );
+        for (const file of built.files) {
+          expect(readFileSync(join(versionFolder, ...file.path.split('/')), 'utf8')).toBe(
+            file.text,
+          );
+        }
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('would find the old exports in its way without the reset', async () => {
+    await seedAndStart(FIRST);
+    rmSync(database);
+    await seedAndStart(SECOND);
+    const readme = join(
+      data,
+      'exports',
+      'frailty-pathway-end-to-end-demo',
+      'version-1',
+      'README.md',
+    );
+    expect(readFileSync(readme, 'utf8')).toContain('17 Oct 2026');
+  });
+});

@@ -417,4 +417,37 @@ describe('two journeys with the same slug', () => {
     expect(folderOf(store, fresh, versionOf(store, lower ?? ''))).toBe('discharge');
     expect(folderOf(store, fresh, versionOf(store, higher ?? ''))).toBe('discharge-2');
   });
+
+  it('gives a journey released later the next folder even with the lower id, and leaves the existing folder alone (B77)', async () => {
+    const store = track(worldStore({ release: false }));
+    // The twin has the higher id and is released first, at WORLD.at.
+    releaseTwin(store);
+    expect(TWIN.journey > WORLD.discharge).toBe(true);
+    const dir = join(root, 'exports');
+    const first = await start(store, { exportsDir: dir });
+    const twin = versionOf(store, TWIN.journey);
+    const twinFolder = join(dir, 'discharge', 'version-1');
+    expectWritten(store, twin, twinFolder);
+    writeFileSync(join(twinFolder, 'README.md'), 'edited by hand', 'utf8');
+
+    // "Discharge" has the lower id but is released later, through the API, at CLOCK.
+    const released = await releaseAt(first.url, WORLD.discharge);
+    expect(released.status, JSON.stringify(released.body)).toBe(200);
+    const newcomer = versionOf(store, WORLD.discharge);
+    expect(newcomer.releasedAt > twin.releasedAt).toBe(true);
+    expect(readdirSync(dir).sort()).toStrictEqual(['discharge', 'discharge-2']);
+    expectWritten(store, newcomer, join(dir, 'discharge-2', 'version-1'));
+    expect(readFileSync(join(twinFolder, 'README.md'), 'utf8')).toBe('edited by hand');
+    expect(logged).not.toHaveBeenCalled();
+
+    // After a restart nothing moves, and an empty folder gets the same folder for each journey.
+    await first.close();
+    await start(store, { exportsDir: dir });
+    expect(readdirSync(dir).sort()).toStrictEqual(['discharge', 'discharge-2']);
+    expect(readFileSync(join(twinFolder, 'README.md'), 'utf8')).toBe('edited by hand');
+    const fresh = join(root, 'fresh');
+    await start(store, { exportsDir: fresh });
+    expect(folderOf(store, fresh, twin)).toBe('discharge');
+    expect(folderOf(store, fresh, newcomer)).toBe('discharge-2');
+  });
 });
