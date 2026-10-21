@@ -376,3 +376,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B81. `pnpm start` seeds only an empty database
 
 21 Oct 2026. On a fresh clone `pnpm start` loads the demo journey so there is something to see (D37); on any database that holds a service it changes nothing and says nothing about seeding, so starting never touches your data.
+
+### B82. The exports share one Export menu
+
+21 Oct 2026. With Mermaid and the backup beside SVG and PNG, four export buttons pushed the top bar past a 1280 px window, cutting off the Board link (and three items at 1024 px). So they sit behind one `Export` button that opens a small panel, a disclosure with plain buttons rather than an ARIA menu, which keeps keyboard use simple and screen readers predictable.

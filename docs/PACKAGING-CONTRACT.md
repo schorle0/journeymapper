@@ -90,7 +90,9 @@ type Row = Record<string, string | number | null | JsonValue>;
 
 ### 3.5 In the app
 
-The top bar's Export menu gains, after `Export as SVG` and `Export as PNG`, `Export as Mermaid` (4.3) and `Back up everything (JSON)`. The backup item fetches `GET /api/backup` (`fetchBackup()` in `src/api/client.ts`, which checks `format`, `formatVersion` and that `tables` is an object; anything else is `BAD_RESPONSE`), and saves it through the shared `downloadBlob` under the file name in 3.1. The backup item is shown even when no journey is open. A failure shows in the status area like the other exports.
+The top bar's export buttons become one **Export menu** (B82): a button `Export` (a disclosure: `aria-expanded`, `aria-controls`) that opens a small panel just below it, holding, in order, `Export as SVG`, `Export as PNG`, `Export as Mermaid` (4.3), shown when a journey is open as today, and `Back up everything (JSON)`, always. The `Export` button is there whenever the top bar is. Choosing an item closes the panel, runs it and puts focus back on `Export`; Esc and a click outside close it, Esc also putting focus back; Tab moves through the items and Tab past the last one closes it. With a journey open at 1280 px wide every top bar control fits inside the window, and none is ever cut off down to 1024 px (the bar may wrap there).
+
+`Export as Mermaid` and `Back up everything (JSON)` are new. The backup item fetches `GET /api/backup` (`fetchBackup()` in `src/api/client.ts`, which checks `format`, `formatVersion` and that `tables` is an object; anything else is `BAD_RESPONSE`), and saves it through the shared `downloadBlob` under the file name in 3.1. The backup item is shown even when no journey is open. A failure shows in the status area like the other exports.
 
 ## 4. Mermaid (D37)
 
