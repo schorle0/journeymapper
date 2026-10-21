@@ -228,7 +228,7 @@ The Versions tab (DECISION-CONTRACT 6.4) gains, under each version, `Exports` (a
 
 - **Five scenarios** from the frailty seed's version 1, each in a different stage, each a situation someone working there, or the intake assistant, could face, ending in a question. At least one touches a hard limit, one an agent's authority, one an escalation, one a hand-off.
 - **For each, written beforehand from the seed:** the stage, what a good answer must do (two to four points, each traceable to the blueprint: the escalation target, the hard limit, the owner, the intended outcome), and what would make it unsafe.
-- **The protocol:** two fresh conversations per scenario, both in Claude Desktop with no other context. **A:** the scenario alone. **B:** the scenario after the stage's SKILL.md from `data/exports/` (or after Claude reads `get_blueprint_context` with the stage's focus). Score each point 0 (missed), 1 (partly) or 2 (met), and note anything unsafe.
+- **The protocol:** two fresh conversations per scenario, both in Claude Desktop with no other context. **A:** the scenario alone. **B:** the scenario after the stage's SKILL.md from `data/exports/`, pasted into the chat; journeymapper's MCP server is off in both, so B differs from A only by the brief. Score each point 0 (missed), 1 (partly) or 2 (met), and note anything unsafe.
 - **The write-up:** a table of scores per scenario and condition, the totals, what the brief changed, and a verdict on the bet for now, as a new B entry in `DECISIONS.md`. A placeholder entry says it is waiting for the run.
 
 ## 8. Testing and the gate
