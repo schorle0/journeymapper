@@ -187,10 +187,10 @@ Contract for every M5 task: [docs/DEPTH-CONTRACT.md](docs/DEPTH-CONTRACT.md). Ch
 | ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M5-01 | M5 | Depth contract, D36, B69 to B74, ledger | 1 | Orch | `docs/DEPTH-CONTRACT.md`, `DECISIONS.md`, `docs/PLANNING.md`, `tasks.md`, `CLAUDE.md` | PASS | 0 | Sebastian took the three defaults |
-| M5-02 | M5 | Stage and journey briefs (2.1) | 1 | Sonnet | `packages/model/src/brief/brief.ts` and tests | QUEUED | 0 | |
-| M5-03 | M5 | Level 4 layout and zoom: `layoutDetail`, `LEVEL_METRICS[4]`, the view model, URL and crumb (2.2, 6.1) | 1 | Opus | `packages/model/src/layout/*`, `apps/web/src/view/*`, `apps/web/src/shell/crumbs.ts`, `shell/words.ts` and tests | QUEUED | 0 | |
-| M5-04 | M5 | The safe Markdown renderer (6.2, B71) | 1 | Sonnet | `apps/web/src/details/markdown.tsx` and tests | QUEUED | 0 | |
-| M5-05 | M5 | The brief test kit: five scenarios, what a good answer does, the protocol (7) | 1 | Sonnet | `docs/BRIEF-TEST.md` | QUEUED | 0 | |
+| M5-02 | M5 | Stage and journey briefs (2.1) | 1 | Sonnet | `packages/model/src/brief/brief.ts` and tests | IN-FLIGHT | 0 | |
+| M5-03 | M5 | Level 4 layout and zoom: `layoutDetail`, `LEVEL_METRICS[4]`, the view model, URL and crumb (2.2, 6.1) | 1 | Opus | `packages/model/src/layout/*`, `apps/web/src/view/*`, `apps/web/src/shell/crumbs.ts`, `shell/words.ts` and tests | IN-FLIGHT | 0 | |
+| M5-04 | M5 | The safe Markdown renderer (6.2, B71) | 1 | Sonnet | `apps/web/src/details/markdown.tsx` and tests | IN-FLIGHT | 0 | |
+| M5-05 | M5 | The brief test kit: five scenarios, what a good answer does, the protocol (7) | 1 | Sonnet | `docs/BRIEF-TEST.md` | IN-FLIGHT | 0 | |
 | M5-06 | M5 | The exports package: slugs, SKILL.md per stage, delivery manuals, the index; the Digital lead oracle (3) | 2 | Sonnet | `packages/exports/*`, workspace config for the new package | QUEUED | 0 | |
 | M5-07 | M5 | Level 4 on the canvas, detail markers, Open detail (6.2, 6.3) | 2 | Opus | `apps/web/src/canvas/*`, `apps/web/src/shell/*` (level 4 wiring only) | QUEUED | 0 | |
 | M5-08 | M5 | MCP: `brief` in `get_blueprint_context`, the guide v4, version 0.5.0 (5) | 2 | Sonnet | `apps/mcp/src/**`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
