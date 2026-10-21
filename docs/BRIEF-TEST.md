@@ -129,7 +129,7 @@ Each point says where it comes from, by the names the seed uses. Paste the quote
    pnpm start
    ```
 
-   This is section 1 of [LIVE-CHECK.md](LIVE-CHECK.md). `pnpm seed --reset` **deletes** `data/blueprint.sqlite` and loads the demo again. If you have data you want to keep, skip it: step 2 uses version 1 either way, and a later version doesn't change it. The server writes each version's exports once, when it starts.
+   This is section 1 of [LIVE-CHECK.md](LIVE-CHECK.md). `pnpm seed --reset` **deletes** `data/blueprint.sqlite` and the exports in `data/exports/`, and loads the demo again. If you have data you want to keep, skip it: step 2 uses version 1 either way, and a later version doesn't change it. The server writes each version's exports once, when it starts.
 
 2. **Get the five files.** The brief for each stage of version 1 is at:
 
