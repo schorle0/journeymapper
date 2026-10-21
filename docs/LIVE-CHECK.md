@@ -1,6 +1,6 @@
 # Live check: Claude Code and Claude Desktop
 
-Two milestone gates need a real conversation with Claude, which no automated test can stand in for:
+Sebastian runs this once the MVP is done (D35), with an end-to-end run in Edge. Two milestone gates need a real conversation with Claude, which no automated test can stand in for:
 
 - **M2:** from both Claude Code and Claude Desktop, "map this document into a journey" produces a valid suggestion. Deferred by D26.
 - **M3:** an account typed in My step becomes a draft branch through Claude.

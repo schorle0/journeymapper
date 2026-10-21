@@ -90,7 +90,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Thirty-four decisions are numbered: twenty-six settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Thirty-five decisions are numbered: twenty-seven settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -122,6 +122,7 @@ Thirty-four decisions are numbered: twenty-six settled and eight open. Settled d
 | D32 | Small additive fields for decisions | `Proposal` gains `title` and `createdAt`, so the inbox can sort by age and show a heading. `Investigation` gains `journeyId` and `openedAt`. The two log entries a merge writes carry `source: { kind: 'decision', decisionId }`, as D25 does for suggestions. Nothing stored before M4 changes. Settled 20 Oct 2026 | The spec's types have no date or heading for a proposal and no journey for an investigation, and every change should say where it came from |
 | D33 | Board summary and gap labels | One board summary per journey, `{ journeyId, text, author, writtenAt }`, replaced each time Claude writes it and removable in the app. One label per gap, `{ gapId, journeyId, label, author, labelledAt }`; gaps with the same label show as a group. Neither keeps history. Settled 20 Oct 2026 | `set_board_narrative` and `label_gaps` write text the spec gives no type for; the latest is all the board and the gap list need |
 | D34 | Investigating keeps a proposal open | A decision to investigate opens an investigation and leaves the proposal open, marked as being investigated, with its branches still proposed. Once the investigation reports, a second decision merges or declines it. Both decisions stay on record. Settled 20 Oct 2026 | An investigation is a step towards a decision, not the end of one |
+| D35 | Testing waits for the finished MVP | Sebastian runs the live checks with Claude (M2, M3 and M4's optional steps in `docs/LIVE-CHECK.md`) and an end-to-end run in Edge once the MVP is done, after M6. M5 and M6 are built and gated on their automated checks meanwhile, and anything the live checks find is fixed then. `main` was pushed to GitHub at M4's gate. Settled 21 Oct 2026 | Sebastian prefers to test the whole MVP in one sitting |
 
 ### Open
 
@@ -662,3 +663,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 20 Oct 2026 | Settled D30: M3 merged into `main` before its live check, which joins M2's in `docs/LIVE-CHECK.md`. |
 | 20 Oct 2026 | M4 Decisions started in a cloud session, before the M2 and M3 live checks (D31). Settled D32 (proposal title and date, investigation journey and date, the merge's log source), D33 (one board summary per journey, one label per gap) and D34 (investigating keeps a proposal open). Added `docs/DECISION-CONTRACT.md` and build choices B55 onwards. |
 | 21 Oct 2026 | M4 Decisions passed its gate: proposals with an impact summary, the decision inbox, deciding (merge, decline, investigate), versions and compare, investigations on the grid, the board page on one A4 page, and Claude's tools to propose, add evidence, label gaps and write the board summary. 21 tasks, 7,106 unit and component tests and 78 end-to-end tests. Build choices B55 to B68. The live checks for M2 and M3, with M4's optional steps, still wait in `docs/LIVE-CHECK.md`. |
+| 21 Oct 2026 | Settled D35: the live checks with Claude and an Edge run wait until the MVP is done; M5 and M6 go ahead on their automated gates. `main` pushed to GitHub at M4's gate (5ab2c8f). |
