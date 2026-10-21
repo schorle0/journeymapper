@@ -7,18 +7,20 @@ import { join } from 'node:path';
 import { LOCAL_USER } from '@journeymapper/model';
 import type { AnyCommand, Id } from '@journeymapper/model';
 import { fixtureId } from '@journeymapper/model/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSeed } from '../seed/load.js';
 import { BlueprintStore } from '../store/index.js';
 import { startServer, startServerWithTimings } from './server.js';
 import type { RunningServer } from './server.js';
+import { LiveUpdates } from './sse.js';
 import { openEvents, postJson, rawRequest } from './testing.js';
 import type { EventStream, Frame } from './testing.js';
 
 // Live updates (contract 3.5): hello with the current seq, one change per new log entry, sent
 // before the write's own response, entries from another connection picked up by the poll,
-// pings, and streams that end when the server closes.
+// pings, and streams that end when the server closes. A sync ends by running the `afterSync`
+// hook, where the exports are written.
 
 const NOW = '2026-10-17T12:00:00.000Z';
 /** Long enough that a poll never delivers what a test expects from the write path. */
@@ -282,6 +284,91 @@ describe('pings', () => {
       await events.close();
       await server.close();
       store.close();
+    }
+  });
+});
+
+describe('the afterSync hook', () => {
+  let store: BlueprintStore;
+  let live: LiveUpdates | undefined;
+
+  beforeEach(() => {
+    store = BlueprintStore.open(':memory:');
+    live = undefined;
+  });
+
+  afterEach(() => {
+    live?.close();
+    store.close();
+  });
+
+  function open(afterSync: () => void): LiveUpdates {
+    live = new LiveUpdates(store, { pollMs: NO_POLL_MS, pingMs: NO_POLL_MS }, { afterSync });
+    return live;
+  }
+
+  it('runs at the end of every sync, once, and no longer once the live updates are closed', () => {
+    const calls: number[] = [];
+    const updates = open(() => {
+      calls.push(store.readLog().length);
+    });
+    expect(calls).toStrictEqual([]);
+
+    updates.sync();
+    const written = store.execute(null, [createService], LOCAL_USER, NOW);
+    expect(written.ok).toBe(true);
+    updates.sync();
+    updates.sync();
+    // It ran after each sync's reads, so it saw the entry the second sync announced.
+    expect(calls).toStrictEqual([0, 1, 1]);
+    expect(updates.lastSeq).toBe(1);
+
+    updates.close();
+    updates.sync();
+    expect(calls).toHaveLength(3);
+  });
+
+  it('runs every poll', async () => {
+    let calls = 0;
+    live = new LiveUpdates(
+      store,
+      { pollMs: 20, pingMs: NO_POLL_MS },
+      {
+        afterSync: () => {
+          calls += 1;
+        },
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(calls).toBeGreaterThanOrEqual(3);
+  });
+
+  it('is optional: a sync without one just announces', () => {
+    live = new LiveUpdates(store, { pollMs: NO_POLL_MS, pingMs: NO_POLL_MS });
+    const written = store.execute(null, [createService], LOCAL_USER, NOW);
+    expect(written.ok).toBe(true);
+    expect(live.sync()).toBe(1);
+  });
+
+  it('that fails is logged once for the same message, and never throws out of the sync', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      let calls = 0;
+      const updates = open(() => {
+        calls += 1;
+        throw new Error('The folder is full.');
+      });
+      const written = store.execute(null, [createService], LOCAL_USER, NOW);
+      expect(written.ok).toBe(true);
+
+      expect(updates.sync()).toBe(1);
+      expect(updates.sync()).toBe(1);
+      expect(updates.sync()).toBe(1);
+      expect(calls).toBe(3);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0]?.[0])).toContain('The folder is full.');
+    } finally {
+      logged.mockRestore();
     }
   });
 });

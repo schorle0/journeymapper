@@ -21,6 +21,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@journeymapper/exports": "workspace:*",
     "@journeymapper/model": "workspace:*",
     "@journeymapper/seed": "workspace:*"
   },

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
+import { ExportsWriter } from '../exports/writer.js';
 import type { BlueprintStore } from '../store/index.js';
 import type { ApiContext } from './api.js';
 import { ClientGoneError } from './body.js';
@@ -34,6 +35,11 @@ export interface ServerOptions {
   now?: () => string;
   /** How often to look for log entries written elsewhere, in milliseconds; default 250. */
   pollMs?: number;
+  /**
+   * Where each released version's exports are written (DEPTH-CONTRACT 4.1); null or missing
+   * writes no files. `GET /api/versions/:id/exports` works either way.
+   */
+  exportsDir?: string | null;
 }
 
 export interface RunningServer {
@@ -177,7 +183,19 @@ export async function startServerWithTimings(
     }
   }
 
-  const live = new LiveUpdates(options.store, { pollMs, pingMs: timings.pingMs });
+  const writer =
+    options.exportsDir === undefined || options.exportsDir === null
+      ? null
+      : new ExportsWriter(options.store, options.exportsDir);
+  const live = new LiveUpdates(
+    options.store,
+    { pollMs, pingMs: timings.pingMs },
+    {
+      afterSync: () => {
+        writer?.sync();
+      },
+    },
+  );
   const context: RequestContext = {
     store: options.store,
     live,
@@ -204,6 +222,8 @@ export async function startServerWithTimings(
     throw new Error('The server is listening but has no TCP address.');
   }
   context.port = address.port;
+  // Every version released so far gets its files now; later ones in every live-updates sync.
+  writer?.sync();
 
   let closing: Promise<void> | undefined;
   return {

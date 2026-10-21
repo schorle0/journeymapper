@@ -26,6 +26,10 @@ import { visibleToLocalUser } from './visibility.js';
 // branches: when `flowRev()` has moved past the last rev it announced, one `flow` event with the
 // new rev. A removal moves the counter too, so the event covers every write to proposals,
 // decisions, investigations, board summaries and gap labels; clients refetch the flow.
+//
+// From M5 (DEPTH-CONTRACT 4.1) a sync ends by running the server's `afterSync` hook, which is
+// where the exports of newly released versions are written, so they are written after a release
+// through the API and on every poll, including a release made by another process.
 
 /** How often to look for log entries written elsewhere, in milliseconds. */
 export const DEFAULT_POLL_MS = 250;
@@ -71,8 +75,15 @@ function frame(event: string, data: unknown, id?: number): string {
   return `event: ${event}\n${idLine}data: ${JSON.stringify(data)}\n\n`;
 }
 
+/** What else a sync does, after it has announced what is new. */
+export interface SyncHooks {
+  /** Runs at the end of every sync. A failure is logged and the sync goes on. */
+  afterSync?: () => void;
+}
+
 export class LiveUpdates {
   readonly #store: BlueprintStore;
+  readonly #afterSync: (() => void) | undefined;
   readonly #clients = new Set<ServerResponse>();
   readonly #timers: NodeJS.Timeout[];
   #lastSeq: number;
@@ -88,8 +99,13 @@ export class LiveUpdates {
   readonly #lastErrors = new Map<string, string>();
   #closed = false;
 
-  constructor(store: BlueprintStore, timings: { pollMs: number; pingMs: number }) {
+  constructor(
+    store: BlueprintStore,
+    timings: { pollMs: number; pingMs: number },
+    hooks: SyncHooks = {},
+  ) {
     this.#store = store;
+    this.#afterSync = hooks.afterSync;
     this.#lastSeq = store.readLog().at(-1)?.seq ?? 0;
     this.#lastRev = store.suggestionsRev();
     this.#lastBranchRev = store.branchesRev();
@@ -140,8 +156,8 @@ export class LiveUpdates {
    * Reads the log after the last announced entry and announces each new entry in seq order,
    * then reads the suggestions written after the last announced rev and announces each in rev
    * order, then does the same for the branches written or discarded, then announces the decision
-   * flow's rev when it has moved. Returns the last seq. Never throws: a failed read is logged to
-   * stderr and tried again on the next sync.
+   * flow's rev when it has moved, then runs the `afterSync` hook. Returns the last seq. Never
+   * throws: a failed read is logged to stderr and tried again on the next sync.
    */
   sync(): number {
     if (this.#closed) {
@@ -195,6 +211,9 @@ export class LiveUpdates {
         // No `id:` line, as for suggestions and branches.
         this.#broadcast(frame('flow', moved));
       }
+    });
+    this.#attempt('the exports', () => {
+      this.#afterSync?.();
     });
     return this.#lastSeq;
   }

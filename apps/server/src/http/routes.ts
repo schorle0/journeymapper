@@ -192,6 +192,7 @@ const ROUTES: readonly Route[] = [
   { segments: ['journeys', ':journeyId', 'versions'], post: versionHandlers.release },
   { segments: ['journeys', ':journeyId', 'gaps'], get: gapHandlers.list },
   { segments: ['versions', ':id'], get: versionHandlers.get },
+  { segments: ['versions', ':id', 'exports'], get: versionHandlers.exports },
   { segments: ['branches'], get: branchHandlers.list, post: branchHandlers.saveAccount },
   // `record` comes before `:id`, so a POST to it isn't taken for a branch with that id.
   { segments: ['branches', 'record'], post: branchHandlers.record },

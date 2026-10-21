@@ -181,7 +181,8 @@ Type words as `ELEMENT_TYPE_LABELS`; kind words `Technical`, `Manual`, `Note`. T
 - `ServerOptions` gains `exportsDir?: string | null` (default null: no files). `main.js` passes `<directory of --db>/exports`, so the default is `data/exports/`.
 - **Each released version is written once**, to `<exportsDir>/<journey slug>/version-<n>/`, holding `exportVersion`'s files at their paths. It writes to a sibling folder named `version-<n>.partial-<pid>` and renames it into place, so a folder that exists is complete; one that exists is never touched again (versions never change).
 - **When:** at start, and in every live-updates sync (after a write through the API and on every poll, B22), for every version without its folder. So versions released by another process (`pnpm seed`) are written too.
-- Two journeys with the same slug: the second, by journey id, uses `<slug>-2`. A write that fails is logged to stderr once and retried at the next sync; it never stops the server or a request.
+- Two journeys with the same slug: the one released later uses `<slug>-2` (then `-3`, …), ordered by each journey's first version under that slug, then by journey id, so a journey released for the first time never takes a folder another journey already has (B77). A write that fails is logged to stderr once and retried at the next sync; it never stops the server or a request.
+- `pnpm seed --reset` deletes the exports folder beside the database along with it, since the exports belong to that database (B77).
 
 ### 4.2 Reading exports
 

@@ -57,6 +57,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@journeymapper/exports':
+        specifier: workspace:*
+        version: link:../../packages/exports
       '@journeymapper/model':
         specifier: workspace:*
         version: link:../../packages/model

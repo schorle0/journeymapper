@@ -356,3 +356,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B76. SKILL.md files load in a strict skill loader
 
 21 Oct 2026. The contract's description sentence holds `): `, which a strict YAML parser reads as a mapping, and a stage or journey name could hold `: ` or ` #` too. So `description` is written as a single-quoted YAML scalar with every `'` doubled, which any name survives. The Agent Skills format also wants a skill's `name` to match its folder, so each file is `skills/<name>/SKILL.md` (`<journey slug>-<stage slug>`), not `skills/<stage slug>/SKILL.md`, and names are made unique within an export. A folder can then be copied as it is into a skills directory, and skills from two journeys never collide there.
+
+### B77. Export folders follow the database and keep their journey
+
+21 Oct 2026. Export folders are named by journey slug and version number, and a folder that exists is never written again (B70). Two things could then leave the wrong files in place. If two journeys share a slug and the one with the lower id releases first after the other, a rule by journey id alone would hand it the other's folder; so folders go to journeys in the order of their first release under that slug, then by id, and a newcomer always gets the next free suffix. And `pnpm seed --reset` makes a new database whose version 1 would find the old database's folder; so the reset deletes the exports folder beside the database too.

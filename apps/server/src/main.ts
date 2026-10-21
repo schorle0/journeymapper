@@ -1,6 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { exportsDirOf } from './exports/writer.js';
 import { parseCliArgs } from './http/cli-args.js';
 import { startServer } from './http/server.js';
 import type { RunningServer } from './http/server.js';
@@ -9,7 +10,8 @@ import { BlueprintStore } from './store/index.js';
 
 // `node --disable-warning=ExperimentalWarning apps/server/dist/main.js`: opens the store,
 // loads the demo with --seed when the store is empty, and serves the API and the built web app
-// on 127.0.0.1 until SIGINT or SIGTERM (contract 3.1). It makes no network calls.
+// on 127.0.0.1 until SIGINT or SIGTERM (contract 3.1). It writes each released version's exports
+// to an `exports` folder beside the database (DEPTH-CONTRACT 4.1). It makes no network calls.
 
 /** This file sits in `apps/server/src` (or `dist`), three folders below the repo root. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -68,7 +70,13 @@ async function main(args: readonly string[]): Promise<number | null> {
       store.close();
       return 1;
     }
-    server = await startServer({ store, port, webDir, extraOrigins: DEV_ORIGINS });
+    server = await startServer({
+      store,
+      port,
+      webDir,
+      extraOrigins: DEV_ORIGINS,
+      exportsDir: exportsDirOf(db),
+    });
   } catch (error) {
     store.close();
     console.error(describeStartError(error, port));
