@@ -29,16 +29,37 @@ export interface ToolAnswer {
   structured: Record<string, unknown> | undefined;
 }
 
+/** A tool as `tools/list` gives it: its name, and whether it says it only reads. */
+export interface ListedTool {
+  name: string;
+  /** The tool's `readOnlyHint` annotation; `false` when it gives none. */
+  readOnly: boolean;
+}
+
 /** One MCP server process with a client connected to it, as one Claude session has. */
 export interface McpSession {
   /** The `clientInfo.name` the client gave, such as `claude-code`. */
   readonly clientName: string;
   /** Calls a tool with these arguments. A tool's own error comes back as an answer, not thrown. */
   call(name: string, args: Record<string, unknown>): Promise<ToolAnswer>;
+  /** Every tool the server lists (`tools/list`), in its order. */
+  listTools(): Promise<ListedTool[]>;
   /** Everything the process has written to stderr so far. */
   stderr(): string;
   /** Closes the client, which ends the process. Closing twice does nothing. */
   close(): Promise<void>;
+  /** Resolves once the process has exited and its output is closed. */
+  readonly exited: Promise<void>;
+}
+
+/** How to start the MCP server process. */
+export interface McpStartOptions {
+  /**
+   * More environment variables for the process. The MCP client passes on only a few of the test
+   * runner's own (such as PATH and HOME), and these go on top: the network check loads its hook
+   * through NODE_OPTIONS this way.
+   */
+  env?: Record<string, string>;
 }
 
 /** The text of a tool's answer, which is always exactly one text block. */
@@ -54,7 +75,11 @@ function textOf(content: readonly { type: string }[]): string {
  * Starts the built MCP server over stdio, pointed at `serverUrl`, and connects a client that
  * calls itself `clientName`. Fails with a plain message when the MCP server isn't built.
  */
-export async function startMcp(serverUrl: string, clientName: string): Promise<McpSession> {
+export async function startMcp(
+  serverUrl: string,
+  clientName: string,
+  options: McpStartOptions = {},
+): Promise<McpSession> {
   if (!existsSync(MCP_ENTRY)) {
     throw new Error(
       `The MCP server isn't built in ${MCP_ENTRY}. Run pnpm test:e2e, or pnpm build.`,
@@ -64,10 +89,17 @@ export async function startMcp(serverUrl: string, clientName: string): Promise<M
     command: process.execPath,
     args: [MCP_ENTRY, '--server', serverUrl],
     stderr: 'pipe',
+    ...(options.env === undefined ? {} : { env: options.env }),
   });
   let stderr = '';
   transport.stderr?.on('data', (chunk: Buffer) => {
     stderr += chunk.toString('utf8');
+  });
+  // The transport calls this when the process has closed; the client keeps it when it connects.
+  const exited = new Promise<void>((resolve) => {
+    transport.onclose = () => {
+      resolve();
+    };
   });
   const client = new Client({ name: clientName, version: '1.0.0' });
   // A stdout line that isn't a protocol message, or a broken pipe, reaches the client here.
@@ -109,8 +141,16 @@ export async function startMcp(serverUrl: string, clientName: string): Promise<M
             : undefined,
       };
     },
+    async listTools() {
+      const { tools } = await client.listTools();
+      return tools.map((tool) => ({
+        name: tool.name,
+        readOnly: tool.annotations?.readOnlyHint === true,
+      }));
+    },
     stderr: () => stderr,
     close,
+    exited,
   };
 }
 

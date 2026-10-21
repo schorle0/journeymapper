@@ -149,7 +149,7 @@ flowchart LR
 2. Drives the **browser** through the main flows: levels 0 to 4, Suggestions, My step, Branches and Gaps, Decisions with every tab and a version's Exports open and a file downloaded, the board, and every item of the Export menu. Every request must be to the app's own origin (the fixture's guards).
 3. Starts the **MCP server** with the hook, calls every read tool and `suggest_changes` once.
 4. Runs **`restore`** with the hook on the backup the browser downloaded, into another temporary file.
-5. Stops everything and reads the logs: no entry is non-local, and the MCP server's and the browser-driven server's logs each hold at least one local entry, so the hook was really there.
+5. Stops everything and reads the logs: no entry is non-local. The hook was really there: the MCP server's log holds its local connections to the server, and the server's log file (which the hook creates as it loads) didn't exist before the server started and does after, since the server itself connects to nothing.
 
 ### 5.3 `pnpm check:network`
 

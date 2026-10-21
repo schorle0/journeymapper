@@ -80,7 +80,12 @@ async function getJson<T>(url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-function testServer(url: string, seed: LoadedSeed, exportsDir: string | null): TestServer {
+/**
+ * The test's view of a server at `url`: the seed's ids and the routes it reads from the test
+ * process. The `server` fixture makes one for its in-process server; the tests that start the
+ * built server as a child process (processes.ts) make one for it the same way.
+ */
+export function testServer(url: string, seed: LoadedSeed, exportsDir: string | null): TestServer {
   const journeyId = seed.journeyIds['frailty'];
   if (journeyId === undefined) {
     throw new Error('The seed has no frailty journey.');
