@@ -121,6 +121,10 @@ interface Element {
   id: Id; stageId: Id; laneId: Id; slot: number;
   type: ElementType; title: string; description?: string; ownerRole?: string;
   freshness: Freshness; agent?: AgentBinding;
+  sources?: Source[];                        // M7 (D38): where the step is written down
+}
+interface Source {
+  id: Id; label: string; url?: string; system?: string; freshness: Freshness;
 }
 interface AgentBinding {
   agentName: string;
@@ -425,6 +429,7 @@ Seven milestones, each ending in something you can show. The targets in the righ
 | M4 Decisions | Proposals, impact summary, decision inbox, decide, versions, compare, investigations, board page with narrative | Three shared branches become a proposal that you merge; the new version shows the change and links to its decision; the board page prints on one A4 page |
 | M5 Depth and agent context | Zoom level 4: detail pages and child journeys; delivery manual and SKILL.md exports; the stage brief in `get_blueprint_context`; a small test of Claude answering five seed scenarios with and without the brief | Zooming into an element opens its detail or child journey without leaving the zoom; the delivery manual for one seed role is complete and correct; exports regenerate on every release; the comparison is written up in `DECISIONS.md` |
 | M6 Local packaging | README, one-command start, full JSON export, network check | On a fresh clone the README gets you to a working demo in under 15 minutes; a network capture shows no outbound calls from the tool |
+| M7 Context (after the MVP, D38) | Sources on steps, a ranked audit, a one-step install for Claude Code and Claude Desktop, a local agent guide and `AGENTS.md` ([CONTEXT-CONTRACT.md](CONTEXT-CONTRACT.md)) | Sources added, edited, checked and removed by a person and by Claude, stale ones flagged; the audit ranked in the app and through MCP, each finding leading to its step; two commands for Claude Code and one file for Claude Desktop; a coding agent finds the guide, which matches the tools |
 
 ## Testing and definition of done
 

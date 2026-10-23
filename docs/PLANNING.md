@@ -93,7 +93,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Thirty-seven decisions are numbered: twenty-nine settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Thirty-eight decisions are numbered: thirty settled and eight open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -128,6 +128,7 @@ Thirty-seven decisions are numbered: twenty-nine settled and eight open. Settled
 | D35 | Testing waits for the finished MVP | Sebastian runs the live checks with Claude (M2, M3 and M4's optional steps in `docs/LIVE-CHECK.md`) and an end-to-end run in Edge once the MVP is done, after M6. M5 and M6 are built and gated on their automated checks meanwhile, and anything the live checks find is fixed then. `main` was pushed to GitHub at M4's gate. Settled 21 Oct 2026 | Sebastian prefers to test the whole MVP in one sitting |
 | D36 | M5's three choices | The brief test (five seed scenarios with and without the stage brief) is run by Sebastian in Claude Desktop with the other live checks when the MVP is done (D35); M5 builds the scenarios, what a good answer must do and the protocol. Every release writes its exports as files beside the database (`data/exports/`), and the app lists them under the version. One SKILL.md per stage, as the build spec says; per step and role can come later. Settled 21 Oct 2026 | Sebastian took the recommended defaults |
 | D37 | M6's four choices | The JSON backup holds everything the database holds, is downloaded from the app, and `pnpm restore <file>` brings it back into a new database. A Mermaid diagram per journey is built in M6, in the Export menu and in each version's exports. `pnpm start` checks Node, builds, loads the demo only into an empty database and serves the app; it doesn't open a browser. `pnpm check:network` proves no outbound calls automatically, and the README says how to check by hand on Windows. Settled 21 Oct 2026 | Sebastian took the recommended defaults |
+| D38 | Four ideas from Uno Blueprint | Built as M7 after the MVP. **Sources:** each step gains an optional list of sources (a label, a link, the system it lives in, and when someone last checked it); one unchecked for 90 days is stale; Claude adds them through suggestions and people in the side panel. This changes the data model. **Install:** a Claude Code plugin (a marketplace in the repo, two commands, no JSON) and a Claude Desktop extension file that `pnpm build` makes and you double-click. **Agent guide:** served locally at http://127.0.0.1:4280/journeymapper.md, with an `AGENTS.md` in the repo that routes any coding agent to it; nothing is published until the licence is chosen (D10). **Audit:** an `audit_blueprint` MCP tool and prompt and an Audit tab in the app, findings ranked by what to fix first: agent and hard-limit risks, then ownership and conflicts, then stale sources and freshness, then tidiness, each linked to its step. Settled 23 Oct 2026 | Sebastian took the recommended options after looking at Uno Blueprint ([landscape](research/landscape.md)) |
 
 ### Open
 
@@ -585,6 +586,7 @@ Open decisions (D10 to D17) are in [Decisions](#decisions). The three open quest
 - **SKILL.md granularity:** answered by D36: one per stage in the MVP, as the build spec says; per step and role can come later.
 - **`comment_on`:** the notes list it as an MCP tool; the build spec's MCP tools don't include it. Dropped, or later?
 - **Electric:** the architecture diagram's data plane pairs Postgres with Electric, but the stack table doesn't list it. Is it part of the target stack?
+- **Positioning next to Uno Blueprint:** an open-source tool now pitches the blueprint as context engineering for product teams ([landscape](research/landscape.md)). Does journeymapper lead with decisions, versions and agent governance, which Uno lacks, and say so in the Livework demo?
 
 **Answered by the build spec**
 
@@ -673,3 +675,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 21 Oct 2026 | M5 Depth and agent context passed its automated gate: zoom level 4 with a step's detail pages and child journey, detail markers and Open detail; the stage and journey briefs in `get_blueprint_context` (guide v4); a SKILL.md per stage and a delivery manual per role written to `data/exports/` on every release and listed in the Versions tab. 15 tasks, 7,850 unit and component tests and 91 end-to-end tests. Build choices B69 to B77. The brief test's write-up (the fourth criterion) waits for Sebastian's run with the live checks (D35, D36). |
 | 21 Oct 2026 | `main` pushed to GitHub at M5's gate (50c86f4). M6 Local packaging started. Settled D37 (a JSON backup with restore, Mermaid in M6, `pnpm start` seeds an empty database, an automated network check). Added `docs/PACKAGING-CONTRACT.md` and build choices B78 to B81. |
 | 21 Oct 2026 | M6 Local packaging passed its gate, so the MVP's seven milestones are built: `pnpm start` from a fresh clone to the demo in under a minute here, a JSON backup of everything with `pnpm restore`, a Mermaid diagram per journey, one Export menu, the README with "What leaves your machine", and `pnpm check:network`, which proves no outbound calls. 12 tasks, 8,246 unit and component tests and 105 end-to-end tests. Build choices B78 to B83. Next: Sebastian's end-of-MVP sitting (D35): the live checks with Claude, the brief test and a fresh clone in Edge. |
+| 23 Oct 2026 | Added Uno Blueprint to the landscape and opened a positioning question. Settled D38 (four ideas from it: sources on steps, a Claude Code plugin and Claude Desktop extension, a local agent guide with `AGENTS.md`, and a ranked audit), built as M7 after the MVP. |

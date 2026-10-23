@@ -243,3 +243,23 @@ Contract for every M6 task: [docs/PACKAGING-CONTRACT.md](docs/PACKAGING-CONTRACT
 - Also: frozen install, no third-party dependency added in M6 (the web app now lists the workspace's own `@journeymapper/exports` as a dependency); `pnpm check` exit 0 (236 files, 8,246 tests, 2 skipped for want of an IPv6 loopback here); `pnpm test:e2e` 105/105 twice (2.3 and 2.2 min); the README's restore and reset lines matched to B83 at the gate.
 
 Carried past the MVP: everything still ran on Linux and Chromium, so Sebastian's end-of-MVP sitting covers Windows, Edge, a real `pnpm install` download, the live checks with Claude (`docs/LIVE-CHECK.md`) and the brief test (`docs/BRIEF-TEST.md`, then B74); Mermaid output has not been drawn by a Mermaid renderer; the restore's run-time check replays the log, so a flow table lost by a code bug is caught by tests, not at run time; the network hook can't see worker threads, native addons or non-Node children (B80); the M5 carried items stand.
+
+## M7 Context (after the MVP)
+
+Gate (D38, [docs/CONTEXT-CONTRACT.md](docs/CONTEXT-CONTRACT.md)): sources added, edited, checked and removed by a person and by Claude, stale ones flagged; the audit ranked in the app and through MCP, each finding leading to its step; two commands for Claude Code and one file for Claude Desktop, no JSON; a coding agent finds the guide, which matches the tools.
+
+Started 23 Oct 2026 in the cloud session on `claude/m3-code-review-vt0gkx`, from main at 100be0b (on GitHub). Baseline: M6's gate (`pnpm check` 8,246 tests; e2e 105/105 twice on Chromium). Sebastian's end-of-MVP sitting (D35) waits for M7 and then covers it too. Choices: D38; B84 onwards.
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M7-01 | M7 | Context contract, D38, B84, Uno Blueprint in the landscape, spec and model contract lines, ledger | 1 | Orch | `docs/*`, `DECISIONS.md`, `tasks.md`, `CLAUDE.md` | PASS | 0 | Sebastian took the four recommended options |
+| M7-02 | M7 | Sources in the model: type, commands, inverses, describe, diff, impact, diff-to-commands (2.1 to 2.3) | 1 | Opus | `packages/model/src/**` except lint, audit, context, brief, board | IN-FLIGHT | 0 | |
+| M7-03 | M7 | Install: the bundled MCP server, the Claude Code plugin and marketplace, the Claude Desktop extension (4) | 1 | Sonnet | `plugins/journeymapper/*`, `.claude-plugin/*`, `scripts/package-claude.mjs` and tests, build wiring | QUEUED | 0 | Contract 4 waits for the format facts |
+| M7-04 | M7 | Lint rules, `audit()` (3.1, 3.2) | 2 | Sonnet | `packages/model/src/lint.ts`, `audit.ts` | QUEUED | 0 | |
+| M7-05 | M7 | Context depth 3, the brief's Sources section, the manual's lines, the seed's sources (2.4 to 2.6) | 2 | Sonnet | `packages/model/src/context/*`, `brief/*`, `packages/exports/src/*`, `seed/*` | QUEUED | 0 | |
+| M7-06 | M7 | Sources in the element panel and on the expanded card (2.7) | 2 | Opus | `apps/web/src/panel/*`, `details/*` | QUEUED | 0 | |
+| M7-07 | M7 | MCP: `audit_blueprint` tool and prompt, the guide v5, 0.6.0, the guide drift test (3.3, 5) | 3 | Sonnet | `apps/mcp/src/**`, `apps/mcp/fixtures/*` | QUEUED | 0 | |
+| M7-08 | M7 | The Audit panel and button (3.4) | 3 | Opus | `apps/web/src/audit/*`, `shell/*` | QUEUED | 0 | |
+| M7-09 | M7 | The agent guide, `AGENTS.md`, `.md` served; README and LIVE-CHECK for the new install (5) | 3 | Sonnet | `apps/web/public/journeymapper.md`, `AGENTS.md`, `apps/server/src/http/static.ts`, `README.md`, `docs/LIVE-CHECK.md` | QUEUED | 0 | |
+| M7-10 | M7 | End to end: sources, Claude's source suggestion, the audit, the guide served, axe | 4 | Opus | `apps/web/e2e/*` | QUEUED | 0 | |
+| M7-11 | M7 | M7 gate run | 5 | Orch | none | QUEUED | 0 | |

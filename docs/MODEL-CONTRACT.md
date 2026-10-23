@@ -195,6 +195,7 @@ Freshness, agent binding, detail pages and child journey are not part of `update
 | `addDetailPage` | `page: DetailPage, index?` | `DUPLICATE_ID`; `NOT_FOUND` for the element; `INVALID_POSITION` if `index` > the element's page count | Add the page; insert its id into the element's `detailIds` at `index` (default: the end) | `removeDetailPage` |
 | `updateDetailPage` | `pageId, patch: { kind?, title?, body?, audienceRoles?, refs?, freshness? }`, at least one key | `NOT_FOUND` | Set fields | `updateDetailPage` with the old values |
 | `removeDetailPage` | `pageId` | `NOT_FOUND` | Remove the page and its id from `detailIds` (remove `detailIds` when it empties) | `addDetailPage` at the old index |
+| `addSource`, `updateSource`, `removeSource` | M7 (D38): see [CONTEXT-CONTRACT.md](CONTEXT-CONTRACT.md) 2.2 | | | |
 | `attachChildJourney` | `elementId, childJourneyId` | `NOT_FOUND` for the element; `CHILD_JOURNEY_SELF` if it's this journey | Set or replace `childJourneyId` | `attachChildJourney` with the old id, or `detachChildJourney` |
 | `detachChildJourney` | `elementId` | `NOT_FOUND`; `NOT_ATTACHED` | Remove `childJourneyId` | `attachChildJourney` with the old id |
 

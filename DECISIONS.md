@@ -384,3 +384,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B83. Clearing exports removes only what journeymapper wrote
 
 21 Oct 2026. `pnpm restore --db <path>` cleared the `exports` folder beside any database it was given, so a database in Documents would have taken an unrelated `Documents/exports` folder with it. Restore and `seed --reset` now remove only what the writer makes there: inside the exports folder, each journey folder's `version-<n>` and `version-<n>.partial-<pid>` folders, then any folder left empty. Any other file or folder stays, and so does the exports folder if anything is left in it. From outside, a folder holding a `version-1` folder looks like a journey's, so an unrelated `exports/photos/version-1/` would still go; that is the one case it can't tell apart.
+
+### B84. The ideas from Uno Blueprint are built as M7, a milestone after the MVP
+
+23 Oct 2026. D38's four ideas touch the model, the MCP server, the app and the packaging, so they run as one more gated milestone with its own contract ([CONTEXT-CONTRACT.md](docs/CONTEXT-CONTRACT.md)), after M6 and before Sebastian's end-of-MVP sitting, which then covers them too. Sources live on the step as an ordered list with their own freshness, like hard limits on the purpose, so older snapshots stay valid and undo restores them with their step. The audit ranks lint's warnings rather than adding a second checker, so the app, Claude and `lint_blueprint` never disagree about what is wrong.

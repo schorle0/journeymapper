@@ -37,6 +37,7 @@ Key: Strong / Partial / None. \* = vendor claim only. Rows 10 to 12 are derived 
 | [Smaply](https://www.smaply.com/pricing) | Most blueprint-native; UK DfE and Dublin City Council as customers | No warehouse connectors; MCP in testing | €33 to €83 per editor a month |
 | [Custellence](https://www.custellence.com/pricing) | Simple blueprints; Stockholm regional health, Systembolaget, E.ON | No data, no backlog link, little AI | $1,999 a year, unlimited users |
 | [Miro](https://miro.com/newsroom/miro-takes-aim-at-the-gap-between-ai-potential-and-organizational-reality) | AI-readable canvas; 16M+ MCP calls ([vendor claim](https://miro.com/newsroom/momentum-grows-for-miro-mcp-as-users-embrace-the-canvas-for-ai-collaboration/)) | Blueprints are loose shapes; agent features "coming soon" at launch | Plan-gated; Jira sync on Enterprise |
+| [Uno Blueprint](https://uno-blueprint.netlify.app/) (added 23 Oct 2026) | Open source (MIT, by Bill Guo and Meryem Marasli): a blueprint canvas plus four agent skills (map, slice, audit, what-if) for Claude Code, Cursor and Codex, installed as a Claude Code plugin; every cell links to its sources in Notion, Slack, Figma or GitHub, and the audit finds missing owners, conflicting and stale sources | Context for product teams building software: no lived accounts, branches, decisions or versions, no agent authority or escalation; team sharing needs Postgres or Supabase; its own evaluation is early (one service) | Free; hosting and model keys are the team's own |
 
 ### Patterns
 
@@ -67,3 +68,4 @@ Drawn from the notes:
 - **Compete on branches, decisions and purpose.** That's where none of the journey management leaders shows movement (see [Risks](../PLANNING.md#risks)).
 - **Integrate with adjacent platforms rather than rebuild them.** Read traces, inventories and telemetry; write instructions, policy pairs, active work and impact-assessment content.
 - **Denmark is open ground.** No vendor showed a Danish customer.
+- **An open-source neighbour arrived (23 Oct 2026).** Uno Blueprint makes the same core bet, a blueprint as the shared context for people and agents, and frames it as context engineering for product teams. It has no decision loop, versions or agent governance, which keeps those as journeymapper's ground; it is ahead on installing into coding agents and on linking cells to their sources. Its MIT licence leaves reading its data model, or exchanging blueprints with it, open. D38 borrows four of its ideas.
