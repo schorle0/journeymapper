@@ -9,6 +9,7 @@ import {
   AddHardLimitCommandSchema,
   AddLaneCommandSchema,
   AddOutcomeCommandSchema,
+  AddSourceCommandSchema,
   AddStageCommandSchema,
   AttachChildJourneyCommandSchema,
   AttachMetricCommandSchema,
@@ -21,11 +22,13 @@ import {
   MoveElementCommandSchema,
   MoveLaneCommandSchema,
   MoveStageCommandSchema,
+  NO_EMPTY_SOURCES,
   RemoveDetailPageCommandSchema,
   RemoveElementCommandSchema,
   RemoveHardLimitCommandSchema,
   RemoveLaneCommandSchema,
   RemoveOutcomeCommandSchema,
+  RemoveSourceCommandSchema,
   RemoveStageCommandSchema,
   RenameStageCommandSchema,
   SetIntendedOutcomeCommandSchema,
@@ -34,6 +37,7 @@ import {
   UnlinkElementsCommandSchema,
   UpdateDetailPageCommandSchema,
   UpdateElementCommandSchema,
+  UpdateSourceCommandSchema,
   VerifyElementCommandSchema,
 } from '../schemas/commands.js';
 import {
@@ -45,6 +49,7 @@ import {
   LinkSchema,
   NonNegativeIntSchema,
   OutcomeSchema,
+  SourceSchema,
   StageSchema,
 } from '../schemas/entities.js';
 import { ErrorCodeSchema } from '../schemas/workflow.js';
@@ -98,12 +103,25 @@ function isPlaceholder(value: string): boolean {
 
 /** What a placeholder stands for: the kind of entity whose created id defines it. */
 type PlaceholderKind =
-  'stage' | 'lane' | 'element' | 'link' | 'outcome' | 'detailPage' | 'hardLimit' | 'purpose';
+  | 'stage'
+  | 'lane'
+  | 'element'
+  | 'link'
+  | 'outcome'
+  | 'detailPage'
+  | 'hardLimit'
+  | 'purpose'
+  | 'source'; // D38
+
+/** The plain word for a placeholder's kind. A source isn't an entity kind of its own (D38). */
+function placeholderWord(kind: PlaceholderKind): string {
+  return kind === 'source' ? 'source' : kindWord(kind);
+}
 
 /** A created id (R2): a placeholder that defines it, a ULID, or left out. */
 function createdIdSchema(kind: PlaceholderKind, example: string) {
   return IdOrPlaceholderSchema.optional().describe(
-    `The new ${kindWord(kind)}'s id. Give a placeholder such as "${example}" so later commands in ` +
+    `The new ${placeholderWord(kind)}'s id. Give a placeholder such as "${example}" so later commands in ` +
       `this call can refer to it, or leave it out when nothing refers to it. Each placeholder ` +
       `is defined once.`,
   );
@@ -124,6 +142,7 @@ const LinkRefSchema = referenceSchema('link');
 const OutcomeRefSchema = referenceSchema('outcome');
 const PageRefSchema = referenceSchema('detail page');
 const HardLimitRefSchema = referenceSchema('hard limit');
+const SourceRefSchema = referenceSchema('source');
 
 const MetricRefSchema = IdOrPlaceholderSchema.describe(
   "The id of an existing metric. Placeholders don't work here: no command creates metrics.",
@@ -149,6 +168,24 @@ function positionSchema(place: string) {
     `The 0-based position ${place}. Leave it out to put it at the end.`,
   );
 }
+
+/**
+ * A source as a draft carries it (D38), in `addSource` or on a new element: its id may be a
+ * placeholder or left out (R2), and its freshness left out (R4), as for any created entity.
+ */
+const DraftSourceSchema = SourceSchema.extend({
+  id: createdIdSchema('source', '$discharge-policy'),
+  label: SourceSchema.shape.label.describe(
+    'What the source is, on one line, for example "Discharge policy".',
+  ),
+  url: SourceSchema.shape.url.describe(
+    'Where to find it: a web address, a SharePoint path or a file path. Leave it out if unknown.',
+  ),
+  system: SourceSchema.shape.system.describe(
+    'The system it lives in, on one line, for example "SharePoint". Leave it out if unknown.',
+  ),
+  freshness: OptionalFreshnessSchema,
+});
 
 // --- Draft command schemas (R1 to R5) ----------------------------------------------------------
 
@@ -201,6 +238,11 @@ export const AddElementDraftSchema = AddElementCommandSchema.extend({
     slot: positionSchema('in its cell, where its stage meets its lane'),
     freshness: OptionalFreshnessSchema,
     childJourneyId: JourneyRefSchema.optional(),
+    sources: z
+      .array(DraftSourceSchema)
+      .min(1, NO_EMPTY_SOURCES)
+      .optional()
+      .describe('Where what the step relies on is written down. Leave it out for none.'),
   }),
 }).describe(
   'Add an element in the cell where a stage meets a lane. An agentTask must sit in an agent lane ' +
@@ -329,6 +371,26 @@ export const RemoveDetailPageDraftSchema = RemoveDetailPageCommandSchema.extend(
   pageId: PageRefSchema,
 }).describe('Remove a detail page.');
 
+export const AddSourceDraftSchema = AddSourceCommandSchema.extend({
+  elementId: ElementRefSchema,
+  source: DraftSourceSchema,
+  index: positionSchema("among the element's sources"),
+}).describe(
+  'Add a source to an element: a document, page or record that the step relies on, such as a ' +
+    'policy or a procedure.',
+);
+
+export const UpdateSourceDraftSchema = UpdateSourceCommandSchema.extend({
+  sourceId: SourceRefSchema,
+}).describe(
+  "Change a source's label, link or system; null removes the link or the system. To mark it as " +
+    'checked, give a new freshness: now, verified by you.',
+);
+
+export const RemoveSourceDraftSchema = RemoveSourceCommandSchema.extend({
+  sourceId: SourceRefSchema,
+}).describe('Remove a source from its element.');
+
 export const AttachChildJourneyDraftSchema = AttachChildJourneyCommandSchema.extend({
   elementId: ElementRefSchema,
   childJourneyId: JourneyRefSchema,
@@ -338,7 +400,10 @@ export const DetachChildJourneyDraftSchema = DetachChildJourneyCommandSchema.ext
   elementId: ElementRefSchema,
 }).describe("Remove an element's child journey.");
 
-/** A draft command (contract 3.2): one of the 30 blueprint commands with the relaxations R1 to R5. */
+/**
+ * A draft command (contract 3.2): one of the 33 blueprint commands (the source commands of D38
+ * included) with the relaxations R1 to R5.
+ */
 export const DraftCommandSchema = z
   .discriminatedUnion('type', [
     AddStageDraftSchema,
@@ -369,6 +434,9 @@ export const DraftCommandSchema = z
     AddDetailPageDraftSchema,
     UpdateDetailPageDraftSchema,
     RemoveDetailPageDraftSchema,
+    AddSourceDraftSchema,
+    UpdateSourceDraftSchema,
+    RemoveSourceDraftSchema,
     AttachChildJourneyDraftSchema,
     DetachChildJourneyDraftSchema,
   ])
@@ -376,7 +444,8 @@ export const DraftCommandSchema = z
     "One draft command: a change to the journey's blueprint. Refer to things by the id of an " +
       'existing entity, or by a placeholder such as "$assess". A placeholder is defined where it ' +
       'stands as the id of the entity a command creates (stage.id, lane.id, element.id, link.id, ' +
-      'outcome.id, page.id, hardLimit.id), and later commands use it to refer to that entity. ' +
+      'outcome.id, page.id, hardLimit.id, source.id), and later commands use it to refer to that ' +
+      'entity. ' +
       'Created ids, positions, freshness and empty lists may be left out.',
   );
 
@@ -451,6 +520,7 @@ const LINK: Expects = ['link'];
 const OUTCOME: Expects = ['outcome'];
 const DETAIL_PAGE: Expects = ['detailPage'];
 const HARD_LIMIT: Expects = ['hardLimit'];
+const SOURCE: Expects = ['source'];
 const ELEMENT_OR_STAGE: Expects = ['element', 'stage'];
 
 /**
@@ -511,11 +581,16 @@ function buildCommand(
       const id = ids.created('element', ['element', 'id'], element.id);
       const stageId = ids.ref(STAGE, ['element', 'stageId'], element.stageId);
       const laneId = ids.ref(LANE, ['element', 'laneId'], element.laneId);
-      const { childJourneyId } = element;
+      const { childJourneyId, sources: drafted, ...fields } = element;
+      const sources = drafted?.map((source, index) => ({
+        ...source,
+        id: ids.created('source', ['element', 'sources', index, 'id'], source.id),
+        freshness: source.freshness ?? freshness(),
+      }));
       return {
         type: 'addElement',
         element: {
-          ...element,
+          ...fields,
           id,
           stageId,
           laneId,
@@ -526,6 +601,7 @@ function buildCommand(
             : {
                 childJourneyId: ids.ref('journey', ['element', 'childJourneyId'], childJourneyId),
               }),
+          ...(sources === undefined ? {} : { sources }),
         },
       };
     }
@@ -640,6 +716,21 @@ function buildCommand(
         elementId: ids.ref(ELEMENT, ['elementId'], draft.elementId),
         childJourneyId: ids.ref('journey', ['childJourneyId'], draft.childJourneyId),
       };
+    case 'addSource': {
+      const { source } = draft;
+      return {
+        ...draft,
+        elementId: ids.ref(ELEMENT, ['elementId'], draft.elementId),
+        source: {
+          ...source,
+          id: ids.created('source', ['source', 'id'], source.id),
+          freshness: source.freshness ?? freshness(),
+        },
+      };
+    }
+    case 'updateSource':
+    case 'removeSource':
+      return { ...draft, sourceId: ids.ref(SOURCE, ['sourceId'], draft.sourceId) };
   }
 }
 
@@ -683,6 +774,7 @@ const LABELS = new Map<string, { path: Path; keep?: number }>([
   ['addDetailPage', { path: ['page', 'title'] }],
   ['addOutcome', { path: ['outcome', 'statement'], keep: 40 }],
   ['addHardLimit', { path: ['hardLimit', 'text'], keep: 40 }],
+  ['addSource', { path: ['source', 'label'] }],
 ]);
 
 /** Where each kind of placeholder is defined, for the UNKNOWN_PLACEHOLDER hint. */
@@ -695,6 +787,7 @@ const DEFINED_IN: Record<PlaceholderKind, { type: string; field: string }> = {
   detailPage: { type: 'addDetailPage', field: 'page.id' },
   hardLimit: { type: 'addHardLimit', field: 'hardLimit.id' },
   purpose: { type: 'setPurpose', field: 'purpose.id' },
+  source: { type: 'addSource', field: 'source.id' },
 };
 
 /** The value at `path` inside a value that may be anything, or `undefined`. */
@@ -761,12 +854,12 @@ function withArticle(word: string): string {
 
 /** `an element or a stage` for the kinds a field takes. */
 function kindsWithArticles(kinds: readonly PlaceholderKind[]): string {
-  return kinds.map((kind) => withArticle(kindWord(kind))).join(' or ');
+  return kinds.map((kind) => withArticle(placeholderWord(kind))).join(' or ');
 }
 
 /** `element or stage` for the kinds a field takes. */
 function kindsWords(kinds: readonly PlaceholderKind[]): string {
-  return kinds.map((kind) => kindWord(kind)).join(' or ');
+  return kinds.map((kind) => placeholderWord(kind)).join(' or ');
 }
 
 function sentence(text: string): string {
@@ -978,7 +1071,7 @@ function useProblem(
         code: 'UNKNOWN_PLACEHOLDER',
         text:
           `"${value}" isn't defined by an earlier command, and ${definer} defines it as ` +
-          `${withArticle(kindWord(later.kind))}, but ${field} needs ${kindsWithArticles(expects)}.`,
+          `${withArticle(placeholderWord(later.kind))}, but ${field} needs ${kindsWithArticles(expects)}.`,
       };
     }
     return {
@@ -989,7 +1082,7 @@ function useProblem(
   if (!expects.includes(definition.kind)) {
     return {
       code: 'WRONG_PLACEHOLDER_KIND',
-      text: `"${value}" is ${withArticle(kindWord(definition.kind))}, but ${field} needs ${kindsWithArticles(expects)}.`,
+      text: `"${value}" is ${withArticle(placeholderWord(definition.kind))}, but ${field} needs ${kindsWithArticles(expects)}.`,
     };
   }
   return undefined;
@@ -1035,7 +1128,7 @@ function placeholderIssues(
           field,
           'DUPLICATE_PLACEHOLDER',
           `"${definition.value}" is already defined by command ${previous.index + 1}, and a ` +
-            `placeholder can be defined only once. Give this ${kindWord(definition.kind)} a ` +
+            `placeholder can be defined only once. Give this ${placeholderWord(definition.kind)} a ` +
             `placeholder of its own, or leave ${field} out.`,
         ),
       );

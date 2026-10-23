@@ -39,6 +39,7 @@ import {
   PurposeSchema,
   ReleaseVersionCommandSchema,
   ServiceSchema,
+  SourceSchema,
   StageSchema,
   SuggestionSchema,
   VersionSchema,
@@ -83,6 +84,7 @@ import type {
   Proposal,
   Purpose,
   Service,
+  Source,
   Stage,
   Suggestion,
   Version,
@@ -186,6 +188,19 @@ describe('schemas match the hand-written types', () => {
       { kind: 'suggestion'; suggestionId: Id } | { kind: 'decision'; decisionId: Id } | undefined
     >();
     expectTypeOf<z.infer<typeof LogEntrySchema>['source']>().toEqualTypeOf<LogEntry['source']>();
+  });
+
+  it('sources: D38 adds the source and the list on an element', () => {
+    expectTypeOf<z.infer<typeof SourceSchema>>().toEqualTypeOf<Source>();
+    expectTypeOf<Source>().toEqualTypeOf<{
+      id: Id;
+      label: string;
+      url?: string;
+      system?: string;
+      freshness: Freshness;
+    }>();
+    expectTypeOf<Element['sources']>().toEqualTypeOf<Source[] | undefined>();
+    expectTypeOf<z.infer<typeof ElementSchema>['sources']>().toEqualTypeOf<Element['sources']>();
   });
 
   it('board narratives and gap labels: D33 adds two records', () => {

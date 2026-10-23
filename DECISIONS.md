@@ -392,3 +392,11 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B85. One bundled server file serves both installs
 
 23 Oct 2026. A Claude Code plugin installed from GitHub is copied without anything outside its folder, and a Claude Desktop extension must carry its own dependencies, so both use one file: the MCP server bundled with everything it needs, which `pnpm build` writes into the plugin folder. The plugin is installed from the local clone, which Claude Code loads in place, so it never needs the bundle committed; the Desktop extension is a plain zip of that file and its manifest, written with Node's own `zlib`, and checked with the official `mcpb validate`. The manual config routes stay as the fallback.
+
+### B86. A change to sources alone suggests a single loop
+
+23 Oct 2026. Like a renewed freshness, a step's sources only say where it is written down, not how it works, so a proposal that changes nothing but sources suggests a `single` loop; any other change to the step still suggests `double` (B60).
+
+### B87. Lint runs with a 4 GB heap
+
+23 Oct 2026. Type-aware linting loads every package's TypeScript program at once, and with M7's model tests the whole-repo `pnpm lint` passed Node's default heap here (about 2 GB) and stopped. The script now starts ESLint with `--max-old-space-size=4096`, through `node` itself so it works the same on Windows.

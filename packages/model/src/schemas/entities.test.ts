@@ -18,6 +18,7 @@ import type {
   Outcome,
   Purpose,
   Service,
+  Source,
   Stage,
 } from '../types.js';
 import {
@@ -36,11 +37,16 @@ import {
   JourneySnapshotSchema,
   LaneSchema,
   LinkSchema,
+  MAX_SOURCE_LABEL_LENGTH,
+  MAX_SOURCE_SYSTEM_LENGTH,
+  MAX_SOURCE_URL_LENGTH,
   MetricSchema,
   NonBlankSchema,
+  OneLineSchema,
   OutcomeSchema,
   PurposeSchema,
   ServiceSchema,
+  SourceSchema,
   StageSchema,
   ULID_PATTERN,
 } from './entities.js';
@@ -591,5 +597,118 @@ describe('JourneyRecords', () => {
 
   it('accepts empty records', () => {
     expect(JourneyRecordsSchema.safeParse({ evidence: {}, metrics: {} }).success).toBe(true);
+  });
+});
+
+// --- Sources (D38, CONTEXT-CONTRACT 2.1) --------------------------------------------------------
+
+describe('sources', () => {
+  const source: Source = {
+    id: id(100),
+    label: 'Discharge policy',
+    url: 'https://example.org/sharepoint/discharge-policy',
+    system: 'SharePoint',
+    freshness,
+  };
+  const bare: Source = { id: id(101), label: 'Frailty register guidance', freshness };
+  /** Every line break the one-line rule refuses, the Unicode ones included. */
+  const BREAKS = ['\n', '\r', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029'];
+
+  it('parses a source with a link and a system, and one with neither, keeping the data as given', () => {
+    expect(SourceSchema.parse(source)).toStrictEqual(source);
+    expect(SourceSchema.parse(bare)).toStrictEqual(bare);
+  });
+
+  it('requires an id, a label and a freshness, and rejects an unknown key', () => {
+    expectRejected(SourceSchema, without(source, 'id'), 'id');
+    expectRejected(SourceSchema, without(source, 'label'), 'label');
+    expectRejected(SourceSchema, without(source, 'freshness'), 'freshness');
+    expectRejected(SourceSchema, { ...source, id: 'policy-1' }, 'id');
+    expect(issuesOf(SourceSchema, { ...source, owner: 'Ward manager' })).toEqual([
+      { path: '', code: 'unrecognized_keys' },
+    ]);
+    expectRejected(SourceSchema, { ...source, url: null }, 'url');
+  });
+
+  it('takes a label of up to 200 characters, a link of up to 2,000 and a system of up to 100', () => {
+    expect(MAX_SOURCE_LABEL_LENGTH).toBe(200);
+    expect(MAX_SOURCE_URL_LENGTH).toBe(2_000);
+    expect(MAX_SOURCE_SYSTEM_LENGTH).toBe(100);
+    const longest = {
+      ...source,
+      label: 'l'.repeat(200),
+      url: 'u'.repeat(2_000),
+      system: 's'.repeat(100),
+    };
+    expect(SourceSchema.safeParse(longest).success).toBe(true);
+    expectRejected(SourceSchema, { ...source, label: 'l'.repeat(201) }, 'label');
+    expectRejected(SourceSchema, { ...source, url: 'u'.repeat(2_001) }, 'url');
+    expectRejected(SourceSchema, { ...source, system: 's'.repeat(101) }, 'system');
+  });
+
+  it('rejects a blank label, link or system', () => {
+    for (const blank of ['', ' ', '\t ']) {
+      expectRejected(SourceSchema, { ...source, label: blank }, 'label');
+      expectRejected(SourceSchema, { ...source, url: blank }, 'url');
+      expectRejected(SourceSchema, { ...source, system: blank }, 'system');
+    }
+  });
+
+  it('rejects any line break in the label or the system, with a plain message', () => {
+    for (const lineBreak of BREAKS) {
+      const label = `Discharge${lineBreak}policy`;
+      expect(issuesOf(SourceSchema, { ...source, label })).toEqual([
+        { path: 'label', code: 'custom' },
+      ]);
+      expectRejected(SourceSchema, { ...source, system: `Share${lineBreak}Point` }, 'system');
+    }
+    const result = SourceSchema.safeParse({ ...source, label: 'One\nTwo' });
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'must be on one line, with no line breaks',
+    ]);
+  });
+
+  it('takes any text as the link, a path or a line break included', () => {
+    for (const url of [
+      'https://example.org/a?b=c',
+      'C:\\Policies\\Discharge.docx',
+      'SharePoint > Wards > Discharge',
+      'First line\nSecond line',
+    ]) {
+      expect(SourceSchema.safeParse({ ...source, url }).success, url).toBe(true);
+    }
+  });
+
+  it('keeps spaces around a label or a system, as the other non-blank fields do', () => {
+    // NonBlankSchema never trims, and the one-line rule only refuses line breaks.
+    const spaced = { ...source, label: '  Discharge policy ', system: ' SharePoint\t' };
+    expect(SourceSchema.parse(spaced)).toStrictEqual(spaced);
+    expect(OneLineSchema.safeParse(' a ').success).toBe(true);
+    expect(OneLineSchema.safeParse(' ').success).toBe(false);
+  });
+
+  it('is optional on an element: an element without sources still parses, and one with them too', () => {
+    expect(ElementSchema.safeParse(element).success).toBe(true);
+    expect(ElementSchema.safeParse({ ...element, sources: [source, bare] }).success).toBe(true);
+    expectRejected(
+      ElementSchema,
+      { ...element, sources: [{ ...source, label: ' ' }] },
+      'sources.0.label',
+    );
+    expectRejected(ElementSchema, { ...element, sources: source }, 'sources');
+  });
+
+  it('leaves an empty list to the invariants, as it does an empty detailIds', () => {
+    expect(ElementSchema.safeParse({ ...element, sources: [] }).success).toBe(true);
+    expect(ElementSchema.safeParse({ ...element, detailIds: [] }).success).toBe(true);
+  });
+
+  it('keeps a snapshot from before sources valid, and accepts one with them', () => {
+    expect(JourneySnapshotSchema.safeParse(snapshot).success).toBe(true);
+    const sourced: JourneySnapshot = {
+      ...snapshot,
+      elements: { [element.id]: { ...element, detailIds: [detailPage.id], sources: [source] } },
+    };
+    expect(JourneySnapshotSchema.parse(sourced)).toStrictEqual(sourced);
   });
 });

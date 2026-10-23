@@ -171,7 +171,7 @@ describe('placeholders', () => {
 // --- Draft command schema ----------------------------------------------------------------------
 
 describe('DraftCommandSchema', () => {
-  it('is a union over exactly the 30 blueprint commands', () => {
+  it('is a union over exactly the 33 blueprint commands', () => {
     expect(DraftCommandSchema.options.map((option) => option.shape.type.value)).toEqual([
       ...BLUEPRINT_COMMAND_TYPES,
     ]);
@@ -390,7 +390,7 @@ describe('DraftCommandSchema', () => {
 
     const members =
       (json as { oneOf?: { description?: string }[]; description?: string }).oneOf ?? [];
-    expect(members).toHaveLength(30);
+    expect(members).toHaveLength(33);
     expect(json.description).toMatch(/placeholder/);
     for (const member of members) {
       expect(member.description).toBeTypeOf('string');
@@ -1572,5 +1572,194 @@ describe('resolveDraft, the subject', () => {
       });
       expect(drawn, subject).toEqual(byDefault.drawn);
     }
+  });
+});
+
+// --- Sources (D38, CONTEXT-CONTRACT 2.2) --------------------------------------------------------
+
+describe('draft commands for sources', () => {
+  const PERSON: Actor = { kind: 'person', userId: fixtureId(1) };
+  const policy = {
+    label: 'Discharge policy',
+    url: 'https://example.org/policy',
+    system: 'SharePoint',
+  };
+
+  it('R1: accepts a placeholder for the element and for the source', () => {
+    for (const draft of [
+      { type: 'addSource', elementId: '$call', source: { label: 'Policy' } },
+      { type: 'updateSource', sourceId: '$policy', patch: { label: 'Policy v2' } },
+      { type: 'removeSource', sourceId: '$policy' },
+    ]) {
+      const result = DraftCommandSchema.safeParse(draft);
+      expect(result.error?.issues ?? [], JSON.stringify(draft)).toEqual([]);
+    }
+  });
+
+  it('R2 and R4: a source may give a placeholder or no id, and leave out its freshness', () => {
+    for (const source of [
+      { ...policy, id: '$policy' },
+      policy,
+      { ...policy, id: fixtureId(170) },
+    ]) {
+      expect(
+        DraftCommandSchema.safeParse({ type: 'addSource', elementId: E.leaveWard, source }).success,
+      ).toBe(true);
+      expect(
+        DraftCommandSchema.safeParse(elementDraft('Call', { sources: [source] })).success,
+      ).toBe(true);
+    }
+  });
+
+  it('keeps the rest as strict as the command schemas', () => {
+    const bad: unknown[] = [
+      { type: 'addSource', elementId: E.leaveWard, source: { label: 'Two\nlines' } },
+      { type: 'addSource', elementId: E.leaveWard, source: { label: 'P', colour: 'red' } },
+      { type: 'addSource', elementId: E.leaveWard, source: { label: 'P' }, index: -1 },
+      { type: 'updateSource', sourceId: '$policy', patch: {} },
+      { type: 'updateSource', sourceId: '$policy', patch: { label: null } },
+      elementDraft('Call', { sources: [] }),
+    ];
+    for (const draft of bad) {
+      expect(DraftCommandSchema.safeParse(draft).success, JSON.stringify(draft)).toBe(false);
+    }
+    const { issues } = problems(S, [elementDraft('Call', { sources: [] })]);
+    expect(issues).toEqual([
+      {
+        index: 0,
+        path: 'element.sources',
+        code: 'INVALID_DRAFT',
+        message:
+          'Command 1 (addElement "Call"), element.sources: must hold at least one source; leave sources out when there are none.',
+      },
+    ]);
+  });
+
+  it('resolves placeholders for sources, fills the freshness, and labels addSource by its label', () => {
+    const result = resolved(S, [
+      elementDraft('Call the family', {
+        id: '$call',
+        sources: [{ id: '$script', label: 'Call script' }, { label: 'Family contacts' }],
+      }),
+      { type: 'addSource', elementId: '$call', source: { ...policy, id: '$policy' }, index: 0 },
+      { type: 'updateSource', sourceId: '$policy', patch: { label: 'Discharge policy v4' } },
+      { type: 'updateSource', sourceId: '$script', patch: { freshness: CLAUDE_FRESHNESS } },
+      { type: 'removeSource', sourceId: '$policy' },
+    ]);
+    const [call, script, contacts, added] = result.drawn;
+    expect(result.ids).toEqual({ $call: call, $script: script, $policy: added });
+    const element = commandAt(result.commands, 0, 'addElement').element;
+    expect(element.sources).toEqual([
+      { id: script, label: 'Call script', freshness: CLAUDE_FRESHNESS },
+      { id: contacts, label: 'Family contacts', freshness: CLAUDE_FRESHNESS },
+    ]);
+    expect(commandAt(result.commands, 1, 'addSource')).toEqual({
+      type: 'addSource',
+      elementId: call,
+      source: { ...policy, id: added, freshness: CLAUDE_FRESHNESS },
+      index: 0,
+    });
+    expect(commandAt(result.commands, 4, 'removeSource').sourceId).toBe(added);
+    expect(entityAt(result.after.elements, call ?? '').sources).toEqual([
+      { id: script, label: 'Call script', freshness: CLAUDE_FRESHNESS },
+      { id: contacts, label: 'Family contacts', freshness: CLAUDE_FRESHNESS },
+    ]);
+    const replay = applyAll(S, result.commands, CLAUDE);
+    expect(replay.ok && replay.snapshot).toStrictEqual(result.after);
+  });
+
+  it('takes any freshness that is given, as verifyElement does', () => {
+    const given = { verifiedAt: '2026-09-01T08:00:00.000Z', verifiedBy: PERSON };
+    const result = resolved(S, [
+      { type: 'addSource', elementId: E.leaveWard, source: { label: 'Policy', freshness: given } },
+      { type: 'verifyElement', elementId: E.leaveWard, freshness: given },
+    ]);
+    expect(commandAt(result.commands, 0, 'addSource').source.freshness).toEqual(given);
+    expect(commandAt(result.commands, 1, 'verifyElement').freshness).toEqual(given);
+  });
+
+  it('UNKNOWN_PLACEHOLDER and WRONG_PLACEHOLDER_KIND name sources in plain words', () => {
+    const { issues } = problems(S, [
+      elementDraft('Call', { id: '$call' }),
+      { type: 'addSource', elementId: '$call', source: { id: '$policy', label: 'Policy' } },
+      { type: 'removeSource', sourceId: '$nope' },
+      { type: 'removeSource', sourceId: '$call' },
+      { type: 'addSource', elementId: '$policy', source: { label: 'Other' } },
+    ]);
+    expect(issues).toEqual([
+      {
+        index: 2,
+        path: 'sourceId',
+        code: 'UNKNOWN_PLACEHOLDER',
+        message:
+          'Command 3 (removeSource), sourceId: "$nope" isn\'t defined by an earlier command. ' +
+          'Define it first, for example in addSource as source.id "$nope", or use the id of an existing source from get_blueprint_context.',
+      },
+      {
+        index: 3,
+        path: 'sourceId',
+        code: 'WRONG_PLACEHOLDER_KIND',
+        message:
+          'Command 4 (removeSource), sourceId: "$call" is an element, but sourceId needs a source.',
+      },
+      {
+        index: 4,
+        path: 'elementId',
+        code: 'WRONG_PLACEHOLDER_KIND',
+        message:
+          'Command 5 (addSource "Other"), elementId: "$policy" is a source, but elementId needs an element.',
+      },
+    ]);
+  });
+
+  it('DUPLICATE_PLACEHOLDER for two sources with one placeholder', () => {
+    const { issues } = problems(S, [
+      elementDraft('Call', {
+        sources: [
+          { id: '$p', label: 'A' },
+          { id: '$p', label: 'B' },
+        ],
+      }),
+    ]);
+    expect(issues).toEqual([
+      {
+        index: 0,
+        path: 'element.sources.1.id',
+        code: 'DUPLICATE_PLACEHOLDER',
+        message:
+          'Command 1 (addElement "Call"), element.sources.1.id: "$p" is already defined by command 1, and a placeholder can be defined only once. Give this source a placeholder of its own, or leave element.sources.1.id out.',
+      },
+    ]);
+  });
+
+  it("gives the model's code and message when applying fails, with ids written back", () => {
+    const { issues } = problems(S, [
+      { type: 'addSource', elementId: E.leaveWard, source: { id: '$policy', label: 'Policy' } },
+      {
+        type: 'addSource',
+        elementId: E.admissionCheck,
+        source: { id: fixtureId(170), label: 'A' },
+      },
+      {
+        type: 'addSource',
+        elementId: E.admissionCheck,
+        source: { id: fixtureId(170), label: 'B' },
+      },
+      { type: 'updateSource', sourceId: fixtureId(171), patch: { label: 'x' } },
+    ]);
+    expect(issues).toEqual([
+      {
+        index: 2,
+        path: '',
+        code: 'DUPLICATE_ID',
+        message: `Command 3 (addSource "B"): The id ${fixtureId(170)} is already used by the source "A" on the element "Admission check". Give the source "B" a new id.`,
+      },
+      {
+        index: 3,
+        path: '',
+        code: 'NOT_FOUND',
+        message: `Command 4 (updateSource): There is no source with the id ${fixtureId(171)}. Check the id and send the command again.`,
+      },
+    ]);
   });
 });

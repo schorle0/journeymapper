@@ -11,16 +11,19 @@ import {
   fixtureId,
   fixtureOutcome,
   fixturePages,
+  fixtureSources,
   IDS,
   smallJourneySnapshot,
+  sourcedJourneySnapshot,
 } from './testing/index.js';
 import type { Element, JourneySnapshot } from './types.js';
 
-// One broken fixture per invariant code (contract section 4, rules 1 to 11), each made by a
-// small change to a sound snapshot, and the sound snapshots themselves.
+// One broken fixture per invariant code (contract section 4, rules 1 to 11, and the two of D38),
+// each made by a small change to a sound snapshot, and the sound snapshots themselves.
 
 const S = smallJourneySnapshot;
 const D = detailedJourneySnapshot;
+const SRC = sourcedJourneySnapshot;
 const E = IDS.elements;
 const L = IDS.links;
 const missing = fixtureId(999);
@@ -183,6 +186,18 @@ const BROKEN: Record<InvariantCode, { snapshot: JourneySnapshot; expected: Invar
     snapshot: withElement(S, E.leaveWard, { childJourneyId: IDS.journey }),
     expected: ['CHILD_JOURNEY_SELF'],
   },
+  DUPLICATE_SOURCE_ID: {
+    // D38: a source on "Leave the ward" with the id of one on "Ready to go home?".
+    snapshot: withElement(SRC, E.leaveWard, {
+      sources: [{ ...fixtureSources.sharingAgreement, id: fixtureSources.dischargePolicy.id }],
+    }),
+    expected: ['DUPLICATE_SOURCE_ID'],
+  },
+  SOURCES_EMPTY: {
+    // D38: an empty list instead of no sources at all.
+    snapshot: withElement(S, E.leaveWard, { sources: [] }),
+    expected: ['SOURCES_EMPTY'],
+  },
   SCHEMA: {
     snapshot: {
       ...S,
@@ -205,6 +220,7 @@ describe('checkInvariants', () => {
     expect(checkInvariants(emptyJourneySnapshot)).toStrictEqual([]);
     expect(checkInvariants(S)).toStrictEqual([]);
     expect(checkInvariants(D)).toStrictEqual([]);
+    expect(checkInvariants(SRC)).toStrictEqual([]);
   });
 
   it('has a broken fixture for every code', () => {
@@ -247,6 +263,43 @@ describe('checkInvariants', () => {
       },
     };
     expect(codes(unlisted)).toStrictEqual(['DETAIL_IDS_MISMATCH']);
+  });
+
+  it('names the source id and the elements that hold it, and flags a repeat on one element', () => {
+    const { dischargePolicy, frailtyGuidance } = fixtureSources;
+    expect(checkInvariants(BROKEN.DUPLICATE_SOURCE_ID.snapshot)).toStrictEqual([
+      {
+        code: 'DUPLICATE_SOURCE_ID',
+        message: `The source id ${dischargePolicy.id} is used 2 times. Source ids must be unique across the whole journey.`,
+        ids: [dischargePolicy.id, E.assessFrailty, E.leaveWard],
+      },
+    ]);
+    const twice = withElement(SRC, E.assessFrailty, {
+      sources: [frailtyGuidance, { ...dischargePolicy, id: frailtyGuidance.id }],
+    });
+    expect(checkInvariants(twice)).toStrictEqual([
+      {
+        code: 'DUPLICATE_SOURCE_ID',
+        message: `The source id ${frailtyGuidance.id} is used 2 times. Source ids must be unique across the whole journey.`,
+        ids: [frailtyGuidance.id, E.assessFrailty],
+      },
+    ]);
+    expect(checkInvariants(BROKEN.SOURCES_EMPTY.snapshot)).toStrictEqual([
+      {
+        code: 'SOURCES_EMPTY',
+        message:
+          'The element "Leave the ward" has an empty sources; leave it out when there are no sources.',
+        ids: [E.leaveWard],
+      },
+    ]);
+  });
+
+  it('lets a source id equal the id of another kind of entity: only sources must not share one', () => {
+    // CONTEXT-CONTRACT 2.2: DUPLICATE_ID "if any element of the snapshot has a source with that id".
+    const sharing = withElement(SRC, E.leaveWard, {
+      sources: [{ ...fixtureSources.sharingAgreement, id: E.assessFrailty }],
+    });
+    expect(checkInvariants(sharing)).toStrictEqual([]);
   });
 
   it('reports schema issues instead of throwing on a badly shaped snapshot', () => {

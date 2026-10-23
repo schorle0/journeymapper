@@ -16,7 +16,8 @@ import type { Intent, IntentStep } from '../testing/index.js';
 import type { ApplyResult, Command, DomainEvent, JourneySnapshot } from '../types.js';
 import { apply, applyAll } from './index.js';
 
-// Property tests over all 30 blueprint commands (contract sections 3.1 to 3.4): no sequence of
+// Property tests over all 33 blueprint commands (contract sections 3.1 to 3.4 and the source
+// commands of D38, CONTEXT-CONTRACT 2.2): no sequence of
 // commands breaks an invariant, every inverse is exact, and `apply` is pure. Each of the three
 // starts (empty, small, rich) runs RUNS sequences of up to MAX_INTENTS intents.
 
@@ -132,7 +133,7 @@ function runProperty(start: JourneySnapshot): void {
   );
 }
 
-describe('apply, as a property over all 30 blueprint commands', () => {
+describe('apply, as a property over all 33 blueprint commands', () => {
   it(
     'keeps every invariant, inverts exactly and stays pure, from an empty journey',
     { timeout: TIMEOUT_MS },
@@ -182,7 +183,7 @@ describe('apply, as a property over all 30 blueprint commands', () => {
     );
 
     // One intent type per blueprint command, no more and no fewer.
-    expect(INTENT_TYPES).toHaveLength(30);
+    expect(INTENT_TYPES).toHaveLength(33);
     expect([...INTENT_TYPES].sort()).toStrictEqual([...BLUEPRINT_COMMAND_TYPES].sort());
     for (const row of rows) {
       expect(row.ok, `${row.type} never succeeded`).toBeGreaterThan(0);

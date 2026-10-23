@@ -359,6 +359,12 @@ function limitOf(snapshot: JourneySnapshot, command: Command): Limit | undefined
         ? undefined
         : { position: command.index, max: element.detailIds?.length ?? 0 };
     }
+    case 'addSource': {
+      const element = snapshot.elements[command.elementId];
+      return element === undefined || command.index === undefined
+        ? undefined
+        : { position: command.index, max: element.sources?.length ?? 0 };
+    }
     default:
       return undefined;
   }
@@ -381,6 +387,7 @@ function withPosition(command: Command, position: number): Command {
     case 'attachMetric':
     case 'addHardLimit':
     case 'addDetailPage':
+    case 'addSource':
       return command.index === undefined ? command : { ...command, index: position };
     default:
       return command;

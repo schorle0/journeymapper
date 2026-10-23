@@ -693,6 +693,26 @@ describe('suggestLoop', () => {
     expect(suggestLoop(diff)).toBe('single');
   });
 
+  it('suggests single when only sources change (B86)', () => {
+    const before = smallJourneySnapshot;
+    const added = mustApplyAll(before, [
+      {
+        type: 'addSource',
+        elementId: E.leaveWard,
+        source: { id: fixtureId(402), label: 'Discharge policy', freshness: fixedFreshness },
+      },
+    ]);
+    expect(suggestLoop(diffSnapshots(before, added))).toBe('single');
+    const changed = mustApplyAll(added, [
+      { type: 'updateSource', sourceId: fixtureId(402), patch: { system: 'SharePoint' } },
+    ]);
+    expect(suggestLoop(diffSnapshots(added, changed))).toBe('single');
+    const retitled = mustApplyAll(added, [
+      { type: 'updateElement', elementId: E.leaveWard, patch: { title: 'Leave the ward safely' } },
+    ]);
+    expect(suggestLoop(diffSnapshots(before, retitled))).toBe('double');
+  });
+
   it('suggests double when an element changes in another field as well as its freshness', () => {
     const before = smallJourneySnapshot;
     const leave = entityAt(before.elements, E.leaveWard);

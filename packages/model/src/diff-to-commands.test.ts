@@ -16,13 +16,15 @@ import {
   fixtureOutcome,
   fixturePages,
   fixturePurpose,
+  fixtureSources,
   IDS,
   mustApplyAll,
   RICH_IDS,
   richJourneySnapshot,
   smallJourneySnapshot,
+  sourcedJourneySnapshot,
 } from './testing/index.js';
-import type { Command, Element, Id, JourneySnapshot } from './types.js';
+import type { Command, Element, Id, JourneySnapshot, Source } from './types.js';
 
 // Unit tests for diff to commands (contract section 8): the tricky cases one by one. Each test
 // builds a branch from a fixture with commands, then checks that the list from the base rebuilds
@@ -584,6 +586,193 @@ describe('diffToCommands', () => {
         { type: 'removeDetailPage', pageId: moved.id },
         { type: 'addDetailPage', page: moved, index: 0 },
       ]);
+    });
+  });
+
+  describe('sources (D38)', () => {
+    const SRC = sourcedJourneySnapshot;
+    const { dischargePolicy, frailtyGuidance, sharingAgreement, medicinesSop } = fixtureSources;
+    const checked = { verifiedAt: '2026-11-01T09:30:00.000Z', verifiedBy: fixedActor };
+    const leaflet: Source = { id: fixtureId(320), label: 'Leaflet', freshness: fixedFreshness };
+
+    it('rebuilds the sourced journey from the rich one with one addSource each, and back', () => {
+      const { forward, backward } = expectBothWays(richJourneySnapshot, SRC);
+      expect(forward).toStrictEqual([
+        {
+          type: 'addSource',
+          elementId: E.admissionCheck,
+          source: medicinesSop,
+          index: 0,
+        },
+        { type: 'addSource', elementId: E.assessFrailty, source: frailtyGuidance, index: 0 },
+        { type: 'addSource', elementId: E.assessFrailty, source: dischargePolicy, index: 1 },
+        { type: 'addSource', elementId: E.leaveWard, source: sharingAgreement, index: 0 },
+      ]);
+      expect(typesOf(backward)).toStrictEqual([
+        'removeSource',
+        'removeSource',
+        'removeSource',
+        'removeSource',
+      ]);
+    });
+
+    it('adds a source among others at its index', () => {
+      const branch = branchOf(SRC, [
+        { type: 'addSource', elementId: E.assessFrailty, source: leaflet, index: 1 },
+      ]);
+      const { forward, backward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        { type: 'addSource', elementId: E.assessFrailty, source: leaflet, index: 1 },
+      ]);
+      expect(backward).toStrictEqual([{ type: 'removeSource', sourceId: leaflet.id }]);
+    });
+
+    it('updates a source whose fields changed, with null for a link or a system it lost', () => {
+      const branch = branchOf(SRC, [
+        {
+          type: 'updateSource',
+          sourceId: dischargePolicy.id,
+          patch: { label: 'Discharge policy v4', url: null, system: 'Notion' },
+        },
+      ]);
+      const { forward, backward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        {
+          type: 'updateSource',
+          sourceId: dischargePolicy.id,
+          patch: { label: 'Discharge policy v4', url: null, system: 'Notion' },
+        },
+      ]);
+      expect(backward).toStrictEqual([
+        {
+          type: 'updateSource',
+          sourceId: dischargePolicy.id,
+          patch: {
+            label: 'Discharge policy',
+            url: 'https://example.org/sharepoint/discharge-policy',
+            system: 'SharePoint',
+          },
+        },
+      ]);
+    });
+
+    it('marks a checked source with an updateSource of its freshness alone', () => {
+      const branch = branchOf(SRC, [
+        { type: 'updateSource', sourceId: sharingAgreement.id, patch: { freshness: checked } },
+      ]);
+      const { forward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        { type: 'updateSource', sourceId: sharingAgreement.id, patch: { freshness: checked } },
+      ]);
+    });
+
+    it('reorders the sources on one element by removing one and adding it back', () => {
+      const branch = branchOf(SRC, [
+        { type: 'removeSource', sourceId: frailtyGuidance.id },
+        { type: 'addSource', elementId: E.assessFrailty, source: frailtyGuidance },
+      ]);
+      expect(entityAt(branch.elements, E.assessFrailty).sources).toStrictEqual([
+        dischargePolicy,
+        frailtyGuidance,
+      ]);
+      const { forward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        { type: 'removeSource', sourceId: frailtyGuidance.id },
+        { type: 'addSource', elementId: E.assessFrailty, source: frailtyGuidance, index: 1 },
+      ]);
+    });
+
+    it('reverses three sources, one of them edited, and updates one that keeps its place', () => {
+      const base = branchOf(SRC, [
+        { type: 'addSource', elementId: E.assessFrailty, source: leaflet },
+      ]);
+      const branch = branchOf(base, [
+        { type: 'removeSource', sourceId: frailtyGuidance.id },
+        { type: 'removeSource', sourceId: leaflet.id },
+        {
+          type: 'addSource',
+          elementId: E.assessFrailty,
+          source: { ...leaflet, label: 'Leaflet v2' },
+          index: 0,
+        },
+        { type: 'addSource', elementId: E.assessFrailty, source: frailtyGuidance },
+        { type: 'updateSource', sourceId: dischargePolicy.id, patch: { freshness: checked } },
+      ]);
+      expect(entityAt(branch.elements, E.assessFrailty).sources?.map(({ id }) => id)).toStrictEqual(
+        [leaflet.id, dischargePolicy.id, frailtyGuidance.id],
+      );
+      expectBothWays(base, branch);
+    });
+
+    it('moves a source to another element by removing it and adding it back', () => {
+      const branch = branchOf(SRC, [
+        { type: 'removeSource', sourceId: medicinesSop.id },
+        { type: 'addSource', elementId: E.bookTransport, source: medicinesSop },
+      ]);
+      const { forward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        { type: 'removeSource', sourceId: medicinesSop.id },
+        { type: 'addSource', elementId: E.bookTransport, source: medicinesSop, index: 0 },
+      ]);
+    });
+
+    it('adds a new element with its sources in one command, and removes it in one', () => {
+      const branch = branchOf(SRC, [
+        addElement(X, S.goHome, L.ward, 0, 'Call the family', { sources: [leaflet] }),
+      ]);
+      const { forward, backward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        addElement(X, S.goHome, L.ward, 0, 'Call the family', { sources: [leaflet] }),
+      ]);
+      expect(backward).toStrictEqual([{ type: 'removeElement', elementId: X }]);
+    });
+
+    it('moves a source from a removed element onto a new one', () => {
+      const branch = branchOf(SRC, [
+        { type: 'removeElement', elementId: E.leaveWard },
+        addElement(X, S.goHome, L.ward, 0, 'Leave by transport', { sources: [sharingAgreement] }),
+      ]);
+      const { forward } = expectBothWays(SRC, branch);
+      expect(typesOf(forward)).toStrictEqual(['removeElement', 'addElement']);
+    });
+
+    it('frees a source id held by an element that goes with its stage, before a new element takes it', () => {
+      // "Leave the ward" goes with Go home in step 4; the new element in Arrive carries its source.
+      const branch = branchOf(SRC, [
+        { type: 'removeStage', stageId: S.goHome, cascade: true },
+        addElement(X, S.arrive, L.ward, 1, 'Plan the way home', { sources: [sharingAgreement] }),
+      ]);
+      const { forward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        { type: 'removeSource', sourceId: sharingAgreement.id },
+        addElement(X, S.arrive, L.ward, 1, 'Plan the way home', { sources: [sharingAgreement] }),
+        { type: 'removeStage', stageId: S.goHome, cascade: true },
+      ]);
+    });
+
+    it('gives a source moved from a surviving element to a new one back to it the other way', () => {
+      const branch = branchOf(SRC, [
+        { type: 'removeSource', sourceId: dischargePolicy.id },
+        addElement(X, S.assess, L.patient, 0, 'Read the policy', { sources: [dischargePolicy] }),
+      ]);
+      const { forward, backward } = expectBothWays(SRC, branch);
+      expect(forward).toStrictEqual([
+        { type: 'removeSource', sourceId: dischargePolicy.id },
+        addElement(X, S.assess, L.patient, 0, 'Read the policy', { sources: [dischargePolicy] }),
+      ]);
+      expect(backward).toStrictEqual([
+        { type: 'removeElement', elementId: X },
+        { type: 'addSource', elementId: E.assessFrailty, source: dischargePolicy, index: 1 },
+      ]);
+    });
+
+    it('brings the sources back with a stage or a lane it adds back', () => {
+      for (const removal of [
+        { type: 'removeStage', stageId: S.assess, cascade: true },
+        { type: 'removeLane', laneId: L.ward, cascade: true },
+      ] satisfies Command[]) {
+        expectBothWays(SRC, branchOf(SRC, [removal]));
+      }
     });
   });
 

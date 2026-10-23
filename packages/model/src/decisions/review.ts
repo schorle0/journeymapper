@@ -139,9 +139,13 @@ export function proposalReview(
  * - `triple` when the purpose is added, removed or changed, or any hard limit is added, removed,
  *   changed or moved;
  * - else `double` when any element is added, removed or moved, or changed in any field but
- *   `freshness` (an agent binding is an element field);
+ *   `freshness` and `sources` (an agent binding is an element field; sources only say where the
+ *   step is written down, B86);
  * - else `single`.
  */
+/** The element fields whose change alone suggests a `single` loop. */
+const MINOR_ELEMENT_FIELDS: ReadonlySet<string> = new Set(['freshness', 'sources']);
+
 export function suggestLoop(diff: SnapshotDiff): Decision['loop'] {
   const { purpose, hardLimits, elements } = diff;
   const purposeChanged =
@@ -155,12 +159,15 @@ export function suggestLoop(diff: SnapshotDiff): Decision['loop'] {
     return 'triple';
   }
 
-  // Verifying an element only renews its freshness, which changes nothing about how it works.
+  // Verifying an element only renews its freshness, and its sources only say where it is written
+  // down: neither changes how the step works.
   const elementsChanged =
     elements.added.length > 0 ||
     elements.removed.length > 0 ||
     elements.moved.length > 0 ||
-    elements.changed.some((change) => change.fields.some(({ field }) => field !== 'freshness'));
+    elements.changed.some((change) =>
+      change.fields.some(({ field }) => !MINOR_ELEMENT_FIELDS.has(field)),
+    );
   return elementsChanged ? 'double' : 'single';
 }
 

@@ -83,6 +83,7 @@ const CREATED_FIELD: Partial<Record<Command['type'], string>> = {
   addDetailPage: 'page',
   addHardLimit: 'hardLimit',
   setPurpose: 'purpose',
+  addSource: 'source',
 };
 
 const NO_SKIP: ReadonlySet<string> = new Set();
@@ -190,6 +191,17 @@ function dropDefaults(command: Command, before: JourneySnapshot, draft: Obj, tri
       if (freshDefault(element.freshness)) {
         delete copy.freshness;
       }
+      if (element.sources !== undefined && Array.isArray(copy.sources)) {
+        // D38: the sources it carries leave out their freshness too, where it is the default.
+        const drafted: unknown[] = copy.sources;
+        copy.sources = element.sources.map((source, index) => {
+          const item = { ...asObj(drafted[index]) };
+          if (freshDefault(source.freshness)) {
+            delete item.freshness;
+          }
+          return item;
+        });
+      }
       draft.element = copy;
       break;
     }
@@ -225,6 +237,13 @@ function dropDefaults(command: Command, before: JourneySnapshot, draft: Obj, tri
     case 'verifyElement':
       if (freshDefault(command.freshness)) {
         delete draft.freshness;
+      }
+      break;
+    case 'addSource':
+      if (freshDefault(command.source.freshness)) {
+        const source = { ...asObj(draft.source) };
+        delete source.freshness;
+        draft.source = source;
       }
       break;
     default:

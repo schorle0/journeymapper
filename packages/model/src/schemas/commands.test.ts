@@ -13,6 +13,7 @@ import type {
   Link,
   Metric,
   Outcome,
+  Source,
   Stage,
 } from '../types.js';
 import {
@@ -23,6 +24,7 @@ import {
   AddLaneCommandSchema,
   AddMetricCommandSchema,
   AddOutcomeCommandSchema,
+  AddSourceCommandSchema,
   AddStageCommandSchema,
   AnyCommandSchema,
   AttachChildJourneyCommandSchema,
@@ -49,6 +51,7 @@ import {
   RemoveLaneCommandSchema,
   RemoveMetricCommandSchema,
   RemoveOutcomeCommandSchema,
+  RemoveSourceCommandSchema,
   RemoveStageCommandSchema,
   RenameStageCommandSchema,
   SetIntendedOutcomeCommandSchema,
@@ -58,6 +61,7 @@ import {
   UnlinkElementsCommandSchema,
   UpdateDetailPageCommandSchema,
   UpdateElementCommandSchema,
+  UpdateSourceCommandSchema,
   VerifyElementCommandSchema,
   WORKSPACE_COMMAND_TYPES,
   WorkspaceCommandSchema,
@@ -127,6 +131,13 @@ const evidence: Evidence = {
   addedBy: { kind: 'assistant', client: 'claude-code' },
   addedAt: AT,
 };
+const source: Source = {
+  id: id(100),
+  label: 'Triage policy',
+  url: 'https://example.org/triage',
+  system: 'SharePoint',
+  freshness,
+};
 const detailPage: DetailPage = {
   id: id(90),
   elementId: id(30),
@@ -195,6 +206,14 @@ const VALID: { [K in AnyCommand['type']]: CommandOf<K> } = {
     },
   },
   removeDetailPage: { type: 'removeDetailPage', pageId: id(90) },
+  // Sources (D38)
+  addSource: { type: 'addSource', elementId: id(30), source, index: 0 },
+  updateSource: {
+    type: 'updateSource',
+    sourceId: id(100),
+    patch: { label: 'Triage policy v2', url: null, system: 'Notion', freshness },
+  },
+  removeSource: { type: 'removeSource', sourceId: id(100) },
   attachChildJourney: { type: 'attachChildJourney', elementId: id(30), childJourneyId: id(12) },
   detachChildJourney: { type: 'detachChildJourney', elementId: id(30) },
   // Records
@@ -248,6 +267,9 @@ const MEMBER_SCHEMAS: { [K in AnyCommand['type']]: z.ZodType } = {
   addDetailPage: AddDetailPageCommandSchema,
   updateDetailPage: UpdateDetailPageCommandSchema,
   removeDetailPage: RemoveDetailPageCommandSchema,
+  addSource: AddSourceCommandSchema,
+  updateSource: UpdateSourceCommandSchema,
+  removeSource: RemoveSourceCommandSchema,
   attachChildJourney: AttachChildJourneyCommandSchema,
   detachChildJourney: DetachChildJourneyCommandSchema,
   addEvidence: AddEvidenceCommandSchema,
@@ -297,7 +319,7 @@ function expectRejected(schema: z.ZodType, value: unknown, path?: string): void 
 // --- The command set ---------------------------------------------------------------------------
 
 describe('the command set', () => {
-  it('has exactly the 30 blueprint commands', () => {
+  it('has exactly the 33 blueprint commands', () => {
     expect([...BLUEPRINT_COMMAND_TYPES]).toEqual([
       'addStage',
       'renameStage',
@@ -327,10 +349,13 @@ describe('the command set', () => {
       'addDetailPage',
       'updateDetailPage',
       'removeDetailPage',
+      'addSource',
+      'updateSource',
+      'removeSource',
       'attachChildJourney',
       'detachChildJourney',
     ]);
-    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(30);
+    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(33);
   });
 
   it('has exactly the 5 record commands', () => {
@@ -353,7 +378,7 @@ describe('the command set', () => {
 
   it('lists no command twice', () => {
     expect(new Set(ALL_TYPES).size).toBe(ALL_TYPES.length);
-    expect(ALL_TYPES).toHaveLength(38);
+    expect(ALL_TYPES).toHaveLength(41);
   });
 
   it('has a union member for every listed type, in order', () => {
@@ -398,6 +423,23 @@ describe('the command set', () => {
     expectTypeOf<CommandOf<'addMetric'>['metric']>().toEqualTypeOf<Metric>();
     expectTypeOf<CommandOf<'bindAgent'>['binding']>().toEqualTypeOf<AgentBinding>();
     expectTypeOf<CommandOf<'verifyElement'>['freshness']>().toEqualTypeOf<Freshness>();
+    // D38
+    expectTypeOf<CommandOf<'addSource'>>().toEqualTypeOf<{
+      type: 'addSource';
+      elementId: string;
+      source: Source;
+      index?: number;
+    }>();
+    expectTypeOf<CommandOf<'updateSource'>['patch']>().toEqualTypeOf<{
+      label?: string;
+      url?: string | null;
+      system?: string | null;
+      freshness?: Freshness;
+    }>();
+    expectTypeOf<CommandOf<'removeSource'>>().toEqualTypeOf<{
+      type: 'removeSource';
+      sourceId: string;
+    }>();
   });
 });
 
@@ -811,6 +853,145 @@ describe('updateDetailPage', () => {
       { ...base, patch: { freshness: { verifiedAt: '2026-10-17', verifiedBy: person } } },
       'patch.freshness.verifiedAt',
     );
+  });
+});
+
+// --- Sources (D38, CONTEXT-CONTRACT 2.2) --------------------------------------------------------
+
+describe('addElement with sources', () => {
+  it('takes the sources a new element carries', () => {
+    const command = { type: 'addElement', element: { ...element, sources: [source] } };
+    expect(AddElementCommandSchema.parse(command)).toStrictEqual(command);
+  });
+
+  it('rejects an empty list: a new element without sources leaves them out', () => {
+    const result = AddElementCommandSchema.safeParse({
+      type: 'addElement',
+      element: { ...element, sources: [] },
+    });
+    expect(result.error?.issues.map((issue) => [issue.path.join('.'), issue.message])).toEqual([
+      ['element.sources', 'must hold at least one source; leave sources out when there are none'],
+    ]);
+  });
+
+  it('checks each source it carries', () => {
+    expectRejected(
+      AddElementCommandSchema,
+      { type: 'addElement', element: { ...element, sources: [{ ...source, label: 'A\nB' }] } },
+      'element.sources.0.label',
+    );
+  });
+});
+
+describe('addSource', () => {
+  const base = { type: 'addSource', elementId: id(30) };
+
+  it('takes an element id, a source and an optional index', () => {
+    expect(AddSourceCommandSchema.parse({ ...base, source })).toStrictEqual({ ...base, source });
+    expect(AddSourceCommandSchema.safeParse({ ...base, source, index: 3 }).success).toBe(true);
+    expectRejected(AddSourceCommandSchema, { ...base, source, index: -1 }, 'index');
+    expectRejected(AddSourceCommandSchema, { ...base, source, index: 1.5 }, 'index');
+    expectRejected(AddSourceCommandSchema, { type: 'addSource', source }, 'elementId');
+    expectRejected(AddSourceCommandSchema, base, 'source');
+  });
+
+  it('checks the source: one-line label and system, non-blank, within their lengths', () => {
+    expectRejected(
+      AddSourceCommandSchema,
+      { ...base, source: { ...source, label: 'A\nB' } },
+      'source.label',
+    );
+    expectRejected(
+      AddSourceCommandSchema,
+      { ...base, source: { ...source, label: '' } },
+      'source.label',
+    );
+    expectRejected(
+      AddSourceCommandSchema,
+      { ...base, source: { ...source, system: 'Share\rPoint' } },
+      'source.system',
+    );
+    expectRejected(
+      AddSourceCommandSchema,
+      { ...base, source: { ...source, url: 'x'.repeat(2_001) } },
+      'source.url',
+    );
+    expectRejected(
+      AddSourceCommandSchema,
+      { ...base, source: { ...source, colour: 'red' } },
+      'source',
+    );
+  });
+});
+
+describe('updateSource', () => {
+  const base = { type: 'updateSource', sourceId: id(100) };
+
+  it('rejects an empty patch, or one whose keys are all undefined', () => {
+    expectRejected(UpdateSourceCommandSchema, { ...base, patch: {} }, 'patch');
+    expectRejected(UpdateSourceCommandSchema, { ...base, patch: { label: undefined } }, 'patch');
+    expectRejected(UpdateSourceCommandSchema, base, 'patch');
+  });
+
+  it('accepts any single field, and null for the link and the system', () => {
+    for (const patch of [
+      { label: 'Policy' },
+      { url: 'https://example.org' },
+      { url: null },
+      { system: 'Notion' },
+      { system: null },
+      { freshness },
+    ]) {
+      expect(UpdateSourceCommandSchema.parse({ ...base, patch })).toStrictEqual({ ...base, patch });
+    }
+  });
+
+  it('rejects null for the label and the freshness, which a source always has', () => {
+    expectRejected(UpdateSourceCommandSchema, { ...base, patch: { label: null } }, 'patch.label');
+    expectRejected(
+      UpdateSourceCommandSchema,
+      { ...base, patch: { freshness: null } },
+      'patch.freshness',
+    );
+  });
+
+  it('checks the values as a source does', () => {
+    expectRejected(
+      UpdateSourceCommandSchema,
+      { ...base, patch: { label: 'A\u2028B' } },
+      'patch.label',
+    );
+    expectRejected(UpdateSourceCommandSchema, { ...base, patch: { label: ' ' } }, 'patch.label');
+    expectRejected(UpdateSourceCommandSchema, { ...base, patch: { url: '' } }, 'patch.url');
+    expectRejected(
+      UpdateSourceCommandSchema,
+      { ...base, patch: { system: 's'.repeat(101) } },
+      'patch.system',
+    );
+  });
+
+  it('rejects keys a source does not allow changing', () => {
+    for (const key of ['id', 'elementId']) {
+      const issues = issuesOf(UpdateSourceCommandSchema, {
+        ...base,
+        patch: { label: 'x', [key]: id(1) },
+      });
+      expect(issues?.map((issue) => issue.code)).toContain('unrecognized_keys');
+    }
+  });
+});
+
+describe('removeSource', () => {
+  it('takes a source id and nothing else', () => {
+    expect(
+      RemoveSourceCommandSchema.safeParse({ type: 'removeSource', sourceId: id(100) }).success,
+    ).toBe(true);
+    expectRejected(RemoveSourceCommandSchema, { type: 'removeSource', sourceId: 'x' }, 'sourceId');
+    expectRejected(RemoveSourceCommandSchema, {
+      type: 'removeSource',
+      sourceId: id(100),
+      elementId: id(30),
+    });
   });
 });
 

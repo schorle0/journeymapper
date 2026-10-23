@@ -32,6 +32,18 @@ export const FiniteNumberSchema = z
   .number()
   .refine((value) => Number.isFinite(value), 'must be a finite number');
 
+/** Line breaks, the Unicode ones included: a one-line field holds none of them. */
+const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/u;
+
+/**
+ * Non-blank text on one line (D38): no line break of any kind. Like `NonBlankSchema`, the value
+ * itself is never trimmed, so spaces at either end are kept as given.
+ */
+export const OneLineSchema = NonBlankSchema.refine(
+  (value) => !LINE_BREAK.test(value),
+  'must be on one line, with no line breaks',
+);
+
 /** A list of ids that acts as a set: no duplicates. */
 export const IdSetSchema = z
   .array(IdSchema)
@@ -128,6 +140,24 @@ export const AgentBindingSchema = z.strictObject({
   accountableRole: NonBlankSchema,
 });
 
+/** The longest label a source can have (D38, CONTEXT-CONTRACT 2.1). */
+export const MAX_SOURCE_LABEL_LENGTH = 200;
+
+/** The longest link or location a source can have. */
+export const MAX_SOURCE_URL_LENGTH = 2_000;
+
+/** The longest system name a source can have. */
+export const MAX_SOURCE_SYSTEM_LENGTH = 100;
+
+/** D38: where what a step relies on is written down, and when someone last checked it. */
+export const SourceSchema = z.strictObject({
+  id: IdSchema,
+  label: OneLineSchema.max(MAX_SOURCE_LABEL_LENGTH),
+  url: NonBlankSchema.max(MAX_SOURCE_URL_LENGTH).optional(), // any text: a web address, a path
+  system: OneLineSchema.max(MAX_SOURCE_SYSTEM_LENGTH).optional(), // where it lives
+  freshness: FreshnessSchema,
+});
+
 export const ElementSchema = z.strictObject({
   id: IdSchema,
   stageId: IdSchema,
@@ -141,6 +171,9 @@ export const ElementSchema = z.strictObject({
   agent: AgentBindingSchema.optional(),
   detailIds: IdSetSchema.optional(), // present only when the element has detail pages
   childJourneyId: IdSchema.optional(),
+  // D38: present only when the element has sources, in the order shown. An empty list breaks an
+  // invariant (SOURCES_EMPTY), as an empty `detailIds` does; ids are unique across the snapshot.
+  sources: z.array(SourceSchema).optional(),
 });
 
 export const LinkSchema = z.strictObject({

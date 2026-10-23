@@ -13,6 +13,7 @@ import type {
   Journey,
   JourneySnapshot,
   Outcome,
+  Source,
 } from '../types.js';
 
 // Named fixtures for tests, built by applying commands so they always satisfy the invariants.
@@ -446,6 +447,88 @@ export const richJourneyCommands: readonly Command[] = deepFreeze([
 export const richJourneySnapshot: JourneySnapshot = build(
   detailedJourneySnapshot,
   richJourneyCommands,
+);
+
+// --- A journey with sources on its steps (D38) -------------------------------------------------
+
+/** The ids of the sourced journey's sources. */
+export const SOURCE_IDS = {
+  dischargePolicy: fixtureId(170),
+  frailtyGuidance: fixtureId(171),
+  sharingAgreement: fixtureId(172),
+  medicinesSop: fixtureId(173),
+} as const;
+
+/** When the information-sharing agreement was last checked: 169 days before `FIXED_AT`. */
+export const STALE_CHECKED_AT = '2026-05-01T12:00:00.000Z';
+
+/** Four sources: one with a link and a system, one with a system, one with a path, one bare. */
+export const fixtureSources: {
+  dischargePolicy: Source;
+  frailtyGuidance: Source;
+  sharingAgreement: Source;
+  medicinesSop: Source;
+} = deepFreeze({
+  dischargePolicy: {
+    id: SOURCE_IDS.dischargePolicy,
+    label: 'Discharge policy',
+    url: 'https://example.org/sharepoint/discharge-policy',
+    system: 'SharePoint',
+    freshness: fixedFreshness,
+  },
+  frailtyGuidance: {
+    id: SOURCE_IDS.frailtyGuidance,
+    label: 'Frailty register guidance',
+    system: 'Intranet',
+    freshness: fixedFreshness,
+  },
+  sharingAgreement: {
+    id: SOURCE_IDS.sharingAgreement,
+    label: 'Information-sharing agreement',
+    url: 'Shared care record > Governance > Agreement v3',
+    freshness: {
+      verifiedAt: STALE_CHECKED_AT,
+      verifiedBy: { kind: 'assistant', client: 'claude-code' },
+    },
+  },
+  medicinesSop: {
+    id: SOURCE_IDS.medicinesSop,
+    label: 'Medicines reconciliation procedure',
+    freshness: fixedFreshness,
+  },
+});
+
+/**
+ * The commands that add the sources to the rich journey: two on "Ready to go home?" (Assess),
+ * one on "Admission check" (Arrive) and one on "Leave the ward" (Go home).
+ */
+export const sourcedJourneyCommands: readonly Command[] = deepFreeze([
+  {
+    type: 'addSource',
+    elementId: IDS.elements.assessFrailty,
+    source: fixtureSources.frailtyGuidance,
+  },
+  {
+    type: 'addSource',
+    elementId: IDS.elements.assessFrailty,
+    source: fixtureSources.dischargePolicy,
+  },
+  {
+    type: 'addSource',
+    elementId: IDS.elements.admissionCheck,
+    source: fixtureSources.medicinesSop,
+  },
+  {
+    type: 'addSource',
+    elementId: IDS.elements.leaveWard,
+    source: fixtureSources.sharingAgreement,
+  },
+]);
+
+/** The rich journey plus four sources on three steps, one in each stage (D38). */
+export const sourcedJourneySnapshot: JourneySnapshot = build(
+  richJourneySnapshot,
+  sourcedJourneyCommands,
 );
 
 /** The entity stored under `id`, or a thrown error naming the missing id. */

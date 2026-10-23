@@ -16,6 +16,7 @@ import {
   fixtureId,
   fixtureOutcome,
   fixturePages,
+  fixtureSources,
   IDS,
   metricPoolId,
   mustApply,
@@ -23,6 +24,7 @@ import {
   richJourneySnapshot,
   runIntents,
   smallJourneySnapshot,
+  sourcedJourneySnapshot,
 } from '../testing/index.js';
 import type { Intent } from '../testing/index.js';
 import type {
@@ -1009,6 +1011,123 @@ describe('detachChildJourney', () => {
   });
 });
 
+// --- Sources (D38, CONTEXT-CONTRACT 2.2) --------------------------------------------------------
+
+describe('sources', () => {
+  const SRC = sourcedJourneySnapshot;
+  const { dischargePolicy, sharingAgreement, medicinesSop } = fixtureSources;
+  const checked = { verifiedAt: '2026-11-01T09:30:00.000Z', verifiedBy: fixedActor };
+  const update = (
+    sourceId: Id,
+    patch: Extract<Command, { type: 'updateSource' }>['patch'],
+  ): Command => ({ type: 'updateSource', sourceId, patch });
+
+  describe('addSource', () => {
+    it('names the source and the step it goes on', () => {
+      const source = { id: newId(70), label: 'Discharge policy', freshness: fixedFreshness };
+      expect(line({ type: 'addSource', elementId: IDS.elements.leaveWard, source })).toBe(
+        "Add the source 'Discharge policy' to 'Leave the ward'",
+      );
+      expect(line({ type: 'addSource', elementId: IDS.elements.leaveWard, source, index: 0 })).toBe(
+        "Add the source 'Discharge policy' to 'Leave the ward'",
+      );
+    });
+
+    it('says an element when the step is not there', () => {
+      const source = { id: newId(70), label: 'Policy', freshness: fixedFreshness };
+      expect(line({ type: 'addSource', elementId: newId(99), source })).toBe(
+        "Add the source 'Policy' to an element",
+      );
+    });
+  });
+
+  describe('updateSource', () => {
+    it('names the source as it is now and its step', () => {
+      expect(line(update(dischargePolicy.id, { label: 'Discharge policy v4' }), SRC)).toBe(
+        "Change the source 'Discharge policy' on 'Ready to go home?'",
+      );
+      expect(line(update(medicinesSop.id, { url: null, system: 'Q-Pulse' }), SRC)).toBe(
+        "Change the source 'Medicines reconciliation procedure' on 'Admission check'",
+      );
+    });
+
+    it('says the source is checked when only its freshness changes', () => {
+      expect(line(update(sharingAgreement.id, { freshness: checked }), SRC)).toBe(
+        "Mark the source 'Information-sharing agreement' on 'Leave the ward' as checked",
+      );
+      // Other keys that keep the values the source has still only check it.
+      const { label, url } = sharingAgreement;
+      expect(
+        line(
+          update(sharingAgreement.id, {
+            label,
+            url: url ?? null,
+            system: null,
+            freshness: checked,
+          }),
+          SRC,
+        ),
+      ).toBe("Mark the source 'Information-sharing agreement' on 'Leave the ward' as checked");
+    });
+
+    it('says change when a new freshness comes with another change', () => {
+      expect(
+        line(update(sharingAgreement.id, { label: 'Agreement v4', freshness: checked }), SRC),
+      ).toBe("Change the source 'Information-sharing agreement' on 'Leave the ward'");
+      expect(line(update(sharingAgreement.id, { url: null, freshness: checked }), SRC)).toBe(
+        "Change the source 'Information-sharing agreement' on 'Leave the ward'",
+      );
+    });
+
+    it('says a source when the source is not there', () => {
+      expect(line(update(newId(99), { label: 'x' }), SRC)).toBe('Change a source');
+      expect(line(update(newId(99), { freshness: checked }), SRC)).toBe('Mark a source as checked');
+      expect(line(update(newId(99), { label: 'x', freshness: checked }), SRC)).toBe(
+        'Change a source',
+      );
+    });
+  });
+
+  describe('removeSource', () => {
+    it('names the source and the step it comes off', () => {
+      expect(line({ type: 'removeSource', sourceId: dischargePolicy.id }, SRC)).toBe(
+        "Remove the source 'Discharge policy' from 'Ready to go home?'",
+      );
+    });
+
+    it('says a source when the source is not there', () => {
+      expect(line({ type: 'removeSource', sourceId: newId(99) }, SRC)).toBe('Remove a source');
+    });
+  });
+
+  it('cuts a long label like any other text', () => {
+    const long = 'c'.repeat(70);
+    const source = { id: newId(70), label: long, freshness: fixedFreshness };
+    expect(line({ type: 'addSource', elementId: IDS.elements.leaveWard, source })).toBe(
+      `Add the source '${'c'.repeat(59)}…' to 'Leave the ward'`,
+    );
+  });
+
+  it('names each source as it is just before its command', () => {
+    const source = { id: newId(70), label: 'Ward policy', freshness: fixedFreshness };
+    expect(
+      describeCommands(smallJourneySnapshot, [
+        { type: 'addSource', elementId: IDS.elements.leaveWard, source },
+        update(newId(70), { label: 'Ward policy v2' }),
+        update(newId(70), { freshness: checked }),
+        { type: 'removeElement', elementId: IDS.elements.leaveWard },
+        { type: 'removeSource', sourceId: newId(70) },
+      ]),
+    ).toStrictEqual([
+      "Add the source 'Ward policy' to 'Leave the ward'",
+      "Change the source 'Ward policy' on 'Leave the ward'",
+      "Mark the source 'Ward policy v2' on 'Leave the ward' as checked",
+      "Remove 'Leave the ward' from Patient, Go home and its 1 link",
+      'Remove a source',
+    ]);
+  });
+});
+
 // --- Text --------------------------------------------------------------------------------------
 
 describe('long and untidy text', () => {
@@ -1250,6 +1369,13 @@ describe('ids', () => {
       { type: 'removeDetailPage', pageId: missing },
       { type: 'attachChildJourney', elementId: missing, childJourneyId: missing },
       { type: 'detachChildJourney', elementId: missing },
+      {
+        type: 'addSource',
+        elementId: missing,
+        source: { id: missing, label: 'S', freshness: fixedFreshness },
+      },
+      { type: 'updateSource', sourceId: missing, patch: { freshness: fixedFreshness } },
+      { type: 'removeSource', sourceId: missing },
     ];
     for (const text of describeCommands(richJourneySnapshot, commands)) {
       expect(text).not.toMatch(ULID_IN_TEXT);

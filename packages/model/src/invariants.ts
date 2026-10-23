@@ -4,9 +4,10 @@ import { JourneySnapshotSchema } from './schemas/entities.js';
 import { snapshotIds } from './snapshot.js';
 import type { Element, Id, InvariantViolation, JourneySnapshot } from './types.js';
 
-// The snapshot invariants of contract section 4, rules 1 to 11. `apply` runs `checkInvariants`
-// after every command as a safety net; the property tests prove it never fires. Each rule has
-// its own stable codes, listed in INVARIANT_CODES.
+// The snapshot invariants of contract section 4, rules 1 to 11, and the two that sources add
+// (D38, CONTEXT-CONTRACT 2.1). `apply` runs `checkInvariants` after every command as a safety
+// net; the property tests prove it never fires. Each rule has its own stable codes, listed in
+// INVARIANT_CODES.
 
 /** Every code `checkInvariants` can report, mapped to the contract rule it belongs to. */
 export const INVARIANT_CODES = {
@@ -27,6 +28,8 @@ export const INVARIANT_CODES = {
   DETAIL_ELEMENT_MISSING: 9, // a detail page's element doesn't exist
   DETAIL_IDS_MISMATCH: 9, // an element's detailIds don't list exactly its pages
   CHILD_JOURNEY_SELF: 10, // an element's child journey is this journey
+  DUPLICATE_SOURCE_ID: 2, // D38: two sources share an id, on one element or on two
+  SOURCES_EMPTY: 11, // D38: an element's sources is an empty list instead of being left out
   SCHEMA: 11, // the snapshot fails JourneySnapshotSchema
   UNDEFINED_VALUE: 11, // an own property holds `undefined` instead of being left out
 } as const;
@@ -54,6 +57,7 @@ export function checkInvariants(snapshot: JourneySnapshot): InvariantViolation[]
     checkOutcomes,
     checkDetailPages,
     checkChildJourneys,
+    checkSources,
   ];
   try {
     for (const rule of rules) {
@@ -329,6 +333,42 @@ function checkChildJourneys(snapshot: JourneySnapshot, report: Report): void {
         'CHILD_JOURNEY_SELF',
         `${elementName(element)} has its own journey as its child journey.`,
         [element.id],
+      );
+    }
+  }
+}
+
+// --- D38: sources --------------------------------------------------------------------------------
+
+/**
+ * Source ids are unique across the snapshot (rule 2's spirit; a source isn't one of the entities
+ * rule 2 lists, so it has a code of its own), and an element's `sources` is absent when it has
+ * none (the canonical form of rule 11, like `detailIds`).
+ */
+function checkSources(snapshot: JourneySnapshot, report: Report): void {
+  const holders = new Map<Id, Id[]>();
+  for (const element of Object.values(snapshot.elements)) {
+    const { sources } = element;
+    if (sources === undefined) {
+      continue;
+    }
+    if (sources.length === 0) {
+      report(
+        'SOURCES_EMPTY',
+        `${elementName(element)} has an empty sources; leave it out when there are no sources.`,
+        [element.id],
+      );
+    }
+    for (const source of sources) {
+      holders.set(source.id, [...(holders.get(source.id) ?? []), element.id]);
+    }
+  }
+  for (const [id, elementIds] of holders) {
+    if (elementIds.length > 1) {
+      report(
+        'DUPLICATE_SOURCE_ID',
+        `The source id ${id} is used ${elementIds.length} times. Source ids must be unique across the whole journey.`,
+        [id, ...new Set(elementIds)],
       );
     }
   }

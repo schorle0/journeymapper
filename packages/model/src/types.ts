@@ -79,6 +79,16 @@ export interface Element {
   agent?: AgentBinding;
   detailIds?: Id[]; // present only when the element has detail pages
   childJourneyId?: Id;
+  sources?: Source[]; // D38: present only when the element has sources, in the order shown
+}
+// D38 (CONTEXT-CONTRACT 2.1): where what a step relies on is written down, and when someone last
+// checked it. Source ids are unique across the journey snapshot.
+export interface Source {
+  id: Id;
+  label: string; // non-blank, at most 200 characters, one line
+  url?: string; // non-blank, at most 2,000 characters; any text (a web address, a path)
+  system?: string; // non-blank, at most 100 characters, one line: where it lives, e.g. "SharePoint"
+  freshness: Freshness;
 }
 export interface AgentBinding {
   agentName: string;

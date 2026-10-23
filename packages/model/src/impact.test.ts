@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { apply } from './apply/index.js';
 import { diffSnapshots, isEmptyDiff } from './diff.js';
-import { computeImpact } from './impact.js';
+import { computeImpact, sourceChanges } from './impact.js';
 import type { ImpactResult } from './impact.js';
 import { lint } from './lint.js';
 import { cellElementIds } from './snapshot.js';
@@ -16,11 +16,13 @@ import {
   fixtureId,
   fixtureOutcome,
   fixturePages,
+  fixtureSources,
   IDS,
   mustApply,
   mustApplyAll,
   runIntents,
   smallJourneySnapshot,
+  sourcedJourneySnapshot,
 } from './testing/index.js';
 import type { Intent, IntentStep } from './testing/index.js';
 import type { Command, Conflict, Evidence, Id, ImpactSummary, JourneySnapshot } from './types.js';
@@ -811,6 +813,186 @@ describe('missing targets', () => {
 
     expect(conflictsOf(result)).toStrictEqual([]);
     expect(result.after.elements[fixtureId(101)]?.stageId).toBe(newStage);
+  });
+});
+
+// --- Sources (D38, CONTEXT-CONTRACT 2.3) --------------------------------------------------------
+
+describe('sources', () => {
+  const SRC = sourcedJourneySnapshot;
+  const { dischargePolicy, frailtyGuidance, sharingAgreement, medicinesSop } = fixtureSources;
+  const checked = { verifiedAt: '2026-11-01T09:30:00.000Z', verifiedBy: fixedActor };
+  const newSource = (n: number, label: string) => ({
+    id: fixtureId(700 + n),
+    label,
+    freshness: fixedFreshness,
+  });
+
+  it('a source added, changed or removed touches its element, its stage and their roles', () => {
+    const result = impact(SRC, [
+      { type: 'addSource', elementId: E.leaveWard, source: newSource(1, 'Transport leaflet') },
+      { type: 'updateSource', sourceId: medicinesSop.id, patch: { freshness: checked } },
+    ]);
+    expect(result.summary.elementsTouched).toStrictEqual(sorted(E.leaveWard, E.admissionCheck));
+    expect(result.summary.stagesTouched).toStrictEqual(sorted(S.goHome, S.arrive));
+    expect(result.summary.rolesTouched).toStrictEqual(['Ward nurse']);
+    expect(result.summary.conflicts).toStrictEqual([]);
+  });
+
+  it('flags a source command whose element or source the draft no longer has', () => {
+    const draft = deepFreeze(
+      mustApplyAll(SRC, [
+        { type: 'removeElement', elementId: E.assessFrailty },
+        { type: 'removeSource', sourceId: sharingAgreement.id },
+      ]),
+    );
+    const commands: Command[] = [
+      { type: 'addSource', elementId: E.assessFrailty, source: newSource(1, 'New') },
+      { type: 'updateSource', sourceId: dischargePolicy.id, patch: { label: 'Policy v4' } },
+      { type: 'removeSource', sourceId: sharingAgreement.id },
+      { type: 'removeSource', sourceId: frailtyGuidance.id },
+    ];
+    const result = impact(draft, commands, SRC);
+    expect(
+      conflictsOf(result).map(({ commandIndex, kind, targetId }) => [commandIndex, kind, targetId]),
+    ).toStrictEqual([
+      [0, 'missing-target', E.assessFrailty],
+      [1, 'missing-target', dischargePolicy.id],
+      [2, 'missing-target', sharingAgreement.id],
+      [3, 'missing-target', frailtyGuidance.id],
+    ]);
+    // The base still has them, so the messages name them by label and step.
+    expect(conflictsOf(result)[1]?.message).toBe(
+      'Couldn\'t change a source: the source "Discharge policy" on the element "Ready to go home?" ' +
+        "can't be found in the current draft. It may have been removed or replaced since this " +
+        'change was written. Check the draft, then make the change by hand if it still matters.',
+    );
+    expect(conflictsOf(result)[2]?.message).toContain(
+      'Couldn\'t remove a source: the source "Information-sharing agreement" on the element "Leave the ward"',
+    );
+    // Without the base there is nothing to name it by but its id.
+    expect(conflictsOf(impact(draft, [commands[1] as Command]))[0]?.message).toContain(
+      `Couldn't change a source: the source ${dischargePolicy.id} can't be found`,
+    );
+  });
+
+  it('flags a source id that is taken in the draft as rejected', () => {
+    const draft = deepFreeze(
+      mustApply(SRC, {
+        type: 'addSource',
+        elementId: E.leaveWard,
+        source: { ...newSource(1, 'Taken'), id: fixtureId(750) },
+      }).snapshot,
+    );
+    const result = impact(
+      draft,
+      [{ type: 'addSource', elementId: E.arriveOnWard, source: newSource(50, 'Mine') }],
+      SRC,
+    );
+    expect(conflictsOf(result).map((conflict) => conflict.kind)).toStrictEqual(['rejected']);
+    expect(conflictsOf(result)[0]?.message).toContain("Couldn't add a source. The id");
+  });
+
+  describe('sourceChanges', () => {
+    const changes = (commands: Command[]) =>
+      sourceChanges(diffSnapshots(SRC, mustApplyAll(SRC, commands)));
+
+    it('names the sources added, removed and changed on a step, as the contract says', () => {
+      expect(
+        changes([
+          { type: 'addSource', elementId: E.assessFrailty, source: newSource(1, 'Scale') },
+          { type: 'removeSource', sourceId: frailtyGuidance.id },
+          { type: 'updateSource', sourceId: dischargePolicy.id, patch: { label: 'Policy v4' } },
+          { type: 'addSource', elementId: E.assessFrailty, source: newSource(2, 'Leaflet') },
+          { type: 'updateSource', sourceId: fixtureId(701), patch: { system: 'EPR' } },
+        ]),
+      ).toStrictEqual([
+        {
+          elementId: E.assessFrailty,
+          added: 2,
+          removed: 1,
+          changed: 1,
+          moved: 0,
+          line: 'Sources on "Ready to go home?": 2 added, 1 removed, 1 changed',
+        },
+      ]);
+    });
+
+    it('counts a source marked as checked as changed', () => {
+      expect(
+        changes([
+          { type: 'updateSource', sourceId: sharingAgreement.id, patch: { freshness: checked } },
+        ]),
+      ).toStrictEqual([
+        {
+          elementId: E.leaveWard,
+          added: 0,
+          removed: 0,
+          changed: 1,
+          moved: 0,
+          line: 'Sources on "Leave the ward": 1 changed',
+        },
+      ]);
+    });
+
+    it('counts the fewest sources that moved for a new order', () => {
+      const [line] = changes([
+        { type: 'removeSource', sourceId: frailtyGuidance.id },
+        { type: 'addSource', elementId: E.assessFrailty, source: frailtyGuidance },
+      ]);
+      expect(line).toStrictEqual({
+        elementId: E.assessFrailty,
+        added: 0,
+        removed: 0,
+        changed: 0,
+        moved: 1,
+        line: 'Sources on "Ready to go home?": 1 moved',
+      });
+    });
+
+    it('gives one line per step whose sources changed, in the diff order, by element id', () => {
+      const lines = changes([
+        { type: 'removeSource', sourceId: sharingAgreement.id },
+        { type: 'removeSource', sourceId: medicinesSop.id },
+        { type: 'updateElement', elementId: E.assessFrailty, patch: { title: 'Ready?' } },
+      ]);
+      expect(lines.map(({ elementId }) => elementId)).toStrictEqual(
+        sorted(E.leaveWard, E.admissionCheck),
+      );
+      expect(lines.map(({ line }) => line)).toStrictEqual(
+        [E.admissionCheck, E.leaveWard]
+          .sort()
+          .map((id) =>
+            id === E.leaveWard
+              ? 'Sources on "Leave the ward": 1 removed'
+              : 'Sources on "Admission check": 1 removed',
+          ),
+      );
+    });
+
+    it('names the step as it is after, on one line', () => {
+      const [line] = changes([
+        { type: 'updateElement', elementId: E.leaveWard, patch: { title: 'Leave\n  the   ward ' } },
+        { type: 'updateSource', sourceId: sharingAgreement.id, patch: { url: null } },
+      ]);
+      expect(line?.line).toBe('Sources on "Leave the ward": 1 changed');
+    });
+
+    it('gives no line for a step added or removed with its sources, or changed otherwise', () => {
+      expect(changes([{ type: 'removeElement', elementId: E.assessFrailty }])).toStrictEqual([]);
+      expect(
+        sourceChanges(
+          diffSnapshots(
+            mustApplyAll(SRC, [{ type: 'removeElement', elementId: E.assessFrailty }]),
+            SRC,
+          ),
+        ),
+      ).toStrictEqual([]);
+      expect(
+        changes([{ type: 'verifyElement', elementId: E.leaveWard, freshness: checked }]),
+      ).toStrictEqual([]);
+      expect(sourceChanges(diffSnapshots(SRC, SRC))).toStrictEqual([]);
+    });
   });
 });
 

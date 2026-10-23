@@ -1,8 +1,14 @@
 import { apply } from '../apply/index.js';
 import { plural } from '../errors.js';
 import type { CommandOf } from '../schemas/commands.js';
-import { cellElements, linksTouching, orderedLanes, orderedStages } from '../snapshot.js';
-import type { Actor, Command, ElementType, Id, JourneySnapshot } from '../types.js';
+import {
+  cellElements,
+  findSource,
+  linksTouching,
+  orderedLanes,
+  orderedStages,
+} from '../snapshot.js';
+import type { Actor, Command, ElementType, Id, JourneySnapshot, Source } from '../types.js';
 
 // Summary lines (MCP-CONTRACT 3.4, B37): one line of plain English per blueprint command, written
 // by the model from the command itself, so a line can never say more than the command does. Each
@@ -182,6 +188,25 @@ function elementChanges(patch: CommandOf<'updateElement'>['patch']): string[] {
     );
   }
   return changes;
+}
+
+/**
+ * Whether an `updateSource` patch only marks the source as checked (D38): it sets `freshness`,
+ * and every other key it sets is what the source already has. With no source to compare, any
+ * other key counts as a change.
+ */
+function onlyMarksChecked(
+  patch: CommandOf<'updateSource'>['patch'],
+  source: Source | undefined,
+): boolean {
+  const unchanged = (value: string | null | undefined, current: string | undefined): boolean =>
+    value === undefined || (source !== undefined && (value ?? undefined) === current);
+  return (
+    patch.freshness !== undefined &&
+    unchanged(patch.label, source?.label) &&
+    unchanged(patch.url, source?.url) &&
+    unchanged(patch.system, source?.system)
+  );
 }
 
 // --- The lines, command by command -------------------------------------------------------------
@@ -382,6 +407,26 @@ const DESCRIBERS: DescriberTable = {
 
   detachChildJourney: ({ before }, cmd) =>
     `Detach the child journey from ${elementRef(before, cmd.elementId)}`,
+
+  // Sources (D38, CONTEXT-CONTRACT 2.2)
+  addSource: ({ before }, { elementId, source }) =>
+    `Add the source ${quote(source.label)} to ${elementRef(before, elementId)}`,
+
+  updateSource: ({ before }, cmd) => {
+    const found = findSource(before, cmd.sourceId);
+    const target = theOr('source', found?.source.label);
+    const on = found === undefined ? '' : ` on ${elementRef(before, found.element.id)}`;
+    return onlyMarksChecked(cmd.patch, found?.source)
+      ? `Mark ${target}${on} as checked`
+      : `Change ${target}${on}`;
+  },
+
+  removeSource: ({ before }, cmd) => {
+    const found = findSource(before, cmd.sourceId);
+    return found === undefined
+      ? 'Remove a source'
+      : `Remove the source ${quote(found.source.label)} from ${elementRef(before, found.element.id)}`;
+  },
 };
 
 function run<T extends Command['type']>(type: T, context: Context, cmd: CommandOf<T>): string {

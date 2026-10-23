@@ -18,6 +18,7 @@ import type {
   LaneKind,
   Link,
   Outcome,
+  Source,
 } from '../types.js';
 import { deepFreeze, fixedActor, fixedFreshness } from './fixtures.js';
 
@@ -68,6 +69,14 @@ function seedBytes(seed: number, marker: number): Uint8Array {
 /** A new id for an entity a command creates. Distinct seeds give distinct ids. */
 export function generatedId(seed: number): Id {
   return encodeUlid(GENERATED_TIME_MS + seed, seedBytes(seed, 0xa1));
+}
+
+/**
+ * A new id for the `n`th source a command creates (D38): apart from `generatedId`, so a source
+ * never shares an id with the element or anything else the same intent makes.
+ */
+export function generatedSourceId(seed: number, n = 0): Id {
+  return encodeUlid(GENERATED_TIME_MS + seed, seedBytes(seed, 0xe5 + n));
 }
 
 /** An id that no fixture or generated entity ever has, so looking it up is always NOT_FOUND. */
@@ -162,6 +171,19 @@ const arbPageKind = fc.constantFrom<DetailPage['kind']>('technical', 'manual', '
 const arbRef = fc.record({ label: arbText, url: arbPresence, system: arbPresence, text: arbText });
 const arbPicks = fc.array(arbPick, { maxLength: 3 });
 const arbDay = fc.nat({ max: 300 });
+const arbSource = fc.record({
+  label: arbText,
+  url: arbPresence,
+  system: arbPresence,
+  text: arbText,
+  verifier: arbVerifier,
+  day: arbDay,
+});
+/** Most new elements carry no sources; some carry one or two (D38). */
+const arbElementSources = fc.oneof(
+  { arbitrary: fc.constant<SourceIntent[]>([]), weight: 3 },
+  { arbitrary: fc.array(arbSource, { minLength: 1, maxLength: 2 }), weight: 1 },
+);
 
 function binding(authority: AgentBinding['authority']): AgentBinding {
   return {
@@ -199,6 +221,19 @@ function pagesById(snapshot: JourneySnapshot): DetailPage[] {
   return sortById(Object.values(snapshot.detailPages));
 }
 
+/** Every source of the snapshot, sorted by id (D38). */
+function sourcesById(snapshot: JourneySnapshot): Source[] {
+  return sortById(Object.values(snapshot.elements).flatMap((element) => element.sources ?? []));
+}
+
+/** Text on one line that isn't blank (D38): line breaks become spaces, blank text the fallback. */
+function oneLine(text: string, fallback: string): string {
+  return nonBlank(text.replace(/[\n\r\v\f\u0085\u2028\u2029]/gu, ' '), fallback);
+}
+
+/** A label that fails the one-line rule (D38). */
+export const TWO_LINES = 'First line\nSecond line';
+
 /** The items at each pick, skipping picks into an empty list, with repeats removed. */
 function picksFrom<T>(items: readonly T[], picks: readonly number[]): T[] {
   return [
@@ -218,7 +253,13 @@ function isoDay(day: number): string {
   return new Date(Date.UTC(2026, 0, 1) + day * 86_400_000).toISOString();
 }
 
-function freshnessOf(verifier: Verifier, day: number, seed: number): Freshness {
+/** Freshness by `verifier` on `day`; a branch is `branchId`, by default the seed's generated id. */
+function freshnessOf(
+  verifier: Verifier,
+  day: number,
+  seed: number,
+  branchId: Id = generatedId(seed),
+): Freshness {
   const verifiedAt = isoDay(day);
   switch (verifier) {
     case 'person':
@@ -228,7 +269,7 @@ function freshnessOf(verifier: Verifier, day: number, seed: number): Freshness {
     case 'feed':
       return { verifiedAt, verifiedBy: { kind: 'feed', source: 'EPR' } };
     case 'branch':
-      return { verifiedAt, verifiedBy: { kind: 'branch', branchId: generatedId(seed) } };
+      return { verifiedAt, verifiedBy: { kind: 'branch', branchId } };
   }
 }
 
@@ -245,6 +286,30 @@ function refOf(ref: RefIntent): DetailPage['refs'][number] {
     label: ref.label,
     ...optionalField('url', ref.url, ref.text),
     ...optionalField('system', ref.system, ref.text),
+  };
+}
+
+/** How a source is drawn (D38): `url` and `system` may be absent, `undefined` or set. */
+export interface SourceIntent {
+  label: string;
+  url: Presence;
+  system: Presence;
+  text: string;
+  verifier: Verifier;
+  day: number;
+}
+
+/**
+ * A source with the given id. A branch that checked it gets an id nothing is created with, as the
+ * element that `addElement` makes from the same intent has the seed's generated id.
+ */
+function sourceOf(source: SourceIntent, id: Id, seed: number): Source {
+  return {
+    id,
+    label: oneLine(source.label, 'Source'),
+    ...optionalField('url', source.url, nonBlank(source.text, 'https://example.org/policy')),
+    ...optionalField('system', source.system, oneLine(source.text, 'SharePoint')),
+    freshness: freshnessOf(source.verifier, source.day, seed, missingId(seed)),
   };
 }
 
@@ -300,6 +365,7 @@ export interface AddElementIntent extends IntentBase {
   withAgent: boolean;
   authority: AgentBinding['authority'];
   withChildJourney: boolean;
+  sources: SourceIntent[];
 }
 export interface UpdateElementIntent extends IntentBase {
   type: 'updateElement';
@@ -441,6 +507,30 @@ export interface DetachChildJourneyIntent extends IntentBase {
   type: 'detachChildJourney';
   pick: number;
 }
+export interface AddSourceIntent extends IntentBase {
+  type: 'addSource';
+  pick: number;
+  index: number;
+  withIndex: boolean;
+  source: SourceIntent;
+}
+export interface UpdateSourceIntent extends IntentBase {
+  type: 'updateSource';
+  pick: number;
+  newLabel: string | undefined;
+  newUrl: string | null | undefined;
+  newSystem: string | null | undefined;
+  newVerifier: Verifier | undefined;
+  day: number;
+  /** Send the source's own values: a no-op. */
+  same: boolean;
+  /** Also send every other patch key as `undefined`, which must count as absent. */
+  explicitUndefined: boolean;
+}
+export interface RemoveSourceIntent extends IntentBase {
+  type: 'removeSource';
+  pick: number;
+}
 
 /** Every intent: one per blueprint command type. */
 export type Intent =
@@ -473,7 +563,10 @@ export type Intent =
   | UpdateDetailPageIntent
   | RemoveDetailPageIntent
   | AttachChildJourneyIntent
-  | DetachChildJourneyIntent;
+  | DetachChildJourneyIntent
+  | AddSourceIntent
+  | UpdateSourceIntent
+  | RemoveSourceIntent;
 
 export type IntentType = Intent['type'];
 export type IntentOf<T extends IntentType> = Extract<Intent, { type: T }>;
@@ -705,6 +798,7 @@ const addElementSpec: IntentSpec<'addElement'> = {
     withAgent: fc.boolean(),
     authority: arbAuthority,
     withChildJourney: fc.boolean(),
+    sources: arbElementSources,
   }),
   toCommand(snapshot, intent) {
     const { stageIds, laneIds } = snapshot.journey;
@@ -758,6 +852,17 @@ const addElementSpec: IntentSpec<'addElement'> = {
     }
     const size = cellSize(snapshot, stageId, laneId);
     const slot = mode === 3 ? size + 1 + (intent.slot % 3) : intent.slot % (size + 1);
+    // D38: the sources it carries. With mode 0 and sources to take from, the first one takes the
+    // id of a source the snapshot has (DUPLICATE_ID) rather than the element taking a taken id.
+    let sources = intent.sources.map((source, n) =>
+      sourceOf(source, generatedSourceId(intent.seed, n), intent.seed),
+    );
+    const takenSource = pickFrom(sourcesById(snapshot), intent.stagePick);
+    const [first, ...rest] = sources;
+    if (mode === 0 && first !== undefined && takenSource !== undefined) {
+      id = generatedId(intent.seed);
+      sources = [{ ...first, id: takenSource.id }, ...rest];
+    }
 
     return {
       type: 'addElement',
@@ -773,6 +878,7 @@ const addElementSpec: IntentSpec<'addElement'> = {
         freshness: fixedFreshness,
         ...(withAgent ? { agent: binding(intent.authority) } : {}),
         ...(childJourneyId === undefined ? {} : { childJourneyId }),
+        ...(sources.length === 0 ? {} : { sources }),
       },
     };
   },
@@ -1518,6 +1624,128 @@ const detachChildJourneySpec: IntentSpec<'detachChildJourney'> = {
   },
 };
 
+// --- Source specs (D38) -------------------------------------------------------------------------
+
+const addSourceSpec: IntentSpec<'addSource'> = {
+  weight: 3,
+  arbitrary: fc.record({
+    type: fc.constant('addSource'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+    index: arbPick,
+    withIndex: fc.boolean(),
+    source: arbSource,
+  }),
+  toCommand(snapshot, intent) {
+    const mode = faultMode(intent, 5);
+    const element = pickFrom(elementsById(snapshot), intent.pick);
+    const elementId = mode === 0 || element === undefined ? missingId(intent.seed) : element.id; // 0: NOT_FOUND
+    let source = sourceOf(intent.source, generatedSourceId(intent.seed), intent.seed);
+    switch (mode) {
+      case 1:
+        source = { ...source, id: pickFrom(sourcesById(snapshot), intent.pick)?.id ?? source.id }; // DUPLICATE_ID
+        break;
+      case 3:
+        source = { ...source, label: TWO_LINES }; // INVALID_COMMAND
+        break;
+      case 4:
+        source = { ...source, system: BLANK }; // INVALID_COMMAND
+        break;
+    }
+    const count = element?.sources?.length ?? 0;
+    const index = mode === 2 ? count + 1 + (intent.index % 3) : intent.index % (count + 1); // 2: INVALID_POSITION
+    return {
+      type: 'addSource',
+      elementId,
+      source,
+      ...(intent.withIndex || mode === 2 ? { index } : {}),
+    };
+  },
+};
+
+type SourcePatch = Extract<Command, { type: 'updateSource' }>['patch'];
+
+const updateSourceSpec: IntentSpec<'updateSource'> = {
+  weight: 2,
+  arbitrary: fc.record({
+    type: fc.constant('updateSource'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+    newLabel: fc.option(arbText, { nil: undefined }),
+    newUrl: fc.option(fc.option(arbText, { nil: null }), { nil: undefined }),
+    newSystem: fc.option(fc.option(arbText, { nil: null }), { nil: undefined }),
+    newVerifier: fc.option(arbVerifier, { nil: undefined }),
+    day: arbDay,
+    same: arbSame,
+    explicitUndefined: fc.boolean(),
+  }),
+  toCommand(snapshot, intent) {
+    const mode = faultMode(intent, 3);
+    const source = pickFrom(sourcesById(snapshot), intent.pick);
+    if (mode === 0 || source === undefined) {
+      return {
+        type: 'updateSource',
+        sourceId: missingId(intent.seed), // NOT_FOUND
+        patch: { label: 'Missing' },
+      };
+    }
+    if (mode === 1) {
+      return { type: 'updateSource', sourceId: source.id, patch: {} }; // INVALID_COMMAND
+    }
+    if (mode === 2) {
+      return { type: 'updateSource', sourceId: source.id, patch: { label: TWO_LINES } }; // INVALID_COMMAND
+    }
+    if (intent.same) {
+      const { label, url, system, freshness } = source;
+      return {
+        type: 'updateSource',
+        sourceId: source.id,
+        patch: { label, url: url ?? null, system: system ?? null, freshness }, // changes nothing
+      };
+    }
+    const { newLabel, newUrl, newSystem, newVerifier } = intent;
+    const patch: SourcePatch = {
+      ...(intent.explicitUndefined
+        ? { label: undefined, url: undefined, system: undefined, freshness: undefined }
+        : {}),
+      ...(newLabel === undefined ? {} : { label: oneLine(newLabel, 'Relabelled') }),
+      ...(newUrl === undefined
+        ? {}
+        : { url: newUrl === null ? null : nonBlank(newUrl, 'https://example.org/new') }),
+      ...(newSystem === undefined
+        ? {}
+        : { system: newSystem === null ? null : oneLine(newSystem, 'Notion') }),
+      ...(newVerifier === undefined
+        ? {}
+        : { freshness: freshnessOf(newVerifier, intent.day, intent.seed) }),
+    };
+    const sets = [newLabel, newUrl, newSystem, newVerifier].some((value) => value !== undefined);
+    return {
+      type: 'updateSource',
+      sourceId: source.id,
+      patch: sets ? patch : { label: 'Relabelled' },
+    };
+  },
+};
+
+const removeSourceSpec: IntentSpec<'removeSource'> = {
+  weight: 1,
+  arbitrary: fc.record({
+    type: fc.constant('removeSource'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+  }),
+  toCommand(snapshot, intent) {
+    const source = pickFrom(sourcesById(snapshot), intent.pick);
+    const sourceId =
+      faultMode(intent, 1) === 0 || source === undefined ? missingId(intent.seed) : source.id;
+    return { type: 'removeSource', sourceId };
+  },
+};
+
 // --- The registry ------------------------------------------------------------------------------
 
 /** Every intent type's spec. Add an entry here for each new command type. */
@@ -1552,6 +1780,9 @@ export const INTENT_SPECS: { [T in IntentType]: IntentSpec<T> } = {
   removeDetailPage: removeDetailPageSpec,
   attachChildJourney: attachChildJourneySpec,
   detachChildJourney: detachChildJourneySpec,
+  addSource: addSourceSpec,
+  updateSource: updateSourceSpec,
+  removeSource: removeSourceSpec,
 };
 
 /** Every intent type: one per blueprint command. */

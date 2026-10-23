@@ -5,7 +5,7 @@ import { apply, applyAll } from './apply/index.js';
 import type { SnapshotDiff } from './diff.js';
 import { diffSnapshots } from './diff.js';
 import { diffToCommands } from './diff-to-commands.js';
-import { findById, snapshotIds } from './snapshot.js';
+import { findById, findSource, snapshotIds, sourcesIn } from './snapshot.js';
 import {
   arbIntent,
   arbIntents,
@@ -125,6 +125,7 @@ const REMOVING_TYPES = [
   'removeDetailPage',
   'removeHardLimit',
   'clearPurpose',
+  'removeSource',
 ] as const;
 
 /** The commands that create an entity: the ones that can take a freed id. */
@@ -137,7 +138,39 @@ const CREATING_TYPES = [
   'addDetailPage',
   'addHardLimit',
   'setPurpose',
+  'addSource',
 ] as const;
+
+/**
+ * D38: the command with a source id the base had and `current` no longer has, by `pick`: three
+ * times in four for `addSource`, and one time in three for the first source a new element
+ * carries. Source ids are unique among sources only, so they are reused apart from the others.
+ */
+function withFreedSourceId(
+  command: Command,
+  base: JourneySnapshot,
+  current: JourneySnapshot,
+  pick: number,
+): Command {
+  const freed = sourcesIn(base)
+    .map(({ source }) => source.id)
+    .filter((id) => findSource(current, id) === undefined);
+  const reused = freed[Math.floor(pick / 4) % Math.max(freed.length, 1)];
+  if (reused === undefined) {
+    return command;
+  }
+  if (command.type === 'addSource' && pick % 4 < 3) {
+    return { ...command, source: { ...command.source, id: reused } };
+  }
+  const [first, ...rest] = command.type === 'addElement' ? (command.element.sources ?? []) : [];
+  if (command.type === 'addElement' && first !== undefined && pick % 3 === 0) {
+    return {
+      ...command,
+      element: { ...command.element, sources: [{ ...first, id: reused }, ...rest] },
+    };
+  }
+  return command;
+}
 
 /**
  * Applies the intents from `start` like `runIntents`, but a command that creates something may
@@ -165,6 +198,7 @@ function buildReusingIds(
     if (kind !== undefined && reused !== undefined) {
       command = withNewId(command, reused);
     }
+    command = withFreedSourceId(command, base, current, pick);
     const result = apply(current, deepFreeze(command), fixedActor);
     if (result.ok) {
       current = deepFreeze(result.snapshot);
@@ -182,6 +216,8 @@ const reuseSeen = {
   pageMovedToOtherElement: 0,
   hardLimitChanged: 0,
   idChangedKind: 0,
+  sourceRecreated: 0,
+  sourceOnNewElement: 0,
 };
 
 function countReuse(diff: SnapshotDiff, base: JourneySnapshot, branch: JourneySnapshot): void {
@@ -210,6 +246,23 @@ function countReuse(diff: SnapshotDiff, base: JourneySnapshot, branch: JourneySn
     })
   ) {
     reuseSeen.idChangedKind += 1;
+  }
+  // D38: a source the base had, back on another element or with other fields.
+  const reusedSources = sourcesIn(base).flatMap(({ element, source }) => {
+    const after = findSource(branch, source.id);
+    return after === undefined ? [] : [{ before: { element, source }, after }];
+  });
+  if (
+    reusedSources.some(
+      ({ before, after }) =>
+        before.element.id !== after.element.id ||
+        JSON.stringify(before.source) !== JSON.stringify(after.source),
+    )
+  ) {
+    reuseSeen.sourceRecreated += 1;
+  }
+  if (reusedSources.some(({ after }) => base.elements[after.element.id] === undefined)) {
+    reuseSeen.sourceOnNewElement += 1;
   }
 }
 

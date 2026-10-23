@@ -118,7 +118,10 @@ export function similarTitles(a: string, b: string): boolean {
 
 // --- Collecting what the branches do -----------------------------------------------------------
 
-/** The element fields whose change makes a `differs` gap. Freshness and detail pages don't. */
+/**
+ * The element fields whose change makes a `differs` gap. Freshness, detail pages and sources
+ * (D38) don't: they say where a step is written down and when it was checked, not how it runs.
+ */
 const DIFFERS_FIELDS: ReadonlySet<string> = new Set([
   'type',
   'title',

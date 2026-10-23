@@ -453,6 +453,21 @@ describe('computeGaps', () => {
       expect(computeGaps(OFFICIAL, [branch])).toStrictEqual([]);
     });
 
+    it('a source-only change to an element (D38)', () => {
+      const command: Command = {
+        type: 'addSource',
+        elementId: E.admissionCheck,
+        source: { id: fixtureId(952), label: 'Admission checklist', freshness: fixedFreshness },
+      };
+      const branch = input(1, [command]);
+      const changed = diffSnapshots(branch.base, branch.after).elements.changed;
+
+      expect(changed.map((change) => change.fields.map(({ field }) => field))).toStrictEqual([
+        ['sources'],
+      ]);
+      expect(computeGaps(OFFICIAL, [branch])).toStrictEqual([]);
+    });
+
     it.each<[string, Command]>([
       ['renaming a stage', { type: 'renameStage', stageId: S.assess, name: 'Review' }],
       ['moving a stage', { type: 'moveStage', stageId: S.goHome, toIndex: 0 }],

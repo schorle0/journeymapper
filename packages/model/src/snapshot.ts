@@ -9,6 +9,7 @@ import type {
   JourneySnapshot,
   Lane,
   Link,
+  Source,
   Stage,
 } from './types.js';
 
@@ -302,6 +303,42 @@ export function duplicateIdFailure(
     `The id ${id} is already used by ${describeEntity(owner.kind, owner.id, owner.label)}. ` +
       `Give ${newcomer} a new id.`,
   );
+}
+
+// --- Sources (D38) -----------------------------------------------------------------------------
+
+/** A source with the element that holds it and its index in the element's `sources`. */
+export interface SourceAt {
+  element: Element;
+  index: number;
+  source: Source;
+}
+
+/**
+ * Every source in the snapshot with where it sits, element by element in position order, each
+ * element's sources in their own order. Source ids are unique across the snapshot.
+ */
+export function sourcesIn(snapshot: JourneySnapshot): SourceAt[] {
+  return sortByPosition(snapshot, Object.values(snapshot.elements)).flatMap((element) =>
+    (element.sources ?? []).map((source, index) => ({ element, index, source })),
+  );
+}
+
+/** Finds a source anywhere in the snapshot by its id, or `undefined` if no element has it. */
+export function findSource(snapshot: JourneySnapshot, sourceId: Id): SourceAt | undefined {
+  for (const element of Object.values(snapshot.elements)) {
+    const index = (element.sources ?? []).findIndex((source) => source.id === sourceId);
+    const source = element.sources?.[index];
+    if (source !== undefined) {
+      return { element, index, source };
+    }
+  }
+  return undefined;
+}
+
+/** Names a source for a message: `the source "Discharge policy"`. Its label is never blank. */
+export function describeSource(source: Source): string {
+  return `the source "${source.label}"`;
 }
 
 /** Names an entity that exists in the snapshot by its name or title, or by its id otherwise. */

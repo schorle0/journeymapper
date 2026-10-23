@@ -15,6 +15,7 @@ import type {
   Lane,
   Outcome,
   Purpose,
+  Source,
   Stage,
 } from './types.js';
 
@@ -23,34 +24,39 @@ import type {
 //
 // The list comes in an order where every command is valid at the point it's applied:
 //
-//  1. Removals, innermost first: links, detail pages, outcomes, hard limits (or the whole
-//     purpose), then elements. Things that must be re-created go here too: a link, outcome or
-//     hard limit whose fields changed (none of them has an update command), and a page that
-//     moves to another element or out of order. Whatever goes with a removed element (its links
-//     and pages) gets no command of its own.
+//  1. Removals, innermost first: links, detail pages, sources, outcomes, hard limits (or the
+//     whole purpose), then elements. Things that must be re-created go here too: a link, outcome
+//     or hard limit whose fields changed (none of them has an update command), and a page or a
+//     source that moves to another element or out of order. Whatever goes with a removed element
+//     (its links, pages and sources) gets no command of its own.
 //  2. Stages and lanes in their target order, then stage names and intended outcomes.
 //  3. Elements. An agent task that stops being one changes type first, so it may leave its agent
-//     lane. Then every cell is filled in slot order with `addElement` or `moveElement`, and then
-//     each element gets its fields, freshness, agent binding and child journey. A binding is set
-//     before an element becomes an agent task, and removed only once it has stopped being one.
+//     lane. Then every cell is filled in slot order with `addElement` (which brings the element's
+//     sources with it, D38) or `moveElement`, and then each element gets its fields, freshness,
+//     agent binding and child journey. A binding is set before an element becomes an agent task,
+//     and removed only once it has stopped being one.
 //  4. The stages and lanes that go, with `cascade: true`. They go this late so that elements
 //     which outlive them (merging two stages, say) are moved out first, not re-created. What
 //     goes with them (their other elements, those elements' links and pages, a stage's
 //     outcomes) gets no command of its own.
-//  5. The purpose's text, outcomes and their metric ids, detail pages, hard limits, and last the
-//     links, which need both their elements.
+//  5. The purpose's text, outcomes and their metric ids, detail pages, the sources of the
+//     elements that stayed (D38), hard limits, and last the links, which need both their
+//     elements.
 //
 // One catch with step 4: until then, the ids it frees are still taken. If `after` uses such an
 // id for a stage, lane or element (all added before step 4), the thing holding it goes in step 1
 // instead. For a removed stage or lane, that's the stage or lane with all it holds, and its
 // elements that `after` still has are added back in step 3. Otherwise it's just that element,
-// link, page or outcome. This only happens when ids are reused.
+// link, page or outcome. The same goes for a source on an element that goes in step 4 whose id
+// an element added in step 3 carries: that source alone goes in step 1. This only happens when
+// ids are reused, or a source moves to a new element.
 //
 // Putting a list in order (stages, lanes, a cell's elements, an element's pages, an outcome's
 // metric ids, the hard limits) leaves a longest run of items that are already in the right
 // relative order where they are, and places each of the others straight after its predecessor
-// in the target order. Stages, lanes and elements have move commands. Pages, metric ids and hard
-// limits don't, so the ones out of order are removed in step 1 and added back at their index.
+// in the target order. Stages, lanes and elements have move commands. Pages, sources, metric ids
+// and hard limits don't, so the ones out of order are removed in step 1 and added back at their
+// index.
 //
 // Pure: no clock, no I/O, and the inputs are never mutated. Entity payloads are copies.
 
@@ -71,6 +77,7 @@ export function diffToCommands(before: JourneySnapshot, after: JourneySnapshot):
   const elements = planElements(before, after, structure);
   const links = planLinks(before, after, elements.survivors);
   const pages = planPages(before, after, elements.survivors);
+  const sources = planSources(before, after, elements);
   const outcomes = planOutcomes(before, after, structure);
   const purpose = planPurpose(before.purpose, after.purpose);
 
@@ -78,6 +85,7 @@ export function diffToCommands(before: JourneySnapshot, after: JourneySnapshot):
     // 1. Removals
     ...links.remove,
     ...pages.remove,
+    ...sources.remove,
     ...outcomes.remove,
     ...purpose.remove,
     ...elements.remove,
@@ -96,6 +104,7 @@ export function diffToCommands(before: JourneySnapshot, after: JourneySnapshot):
     ...purpose.set,
     ...outcomes.add,
     ...pages.add,
+    ...sources.add,
     ...purpose.add,
     ...links.add,
   ];
@@ -372,6 +381,8 @@ interface ElementPlan {
    * re-added. Every element both have, unless its stage or lane goes in step 1.
    */
   survivors: ReadonlySet<Id>;
+  /** The elements that go with their stage or lane in step 4. */
+  goingLate: ReadonlySet<Id>;
   /** `removeElement` for the elements that go, unless their stage or lane takes them. */
   remove: Command[];
   /** Agent tasks that stop being one, changed before anything moves. */
@@ -388,6 +399,7 @@ function planElements(
   structure: RemovedStructure,
 ): ElementPlan {
   const survivors = new Set<Id>();
+  const goingLate = new Set<Id>();
   const remove: Command[] = [];
   for (const element of sortByPosition(before, Object.values(before.elements))) {
     if (goesWith(element, structure.earlyIds)) {
@@ -397,6 +409,8 @@ function planElements(
       survivors.add(element.id);
     } else if (!goesWith(element, structure.lateIds) || onGrid(after, element.id)) {
       remove.push({ type: 'removeElement', elementId: element.id });
+    } else {
+      goingLate.add(element.id);
     }
   }
 
@@ -411,7 +425,14 @@ function planElements(
     }
   }
 
-  return { survivors, remove, retype, place: placeElements(before, after, survivors), update };
+  return {
+    survivors,
+    goingLate,
+    remove,
+    retype,
+    place: placeElements(before, after, survivors),
+    update,
+  };
 }
 
 /**
@@ -657,6 +678,100 @@ function pagePatch(old: DetailPage, next: DetailPage): PagePatch | undefined {
   }
   if (!deepEqual(old.refs, next.refs)) {
     patch.refs = canonical(next.refs);
+  }
+  if (!deepEqual(old.freshness, next.freshness)) {
+    patch.freshness = canonical(next.freshness);
+  }
+  return Object.keys(patch).length === 0 ? undefined : patch;
+}
+
+// --- Sources (D38) -----------------------------------------------------------------------------
+
+type SourcePatch = CommandOf<'updateSource'>['patch'];
+
+/**
+ * An element that `addElement` adds in step 3 brings its sources with it. On each surviving
+ * element, the sources that stay on it in the right relative order are kept and updated; the
+ * others are removed in step 1. Then every source of a surviving element that isn't kept is added
+ * at its index, element by element in source order, when every source that goes is gone. A source
+ * on an element that goes in step 4 is removed in step 1 when an element added in step 3 carries
+ * its id, which must be free by then.
+ */
+function planSources(
+  before: JourneySnapshot,
+  after: JourneySnapshot,
+  elements: Pick<ElementPlan, 'survivors' | 'goingLate'>,
+): { remove: Command[]; add: Command[] } {
+  const { survivors, goingLate } = elements;
+  const carriedIn = new Set(
+    Object.values(after.elements)
+      .filter((element) => !survivors.has(element.id))
+      .flatMap((element) => (element.sources ?? []).map((source) => source.id)),
+  );
+
+  const remove: Command[] = [];
+  const kept = new Set<Id>();
+  for (const element of sortByPosition(before, Object.values(before.elements))) {
+    const listed = element.sources ?? [];
+    if (!survivors.has(element.id)) {
+      // Its sources go with it, unless one's id must be free before the element goes.
+      if (goingLate.has(element.id)) {
+        for (const source of listed) {
+          if (carriedIn.has(source.id)) {
+            remove.push({ type: 'removeSource', sourceId: source.id });
+          }
+        }
+      }
+      continue;
+    }
+    const rank = indexes((after.elements[element.id]?.sources ?? []).map((source) => source.id));
+    const staying = longestIncreasing(
+      listed.map((source) => source.id).filter((id) => rank.has(id)),
+      rank,
+    );
+    for (const source of listed) {
+      if (staying.has(source.id)) {
+        kept.add(source.id);
+      } else {
+        remove.push({ type: 'removeSource', sourceId: source.id });
+      }
+    }
+  }
+
+  const add: Command[] = [];
+  for (const element of sortByPosition(after, Object.values(after.elements))) {
+    if (!survivors.has(element.id)) {
+      continue; // added in step 3 with its sources
+    }
+    const old = new Map(
+      (before.elements[element.id]?.sources ?? []).map((source) => [source.id, source]),
+    );
+    (element.sources ?? []).forEach((source, index) => {
+      const previous = old.get(source.id);
+      if (!kept.has(source.id) || previous === undefined) {
+        add.push({ type: 'addSource', elementId: element.id, source: canonical(source), index });
+        return;
+      }
+      const patch = sourcePatch(previous, source);
+      if (patch !== undefined) {
+        add.push({ type: 'updateSource', sourceId: source.id, patch });
+      }
+    });
+  }
+  return { remove, add };
+}
+
+/** The `updateSource` patch from `old` to `next`, or `undefined` when nothing changed. */
+function sourcePatch(old: Source, next: Source): SourcePatch | undefined {
+  const patch: SourcePatch = {};
+  if (old.label !== next.label) {
+    patch.label = next.label;
+  }
+  if (old.url !== next.url) {
+    patch.url = next.url ?? null;
+  }
+  if (old.system !== next.system) {
+    patch.system = next.system ?? null;
   }
   if (!deepEqual(old.freshness, next.freshness)) {
     patch.freshness = canonical(next.freshness);

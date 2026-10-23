@@ -10,6 +10,7 @@ import {
   fixedActor,
   fixedFreshness,
   fixtureId,
+  fixtureSources,
   IDS,
   smallJourneyCommands,
   smallJourneySnapshot,
@@ -1355,6 +1356,92 @@ describe('replayLog', () => {
     const journey = log.do(null, [createJourney(J1, 'Hospital discharge')]);
     const broken: LogEntry = { ...journey, seq: 3 };
     expect(() => replayLog([...log.entries, broken])).toThrow(/^Log entry 3 doesn't apply/);
+  });
+});
+
+describe('sources through the log (D38)', () => {
+  const { dischargePolicy, frailtyGuidance, medicinesSop } = fixtureSources;
+  const addSources: Command[] = [
+    { type: 'addSource', elementId: IDS.elements.assessFrailty, source: frailtyGuidance },
+    { type: 'addSource', elementId: IDS.elements.assessFrailty, source: dischargePolicy },
+    { type: 'addSource', elementId: IDS.elements.admissionCheck, source: medicinesSop },
+  ];
+
+  function sourcedLog(): TestLog {
+    const log = new TestLog();
+    log.do(null, [createService, createJourney(J1, 'Hospital discharge')]);
+    log.do(J1, [...smallJourneyCommands]);
+    log.do(J1, addSources);
+    return log;
+  }
+
+  const draftOf = (log: TestLog) => log.state.journeys[J1]?.draft;
+
+  it('undoes removeElement, removeStage and removeLane with the sources as they were, and redoes them', () => {
+    const log = sourcedLog();
+    const sourced = draftOf(log);
+    expect(sourced?.elements[IDS.elements.assessFrailty]?.sources).toStrictEqual([
+      frailtyGuidance,
+      dischargePolicy,
+    ]);
+    for (const removal of [
+      { type: 'removeElement', elementId: IDS.elements.assessFrailty },
+      { type: 'removeStage', stageId: IDS.stages.assess, cascade: true },
+      { type: 'removeLane', laneId: IDS.lanes.ward, cascade: true },
+    ] satisfies Command[]) {
+      const done = log.do(J1, [removal]);
+      expect(draftOf(log)?.elements[IDS.elements.assessFrailty]).toBeUndefined();
+      expect(
+        done.inverse.some(
+          (cmd) =>
+            cmd.type === 'addElement' &&
+            JSON.stringify(cmd.element.sources) ===
+              JSON.stringify([frailtyGuidance, dischargePolicy]),
+        ),
+      ).toBe(true);
+      log.undo(J1);
+      expect(draftOf(log)).toStrictEqual(sourced);
+      log.redo(J1);
+      expect(draftOf(log)?.elements[IDS.elements.assessFrailty]).toBeUndefined();
+      log.undo(J1);
+      expect(draftOf(log)).toStrictEqual(sourced);
+    }
+    expect(replayLog(log.entries)).toStrictEqual(log.state);
+  });
+
+  it('undoes and redoes addSource, updateSource and removeSource', () => {
+    const log = sourcedLog();
+    const sourced = draftOf(log);
+    log.do(J1, [
+      {
+        type: 'updateSource',
+        sourceId: dischargePolicy.id,
+        patch: {
+          url: null,
+          freshness: { verifiedAt: '2026-11-01T09:30:00.000Z', verifiedBy: fixedActor },
+        },
+      },
+      { type: 'removeSource', sourceId: frailtyGuidance.id },
+      { type: 'removeSource', sourceId: medicinesSop.id },
+    ]);
+    const changed = draftOf(log);
+    expect(
+      changed?.elements[IDS.elements.assessFrailty]?.sources?.map(({ id }) => id),
+    ).toStrictEqual([dischargePolicy.id]);
+    expect(Object.hasOwn(changed?.elements[IDS.elements.admissionCheck] ?? {}, 'sources')).toBe(
+      false,
+    );
+    log.undo(J1);
+    expect(draftOf(log)).toStrictEqual(sourced);
+    log.redo(J1);
+    expect(draftOf(log)).toStrictEqual(changed);
+    log.undo(J1);
+    log.undo(J1); // the three addSource commands
+    expect(draftOf(log)).toStrictEqual(smallJourneySnapshot);
+    expect(replayLog(log.entries)).toStrictEqual(log.state);
+    for (const entry of log.entries) {
+      expect(LogEntrySchema.safeParse(entry).success).toBe(true);
+    }
   });
 });
 

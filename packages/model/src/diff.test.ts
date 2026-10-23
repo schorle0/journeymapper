@@ -16,6 +16,7 @@ import type {
   Link,
   Outcome,
   Purpose,
+  Source,
   Stage,
 } from './types.js';
 
@@ -797,6 +798,106 @@ describe('diffSnapshots', () => {
       const after = withParts({ elements: edit(baseElements(), E4, { agent: agent() }) });
 
       expect(isEmptyDiff(diffSnapshots(before, after))).toBe(true);
+    });
+  });
+
+  describe('sources (D38)', () => {
+    const source = (n: number, label: string, extra: Partial<Source> = {}): Source => ({
+      id: id(100 + n),
+      label,
+      freshness: freshness(),
+      ...extra,
+    });
+    const policy = source(1, 'Discharge policy', {
+      url: 'https://example.org/p',
+      system: 'SharePoint',
+    });
+    const guide = source(2, 'Frailty guidance');
+    const sop = source(3, 'Medicines procedure');
+    const withSources = (sources: Source[], elementId: Id = E4): JourneySnapshot =>
+      withParts({ elements: edit(baseElements(), elementId, { sources }) });
+
+    it('reports the first source added as the sources field going from absent to present', () => {
+      expect(diffSnapshots(base(), withSources([policy])).elements.changed).toStrictEqual([
+        {
+          id: E4,
+          before: find(baseElements(), E4),
+          after: { ...find(baseElements(), E4), sources: [policy] },
+          fields: [{ field: 'sources', before: undefined, after: [policy] }],
+        },
+      ]);
+    });
+
+    it('reports the last source removed as the field going from present to absent', () => {
+      expect(
+        diffSnapshots(withSources([policy]), base()).elements.changed[0]?.fields,
+      ).toStrictEqual([{ field: 'sources', before: [policy], after: undefined }]);
+    });
+
+    it('reports a source added or removed among others', () => {
+      const diff = diffSnapshots(withSources([policy, guide]), withSources([policy, sop, guide]));
+      expect(diff.elements.changed[0]?.fields).toStrictEqual([
+        { field: 'sources', before: [policy, guide], after: [policy, sop, guide] },
+      ]);
+      expect(
+        diffSnapshots(withSources([policy, guide]), withSources([guide])).elements.changed,
+      ).toHaveLength(1);
+    });
+
+    it('reports a new order of the same sources as a change, and not as a move of the element', () => {
+      const diff = diffSnapshots(withSources([policy, guide]), withSources([guide, policy]));
+      expect(diff.elements.changed[0]?.fields).toStrictEqual([
+        { field: 'sources', before: [policy, guide], after: [guide, policy] },
+      ]);
+      expect(diff.elements.moved).toStrictEqual([]);
+    });
+
+    it("reports a change to a source's label, link or system", () => {
+      for (const changed of [
+        { ...policy, label: 'Discharge policy v4' },
+        { ...guide, id: policy.id, label: policy.label },
+        without(policy, 'url'),
+        { ...policy, system: 'Notion' },
+      ]) {
+        const diff = diffSnapshots(withSources([policy, guide]), withSources([changed, guide]));
+        expect(diff.elements.changed[0]?.fields).toStrictEqual([
+          { field: 'sources', before: [policy, guide], after: [changed, guide] },
+        ]);
+      }
+    });
+
+    it('reports a source marked as checked: only its freshness changed', () => {
+      const checked = { ...guide, freshness: freshness(LATER) };
+      const diff = diffSnapshots(withSources([policy, guide]), withSources([policy, checked]));
+      expect(diff.elements.changed[0]?.fields).toStrictEqual([
+        { field: 'sources', before: [policy, guide], after: [policy, checked] },
+      ]);
+    });
+
+    it('reports a source that goes to another element as a change to both', () => {
+      const before = withParts({
+        elements: edit(edit(baseElements(), E4, { sources: [policy] }), E1, { sources: [guide] }),
+      });
+      const after = withParts({
+        elements: edit(edit(baseElements(), E4, { sources: [guide] }), E1, { sources: [policy] }),
+      });
+      expect(
+        diffSnapshots(before, after).elements.changed.map((change) => change.id),
+      ).toStrictEqual([E1, E4]);
+    });
+
+    it('reports a move and a source change on one element in both lists', () => {
+      const after = withParts({
+        elements: edit(baseElements(), E4, { sources: [policy], stageId: S1, laneId: L2 }),
+      });
+      const diff = diffSnapshots(base(), after);
+      expect(diff.elements.changed[0]?.fields.map(({ field }) => field)).toStrictEqual(['sources']);
+      expect(diff.elements.moved.map((move) => move.id)).toStrictEqual([E4]);
+    });
+
+    it('compares sources by value: equal copies are no change', () => {
+      const copy = JSON.parse(JSON.stringify(withSources([policy, guide]))) as JourneySnapshot;
+      expect(isEmptyDiff(diffSnapshots(withSources([policy, guide]), copy))).toBe(true);
     });
   });
 

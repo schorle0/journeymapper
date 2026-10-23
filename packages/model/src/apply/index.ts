@@ -13,6 +13,7 @@ import type {
 import { detailHandlers } from './detail.js';
 import { elementHandlers } from './elements.js';
 import { meaningHandlers } from './meaning.js';
+import { sourceHandlers } from './sources.js';
 import { structureHandlers } from './structure.js';
 
 // `apply` and `applyAll` (contract section 2). Each blueprint command has a handler that checks
@@ -41,6 +42,7 @@ const HANDLERS: CompleteHandlerTable = {
   ...elementHandlers,
   ...meaningHandlers,
   ...detailHandlers,
+  ...sourceHandlers,
 };
 
 function runHandler<T extends Command['type']>(

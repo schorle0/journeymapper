@@ -4,7 +4,14 @@ import type { SnapshotDiff } from './diff.js';
 import { describeEntity } from './errors.js';
 import { LOCAL_USER } from './ids.js';
 import { lint } from './lint.js';
-import { cellElements, describeIn, findById } from './snapshot.js';
+import {
+  cellElements,
+  deepEqual,
+  describeIn,
+  describeSource,
+  findById,
+  findSource,
+} from './snapshot.js';
 import type {
   Command,
   CommandError,
@@ -15,6 +22,7 @@ import type {
   Id,
   ImpactSummary,
   JourneySnapshot,
+  Source,
 } from './types.js';
 
 // The rule-based what-if (contract section 9, decisions B10 and B12): replay a proposal's
@@ -120,7 +128,8 @@ function replay(
 // --- Conflicts: missing targets ----------------------------------------------------------------
 
 /** The kinds of entity a command can point at (the ones that can be missing). */
-type TargetKind = 'stage' | 'lane' | 'element' | 'link' | 'outcome' | 'detailPage' | 'hardLimit';
+type TargetKind =
+  'stage' | 'lane' | 'element' | 'link' | 'outcome' | 'detailPage' | 'hardLimit' | 'source';
 interface Target {
   kind: TargetKind;
   id: Id;
@@ -184,6 +193,11 @@ function targetsOf(command: Command): Target[] {
     case 'updateDetailPage':
     case 'removeDetailPage':
       return [{ kind: 'detailPage', id: command.pageId }];
+    case 'addSource':
+      return [elementTarget(command.elementId)];
+    case 'updateSource':
+    case 'removeSource':
+      return [{ kind: 'source', id: command.sourceId }];
   }
 }
 
@@ -203,6 +217,8 @@ function exists(snapshot: JourneySnapshot, target: Target): boolean {
       return snapshot.detailPages[target.id] !== undefined;
     case 'hardLimit':
       return snapshot.purpose?.hardLimits.some((limit) => limit.id === target.id) === true;
+    case 'source':
+      return findSource(snapshot, target.id) !== undefined;
   }
 }
 
@@ -357,6 +373,9 @@ const COMMAND_PHRASES: Record<Command['type'], string> = {
   removeDetailPage: 'remove a detail page',
   attachChildJourney: 'attach a child journey',
   detachChildJourney: 'detach a child journey',
+  addSource: 'add a source',
+  updateSource: 'change a source',
+  removeSource: 'remove a source',
 };
 
 function phrase(command: Command): string {
@@ -374,6 +393,14 @@ function endSentence(text: string): string {
  * draft, so the base (the version the command was written against) is asked next.
  */
 function nameOf(target: Target, draft: JourneySnapshot, base: JourneySnapshot | undefined): string {
+  if (target.kind === 'source') {
+    // A source isn't one of the entities `findById` knows (D38): it lives inside its element.
+    const holder = base === undefined || findSource(draft, target.id) !== undefined ? draft : base;
+    const found = findSource(holder, target.id);
+    return found === undefined
+      ? `the source ${target.id}`
+      : `${describeSource(found.source)} on ${describeIn(holder, 'element', found.element.id)}`;
+  }
   const holder =
     base !== undefined && findById(draft, target.id)?.kind !== target.kind ? base : draft;
   if (target.kind === 'link') {
@@ -524,4 +551,67 @@ function sortedUnique(values: Iterable<string>): string[] {
     }
     return a > b ? 1 : 0;
   });
+}
+
+// --- Sources on the steps a change touches (D38) -----------------------------------------------
+
+/** What a change does to the sources of one step in both snapshots (CONTEXT-CONTRACT 2.3). */
+export interface SourceChanges {
+  elementId: Id;
+  added: number;
+  removed: number;
+  /** Sources in both whose label, link, system or freshness differ: a checked source counts. */
+  changed: number;
+  /** The fewest sources in both that must move for the rest to stand in their new order. */
+  moved: number;
+  /** `Sources on "Assess": 1 added, 1 removed, 2 changed`, naming the step as it is after. */
+  line: string;
+}
+
+/**
+ * For each element whose sources the diff finds changed, what happened to them, with the line
+ * that names it; the parts that are 0 are left out. In the diff's order, by element id. An element
+ * that is added or removed brings or takes its sources with it, so it gets no line of its own.
+ */
+export function sourceChanges(diff: SnapshotDiff): SourceChanges[] {
+  return diff.elements.changed.flatMap(({ id, before, after, fields }): SourceChanges[] => {
+    if (!fields.some(({ field }) => field === 'sources')) {
+      return [];
+    }
+    const old = new Map((before.sources ?? []).map((source) => [source.id, source]));
+    const next = after.sources ?? [];
+    const nextIds = new Set(next.map((source) => source.id));
+    const kept = next.filter((source) => old.has(source.id));
+    const counts = {
+      added: next.length - kept.length,
+      removed: [...old.keys()].filter((sourceId) => !nextIds.has(sourceId)).length,
+      changed: kept.filter((source) => !deepEqual(source, old.get(source.id))).length,
+      moved: kept.length - longestInOrder(kept, before.sources ?? []),
+    };
+    const parts = (['added', 'removed', 'changed', 'moved'] as const)
+      .filter((part) => counts[part] > 0)
+      .map((part) => `${counts[part]} ${part}`);
+    if (parts.length === 0) {
+      return [];
+    }
+    const step = after.title.replace(/\s+/gu, ' ').trim();
+    return [{ elementId: id, ...counts, line: `Sources on "${step}": ${parts.join(', ')}` }];
+  });
+}
+
+/** How many of `kept` (in their new order) can stay put: the longest run in their old order. */
+function longestInOrder(kept: readonly Source[], old: readonly Source[]): number {
+  const oldIndex = new Map(old.map((source, index) => [source.id, index]));
+  const ranks = kept.map((source) => oldIndex.get(source.id) ?? 0);
+  const longest: number[] = [];
+  ranks.forEach((rank, at) => {
+    let best = 1;
+    for (let earlier = 0; earlier < at; earlier += 1) {
+      if ((ranks[earlier] ?? 0) < rank) {
+        best = Math.max(best, (longest[earlier] ?? 0) + 1);
+      }
+    }
+    longest.push(best);
+  });
+  return Math.max(0, ...longest);
 }

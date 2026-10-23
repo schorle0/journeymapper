@@ -18,6 +18,7 @@ import {
   NonNegativeIntSchema,
   OutcomeSchema,
   PositiveIntSchema,
+  SourceSchema,
   StageSchema,
 } from './entities.js';
 
@@ -76,10 +77,17 @@ export const RemoveLaneCommandSchema = z.strictObject({
 
 // --- Elements (3.2) ----------------------------------------------------------------------------
 
+/** Why a new element's empty `sources` is refused (D38): the canonical form leaves it out. */
+export const NO_EMPTY_SOURCES =
+  'must hold at least one source; leave sources out when there are none';
+
 export const AddElementCommandSchema = z.strictObject({
   type: z.literal('addElement'),
   // Detail pages are added with `addDetailPage`, so a new element never carries `detailIds`.
-  element: ElementSchema.omit({ detailIds: true }),
+  // D38: it may carry its sources, but never an empty list.
+  element: ElementSchema.omit({ detailIds: true }).extend({
+    sources: z.array(SourceSchema).min(1, NO_EMPTY_SOURCES).optional(),
+  }),
 });
 
 export const UpdateElementCommandSchema = z.strictObject({
@@ -220,6 +228,34 @@ export const RemoveDetailPageCommandSchema = z.strictObject({
   pageId: IdSchema,
 });
 
+// D38 (CONTEXT-CONTRACT 2.2): sources on steps. Marking a source checked is `updateSource` with
+// a new `freshness`.
+
+export const AddSourceCommandSchema = z.strictObject({
+  type: z.literal('addSource'),
+  elementId: IdSchema,
+  source: SourceSchema,
+  index: NonNegativeIntSchema.optional(),
+});
+
+export const UpdateSourceCommandSchema = z.strictObject({
+  type: z.literal('updateSource'),
+  sourceId: IdSchema,
+  patch: z
+    .strictObject({
+      label: SourceSchema.shape.label.optional(),
+      url: SourceSchema.shape.url.unwrap().nullable().optional(), // null removes it
+      system: SourceSchema.shape.system.unwrap().nullable().optional(), // null removes it
+      freshness: SourceSchema.shape.freshness.optional(),
+    })
+    .refine(hasDefinedValue, AT_LEAST_ONE_FIELD),
+});
+
+export const RemoveSourceCommandSchema = z.strictObject({
+  type: z.literal('removeSource'),
+  sourceId: IdSchema,
+});
+
 export const AttachChildJourneyCommandSchema = z.strictObject({
   type: z.literal('attachChildJourney'),
   elementId: IdSchema,
@@ -297,7 +333,10 @@ export const ReleaseVersionCommandSchema = z.strictObject({
 
 // --- The unions --------------------------------------------------------------------------------
 
-/** The blueprint commands (3.1 to 3.4): what `apply` takes and what snapshots, branches and proposals carry. */
+/**
+ * The blueprint commands (3.1 to 3.4, and the source commands of D38): what `apply` takes and what
+ * snapshots, branches and proposals carry.
+ */
 export const CommandSchema = z.discriminatedUnion('type', [
   AddStageCommandSchema,
   RenameStageCommandSchema,
@@ -327,6 +366,9 @@ export const CommandSchema = z.discriminatedUnion('type', [
   AddDetailPageCommandSchema,
   UpdateDetailPageCommandSchema,
   RemoveDetailPageCommandSchema,
+  AddSourceCommandSchema,
+  UpdateSourceCommandSchema,
+  RemoveSourceCommandSchema,
   AttachChildJourneyCommandSchema,
   DetachChildJourneyCommandSchema,
 ]);
@@ -392,6 +434,9 @@ export const BLUEPRINT_COMMAND_TYPES = [
   'addDetailPage',
   'updateDetailPage',
   'removeDetailPage',
+  'addSource',
+  'updateSource',
+  'removeSource',
   'attachChildJourney',
   'detachChildJourney',
 ] as const satisfies readonly Command['type'][];

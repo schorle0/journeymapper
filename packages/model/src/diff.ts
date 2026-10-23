@@ -84,7 +84,11 @@ export interface SnapshotDiff {
 
 /** Stages, lanes and hard limits: `order` belongs to moves. Hard limits have none; harmless. */
 const ORDER_FIELDS: ReadonlySet<string> = new Set(['order']);
-/** Elements: the cell and slot belong to moves. `detailIds` and `childJourneyId` are compared. */
+/**
+ * Elements: the cell and slot belong to moves. `detailIds`, `childJourneyId` and `sources` (D38)
+ * are compared, sources deeply and in order, so any change to them, a new order included, makes
+ * the element changed.
+ */
 const ELEMENT_POSITION_FIELDS: ReadonlySet<string> = new Set(['stageId', 'laneId', 'slot']);
 /** The journey: stage and lane order are covered by the stage and lane moves. */
 const JOURNEY_ORDER_FIELDS: ReadonlySet<string> = new Set(['stageIds', 'laneIds']);

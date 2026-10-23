@@ -50,7 +50,8 @@ function atMost(value: number, max: number): number {
  * `addStage.stage.order` and `addLane.lane.order` to at most the count; `addElement.element.slot`
  * to at most the cell's count; `moveElement.slot` to at most the target cell's count without the
  * element; `moveStage.toIndex` and `moveLane.toIndex` to at most count - 1; the optional `index`
- * of `attachMetric`, `addHardLimit` and `addDetailPage` to at most the list's length.
+ * of `attachMetric`, `addHardLimit`, `addDetailPage` and `addSource` (D38) to at most the list's
+ * length.
  *
  * Only a position that is too high changes, and nothing else does. A command whose positions are
  * in range comes back as the same object. A position that was left out stays out. When something
@@ -131,6 +132,14 @@ export function clampPositions(snapshot: JourneySnapshot, command: Command): Com
         return command;
       }
       const index = atMost(command.index, element.detailIds?.length ?? 0);
+      return index === command.index ? command : { ...command, index };
+    }
+    case 'addSource': {
+      const element = snapshot.elements[command.elementId];
+      if (element === undefined || command.index === undefined) {
+        return command;
+      }
+      const index = atMost(command.index, element.sources?.length ?? 0);
       return index === command.index ? command : { ...command, index };
     }
     default:
@@ -218,30 +227,32 @@ export function previewSuggestion(
 // --- Dependencies ------------------------------------------------------------------------------
 
 /**
- * The id the command creates, if any: the R2 fields of contract 3.2. A `setPurpose` creates the
- * purpose only when `createsPurpose` says there is none yet; otherwise its purpose id is a
- * reference to the one that exists.
+ * The ids the command creates: the R2 fields of contract 3.2, and the sources an `addSource` or
+ * an `addElement` brings (D38). A `setPurpose` creates the purpose only when `createsPurpose` says
+ * there is none yet; otherwise its purpose id is a reference to the one that exists.
  */
-function createdIdOf(command: Command, createsPurpose: boolean): Id | undefined {
+function createdIdsOf(command: Command, createsPurpose: boolean): Id[] {
   switch (command.type) {
     case 'addStage':
-      return command.stage.id;
+      return [command.stage.id];
     case 'addLane':
-      return command.lane.id;
+      return [command.lane.id];
     case 'addElement':
-      return command.element.id;
+      return [command.element.id, ...(command.element.sources ?? []).map((source) => source.id)];
     case 'linkElements':
-      return command.link.id;
+      return [command.link.id];
     case 'addOutcome':
-      return command.outcome.id;
+      return [command.outcome.id];
     case 'addDetailPage':
-      return command.page.id;
+      return [command.page.id];
     case 'addHardLimit':
-      return command.hardLimit.id;
+      return [command.hardLimit.id];
     case 'setPurpose':
-      return createsPurpose ? command.purpose.id : undefined;
+      return createsPurpose ? [command.purpose.id] : [];
+    case 'addSource':
+      return [command.source.id];
     default:
-      return undefined;
+      return [];
   }
 }
 
@@ -272,7 +283,7 @@ const NEEDS_PURPOSE: ReadonlySet<Command['type']> = new Set([
 /**
  * For each line, the earlier lines it needs, directly: ascending, no duplicates, never itself or
  * a later line (contract 3.5). Line `j` needs line `i` when `j`'s payload holds, anywhere, an id
- * that `i` creates, other than `j`'s own created id; and when `j` is `addHardLimit`,
+ * that `i` creates, other than `j`'s own created ids; and when `j` is `addHardLimit`,
  * `removeHardLimit` or `clearPurpose` and `i` is the line that creates the purpose because `base`
  * has none. A line that refers to an id `base` already has needs nothing for it.
  */
@@ -284,13 +295,13 @@ export function lineDependencies(base: JourneySnapshot, commands: readonly Comma
 
   const dependencies: number[][] = [];
   for (const [index, command] of commands.entries()) {
-    const created = createdIdOf(command, !purposeExists);
+    const created = createdIdsOf(command, !purposeExists);
     const needs = new Set<number>();
 
     const references = new Set<Id>();
     collectIds(command, references);
-    if (created !== undefined) {
-      references.delete(created);
+    for (const id of created) {
+      references.delete(id);
     }
     for (const id of references) {
       for (const creator of creators.get(id) ?? []) {
@@ -303,8 +314,8 @@ export function lineDependencies(base: JourneySnapshot, commands: readonly Comma
     dependencies.push([...needs].sort((a, b) => a - b));
 
     // This line's own creations only count for the lines after it.
-    if (created !== undefined) {
-      creators.set(created, [...(creators.get(created) ?? []), index]);
+    for (const id of created) {
+      creators.set(id, [...(creators.get(id) ?? []), index]);
     }
     if (command.type === 'setPurpose' && !purposeExists) {
       purposeExists = true;

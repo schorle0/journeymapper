@@ -22,6 +22,7 @@ import type {
   Lane,
 } from '../types.js';
 import type { HandlerTable } from './index.js';
+import { sourceIdsFailure } from './sources.js';
 
 // Element commands (contract section 3.2): add, update, move, remove, link and unlink.
 
@@ -34,7 +35,7 @@ export interface ElementRemoval {
   inverse: Command[];
 }
 
-/** A copy of the element without `detailIds`, the shape `addElement` takes. */
+/** A copy of the element without `detailIds`, the shape `addElement` takes. Sources stay (D38). */
 export function withoutDetailIds(element: Element): Omit<Element, 'detailIds'> {
   const copy = { ...element };
   delete copy.detailIds;
@@ -42,12 +43,12 @@ export function withoutDetailIds(element: Element): Omit<Element, 'detailIds'> {
 }
 
 /**
- * Removes elements with their links and detail pages, and closes the gaps in their cells. The
- * inverse follows the contract: `addElement` for each element by stage order, lane order, then
- * slot, with its old slot and no `detailIds`; then `addDetailPage` for each page, element by
- * element, at its old index; then `linkElements` for each removed link, sorted by id. Events
- * follow the same order. Used by `removeElement`, and by `removeStage` and `removeLane` when
- * they cascade.
+ * Removes elements with their links, detail pages and sources, and closes the gaps in their
+ * cells. The inverse follows the contract: `addElement` for each element by stage order, lane
+ * order, then slot, with its old slot, no `detailIds` and its sources as they were (D38); then
+ * `addDetailPage` for each page, element by element, at its old index; then `linkElements` for
+ * each removed link, sorted by id. Events follow the same order. Used by `removeElement`, and by
+ * `removeStage` and `removeLane` when they cascade.
  */
 export function removeElements(
   snapshot: JourneySnapshot,
@@ -152,7 +153,9 @@ function slotFailure(
 
 function addElement(snapshot: JourneySnapshot, cmd: CommandOf<'addElement'>): ApplyResult {
   const element: Element = canonical(cmd.element);
-  const duplicate = duplicateIdFailure(snapshot, 'element', element.id, element.title);
+  const duplicate =
+    duplicateIdFailure(snapshot, 'element', element.id, element.title) ??
+    sourceIdsFailure(snapshot, element, element.sources ?? []); // D38: as addSource checks them
   if (duplicate !== undefined) {
     return duplicate;
   }

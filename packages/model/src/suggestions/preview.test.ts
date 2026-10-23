@@ -12,12 +12,14 @@ import {
   fixtureHardLimits,
   fixtureId,
   fixtureOutcome,
+  fixtureSources,
   IDS,
   mustApply,
   mustApplyAll,
   RICH_IDS,
   richJourneySnapshot,
   smallJourneySnapshot,
+  sourcedJourneySnapshot,
 } from '../testing/index.js';
 import type { Actor, Command, Id, JourneySnapshot } from '../types.js';
 import {
@@ -55,6 +57,15 @@ function addStage(order: number, id: Id = N(1), name = 'Review'): Command {
 
 function addLane(order: number, id: Id = N(2), name = 'Support team'): Command {
   return deepFreeze<Command>({ type: 'addLane', lane: { id, kind: 'support', name, order } });
+}
+
+function addSource(elementId: Id, index?: number): Command {
+  return deepFreeze<Command>({
+    type: 'addSource',
+    elementId,
+    source: { id: N(70), label: 'Ward policy', freshness: fixedFreshness },
+    ...(index === undefined ? {} : { index }),
+  });
 }
 
 function moveStage(stageId: Id, toIndex: number): Command {
@@ -462,6 +473,7 @@ describe('clampPositions', () => {
       [R, attachMetric(fixtureOutcome.id, N(30))],
       [R, addHardLimit()],
       [R, addDetailPage(E.assessFrailty)],
+      [sourcedJourneySnapshot, addSource(E.assessFrailty)],
     ] as const) {
       const clamped = clampPositions(snapshot, command);
       expect(clamped).toBe(command);
@@ -479,6 +491,26 @@ describe('clampPositions', () => {
       cascade: true,
     }).snapshot;
     expect(clampPositions(withFewerStages, command)).toStrictEqual(addStage(2));
+  });
+
+  it("holds addSource's index to the element's source count (D38)", () => {
+    const SRC = sourcedJourneySnapshot;
+    // "Ready to go home?" has two sources, "Leave the ward" one, "Book transport" none.
+    expect(clampPositions(SRC, addSource(E.assessFrailty, 2))).toStrictEqual(
+      addSource(E.assessFrailty, 2),
+    );
+    const inRange = addSource(E.assessFrailty, 1);
+    expect(clampPositions(SRC, inRange)).toBe(inRange);
+    expect(clampPositions(SRC, addSource(E.assessFrailty, 7))).toStrictEqual(
+      addSource(E.assessFrailty, 2),
+    );
+    expect(clampPositions(SRC, addSource(E.leaveWard, 5))).toStrictEqual(addSource(E.leaveWard, 1));
+    expect(clampPositions(SRC, addSource(E.bookTransport, 3))).toStrictEqual(
+      addSource(E.bookTransport, 0),
+    );
+    // An element that isn't there: unchanged, for apply to reject.
+    const nowhere = addSource(N(99), 4);
+    expect(clampPositions(SRC, nowhere)).toBe(nowhere);
   });
 
   it('counts a cell with the elements it holds now', () => {
@@ -1075,6 +1107,41 @@ describe('lineDependencies', () => {
 
   it('never mutates its inputs', () => {
     expect(() => lineDependencies(R, REVIEW)).not.toThrow();
+  });
+
+  it('makes a line need the line that added the source it names (D38)', () => {
+    const source = (id: Id): Command =>
+      deepFreeze<Command>({
+        type: 'addSource',
+        elementId: E.leaveWard,
+        source: { id, label: 'Policy', freshness: fixedFreshness },
+      });
+    const carrying = deepFreeze<Command>({
+      type: 'addElement',
+      element: {
+        id: N(60),
+        stageId: goHome,
+        laneId: ward,
+        slot: 0,
+        type: 'action',
+        title: 'Call the family',
+        freshness: fixedFreshness,
+        sources: [{ id: N(61), label: 'Script', freshness: fixedFreshness }],
+      },
+    });
+    const deps = lineDependencies(S, [
+      source(N(62)), // 0
+      carrying, // 1: creates the element and its source
+      deepFreeze<Command>({ type: 'updateSource', sourceId: N(62), patch: { label: 'P2' } }), // 2
+      deepFreeze<Command>({ type: 'removeSource', sourceId: N(61) }), // 3
+      deepFreeze<Command>({
+        type: 'addSource',
+        elementId: N(60),
+        source: { id: N(63), label: 'Contacts', freshness: fixedFreshness },
+      }), // 4
+      deepFreeze<Command>({ type: 'removeSource', sourceId: fixtureSources.dischargePolicy.id }), // 5
+    ]);
+    expect(deps).toStrictEqual([[], [], [0], [1], [1], []]);
   });
 });
 

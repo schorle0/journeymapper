@@ -20,6 +20,7 @@ import type {
   Link,
   Outcome,
   Purpose,
+  Source,
   Stage,
 } from './types.js';
 
@@ -107,6 +108,7 @@ const EDIT_KINDS = [
   'reorderPages',
   'editPurpose',
   'editHardLimit',
+  'editSources',
 ] as const;
 const MOVE_KINDS = [
   'moveStage',
@@ -403,6 +405,14 @@ function applyOp(work: Work, op: Op): void {
         ...(op.c % 3 === 0 ? { ownerRole: word(op.c) } : {}),
         ...(op.d % 4 === 0 ? { agent: agentFor(op) } : {}),
       };
+      // D38: one element in three comes with two sources, so edits can reorder them.
+      if (op.c % 3 === 1) {
+        element.sources = [`${op.word} policy`, `${op.word} guide`].map((label, n) => ({
+          id: newId(work),
+          label,
+          freshness: freshnessFor(op.d + n),
+        }));
+      }
       work.elements.set(element.id, element);
       insertAt(cellFor(work, stage.id, lane.id).elementIds, op.c, element.id);
       return;
@@ -418,6 +428,13 @@ function applyOp(work: Work, op: Op): void {
       const element = work.elements.get(pick(elementIds, op.a) ?? '');
       if (element !== undefined) {
         work.elements.set(element.id, editElement(element, op));
+      }
+      return;
+    }
+    case 'editSources': {
+      const element = work.elements.get(pick(elementIds, op.a) ?? '');
+      if (element !== undefined) {
+        work.elements.set(element.id, editSources(work, element, op));
       }
       return;
     }
@@ -669,6 +686,48 @@ function editElement(element: Element, op: Op): Element {
         : omit(element, 'childJourneyId');
     default:
       return { ...element, freshness: { ...element.freshness, verifiedAt: TIMES[0] ?? '' } };
+  }
+}
+
+/**
+ * D38: one change to an element's sources: one added at a position, one removed (and the list
+ * with it when it empties), the order reversed, or one source's label, link, system or freshness
+ * changed. New sources get new ids, so source ids stay unique across the snapshot.
+ */
+function editSources(work: Work, element: Element, op: Op): Element {
+  const sources = [...(element.sources ?? [])];
+  const at = op.c % Math.max(sources.length, 1);
+  const target = sources[at];
+  const withSources = (next: Source[]): Element =>
+    next.length === 0 ? omit(element, 'sources') : { ...element, sources: next };
+  const replaced = (next: Source): Source[] =>
+    sources.map((source, index) => (index === at ? next : source));
+  if (target === undefined || op.d % 4 === 0) {
+    insertAt(sources, op.c, {
+      id: newId(work),
+      label: `${op.word} policy`,
+      ...(op.flag ? { url: `https://example.org/${String(op.c)}` } : {}),
+      ...(op.c % 2 === 0 ? { system: word(op.d) } : {}),
+      freshness: freshnessFor(op.d),
+    });
+    return withSources(sources);
+  }
+  switch (op.d % 4) {
+    case 1:
+      return withSources(sources.filter((_, index) => index !== at));
+    case 2:
+      // A new order: the last source first, so even two sources swap.
+      return withSources([...sources.slice(-1), ...sources.slice(0, -1)]);
+    default:
+      return withSources(
+        replaced(
+          op.b % 3 === 0
+            ? { ...target, label: `${op.word} guide` }
+            : op.flag
+              ? { ...target, freshness: freshnessFor(op.c + 1) }
+              : omit({ ...target, system: target.system ?? 'Intranet' }, 'url'),
+        ),
+      );
   }
 }
 
@@ -1296,9 +1355,13 @@ describe('diffSnapshots properties', () => {
           }
         }
       }
+      // D38: sources compared inside their element.
+      if (diff.elements.changed.some(({ fields }) => fields.some((f) => f.field === 'sources'))) {
+        seen.add('element sources');
+      }
     }
 
-    // 25 lists, the journey and the three purpose keys.
-    expect(seen.size).toBe(29);
+    // 25 lists, the journey, the three purpose keys and the sources on elements.
+    expect(seen.size).toBe(30);
   });
 });
