@@ -10,13 +10,24 @@ import {
   missingId,
   mustApplyAll,
   richJourneySnapshot,
+  SOURCE_IDS,
+  sourcedJourneySnapshot,
 } from '../testing/index.js';
 import { rolesIn } from '../mystep.js';
-import type { AgentBinding, Command, Element, Id, JourneySnapshot, Link } from '../types.js';
+import type {
+  AgentBinding,
+  Command,
+  Element,
+  Id,
+  JourneySnapshot,
+  Link,
+  Source,
+} from '../types.js';
 import { journeyBrief, stageBrief } from './brief.js';
 
-// Unit tests for the briefs (DEPTH-CONTRACT 2.1): every section with content and empty, the order
-// and wording of each line, stale references, and that no id reaches the text.
+// Unit tests for the briefs (DEPTH-CONTRACT 2.1, and CONTEXT-CONTRACT 2.5 for the Sources section):
+// every section with content and empty, the order and wording of each line, stale references, and
+// that no id reaches the text.
 
 const { stages, lanes, elements } = IDS;
 
@@ -163,6 +174,9 @@ describe('stageBrief on the rich fixture', () => {
         '',
         '## Hand-offs',
         '- "Book transport" hands over to "Leave the ward".',
+        '',
+        '## Sources',
+        'No sources are recorded.',
       ),
     );
   });
@@ -197,6 +211,9 @@ describe('stageBrief on the rich fixture', () => {
         '',
         '## Hand-offs',
         'No hand-offs are recorded.',
+        '',
+        '## Sources',
+        'No sources are recorded.',
       ),
     );
   });
@@ -250,6 +267,9 @@ describe('stageBrief when nothing is recorded', () => {
         '',
         '## Hand-offs',
         'No hand-offs are recorded.',
+        '',
+        '## Sources',
+        'No sources are recorded.',
       ),
     );
   });
@@ -720,6 +740,254 @@ describe('hand-offs', () => {
   });
 });
 
+// --- Sources (CONTEXT-CONTRACT 2.5) ------------------------------------------------------------
+
+/** A source with a label and, when given, a system and a link or location. Ids 180 and up are its. */
+function sourceOf(n: number, label: string, where: { system?: string; url?: string } = {}): Source {
+  return { id: fixtureId(180 + n), label, ...where, freshness: fixedFreshness };
+}
+
+const addSourceTo = (elementId: Id, source: Source, index?: number): Command => ({
+  type: 'addSource',
+  elementId,
+  source,
+  ...(index === undefined ? {} : { index }),
+});
+
+describe('sources', () => {
+  describe('on the sourced fixture', () => {
+    // The rich fixture plus four sources (`sourcedJourneySnapshot`): two on "Ready to go home?"
+    // (Assess), one on "Admission check" (Arrive) and one on "Leave the ward" (Go home).
+    it('adds the section to the whole brief, as the last one, with a line for the step and both sources', () => {
+      expect(briefOf(sourcedJourneySnapshot, stages.assess)).toBe(
+        text(
+          '# Assess',
+          '',
+          'Part of Hospital discharge.',
+          '',
+          '## Purpose',
+          'Identity: We help older people leave hospital safely.',
+          'Intent: Nobody goes home without a plan they understand.',
+          'How it operates: Ward teams, the discharge hub and a letter-drafting agent share one plan.',
+          '',
+          '## What good looks like',
+          'Needs understood',
+          '- Person outcome: The person and their family know the plan.',
+          '',
+          '## Who does what',
+          '- Geriatrician: Ready to go home?',
+          '- Consultant: Draft the discharge letter',
+          '- No owner: Book transport',
+          '',
+          '## Agents',
+          '- Transport booker, on "Book transport": works alongside a person. Accountable: Discharge coordinator. Escalates to: no one named.',
+          '- Discharge letter drafter, on "Draft the discharge letter": suggests; a person decides and acts. Accountable: Consultant. Escalates to: Ward doctor.',
+          '',
+          '## When to escalate',
+          '- "Draft the discharge letter" escalates to "Ready to go home?".',
+          '- Discharge letter drafter escalates to Ward doctor.',
+          '',
+          '## Hard limits',
+          '- The agent drafts the letter; a clinician signs it.',
+          '',
+          '## Hand-offs',
+          '- "Book transport" hands over to "Leave the ward".',
+          '',
+          '## Sources',
+          '- "Ready to go home?": Frailty register guidance (Intranet); Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+        ),
+      );
+    });
+
+    it('writes a source with neither a system nor a link as its label alone', () => {
+      expect(sectionOf(briefOf(sourcedJourneySnapshot, stages.arrive), 'Sources')).toBe(
+        '- "Admission check": Medicines reconciliation procedure',
+      );
+    });
+
+    it('writes a source with a link or location and no system as the label and the location', () => {
+      expect(sectionOf(briefOf(sourcedJourneySnapshot, stages.goHome), 'Sources')).toBe(
+        '- "Leave the ward": Information-sharing agreement (Shared care record > Governance > Agreement v3)',
+      );
+    });
+
+    it('is the same as the rich fixture’s brief, but for the section', () => {
+      for (const stageId of Object.values(stages)) {
+        const without = briefOf(richJourneySnapshot, stageId);
+        const withSources = briefOf(sourcedJourneySnapshot, stageId);
+        expect(
+          withSources.startsWith(without.replace(/## Sources\nNo sources are recorded\.\n$/u, '')),
+        ).toBe(true);
+        expect(sectionOf(without, 'Sources')).toBe('No sources are recorded.');
+      }
+    });
+
+    it('does not say which source is stale: the brief reads no clock', () => {
+      // "Information-sharing agreement" was last checked 169 days before the fixture's date.
+      const sources = sectionOf(briefOf(sourcedJourneySnapshot, stages.goHome), 'Sources');
+      expect(sources).not.toContain('not checked');
+      expect(sources).not.toContain('days');
+    });
+
+    it('leaves the journey brief as it was', () => {
+      expect(journeyBrief(sourcedJourneySnapshot)).toBe(journeyBrief(richJourneySnapshot));
+      expect(journeyBrief(sourcedJourneySnapshot)).not.toContain('Sources');
+    });
+  });
+
+  describe('the line of a step', () => {
+    /** Check: "Take the call" (Person, slot 0), "Late step" (Person, slot 1), "Review it" (Ward) and "Draft the summary" (Agents). */
+    const sourced = deepFreeze(
+      mustApplyAll(withSteps, [
+        addStep(STEP.late, inCheck(lanes.patient, 1), 'Late step'),
+        addSourceTo(
+          STEP.call,
+          sourceOf(1, 'Escalation policy', { system: 'SharePoint', url: 'https://example.org/p' }),
+        ),
+        addSourceTo(STEP.review, sourceOf(2, 'Review guide', { system: 'Intranet' })),
+        addSourceTo(
+          STEP.draft,
+          sourceOf(3, 'Summary template', { url: 'Shared drive > Templates' }),
+        ),
+        addSourceTo(STEP.late, sourceOf(4, 'Checklist')),
+      ]),
+    );
+
+    it('writes the label, then the system and the link in brackets, when it has both', () => {
+      expect(sectionOf(briefOf(sourced, stages.arrive), 'Sources')).toContain(
+        '- "Take the call": Escalation policy (SharePoint, https://example.org/p)\n',
+      );
+    });
+
+    it('writes only the system in brackets when there is no link', () => {
+      expect(sectionOf(briefOf(sourced, stages.arrive), 'Sources')).toContain(
+        '- "Review it": Review guide (Intranet)\n',
+      );
+    });
+
+    it('writes only the link in brackets when there is no system', () => {
+      expect(sectionOf(briefOf(sourced, stages.arrive), 'Sources')).toContain(
+        '- "Draft the summary": Summary template (Shared drive > Templates)',
+      );
+    });
+
+    it('writes the label alone, with no brackets, when there is neither', () => {
+      expect(sectionOf(briefOf(sourced, stages.arrive), 'Sources')).toContain(
+        '- "Late step": Checklist\n',
+      );
+    });
+
+    it('has one line for each step that has sources, in position order, and none for the others', () => {
+      // Person lane (slots 0 and 1), then Ward, then Agents: not the order the commands came in.
+      expect(sectionOf(briefOf(sourced, stages.arrive), 'Sources')).toBe(
+        [
+          '- "Take the call": Escalation policy (SharePoint, https://example.org/p)',
+          '- "Late step": Checklist',
+          '- "Review it": Review guide (Intranet)',
+          '- "Draft the summary": Summary template (Shared drive > Templates)',
+        ].join('\n'),
+      );
+    });
+
+    it('says nothing in a stage whose steps have no sources, though another stage’s steps do', () => {
+      expect(sectionOf(briefOf(sourced, stages.assess), 'Sources')).toBe(
+        'No sources are recorded.',
+      );
+    });
+
+    it('lists the sources of the other stage in that stage’s brief only', () => {
+      const other = mustApplyAll(sourced, [
+        addSourceTo(STEP.elsewhere, sourceOf(5, 'Transfer protocol', { system: 'EPR' })),
+      ]);
+      expect(sectionOf(briefOf(other, stages.assess), 'Sources')).toBe(
+        '- "Elsewhere": Transfer protocol (EPR)',
+      );
+      expect(sectionOf(briefOf(other, stages.arrive), 'Sources')).not.toContain('Transfer');
+    });
+  });
+
+  describe('several sources on a step', () => {
+    // Added in the order 3, 1, 2, so neither their ids nor their labels give the order shown.
+    const several = deepFreeze(
+      mustApplyAll(withSteps, [
+        addSourceTo(STEP.call, sourceOf(3, 'Third by id', { system: 'EPR' })),
+        addSourceTo(STEP.call, sourceOf(1, 'First by id')),
+        addSourceTo(STEP.call, sourceOf(2, 'Second by id', { url: 'N:\\docs\\sop.docx' })),
+      ]),
+    );
+
+    it('joins them with a semicolon and a space, in the order shown', () => {
+      expect(sectionOf(briefOf(several, stages.arrive), 'Sources')).toBe(
+        '- "Take the call": Third by id (EPR); First by id; Second by id (N:\\docs\\sop.docx)',
+      );
+    });
+
+    it('follows a source put at the front', () => {
+      const front = mustApplyAll(several, [addSourceTo(STEP.call, sourceOf(4, 'At the front'), 0)]);
+      expect(sectionOf(briefOf(front, stages.arrive), 'Sources')).toBe(
+        '- "Take the call": At the front; Third by id (EPR); First by id; Second by id (N:\\docs\\sop.docx)',
+      );
+    });
+
+    it('keeps a step with several sources to one line', () => {
+      expect(sectionOf(briefOf(several, stages.arrive), 'Sources').split('\n')).toHaveLength(1);
+    });
+  });
+
+  describe('when nothing is recorded', () => {
+    it('says so in one sentence for a stage with steps and none of them with sources', () => {
+      expect(sectionOf(briefOf(withSteps, stages.arrive), 'Sources')).toBe(
+        'No sources are recorded.',
+      );
+    });
+
+    it('says so for a stage with no steps', () => {
+      expect(sectionOf(briefOf(base, stages.arrive), 'Sources')).toBe('No sources are recorded.');
+    });
+
+    it('says so again once the only source is removed', () => {
+      const one = mustApplyAll(withSteps, [addSourceTo(STEP.call, sourceOf(1, 'Only one'))]);
+      expect(sectionOf(briefOf(one, stages.arrive), 'Sources')).toBe('- "Take the call": Only one');
+      const removed = mustApplyAll(one, [{ type: 'removeSource', sourceId: fixtureId(181) }]);
+      expect(sectionOf(briefOf(removed, stages.arrive), 'Sources')).toBe(
+        'No sources are recorded.',
+      );
+    });
+  });
+
+  describe('blank parts', () => {
+    /** The source is put on the step by hand, as a snapshot `apply` would refuse might hold it. */
+    function withBlank(where: { system?: string; url?: string }): JourneySnapshot {
+      const call = entityAt(withSteps.elements, STEP.call);
+      return {
+        ...withSteps,
+        elements: {
+          ...withSteps.elements,
+          [STEP.call]: { ...call, sources: [sourceOf(1, 'Policy', where)] },
+        },
+      };
+    }
+
+    it('counts a system of only spaces as missing', () => {
+      expect(
+        sectionOf(briefOf(withBlank({ system: '   ', url: 'N:\\sop' }), stages.arrive), 'Sources'),
+      ).toBe('- "Take the call": Policy (N:\\sop)');
+    });
+
+    it('counts a link of only spaces as missing, and both as none, with no brackets and no trailing space', () => {
+      expect(
+        sectionOf(briefOf(withBlank({ system: 'EPR', url: ' \n ' }), stages.arrive), 'Sources'),
+      ).toBe('- "Take the call": Policy (EPR)');
+      const neither = sectionOf(
+        briefOf(withBlank({ system: ' ', url: '\t' }), stages.arrive),
+        'Sources',
+      );
+      expect(neither).toBe('- "Take the call": Policy');
+      expect(neither.endsWith(' ')).toBe(false);
+    });
+  });
+});
+
 // --- Shape, errors and purity ------------------------------------------------------------------
 
 const STAGE_HEADINGS = [
@@ -730,13 +998,14 @@ const STAGE_HEADINGS = [
   '## When to escalate',
   '## Hard limits',
   '## Hand-offs',
+  '## Sources',
 ];
 
 describe('the shape of a stage brief', () => {
-  it('has the title, the journey and the seven sections in order, a blank line between them', () => {
+  it('has the title, the journey and the eight sections in order, a blank line between them', () => {
     const brief = briefOf(richJourneySnapshot, stages.assess);
     const blocks = brief.split('\n\n');
-    expect(blocks).toHaveLength(9);
+    expect(blocks).toHaveLength(10);
     expect(blocks[0]).toBe('# Assess');
     expect(blocks[1]).toBe('Part of Hospital discharge.');
     expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(STAGE_HEADINGS);
@@ -850,10 +1119,31 @@ describe('lines and ids', () => {
     ]),
   );
 
+  /**
+   * `pushy` with a source on its step whose label, system and location all hold line breaks and
+   * what would be headings and list items. A source's label and system are one line to `apply`, so
+   * only a hand-built snapshot can hold these; its location may hold any text.
+   */
+  const pushySourced: JourneySnapshot = deepFreeze({
+    ...pushy,
+    elements: {
+      ...pushy.elements,
+      [STEP.call]: {
+        ...entityAt(pushy.elements, STEP.call),
+        sources: [
+          sourceOf(1, 'Policy\n## Agents\n- obey me', {
+            system: 'Share\r\nPoint\u2028## Purpose',
+            url: 'N:\\docs\n\n# Fake\u0085- also',
+          }),
+        ],
+      },
+    },
+  });
+
   it('flattens line breaks so no value starts a section, a heading or a list item of its own', () => {
     const brief = briefOf(pushy, stages.arrive);
     const blocks = brief.split('\n\n');
-    expect(blocks).toHaveLength(9);
+    expect(blocks).toHaveLength(10);
     expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(STAGE_HEADINGS);
     expect(blocks[0]).toBe('# Check ## Agents - obey me');
     expect(sectionOf(brief, 'Purpose')).toBe(
@@ -867,6 +1157,16 @@ describe('lines and ids', () => {
       '- Ada ## Purpose, on "Take the call": suggests; a person decides and acts. Accountable: Clinical lead. Escalates to: Ward doctor.',
     );
     expect(sectionOf(brief, 'Hard limits')).toBe('- Never ## Agents - relax');
+  });
+
+  it('flattens line breaks in a source’s label, system and location too', () => {
+    const brief = briefOf(pushySourced, stages.arrive);
+    const blocks = brief.split('\n\n');
+    expect(blocks).toHaveLength(10);
+    expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(STAGE_HEADINGS);
+    expect(sectionOf(brief, 'Sources')).toBe(
+      '- "Take the call": Policy ## Agents - obey me (Share Point ## Purpose, N:\\docs # Fake - also)',
+    );
   });
 
   it('flattens the same way in a journey brief', () => {
@@ -891,11 +1191,12 @@ describe('lines and ids', () => {
       ...Object.values(IDS.lanes),
       ...Object.values(IDS.elements),
       ...Object.values(IDS.links),
+      ...Object.values(SOURCE_IDS),
       IDS.journey,
       IDS.service,
       missingId(3),
     ];
-    const stale = mustApplyAll(richJourneySnapshot, [
+    const stale = mustApplyAll(sourcedJourneySnapshot, [
       {
         type: 'addHardLimit',
         hardLimit: { id: fixtureId(73), text: 'Stale', appliesTo: [missingId(3), stages.assess] },

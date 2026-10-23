@@ -1,4 +1,5 @@
-import type { AgentBinding, DetailPage, JourneySnapshot } from '@journeymapper/model';
+import type { AgentBinding, DetailPage, JourneySnapshot, Source } from '@journeymapper/model';
+import { fixedFreshness, fixtureId, fixtureSources } from '@journeymapper/model/testing';
 import { describe, expect, it } from 'vitest';
 
 import { deliveryManual, manualRoles } from './manual.js';
@@ -87,6 +88,7 @@ describe('deliveryManual: the file', () => {
         '',
         '- Escalation: none recorded',
         '- Hard limits: none',
+        '- Sources: none recorded',
         '',
       ].join('\n'),
     );
@@ -224,6 +226,7 @@ describe('deliveryManual: a whole manual', () => {
         '',
         '- Escalation: none recorded',
         '- Hard limits: Stage zero rule',
+        '- Sources: none recorded',
         '',
         '### Admission check',
         'Action. You own this step. "Bring the medicines" hands over to you here. ' +
@@ -233,6 +236,7 @@ describe('deliveryManual: a whole manual', () => {
         '',
         '- Escalation: "Call the ward doctor"',
         '- Hard limits: Never leave anyone alone; Stage zero rule',
+        '- Sources: none recorded',
         '',
         '#### How to check (Technical)',
         'Use the checklist.',
@@ -248,6 +252,7 @@ describe('deliveryManual: a whole manual', () => {
         '',
         '- Escalation: "Admission check"; ward nurse',
         '- Hard limits: Letters are signed; Stage zero rule',
+        '- Sources: none recorded',
         '',
         '## Assess',
         'What good looks like: not recorded.',
@@ -257,12 +262,14 @@ describe('deliveryManual: a whole manual', () => {
         '',
         '- Escalation: none recorded',
         '- Hard limits: Every discharge needs a named carer',
+        '- Sources: none recorded',
         '',
         '### Call the ward doctor',
         'Action.',
         '',
         '- Escalation: none recorded',
         '- Hard limits: Every discharge needs a named carer',
+        '- Sources: none recorded',
         '',
       ].join('\n'),
     );
@@ -285,6 +292,7 @@ describe('deliveryManual: a whole manual', () => {
         '',
         '- Escalation: "Call the ward doctor"',
         '- Hard limits: Never leave anyone alone; Stage zero rule',
+        '- Sources: none recorded',
         '',
         '#### How to check (Technical)',
         'Use the checklist.',
@@ -890,6 +898,254 @@ describe('deliveryManual: the hard limits line', () => {
   });
 });
 
+// --- Sources (CONTEXT-CONTRACT 2.5) ------------------------------------------------------------
+
+/** A source with a label and, when given, a system and a link or location. Ids 180 and up are its. */
+function sourceOf(n: number, label: string, where: { system?: string; url?: string } = {}): Source {
+  return { id: fixtureId(180 + n), label, ...where, freshness: fixedFreshness };
+}
+
+describe('deliveryManual: the sources line', () => {
+  /** The `- Sources:` line under a step, or an empty string when it has none. */
+  function sourcesLine(text: string, title: string): string {
+    const lines = text.split('\n');
+    const at = lines.indexOf(`### ${title}`);
+    expect(at, `a step block for "${title}"`).toBeGreaterThanOrEqual(0);
+    return lines.slice(at).find((line) => line.startsWith('- Sources: ')) ?? '';
+  }
+
+  const snapshot = oneStage([
+    {
+      n: 1,
+      stage: 0,
+      lane: 0,
+      title: 'Both',
+      owner: ROLE,
+      sources: [sourceOf(1, 'Policy', { system: 'SharePoint', url: 'https://example.org/p' })],
+    },
+    {
+      n: 2,
+      stage: 0,
+      lane: 0,
+      title: 'System only',
+      owner: ROLE,
+      sources: [sourceOf(2, 'Guide', { system: 'Intranet' })],
+    },
+    {
+      n: 3,
+      stage: 0,
+      lane: 0,
+      title: 'Location only',
+      owner: ROLE,
+      sources: [sourceOf(3, 'Procedure', { url: 'Shared drive > SOPs' })],
+    },
+    {
+      n: 4,
+      stage: 0,
+      lane: 0,
+      title: 'Neither',
+      owner: ROLE,
+      sources: [sourceOf(4, 'Checklist')],
+    },
+    { n: 5, stage: 0, lane: 0, title: 'None', owner: ROLE },
+  ]);
+  const text = manualOf(snapshot);
+
+  it('writes the label, then the system and the link in brackets, when it has both', () => {
+    expect(sourcesLine(text, 'Both')).toBe('- Sources: Policy (SharePoint, https://example.org/p)');
+  });
+
+  it('writes only the system in brackets when there is no link', () => {
+    expect(sourcesLine(text, 'System only')).toBe('- Sources: Guide (Intranet)');
+  });
+
+  it('writes only the link in brackets when there is no system', () => {
+    expect(sourcesLine(text, 'Location only')).toBe('- Sources: Procedure (Shared drive > SOPs)');
+  });
+
+  it('writes the label alone, with no brackets, when there is neither', () => {
+    expect(sourcesLine(text, 'Neither')).toBe('- Sources: Checklist');
+  });
+
+  it('says "none recorded" for a step with no sources', () => {
+    expect(sourcesLine(text, 'None')).toBe('- Sources: none recorded');
+  });
+
+  it('puts the line after the hard limits, a step’s last line before any page', () => {
+    const withLimit = oneStage(
+      [
+        {
+          n: 1,
+          stage: 0,
+          title: 'Step',
+          owner: ROLE,
+          sources: [sourceOf(1, 'Policy', { system: 'EPR' })],
+        },
+      ],
+      {
+        limits: [{ text: 'Never alone', appliesTo: [stepId(1)] }],
+        pages: [{ n: 1, step: 1, title: 'Page', body: 'Body.', audience: [ROLE] }],
+      },
+    );
+    expect(manualOf(withLimit)).toContain(
+      '### Step\nAction. You own this step. There is detail here for you.\n\n' +
+        '- Escalation: none recorded\n- Hard limits: Never alone\n- Sources: Policy (EPR)\n\n' +
+        '#### Page (Note)\nBody.\n',
+    );
+  });
+
+  it('writes the whole file with real sources, ending in a single newline', () => {
+    const small = oneStage([
+      {
+        n: 1,
+        stage: 0,
+        title: 'Check',
+        owner: ROLE,
+        sources: [sourceOf(1, 'Policy', { system: 'SharePoint', url: 'https://example.org/p' })],
+      },
+    ]);
+    expect(manualOf(small)).toBe(
+      [
+        '# Delivery manual: Ward nurse',
+        '',
+        'Hospital discharge, version 2, released 21 Oct 2026. ' +
+          'Every step this role owns or touches, stage by stage.',
+        '',
+        '## Only stage',
+        'What good looks like: Done.',
+        '',
+        '### Check',
+        'Action. You own this step.',
+        '',
+        '- Escalation: none recorded',
+        '- Hard limits: none',
+        '- Sources: Policy (SharePoint, https://example.org/p)',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('joins several sources with a semicolon and a space, in the order shown', () => {
+    // Labels and ids both sort the other way round from the order shown.
+    const several = oneStage([
+      {
+        n: 1,
+        stage: 0,
+        title: 'Check',
+        owner: ROLE,
+        sources: [
+          sourceOf(3, 'Zebra guide', { system: 'EPR' }),
+          sourceOf(2, 'Middle note'),
+          sourceOf(1, 'Alpha policy', { url: 'N:\\docs\\alpha.docx' }),
+        ],
+      },
+    ]);
+    expect(sourcesLine(manualOf(several), 'Check')).toBe(
+      '- Sources: Zebra guide (EPR); Middle note; Alpha policy (N:\\docs\\alpha.docx)',
+    );
+  });
+
+  it('shows the sources of a step the role only touches, too', () => {
+    const touched = oneStage(
+      [
+        { n: 1, stage: 0, lane: 1, title: 'Mine', owner: ROLE },
+        {
+          n: 2,
+          stage: 0,
+          lane: 2,
+          title: 'Theirs',
+          owner: 'Someone else',
+          sources: [sourceOf(1, 'Their policy', { system: 'EPR' })],
+        },
+      ],
+      { links: [['handoff', 1, 2]] },
+    );
+    const manual = manualOf(touched);
+    expect(sourcesLine(manual, 'Theirs')).toBe('- Sources: Their policy (EPR)');
+    expect(sourcesLine(manual, 'Mine')).toBe('- Sources: none recorded');
+  });
+
+  it('leaves a source out of the manual of a role that does not touch its step', () => {
+    expect(manualOf(snapshot, 'Nobody in particular')).not.toContain('Policy');
+  });
+
+  it('counts a system or a link of only spaces as missing, which only a hand-built snapshot can hold', () => {
+    const step = journeyOf({
+      stages: [{ name: 'Only stage', intended: 'Done.' }],
+      steps: [{ n: 1, stage: 0, title: 'Check', owner: ROLE }],
+    });
+    const check = step.elements[stepId(1)];
+    if (check === undefined) throw new Error('Expected the step.');
+    const withSources = (sources: Source[]): JourneySnapshot => ({
+      ...step,
+      elements: { ...step.elements, [stepId(1)]: { ...check, sources } },
+    });
+    expect(
+      sourcesLine(
+        manualOf(withSources([sourceOf(1, 'A', { system: '  ', url: 'N:\\x' })])),
+        'Check',
+      ),
+    ).toBe('- Sources: A (N:\\x)');
+    expect(
+      sourcesLine(manualOf(withSources([sourceOf(1, 'A', { system: ' ', url: ' \n ' })])), 'Check'),
+    ).toBe('- Sources: A');
+  });
+
+  it('puts a label, a system and a location on one line, so none starts a section', () => {
+    const step = journeyOf({
+      stages: [{ name: 'Only stage', intended: 'Done.' }],
+      steps: [{ n: 1, stage: 0, title: 'Check', owner: ROLE }],
+    });
+    const check = step.elements[stepId(1)];
+    if (check === undefined) throw new Error('Expected the step.');
+    // `apply` keeps a label and a system to one line, so these come from a hand-built snapshot; a
+    // location may hold any text.
+    const hostile: JourneySnapshot = {
+      ...step,
+      elements: {
+        ...step.elements,
+        [stepId(1)]: {
+          ...check,
+          sources: [
+            sourceOf(1, 'Policy\n## Fake', {
+              system: 'Share\r\nPoint',
+              url: 'N:\\docs\n\n# Fake\u2028- also',
+            }),
+          ],
+        },
+      },
+    };
+    const manual = manualOf(hostile);
+    expect(sourcesLine(manual, 'Check')).toBe(
+      '- Sources: Policy ## Fake (Share Point, N:\\docs # Fake - also)',
+    );
+    expect(headings(manual)).toStrictEqual([
+      '# Delivery manual: Ward nurse',
+      '## Only stage',
+      '### Check',
+    ]);
+  });
+
+  it('shows no id and no stale warning: the manual reads no clock', () => {
+    const stale = oneStage([
+      {
+        n: 1,
+        stage: 0,
+        title: 'Check',
+        owner: ROLE,
+        // Last checked 169 days before the date the fixtures use.
+        sources: [fixtureSources.sharingAgreement],
+      },
+    ]);
+    const manual = manualOf(stale);
+    expect(sourcesLine(manual, 'Check')).toBe(
+      '- Sources: Information-sharing agreement (Shared care record > Governance > Agreement v3)',
+    );
+    expect(manual).not.toContain('not checked');
+    expect(manual).not.toContain(fixtureSources.sharingAgreement.id);
+  });
+});
+
 // --- Detail pages ------------------------------------------------------------------------------
 
 describe('deliveryManual: the detail pages', () => {
@@ -1052,7 +1308,7 @@ describe('deliveryManual: the detail pages', () => {
     );
     expect(manualOf(snapshot)).toContain(
       '### First\nAction. You own this step. There is detail here for you.\n\n' +
-        '- Escalation: none recorded\n- Hard limits: none\n\n' +
+        '- Escalation: none recorded\n- Hard limits: none\n- Sources: none recorded\n\n' +
         '#### Page (Note)\nBody.\n\n### Second\n',
     );
   });

@@ -69,11 +69,11 @@ Sources compare deeply inside their element: an element whose sources differ is 
 
 ### 2.4 In the context
 
-`get_blueprint_context` at depth 3 gives each element `sources: { id, label, url?, system?, freshness: ContextFreshness, stale: boolean }[]` (`[]` when none), `stale` when `days` > 90.
+`get_blueprint_context` at depth 3 gives each element `sources: { id, label, url?, system?, freshness: ContextFreshness, stale: boolean }[]` (`[]` when none), `stale` as `isStale` decides (more than 90 × 24 hours), so the context, lint and the app agree.
 
 ### 2.5 In the brief and the manual
 
-- **Stage brief:** an eighth section, `## Sources`, after `## Hand-offs`: one line per step that has sources, in the brief's step order: `- "<step>": <label> (<system>, <url>)`, sources joined with `; `, `(<system>)` or `(<url>)` alone when one is missing, nothing in brackets when both are; a stale source ends `, not checked for <n> days`. Empty: `No sources are recorded.` The journey brief doesn't change. `SKILL.md` follows the brief, so it gains the section too; the MCP guide's section list and its drift test follow.
+- **Stage brief:** an eighth section, `## Sources`, after `## Hand-offs`: one line per step that has sources, in the brief's step order: `- "<step>": <label> (<system>, <url>)`, sources joined with `; `, `(<system>)` or `(<url>)` alone when one is missing, nothing in brackets when both are; a stale source ends `, not checked for <n> days` when the brief has a clock: `stageBrief(snapshot, stageId, now?)` takes an optional `now`; `get_blueprint_context` passes its own, and `stageSkill` passes the version's `releasedAt`, so a SKILL.md says what was stale when it was released. Without `now`, no suffix. Empty: `No sources are recorded.` The journey brief doesn't change. `SKILL.md` follows the brief, so it gains the section too; the MCP guide's section list and its drift test follow.
 - **Delivery manual:** each step block gains `- Sources: <label> (<system>, <url>); …` after `- Hard limits:`, or `- Sources: none recorded`.
 
 ### 2.6 The seed

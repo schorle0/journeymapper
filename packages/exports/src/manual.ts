@@ -7,6 +7,7 @@ import type {
   JourneyRecords,
   JourneySnapshot,
   Link,
+  Source,
   Stage,
   Version,
 } from '@journeymapper/model';
@@ -18,8 +19,9 @@ import type { ExportFile } from './types.js';
 
 // The delivery manual of one role (DEPTH-CONTRACT 3.2): every step the role owns or touches, stage
 // by stage, with what good looks like in the stage, how the role relates to the step, where the
-// step escalates, the hard limits that apply and the detail pages addressed to the role. Every
-// release writes one per role, for the people and agents who deliver the service.
+// step escalates, the hard limits that apply, the sources the step relies on (CONTEXT-CONTRACT 2.5)
+// and the detail pages addressed to the role. Every release writes one per role, for the people
+// and agents who deliver the service.
 //
 // Roles are compared trimmed and ignoring case. Stored one-line texts (titles, names, roles,
 // descriptions, limits) go on one line, as the briefs do; a detail page's body keeps its own lines.
@@ -44,6 +46,7 @@ const KIND_WORDS: Record<DetailPage['kind'], string> = {
 const NOT_RECORDED = 'not recorded';
 const NO_ESCALATION = 'none recorded';
 const NO_LIMITS = 'none';
+const NO_SOURCES = 'none recorded';
 // The contract gives no sentence for a role no step names, so this says it the way the briefs do.
 const NO_STEPS = 'No steps are recorded for this role.';
 
@@ -213,13 +216,22 @@ function limitsText(snapshot: JourneySnapshot, step: Element): string {
   return texts.length === 0 ? NO_LIMITS : texts.join('; ');
 }
 
-/** A reference as `label (system or address)`, or the label alone. */
-function referenceText(ref: DetailPage['refs'][number]): string {
+/**
+ * A reference, or a source, as `label (system, address)`: each part in brackets only when it is
+ * there, and the label alone when neither is.
+ */
+function referenceText(ref: Pick<Source, 'label' | 'system' | 'url'>): string {
   const where = [ref.system, ref.url]
     .map((part) => oneLine(part ?? ''))
     .filter((part) => part !== '')
     .join(', ');
   return where === '' ? oneLine(ref.label) : `${oneLine(ref.label)} (${where})`;
+}
+
+/** The sources the step relies on, in the order shown, or that none are recorded. */
+function sourcesText(step: Element): string {
+  const sources = step.sources ?? [];
+  return sources.length === 0 ? NO_SOURCES : sources.map(referenceText).join('; ');
 }
 
 /** A detail page: its heading, its body as written, and its references when it has any. */
@@ -242,7 +254,8 @@ function stepBlocks(view: RoleView, step: Element): string[] {
   ];
   return [
     lines.join('\n'),
-    `- Escalation: ${escalationText(view, step)}\n- Hard limits: ${limitsText(view.snapshot, step)}`,
+    `- Escalation: ${escalationText(view, step)}\n- Hard limits: ${limitsText(view.snapshot, step)}\n` +
+      `- Sources: ${sourcesText(step)}`,
     ...pages.flatMap(pageBlocks),
   ];
 }

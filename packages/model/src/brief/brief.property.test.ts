@@ -14,7 +14,7 @@ import { journeyBrief, stageBrief } from './brief.js';
 
 // Property tests for the briefs (DEPTH-CONTRACT 2.1). Each run builds a snapshot by applying random
 // commands to the rich fixture journey, so it has stages, steps, agents, links, outcomes and hard
-// limits in every combination, some of them stale or with odd text. Every brief of it must keep
+// limits in every combination, some of them stale or with odd text, and sources on some steps. Every brief of it must keep
 // its shape, show no id, say the same thing whatever order the records were built in, and mention
 // what the snapshot holds.
 
@@ -52,6 +52,7 @@ const STAGE_HEADINGS = [
   '## When to escalate',
   '## Hard limits',
   '## Hand-offs',
+  '## Sources',
 ];
 const JOURNEY_HEADINGS = ['## Purpose', '## Stages', '## Roles', '## Agents', '## Hard limits'];
 
@@ -87,6 +88,16 @@ function pollute(snapshot: JourneySnapshot): JourneySnapshot {
               accountableRole: add(element.agent.accountableRole),
             },
           }),
+      ...(element.sources === undefined
+        ? {}
+        : {
+            sources: element.sources.map((source) => ({
+              ...source,
+              label: add(source.label),
+              ...(source.system === undefined ? {} : { system: add(source.system) }),
+              ...(source.url === undefined ? {} : { url: add(source.url) }),
+            })),
+          }),
     })),
     outcomes: mapRecord(snapshot.outcomes, (outcome) => ({
       ...outcome,
@@ -107,6 +118,13 @@ function pollute(snapshot: JourneySnapshot): JourneySnapshot {
           },
         }),
   };
+}
+
+/** The id of every source of every step. `snapshotIds` leaves them out. */
+function sourceIds(snapshot: JourneySnapshot): Id[] {
+  return Object.values(snapshot.elements).flatMap((element) =>
+    (element.sources ?? []).map((source) => source.id),
+  );
 }
 
 /** The same snapshot with every record built in the opposite order. */
@@ -132,7 +150,7 @@ describe('the briefs, over random snapshots', () => {
           for (const stage of orderedStages(snapshot)) {
             const brief = stageText(snapshot, stage.id);
             const blocks = blocksOf(brief);
-            expect(blocks).toHaveLength(9);
+            expect(blocks).toHaveLength(10);
             expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
               STAGE_HEADINGS,
             );
@@ -157,7 +175,7 @@ describe('the briefs, over random snapshots', () => {
     () => {
       fc.assert(
         fc.property(arbSnapshot, (snapshot) => {
-          const ids = snapshotIds(snapshot);
+          const ids = [...snapshotIds(snapshot), ...sourceIds(snapshot)];
           const briefs = [
             journeyBrief(snapshot),
             ...orderedStages(snapshot).map((stage) => stageText(snapshot, stage.id)),
@@ -202,7 +220,7 @@ describe('the briefs, over random snapshots', () => {
           const odd = pollute(snapshot);
           for (const stage of orderedStages(odd)) {
             const blocks = blocksOf(stageText(odd, stage.id));
-            expect(blocks).toHaveLength(9);
+            expect(blocks).toHaveLength(10);
             expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
               STAGE_HEADINGS,
             );
@@ -220,7 +238,7 @@ describe('the briefs, over random snapshots', () => {
   );
 
   it(
-    'mention every step, agent, outcome and hard limit of the stage, and only those',
+    'mention every step, agent, outcome, hard limit and source of the stage, and only those',
     () => {
       fc.assert(
         fc.property(arbSnapshot, (snapshot) => {
@@ -258,6 +276,27 @@ describe('the briefs, over random snapshots', () => {
               Object.values(snapshot.outcomes).filter((outcome) => outcome.stageId === stage.id)
                 .length,
             );
+
+            // One line for each step that has sources, with the labels in the order shown; the
+            // sentence when none has.
+            const sourced = mine.filter((element) => (element.sources ?? []).length > 0);
+            const sourceLines = section('## Sources').split('\n');
+            if (sourced.length === 0) {
+              expect(sourceLines).toStrictEqual(['No sources are recorded.']);
+            } else {
+              expect(sourceLines).toHaveLength(sourced.length);
+              for (const [index, element] of sourced.entries()) {
+                const line = sourceLines[index] ?? '';
+                expect(line.startsWith(`- "${element.title.trim()}": `)).toBe(true);
+                let from = 0;
+                for (const source of element.sources ?? []) {
+                  const label = source.label.trim();
+                  const at = line.indexOf(label, from);
+                  expect(at, `"${label}" in ${line}`).toBeGreaterThanOrEqual(from);
+                  from = at + label.length;
+                }
+              }
+            }
 
             // The hard limits are exactly those that reach the stage, in the purpose's order.
             const reach = new Set([stage.id, ...mine.map((element) => element.id)]);

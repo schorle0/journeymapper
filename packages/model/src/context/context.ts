@@ -1,6 +1,6 @@
 import { describeEntity, fail, notFound } from '../errors.js';
 import type { Failure } from '../errors.js';
-import { daysSinceVerified } from '../freshness.js';
+import { daysSinceVerified, isStale } from '../freshness.js';
 import { journeyHealth, metricHealth } from '../health.js';
 import type { HealthStatus } from '../health.js';
 import { canonical, comparePositions, linksTouching, sortById } from '../snapshot.js';
@@ -21,6 +21,7 @@ import type {
   Metric,
   Outcome,
   Service,
+  Source,
   Stage,
   WorkspaceState,
 } from '../types.js';
@@ -179,10 +180,27 @@ export interface ContextEvidence {
   addedBy: Evidence['addedBy'];
 }
 
-/** An element at depth 3: depth 2, its description and the evidence attached to it. */
+/**
+ * One source of a step (CONTEXT-CONTRACT 2.4): where it is written down and when someone last
+ * checked it. `stale` is `isStale` for that check: more than 90 days before `now`.
+ */
+export interface ContextSource {
+  id: Id;
+  label: string;
+  url?: string;
+  system?: string;
+  freshness: ContextFreshness;
+  stale: boolean;
+}
+
+/**
+ * An element at depth 3: depth 2, its description, the evidence attached to it and its sources
+ * (`[]` when it has none), in the order shown.
+ */
 export interface ContextElement3 extends ContextElement2 {
   description?: string;
   evidence: ContextEvidence[];
+  sources: ContextSource[];
 }
 
 export interface ContextOutcome {
@@ -426,6 +444,7 @@ export function blueprintContext(
     ...element2(element, now, pageCounts),
     description: element.description,
     evidence: (evidence.get(element.id) ?? []).map(evidenceView),
+    sources: (element.sources ?? []).map((source) => sourceView(source, now)),
   }));
   const metrics = metricViews(records, outcomes);
   if (input.depth === 3) {
@@ -663,13 +682,30 @@ function element2(
     ...element1(element),
     ownerRole: element.ownerRole,
     agent: element.agent,
-    freshness: {
-      verifiedAt: element.freshness.verifiedAt,
-      verifiedBy: element.freshness.verifiedBy,
-      days: daysSinceVerified(element.freshness, now),
-    },
+    freshness: freshnessView(element.freshness, now),
     childJourneyId: element.childJourneyId,
     detailCount: pageCounts.get(element.id) ?? 0,
+  };
+}
+
+/** When something was last verified, with the whole days from then to `now`. */
+function freshnessView(freshness: Freshness, now: string): ContextFreshness {
+  return {
+    verifiedAt: freshness.verifiedAt,
+    verifiedBy: freshness.verifiedBy,
+    days: daysSinceVerified(freshness, now),
+  };
+}
+
+/** A source of a step: its fields, when it was last checked, and whether that is too long ago. */
+function sourceView(source: Source, now: string): ContextSource {
+  return {
+    id: source.id,
+    label: source.label,
+    url: source.url,
+    system: source.system,
+    freshness: freshnessView(source.freshness, now),
+    stale: isStale(source.freshness, now),
   };
 }
 

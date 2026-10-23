@@ -10,6 +10,7 @@ import type {
   JourneySnapshot,
   LaneKind,
   Link,
+  Source,
   Version,
   WorkspaceState,
 } from '@journeymapper/model';
@@ -119,6 +120,8 @@ export interface StepSpec {
   description?: string;
   owner?: string;
   agent?: AgentBinding;
+  /** The step's sources, in the order shown (D38). */
+  sources?: Source[];
 }
 
 /** A detail page of a small journey, on the step `step`. */
@@ -194,6 +197,7 @@ export function journeyOf(spec: JourneySpec): JourneySnapshot {
             ...(step.owner === undefined ? {} : { ownerRole: step.owner }),
             freshness: fixedFreshness,
             ...(isAgentTask && step.agent !== undefined ? { agent: step.agent } : {}),
+            ...(step.sources === undefined ? {} : { sources: step.sources }),
           },
         },
         ...(!isAgentTask && step.agent !== undefined

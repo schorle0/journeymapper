@@ -1,9 +1,10 @@
+import { sourcedJourneySnapshot } from '@journeymapper/model/testing';
 import { describe, expect, it } from 'vitest';
 
 import { exportVersion } from './export.js';
 import { deliveryManual, manualRoles } from './manual.js';
 import { stageSkill } from './skill.js';
-import { seedState } from './test-kit.js';
+import { NO_RECORDS, seedState, stateOf, versionOf } from './test-kit.js';
 
 // The oracles: delivery manuals written out by hand from reading the frailty seed
 // (seed/src/frailty.ts), the version released at 17 Oct 2026, then compared with what
@@ -29,6 +30,7 @@ describe('the Digital lead manual (the oracle of DEPTH-CONTRACT 8)', () => {
   //    to four other steps, so not here. "A person can always ask to speak to a person" applies to
   //    "Take the first call" and to the Access care stage, which this step is in. "Information is
   //    shared only with the people involved in the person’s care" applies to this step itself.
+  //  - The seed gives no step any sources yet, so the step ends in "Sources: none recorded".
   //  - Access care's intended outcome ends in a full stop, so it gets no second one.
   const expected = [
     '# Delivery manual: Digital lead',
@@ -46,6 +48,7 @@ describe('the Digital lead manual (the oracle of DEPTH-CONTRACT 8)', () => {
     '- Escalation: none recorded',
     '- Hard limits: A person can always ask to speak to a person; ' +
       'Information is shared only with the people involved in the person’s care',
+    '- Sources: none recorded',
     '',
     '#### How the shared care record connects (Technical)',
     'The shared care record gives whoever answers the call one view of notes from the surgery, ' +
@@ -99,7 +102,7 @@ describe('the Duty nurse manual', () => {
   //    "Draft the call summary", and "A person can always ask to speak to a person" names the
   //    Access care stage, so both Access care steps have both, in the purpose's order. Nothing
   //    applies in Manage change.
-  //  - No detail page is addressed to Duty nurse.
+  //  - No detail page is addressed to Duty nurse. No step has a source, so each says none recorded.
   const expected = [
     '# Delivery manual: Duty nurse',
     '',
@@ -115,6 +118,7 @@ describe('the Duty nurse manual', () => {
     '',
     '- Escalation: none recorded',
     '- Hard limits: An agent never makes a clinical decision; A person can always ask to speak to a person',
+    '- Sources: none recorded',
     '',
     '### Draft the call summary',
     'Agent task. Its agent, Intake assistant, escalates to you.',
@@ -122,6 +126,7 @@ describe('the Duty nurse manual', () => {
     '',
     '- Escalation: "Decide how urgent it is"; Duty nurse',
     '- Hard limits: An agent never makes a clinical decision; A person can always ask to speak to a person',
+    '- Sources: none recorded',
     '',
     '## Manage change',
     'What good looks like: When health or circumstances change, the response is quick and agreed with the person and their family.',
@@ -132,6 +137,7 @@ describe('the Duty nurse manual', () => {
     '',
     '- Escalation: none recorded',
     '- Hard limits: none',
+    '- Sources: none recorded',
     '',
     '### Hand over to the rapid response team',
     'Handoff. You own this step. You hand over to "Visit the same day".',
@@ -139,6 +145,7 @@ describe('the Duty nurse manual', () => {
     '',
     '- Escalation: none recorded',
     '- Hard limits: none',
+    '- Sources: none recorded',
     '',
   ].join('\n');
 
@@ -156,6 +163,125 @@ describe('the Integration engineer manual', () => {
     );
     expect(text).toContain('#### How the shared care record connects (Technical)\n');
     expect(text.match(/^### /gmu)).toHaveLength(1);
+  });
+});
+
+// The manuals of the sourced fixture (`sourcedJourneySnapshot` in the model's testing fixtures),
+// which has sources the seed doesn't yet, written by hand from the fixture's definitions: the
+// small journey "Hospital discharge" plus the rich one's purpose and pages, and four sources.
+//  - "Ready to go home?" (Assess, Ward staff lane, a Decision, owned by the Geriatrician) has two:
+//    "Frailty register guidance" (system "Intranet") then "Discharge policy" (system "SharePoint"
+//    and a web address). "Admission check" (Arrive, owned by the Ward nurse) has "Medicines
+//    reconciliation procedure", with neither a system nor an address.
+//  - The page "How to assess frailty" is on "Ready to go home?" and addressed to the Geriatrician
+//    and the Ward nurse. The note "Welcome script" is on "Arrive on the ward" for the Ward nurse.
+//  - "Draft the discharge letter" (an agent task owned by the Consultant, Assess, Agents lane)
+//    escalates to "Ready to go home?" by a link, and its agent escalates to the Ward doctor, so it
+//    is touched by the Geriatrician as a neighbour. The hard limit "The agent drafts the letter; a
+//    clinician signs it." applies to it. It has no source.
+describe('the manuals of the sourced fixture', () => {
+  const version = versionOf(sourcedJourneySnapshot, {
+    number: 3,
+    releasedAt: '2026-10-21T09:00:00.000Z',
+  });
+  const manual = (role: string): string => deliveryManual(version, NO_RECORDS, role).text;
+
+  const geriatrician = [
+    '# Delivery manual: Geriatrician',
+    '',
+    'Hospital discharge, version 3, released 21 Oct 2026. ' +
+      'Every step this role owns or touches, stage by stage.',
+    '',
+    '## Assess',
+    'What good looks like: Needs understood.',
+    '',
+    '### Ready to go home?',
+    'Decision. You own this step. "Draft the discharge letter" escalates to you. ' +
+      'There is detail here for you.',
+    '',
+    '- Escalation: none recorded',
+    '- Hard limits: none',
+    '- Sources: Frailty register guidance (Intranet); ' +
+      'Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+    '',
+    '#### How to assess frailty (Manual)',
+    'Use the clinical frailty scale.',
+    '',
+    'References: Clinical frailty scale (https://example.org/cfs)',
+    '',
+    '### Draft the discharge letter',
+    'Agent task.',
+    '',
+    '- Escalation: "Ready to go home?"; Ward doctor',
+    '- Hard limits: The agent drafts the letter; a clinician signs it.',
+    '- Sources: none recorded',
+    '',
+  ].join('\n');
+
+  const wardNurse = [
+    '# Delivery manual: Ward nurse',
+    '',
+    'Hospital discharge, version 3, released 21 Oct 2026. ' +
+      'Every step this role owns or touches, stage by stage.',
+    '',
+    '## Arrive',
+    'What good looks like: Settled on the ward.',
+    '',
+    '### Arrive on the ward',
+    'Touchpoint. There is detail here for you.',
+    '',
+    '- Escalation: none recorded',
+    '- Hard limits: none',
+    '- Sources: none recorded',
+    '',
+    '#### Welcome script (Note)',
+    'Greet the person by name and ask who is at home.',
+    '',
+    'References: Ward welcome leaflet',
+    '',
+    '### Admission check',
+    'Action. You own this step.',
+    'Check medicines, mobility and who is at home.',
+    '',
+    '- Escalation: none recorded',
+    '- Hard limits: none',
+    '- Sources: Medicines reconciliation procedure',
+    '',
+    '## Assess',
+    'What good looks like: Needs understood.',
+    '',
+    '### Ready to go home?',
+    'Decision. There is detail here for you.',
+    '',
+    '- Escalation: none recorded',
+    '- Hard limits: none',
+    '- Sources: Frailty register guidance (Intranet); ' +
+      'Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+    '',
+    '#### How to assess frailty (Manual)',
+    'Use the clinical frailty scale.',
+    '',
+    'References: Clinical frailty scale (https://example.org/cfs)',
+    '',
+  ].join('\n');
+
+  it('gives the Geriatrician the two sources of the step it owns, and none for the letter', () => {
+    expect(manual('Geriatrician')).toBe(geriatrician);
+  });
+
+  it('gives the Ward nurse one source on a step it owns, none on one it only has a note on, and two on the one it has a page on', () => {
+    expect(manual('Ward nurse')).toBe(wardNurse);
+  });
+
+  it('is what the export of the version holds', () => {
+    const result = exportVersion(stateOf(version), version.id);
+    if (!result.ok) {
+      throw new Error(result.error.message);
+    }
+    const text = (path: string): string | undefined =>
+      result.files.find((file) => file.path === path)?.text;
+    expect(text('manuals/geriatrician.md')).toBe(geriatrician);
+    expect(text('manuals/ward-nurse.md')).toBe(wardNurse);
   });
 });
 

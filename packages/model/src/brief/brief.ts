@@ -10,6 +10,7 @@ import type {
   JourneySnapshot,
   Link,
   Outcome,
+  Source,
   Stage,
 } from '../types.js';
 
@@ -28,6 +29,7 @@ const NO_ESCALATION = 'No escalation is recorded.';
 const NO_STAGE_AGENTS = 'No agents work in this stage.';
 const NO_STAGE_LIMITS = 'No hard limits apply here.';
 const NO_HANDOFFS = 'No hand-offs are recorded.';
+const NO_SOURCES = 'No sources are recorded.';
 const NO_ONE_NAMED = 'no one named';
 // The contract gives no sentence for these four empty sections, so each says it the same way.
 const NO_STEPS = 'No steps are recorded in this stage.';
@@ -149,6 +151,19 @@ function linkPairs(
   });
 }
 
+/**
+ * One source as the brief writes it: its label, then in brackets the system and the location (a
+ * web address, a path, any text), separated by a comma; only the one that is there when the other
+ * is missing, and no brackets when both are. Every part goes on one line.
+ */
+function sourceText(source: Source): string {
+  const where = [source.system, source.url]
+    .map((part) => oneLine(part ?? ''))
+    .filter((part) => part !== '')
+    .join(', ');
+  return where === '' ? oneLine(source.label) : `${oneLine(source.label)} (${where})`;
+}
+
 // --- A stage -----------------------------------------------------------------------------------
 
 /** The stage's outcomes by level (person, business, operations), then by id. */
@@ -225,11 +240,14 @@ function limitsOf(snapshot: JourneySnapshot, stage: Stage, ids: ReadonlySet<Id>)
 
 /**
  * The brief for one stage of a journey's snapshot: what good looks like, who does what, its
- * agents and their authority, when to escalate, its hard limits and its hand-offs, as Markdown
- * with the sections of DEPTH-CONTRACT 2.1 in that order.
+ * agents and their authority, when to escalate, its hard limits, its hand-offs and the sources
+ * its steps rely on, as Markdown with the sections of DEPTH-CONTRACT 2.1 and CONTEXT-CONTRACT 2.5
+ * in that order.
  *
  * Steps and agents come in position order (lane order, then slot), escalation and hand-off links
- * by link id, outcomes by level and then id, and hard limits in the purpose's order.
+ * by link id, outcomes by level and then id, hard limits in the purpose's order, and each step's
+ * sources in the order shown. The brief reads no clock, so it can't say which source has gone
+ * stale: that is in the context (`stale`) and in the lint warning.
  *
  * Fails with `NOT_FOUND` for a stage the snapshot doesn't have.
  */
@@ -248,6 +266,11 @@ export function stageBrief(
   );
   const handoffs = linkPairs(snapshot, ids, 'handoff').map(
     ({ from, to }) => `"${oneLine(from.title)}" hands over to "${oneLine(to.title)}".`,
+  );
+  const sources = steps.flatMap((step) =>
+    step.sources === undefined || step.sources.length === 0
+      ? []
+      : [`${quoted(step.title)}: ${step.sources.map(sourceText).join('; ')}`],
   );
 
   return {
@@ -268,6 +291,7 @@ export function stageBrief(
         ),
       ),
       section('Hand-offs', bullets(handoffs, NO_HANDOFFS)),
+      section('Sources', bullets(sources, NO_SOURCES)),
     ]),
   };
 }

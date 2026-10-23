@@ -19,6 +19,8 @@ import {
   RICH_IDS,
   richJourneyCommands,
   smallJourneyCommands,
+  SOURCE_IDS,
+  sourcedJourneyCommands,
 } from '../testing/index.js';
 import type {
   AnyCommand,
@@ -606,19 +608,20 @@ const EL2 = {
   leave: { ...EL1.leave, freshness: FRESH, detailCount: 0 },
 };
 
-/** Depth 3 elements: depth 2 plus the description and the evidence attached. */
+/** Depth 3 elements: depth 2 plus the description, the evidence attached and the sources (none here). */
 const EL3 = {
-  pre: { ...EL2.pre, evidence: [] },
-  arrive: { ...EL2.arrive, evidence: [] },
+  pre: { ...EL2.pre, evidence: [], sources: [] },
+  arrive: { ...EL2.arrive, evidence: [], sources: [] },
   check: {
     ...EL2.check,
     description: 'Check medicines, mobility and who is at home.',
     evidence: [EVIDENCE_VIEW.c],
+    sources: [],
   },
-  frailty: { ...EL2.frailty, evidence: [EVIDENCE_VIEW.a, EVIDENCE_VIEW.b] },
-  transport: { ...EL2.transport, evidence: [] },
-  letter: { ...EL2.letter, evidence: [] },
-  leave: { ...EL2.leave, evidence: [] },
+  frailty: { ...EL2.frailty, evidence: [EVIDENCE_VIEW.a, EVIDENCE_VIEW.b], sources: [] },
+  transport: { ...EL2.transport, evidence: [], sources: [] },
+  letter: { ...EL2.letter, evidence: [], sources: [] },
+  leave: { ...EL2.leave, evidence: [], sources: [] },
 };
 
 const OUTCOME = {
@@ -1265,6 +1268,283 @@ describe('blueprintContext at depth 3', () => {
     expect(evidenceOf(E.assessFrailty)).toStrictEqual([EVIDENCE_VIEW.a.id, EVIDENCE_VIEW.b.id]);
     expect(evidenceOf(E.admissionCheck)).toStrictEqual([EVIDENCE_VIEW.c.id]);
     expect(evidenceOf(E.leaveWard)).toStrictEqual([]);
+  });
+});
+
+// --- blueprintContext, depth 3: sources (D38, CONTEXT-CONTRACT 2.4) ---------------------------
+
+// The workspace with the four fixture sources on three steps (`sourcedJourneyCommands`): "Ready to
+// go home?" has two, added in the opposite order to their ids, "Admission check" one and "Leave
+// the ward" one, which was last checked on 1 May 2026, 172 days before `NOW`.
+const SOURCED = deepFreeze(must(WORKSPACE, MAIN, [...sourcedJourneyCommands]));
+
+/** What the context shows of each fixture source, written out from the fixture's values. */
+const SOURCE_VIEW = {
+  frailtyGuidance: {
+    id: SOURCE_IDS.frailtyGuidance,
+    label: 'Frailty register guidance',
+    system: 'Intranet',
+    freshness: FRESH,
+    stale: false,
+  },
+  dischargePolicy: {
+    id: SOURCE_IDS.dischargePolicy,
+    label: 'Discharge policy',
+    url: 'https://example.org/sharepoint/discharge-policy',
+    system: 'SharePoint',
+    freshness: FRESH,
+    stale: false,
+  },
+  sharingAgreement: {
+    id: SOURCE_IDS.sharingAgreement,
+    label: 'Information-sharing agreement',
+    url: 'Shared care record > Governance > Agreement v3',
+    freshness: {
+      verifiedAt: '2026-05-01T12:00:00.000Z',
+      verifiedBy: { kind: 'assistant', client: 'claude-code' },
+      days: 172,
+    },
+    stale: true,
+  },
+  medicinesSop: {
+    id: SOURCE_IDS.medicinesSop,
+    label: 'Medicines reconciliation procedure',
+    freshness: FRESH,
+    stale: false,
+  },
+} as const;
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** The workspace where the one source on "Leave the ward" was last checked `ageMs` before `NOW`. */
+function checkedAgo(ageMs: number): WorkspaceState {
+  return deepFreeze(
+    must(SOURCED, MAIN, [
+      {
+        type: 'updateSource',
+        sourceId: SOURCE_IDS.sharingAgreement,
+        patch: {
+          freshness: {
+            verifiedAt: new Date(Date.parse(NOW) - ageMs).toISOString(),
+            verifiedBy: fixedActor,
+          },
+        },
+      },
+    ]),
+  );
+}
+
+/** The source on "Leave the ward" as the context shows it. */
+function leaveSource(state: WorkspaceState): { days: number; stale: boolean } {
+  const element = ctx(3, { focus: { kind: 'element', id: E.leaveWard } }, state).elements[0];
+  const source = element?.sources[0];
+  if (source === undefined) throw new Error('Expected a source on "Leave the ward".');
+  return { days: source.freshness.days, stale: source.stale };
+}
+
+describe('blueprintContext at depth 3: sources', () => {
+  it('gives each element its sources, with their fields, freshness and stale flag', () => {
+    expect(ctx(3, { focus: { kind: 'element', id: E.assessFrailty } }, SOURCED)).toStrictEqual({
+      depth: 3,
+      version: 'draft',
+      focus: { kind: 'element', id: E.assessFrailty },
+      journey: JOURNEY_MAIN,
+      stages: STAGES,
+      lanes: LANES,
+      elements: [
+        {
+          ...EL3.frailty,
+          sources: [SOURCE_VIEW.frailtyGuidance, SOURCE_VIEW.dischargePolicy],
+        },
+      ],
+      links: [LINK.check, LINK.letter],
+      outcomes: [OUTCOME.assess],
+      purpose: PURPOSE,
+      metrics: [METRIC_VIEW.delays],
+    });
+  });
+
+  it('has `sources: []` on an element with none, whether or not other elements have them', () => {
+    for (const state of [WORKSPACE, SOURCED]) {
+      for (const element of ctx(3, { journeyId: MAIN }, state).elements) {
+        expect(Object.hasOwn(element, 'sources'), element.title).toBe(true);
+      }
+    }
+    const byTitle = (state: WorkspaceState, id: Id) =>
+      ctx(3, { journeyId: MAIN }, state).elements.find((element) => element.id === id)?.sources;
+    expect(byTitle(WORKSPACE, E.assessFrailty)).toStrictEqual([]);
+    expect(byTitle(SOURCED, E.assessFrailty)).toHaveLength(2);
+    expect(byTitle(SOURCED, E.bookTransport)).toStrictEqual([]);
+    expect(byTitle(SOURCED, PRE)).toStrictEqual([]);
+  });
+
+  it('shows the source on each of the three steps that have one, and none anywhere else', () => {
+    const all = ctx(3, { journeyId: MAIN }, SOURCED).elements.map((element) => [
+      element.id,
+      element.sources.map((source) => source.id),
+    ]);
+    expect(all).toStrictEqual([
+      [PRE, []],
+      [E.arriveOnWard, []],
+      [E.admissionCheck, [SOURCE_IDS.medicinesSop]],
+      [E.assessFrailty, [SOURCE_IDS.frailtyGuidance, SOURCE_IDS.dischargePolicy]],
+      [E.bookTransport, []],
+      [E.draftLetter, []],
+      [E.leaveWard, [SOURCE_IDS.sharingAgreement]],
+    ]);
+  });
+
+  it('keeps the order the sources are shown in, not the order of their ids', () => {
+    // "Ready to go home?" got the guidance (id 171) first and the policy (id 170) second.
+    expect(SOURCE_IDS.frailtyGuidance > SOURCE_IDS.dischargePolicy).toBe(true);
+    const element = ctx(3, { focus: { kind: 'element', id: E.assessFrailty } }, SOURCED)
+      .elements[0];
+    expect(element?.sources.map((source) => source.label)).toStrictEqual([
+      'Frailty register guidance',
+      'Discharge policy',
+    ]);
+  });
+
+  it('follows a reorder: a source added at the front is shown first', () => {
+    const reordered = deepFreeze(
+      must(SOURCED, MAIN, [
+        {
+          type: 'addSource',
+          elementId: E.assessFrailty,
+          index: 0,
+          source: {
+            id: fixtureId(180),
+            label: 'Local escalation plan',
+            freshness: fixedFreshness,
+          },
+        },
+      ]),
+    );
+    const element = ctx(3, { focus: { kind: 'element', id: E.assessFrailty } }, reordered)
+      .elements[0];
+    expect(element?.sources.map((source) => source.label)).toStrictEqual([
+      'Local escalation plan',
+      'Frailty register guidance',
+      'Discharge policy',
+    ]);
+  });
+
+  it('leaves out the link and the system a source does not have, rather than making them empty', () => {
+    const element = ctx(3, { focus: { kind: 'element', id: E.admissionCheck } }, SOURCED)
+      .elements[0];
+    const [bare] = element?.sources ?? [];
+    expect(bare).toStrictEqual(SOURCE_VIEW.medicinesSop);
+    expect(Object.hasOwn(bare ?? {}, 'url')).toBe(false);
+    expect(Object.hasOwn(bare ?? {}, 'system')).toBe(false);
+  });
+
+  it('counts the days since a source was checked from `now`, rounding down, and shows who checked', () => {
+    const leave = ctx(3, { focus: { kind: 'element', id: E.leaveWard } }, SOURCED).elements[0];
+    // 1 May 2026, 12:00 to 20 October 2026, 18:00: 172 days and 6 hours.
+    expect(leave?.sources[0]?.freshness).toStrictEqual({
+      verifiedAt: '2026-05-01T12:00:00.000Z',
+      verifiedBy: { kind: 'assistant', client: 'claude-code' },
+      days: 172,
+    });
+    const frailty = ctx(3, { focus: { kind: 'element', id: E.assessFrailty } }, SOURCED)
+      .elements[0];
+    expect(frailty?.sources[0]?.freshness).toStrictEqual(FRESH); // 3 days 6 hours
+  });
+
+  describe('the stale flag', () => {
+    it('is false at 90 days, as the lint rule and an element’s freshness count it', () => {
+      expect(leaveSource(checkedAgo(90 * MS_PER_DAY))).toStrictEqual({ days: 90, stale: false });
+    });
+
+    it('is true at 91 days', () => {
+      expect(leaveSource(checkedAgo(91 * MS_PER_DAY))).toStrictEqual({ days: 91, stale: true });
+    });
+
+    it('is false the day before, and for a source checked just now', () => {
+      expect(leaveSource(checkedAgo(89 * MS_PER_DAY))).toStrictEqual({ days: 89, stale: false });
+      expect(leaveSource(checkedAgo(0))).toStrictEqual({ days: 0, stale: false });
+    });
+
+    it('is the comparison `isStale` makes: more than 90 days of 24 hours, even before the 91st whole day', () => {
+      // One millisecond past 90 days is still `days: 90`, which is stale to `isStale` and so to the
+      // lint rule `source-stale`; exactly 90 days is not.
+      expect(leaveSource(checkedAgo(90 * MS_PER_DAY + 1))).toStrictEqual({
+        days: 90,
+        stale: true,
+      });
+      expect(leaveSource(checkedAgo(90 * MS_PER_DAY))).toStrictEqual({ days: 90, stale: false });
+    });
+
+    it('flags only the sources that are old: the fixture’s 172 days, not its 3', () => {
+      const flags = ctx(3, { journeyId: MAIN }, SOURCED).elements.flatMap((element) =>
+        element.sources.map((source) => [source.label, source.stale]),
+      );
+      expect(flags).toStrictEqual([
+        ['Medicines reconciliation procedure', false],
+        ['Frailty register guidance', false],
+        ['Discharge policy', false],
+        ['Information-sharing agreement', true],
+      ]);
+    });
+
+    it('is not true for a source checked after `now`, which counts as checked today', () => {
+      expect(leaveSource(checkedAgo(-5 * MS_PER_DAY))).toStrictEqual({ days: 0, stale: false });
+    });
+  });
+
+  it('narrows with the focus: only the included elements’ sources', () => {
+    const sourcesIn = (focus: ContextFocus): Id[] =>
+      ctx(3, { focus }, SOURCED).elements.flatMap((element) =>
+        element.sources.map((source) => source.id),
+      );
+    expect(sourcesIn({ kind: 'stage', id: assess })).toStrictEqual([
+      SOURCE_IDS.frailtyGuidance,
+      SOURCE_IDS.dischargePolicy,
+    ]);
+    expect(sourcesIn({ kind: 'stage', id: goHome })).toStrictEqual([SOURCE_IDS.sharingAgreement]);
+    expect(sourcesIn({ kind: 'lane', id: ward })).toStrictEqual([
+      SOURCE_IDS.medicinesSop,
+      SOURCE_IDS.frailtyGuidance,
+      SOURCE_IDS.dischargePolicy,
+    ]);
+    expect(sourcesIn({ kind: 'element', id: E.bookTransport })).toStrictEqual([]);
+  });
+
+  it('is in depth 4 too, which holds everything depth 3 does', () => {
+    const three = ctx(3, { journeyId: MAIN }, SOURCED);
+    const four = ctx(4, { journeyId: MAIN }, SOURCED);
+    expect(four.elements).toStrictEqual(three.elements);
+    expect(four.elements.flatMap((element) => element.sources)).toHaveLength(4);
+  });
+
+  it('leaves depths 0 to 2 as they were: no sources in them, and nothing else changes', () => {
+    expect(overview({}, SOURCED)).toStrictEqual(overview());
+    for (const depth of [1, 2] as const) {
+      for (const input of [
+        { journeyId: MAIN },
+        { focus: { kind: 'stage', id: assess } },
+      ] as const) {
+        const withSources = ctx(depth, input, SOURCED);
+        expect(withSources).toStrictEqual(ctx(depth, input));
+        for (const element of withSources.elements) {
+          expect(Object.hasOwn(element, 'sources'), `depth ${depth}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('is plain JSON that shares nothing with the workspace', () => {
+    const before = JSON.stringify(SOURCED);
+    const context = ctx(3, { journeyId: MAIN }, SOURCED);
+    expect(JSON.parse(JSON.stringify(context))).toStrictEqual(context);
+    expectPlainJson(context);
+
+    const source = context.elements.find((element) => element.id === E.leaveWard)?.sources[0];
+    if (source === undefined) throw new Error('Expected a source.');
+    source.label = 'Changed';
+    source.freshness.verifiedBy = { kind: 'person', userId: fixtureId(7) };
+    context.elements.find((element) => element.id === E.assessFrailty)?.sources.pop();
+    expect(JSON.stringify(SOURCED)).toBe(before);
   });
 });
 
