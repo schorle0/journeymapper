@@ -241,9 +241,15 @@ test.describe('The Export menu', () => {
       const cut = all.filter((edge) => edge.right > measured.width || edge.left < 0);
       expect(cut, `controls cut off by the window's edge at ${width} px`).toEqual([]);
       expect(measured.scrollWidth).toBeLessThanOrEqual(measured.width);
-      // The last link and the live status are in the bar, and inside, so nothing is lost.
+      // The last link and the live status are in the bar, and inside, so nothing is lost; so is
+      // the Audit button with its badge (CONTEXT-CONTRACT 3.4): the demo's frailty journey has
+      // findings to fix first.
       expect(measured.bar.map((edge) => edge.name)).toEqual(
-        expect.arrayContaining(['Board', 'Live']),
+        expect.arrayContaining([
+          expect.stringMatching(/^Audit, \d+ to fix first$/),
+          'Board',
+          'Live',
+        ]),
       );
     });
   }

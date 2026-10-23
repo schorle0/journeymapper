@@ -1,5 +1,7 @@
 import type { LiveStatus as LiveConnection } from '../api/live';
 import type { Level } from '../view';
+import { AuditButton } from './AuditButton';
+import type { AuditButtonProps } from './AuditButton';
 import { BranchesButton } from './BranchesButton';
 import type { BranchesButtonProps } from './BranchesButton';
 import { Breadcrumb } from './Breadcrumb';
@@ -42,6 +44,8 @@ export interface TopBarProps {
   branches: BranchesButtonProps;
   /** The Decisions button, beside Branches (DECISION-CONTRACT 6.2). */
   decisions: DecisionsButtonProps;
+  /** The Audit button, after Decisions (CONTEXT-CONTRACT 3.4). */
+  audit: AuditButtonProps;
   /** Where the `Board` link goes: the focus journey's board, or the board (DECISION-CONTRACT 6.9). */
   boardHref: string;
   /** Goes to My step or the board in place; without it, the links load the page. */
@@ -51,11 +55,12 @@ export interface TopBarProps {
 
 /**
  * The bar across the top (docs/APP-CONTRACT.md 9.1, MCP contract 8.5, BRANCH-CONTRACT 6.3 and
- * 6.7, DECISION-CONTRACT 6.2 and 6.9, PACKAGING-CONTRACT 3.5 and 4.3): the breadcrumb, Undo and
- * Redo for the journey in focus, the Export menu (the journey as SVG, PNG and Mermaid, then the
- * backup of everything, which is there with no journey open too), the Suggestions, Branches and
- * Decisions buttons, the links to My step and the board, and the live status. The page's heading
- * is here too, for screen readers; the breadcrumb already says where you are.
+ * 6.7, DECISION-CONTRACT 6.2 and 6.9, PACKAGING-CONTRACT 3.5 and 4.3, CONTEXT-CONTRACT 3.4): the
+ * breadcrumb, Undo and Redo for the journey in focus, the Export menu (the journey as SVG, PNG and
+ * Mermaid, then the backup of everything, which is there with no journey open too), the
+ * Suggestions, Branches, Decisions and Audit buttons, the links to My step and the board, and the
+ * live status. The page's heading is here too, for screen readers; the breadcrumb already says
+ * where you are.
  */
 export function TopBar({
   crumbs,
@@ -72,6 +77,7 @@ export function TopBar({
   suggestions,
   branches,
   decisions,
+  audit,
   boardHref,
   onNavigate,
   live,
@@ -103,6 +109,7 @@ export function TopBar({
         <SuggestionsButton {...suggestions} />
         <BranchesButton {...branches} />
         <DecisionsButton {...decisions} />
+        <AuditButton {...audit} />
         <PageLink href={MY_STEP_PATH} onNavigate={onNavigate}>
           {MY_STEP_LINK}
         </PageLink>

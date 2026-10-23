@@ -3,6 +3,7 @@ import type { Command, GapExtras, Id, LayoutEntity, WorkspaceState } from '@jour
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ApiResult, BranchResponse, WriteResponse } from '../api/types';
+import { AuditPanel, OpenAuditContext } from '../audit';
 import { BranchesPanel } from '../branches';
 import { Canvas, entityDomId, SideBySide } from '../canvas';
 import type { CanvasSendResult, JourneyCounts } from '../canvas';
@@ -29,6 +30,7 @@ import type { Navigate } from './route';
 import { StatusArea } from './StatusArea';
 import type { StatusMessage } from './StatusArea';
 import { TopBar } from './TopBar';
+import { useAudit } from './use-audit';
 import { useBranches, useBranchModes } from './use-branches';
 import { useDecisionModes, useDecisions } from './use-decisions';
 import { NO_HISTORY, useElementHistory } from './use-element-history';
@@ -94,9 +96,10 @@ function focusSelection(area: HTMLElement | null, selection: LayoutEntity | null
  * review mode, which previews a suggestion on the canvas; the Branches panel, which stands there
  * too, with the overlay, side by side and adjusting, which show a branch on the grid; and the
  * Decisions panel, with proposal, decision and compare modes, which show a next version or two
- * versions on the grid, and the official line above the plain grid. One of the three panels is
- * open at a time, and one mode is on the grid. It decides nothing about zoom, selection or layout
- * itself: those come from the view model, the canvas and the panel.
+ * versions on the grid, and the official line above the plain grid; and the Audit panel
+ * (CONTEXT-CONTRACT 3.4), which lists the journey's findings and goes to each one's step. One of
+ * the four panels is open at a time, and one mode is on the grid. It decides nothing about zoom,
+ * selection or layout itself: those come from the view model, the canvas and the panel.
  */
 export function Shell({ store, workspace, state, onNavigate, now: clock }: ShellProps) {
   const main = useRef<HTMLElement>(null);
@@ -181,6 +184,16 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   const comparing = decisions.displayed;
   // The plain grid: the workspace as it is, with no mode drawing over it.
   const plain = !reviewing && branches.kind === null && !comparing;
+  // The journey the side panel shows and sends to: the focus journey, or at level 0 the selected
+  // one. The Audit panel audits the same journey.
+  const panelJourney = view === null ? null : panelJourneyId(view.selection, view.focus.journeyId);
+  const audit = useAudit({
+    state,
+    journeyId: panelJourney,
+    now,
+    setView,
+    othersOpen: review.panel !== null || branches.panel !== null || decisions.panel !== null,
+  });
 
   // The view is made once the canvas area has a size, before the first paint, so it opens fitted.
   useLayoutEffect(() => {
@@ -316,7 +329,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
 
   const { panel } = review;
   /** Closes the panels other than `keep`, with any mode they hold on the grid. */
-  const closeOthers = (keep: 'suggestions' | 'branches' | 'decisions') => {
+  const closeOthers = (keep: 'suggestions' | 'branches' | 'decisions' | 'audit') => {
     if (keep !== 'suggestions' && panel !== null) {
       review.toggle();
     }
@@ -325,6 +338,9 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
     }
     if (keep !== 'decisions') {
       decisions.closeAll();
+    }
+    if (keep !== 'audit') {
+      audit.closeAll();
     }
   };
   const toggleSuggestions = () => {
@@ -339,6 +355,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
     }
     if (branches.panel === null) {
       decisions.closeAll();
+      audit.closeAll();
     }
     branches.toggle();
   };
@@ -347,6 +364,19 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
       closeOthers('decisions');
     }
     decisions.toggle();
+  };
+  // The Audit panel opens as Decisions does: any other panel closes, with the mode it holds on
+  // the grid, so the audit is always beside the plain grid and the draft it lists.
+  const toggleAudit = () => {
+    if (!audit.open) {
+      closeOthers('audit');
+    }
+    audit.toggle();
+  };
+  /** The journey panel's `Audit: <n> findings` line: opens the panel, as the button does. */
+  const showAudit = () => {
+    closeOthers('audit');
+    audit.show();
   };
   /** A proposal opened from a gap in the Branches panel: it takes the panel's place and the grid. */
   const openProposalFromBranches = (id: Id) => {
@@ -470,7 +500,6 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   );
   // While adjusting, the canvas and the side panel change the branch, not the draft.
   const canvasSend = adjusting === null ? draftSend : branches.send;
-  const panelJourney = view === null ? null : panelJourneyId(view.selection, view.focus.journeyId);
   const panelSend = (commands: Command[]): Promise<PanelSendResult> =>
     panelJourney === null
       ? Promise.resolve({ ok: false, message: NO_JOURNEY_TEXT })
@@ -561,6 +590,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   const { banner } = branches;
   const branchesPanel = branches.panel;
   const decisionsPanel = decisions.panel;
+  const auditPanel = audit.panel;
   const decisionBanner = decisions.banner;
   const line = official.line;
   // A branch's own journey can change while it is adjusted; the canvas reads anything else.
@@ -640,6 +670,13 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
           onToggle: toggleDecisions,
           ref: decisions.button,
         }}
+        audit={{
+          first: audit.first,
+          open: auditPanel !== null,
+          panelId: audit.panelId,
+          onToggle: toggleAudit,
+          ref: audit.button,
+        }}
         boardHref={boardHref(focusJourneyId)}
         onNavigate={onNavigate}
         live={workspace.live}
@@ -694,8 +731,8 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
           )}
         </main>
         {/* There from the first render, so the canvas area is measured beside it. The
-            Suggestions, Branches or Decisions panel takes its place, at the same width, while it
-            is open. */}
+            Suggestions, Branches, Decisions or Audit panel takes its place, at the same width,
+            while it is open. */}
         {panel !== null && (
           <div id={review.panelId} className="jm-app__suggestions">
             {panel.kind === 'inbox' ? (
@@ -727,37 +764,51 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
             )}
           </div>
         )}
-        {panel === null && branchesPanel === null && decisionsPanel === null && (
-          // While a branch is adjusted, the panel shows and changes the branch's state.
-          <SidePanel
-            state={adjusting === null ? state : shown}
-            journeyId={view?.focus.journeyId ?? null}
-            selection={selection}
-            now={now}
-            history={selectedHistory}
-            send={panelSend}
-            onRequestDelete={requestDelete}
-            onSelect={onSelect}
-            editRequest={editRequest}
-            newId={newId}
-            actor={LOCAL_USER}
-            gaps={
-              view?.level === 3 && plain
-                ? {
-                    gaps: branches.gapsFor(view.focus.journeyId),
-                    onOpenBranch: branches.openAtElement,
-                  }
-                : undefined
-            }
-            {...(view?.level === 3 && plain
-              ? {
-                  investigations: flow.investigations,
-                  onSetInvestigationStatus: decisions.setInvestigationStatus,
-                  onSelectInvestigation: decisions.selectInvestigation,
+        {panel === null &&
+          branchesPanel === null &&
+          decisionsPanel === null &&
+          auditPanel !== null && (
+            <div id={audit.panelId} className="jm-app__suggestions">
+              <AuditPanel {...auditPanel} />
+            </div>
+          )}
+        {panel === null &&
+          branchesPanel === null &&
+          decisionsPanel === null &&
+          auditPanel === null && (
+            // While a branch is adjusted, the panel shows and changes the branch's state. The
+            // journey panel's `Audit: <n> findings` line opens the Audit panel in its place.
+            <OpenAuditContext value={showAudit}>
+              <SidePanel
+                state={adjusting === null ? state : shown}
+                journeyId={view?.focus.journeyId ?? null}
+                selection={selection}
+                now={now}
+                history={selectedHistory}
+                send={panelSend}
+                onRequestDelete={requestDelete}
+                onSelect={onSelect}
+                editRequest={editRequest}
+                newId={newId}
+                actor={LOCAL_USER}
+                gaps={
+                  view?.level === 3 && plain
+                    ? {
+                        gaps: branches.gapsFor(view.focus.journeyId),
+                        onOpenBranch: branches.openAtElement,
+                      }
+                    : undefined
                 }
-              : {})}
-          />
-        )}
+                {...(view?.level === 3 && plain
+                  ? {
+                      investigations: flow.investigations,
+                      onSetInvestigationStatus: decisions.setInvestigationStatus,
+                      onSelectInvestigation: decisions.selectInvestigation,
+                    }
+                  : {})}
+              />
+            </OpenAuditContext>
+          )}
       </div>
       <Announcer text={announced.text} />
       <ConfirmDialog

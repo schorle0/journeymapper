@@ -404,3 +404,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B88. Claude adds sources; a person marks them checked
 
 23 Oct 2026. Claude can add, change and remove a step's sources through suggestions, branches and proposals, and a source it adds is checked now, by Claude, as a step it verifies is. But marking an existing source as checked needs a time and a checker given in full, and Claude has no reliable clock, so the guide tells it to ask the person instead; in the app it is one click. The audit tool lists findings with the target's name, and with no `journeyId` it audits the only journey, or asks which one.
+
+### B89. The Audit panel sits beside the other panels and leads to the fix
+
+23 Oct 2026. `Audit` sits after `Decisions` at every level, as Decisions does, with a badge counting only the first two tiers, so it signals what is urgent rather than everything. It audits the focus journey, or the selected one at level 0, against the real draft even during a preview, and opening it closes any other panel and its mode, as Decisions does. Choosing a step or stage keeps the panel open and moves the grid there; choosing a hard limit goes to the journey panel's Purpose section. The journey panel reaches the opener through a React context, the first in the app, because the side panel between them is a plain pass-through.

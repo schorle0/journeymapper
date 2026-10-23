@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { lint } from '@journeymapper/model';
+import { audit } from '@journeymapper/model';
 import type { JourneyState } from '@journeymapper/model';
 
+import { auditLineText, JOURNEY_PURPOSE_ID, useOpenAudit } from '../audit';
 import { addLaneCommand, addStageCommand } from '../editing/commands';
 import { AddForm, AddPrompt } from './AddForm';
-import { PanelSection, PanelTitle } from './controls';
+import { Button, PanelSection, PanelTitle } from './controls';
 import type { PanelActions } from './types';
 import {
   BLANK_LANE_NAME,
@@ -20,16 +21,20 @@ export interface JourneyPanelProps extends PanelActions {
 }
 
 /**
- * Shows a journey (contract 9.6): its counts, its purpose when it has one, the checks the model
- * finds, and buttons to add a stage or a lane at the end, so an empty journey can be started
- * here. Shown when nothing else is selected.
+ * Shows a journey (contract 9.6): its counts, its purpose when it has one, under `Checks` one
+ * line with how many findings the audit has (CONTEXT-CONTRACT 3.4), a button that opens the
+ * Audit panel where they are listed, and buttons to add a stage or a lane at the end, so an empty
+ * journey can be started here. Shown when nothing else is selected. Outside the shell, with no
+ * Audit panel to open, the line is plain text.
  */
 export function JourneyPanel({ journey, send, newId, now, onSelect }: JourneyPanelProps) {
   const { draft, records } = journey;
   const [adding, setAdding] = useState<'stage' | 'lane' | null>(null);
+  const openAudit = useOpenAudit();
   const stageCount = draft.journey.stageIds.length;
   const laneCount = draft.journey.laneIds.length;
-  const issues = lint(draft, { evidence: records.evidence, now });
+  // The same audit, with the same clock, as the Audit panel's, so the count is the panel's.
+  const findings = audit(draft, records, now).length;
   const purpose = draft.purpose;
   const purposeFields =
     purpose === undefined
@@ -52,39 +57,40 @@ export function JourneyPanel({ journey, send, newId, now, onSelect }: JourneyPan
       </p>
 
       {purpose !== undefined && (purposeFields.length > 0 || purpose.hardLimits.length > 0) && (
-        <PanelSection title="Purpose">
-          {purposeFields.length > 0 && (
-            <dl className="jm-panel__facts">
-              {purposeFields.map((field) => (
-                <div key={field.term} className="jm-panel__fact">
-                  <dt>{field.term}</dt>
-                  <dd>{field.text}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {purpose.hardLimits.length > 0 && (
-            <>
-              <p className="jm-panel__subheading">Hard limits</p>
-              <ul className="jm-panel__list">
-                {purpose.hardLimits.map((limit) => (
-                  <li key={limit.id}>{limit.text}</li>
+        // A hard limit's finding in the Audit panel leads here, to the hard limits.
+        <div id={JOURNEY_PURPOSE_ID}>
+          <PanelSection title="Purpose">
+            {purposeFields.length > 0 && (
+              <dl className="jm-panel__facts">
+                {purposeFields.map((field) => (
+                  <div key={field.term} className="jm-panel__fact">
+                    <dt>{field.term}</dt>
+                    <dd>{field.text}</dd>
+                  </div>
                 ))}
-              </ul>
-            </>
-          )}
-        </PanelSection>
+              </dl>
+            )}
+            {purpose.hardLimits.length > 0 && (
+              <>
+                <p className="jm-panel__subheading">Hard limits</p>
+                <ul className="jm-panel__list">
+                  {purpose.hardLimits.map((limit) => (
+                    <li key={limit.id}>{limit.text}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </PanelSection>
+        </div>
       )}
 
       <PanelSection title="Checks">
-        {issues.length === 0 ? (
-          <p className="jm-panel__note">No warnings.</p>
+        {openAudit === null ? (
+          <p className="jm-panel__note">{auditLineText(findings)}</p>
         ) : (
-          <ul className="jm-panel__list">
-            {issues.map((issue) => (
-              <li key={`${issue.rule}-${issue.targetId}`}>{issue.message}</li>
-            ))}
-          </ul>
+          <div className="jm-panel__actions">
+            <Button onClick={openAudit}>{auditLineText(findings)}</Button>
+          </div>
         )}
       </PanelSection>
 

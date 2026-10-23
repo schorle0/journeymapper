@@ -1,15 +1,20 @@
-import { screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { emptyRecords, emptySnapshot } from '@journeymapper/model';
-import type { LayoutEntity, WorkspaceState } from '@journeymapper/model';
+import { audit, emptyRecords, emptySnapshot } from '@journeymapper/model';
+import type { Id, LayoutEntity, WorkspaceState } from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
 import { describe, expect, it, vi } from 'vitest';
 
+import { JOURNEY_PURPOSE_ID, OpenAuditContext } from '../audit';
 import { addLaneCommand, addStageCommand } from '../editing/commands';
 import { seedWorkspace } from '../test/seed-state';
+import { SidePanel } from './SidePanel';
+import type { SidePanelProps } from './SidePanel';
 import {
   idFactory,
   journeyOf,
+  NOW,
+  panelProps,
   recordingSend,
   rejection,
   renderPanel,
@@ -21,7 +26,8 @@ const frailtyId = seedId('journey.frailty');
 const medicinesId = seedId('journey.medicines');
 const frailty = journeyOf(state, frailtyId);
 
-// The three warnings the frailty demo carries on purpose.
+// The three warnings the frailty demo carries on purpose. The journey panel no longer lists them:
+// the Audit panel does (CONTEXT-CONTRACT 3.4).
 const FRAILTY_WARNINGS = [
   '"Decide if they are ready to go home" is a decision backed only by anecdote. Add stronger evidence or test it.',
   '"Book transport to the clinic" hasn\'t been verified for 120 days. Ask its owner to confirm it still holds.',
@@ -144,30 +150,110 @@ describe('JourneyPanel: purpose', () => {
   });
 });
 
-describe('JourneyPanel: checks', () => {
-  it("lists the model's three warnings for the frailty journey", () => {
-    renderPanel(state, frailtyId);
+/** The panel inside the shell's opener for the Audit panel, as the shell renders it. */
+function renderInShell(
+  workspace: WorkspaceState,
+  journeyId: Id | null,
+  overrides: Partial<SidePanelProps> = {},
+): { onOpenAudit: ReturnType<typeof vi.fn<() => void>> } {
+  const onOpenAudit = vi.fn<() => void>();
+  render(
+    <OpenAuditContext value={onOpenAudit}>
+      <SidePanel {...panelProps(workspace, journeyId, overrides)} />
+    </OpenAuditContext>,
+  );
+  return { onOpenAudit };
+}
 
-    const items = within(screen.getByRole('region', { name: 'Checks' })).getAllByRole('listitem');
-    expect(items.map((item) => item.textContent)).toStrictEqual(FRAILTY_WARNINGS);
+/** The `Checks` section, which holds the one line. */
+function checks(): HTMLElement {
+  return screen.getByRole('region', { name: 'Checks' });
+}
+
+describe('JourneyPanel: checks, as one line that opens the Audit panel', () => {
+  it('counts the frailty journey’s three findings in one button, and lists none of them', () => {
+    renderInShell(state, frailtyId);
+
+    const section = checks();
+    expect(within(section).getByRole('button', { name: 'Audit: 3 findings' })).toBeInTheDocument();
+    // The one line is all there is: no list, and none of the warnings it used to list.
+    expect(within(section).queryByRole('list')).not.toBeInTheDocument();
+    expect(within(section).queryAllByRole('button')).toHaveLength(1);
+    for (const warning of FRAILTY_WARNINGS) {
+      expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    }
     expect(screen.queryByText('No warnings.')).not.toBeInTheDocument();
   });
 
-  it('says there are no warnings when the model finds none', () => {
-    renderPanel(state, medicinesId);
+  it('opens the Audit panel when the line is pressed, by pointer or by keyboard', async () => {
+    const user = userEvent.setup();
+    const { onOpenAudit } = renderInShell(state, frailtyId);
+    const line = within(checks()).getByRole('button', { name: 'Audit: 3 findings' });
 
-    const section = screen.getByRole('region', { name: 'Checks' });
-    expect(within(section).getByText('No warnings.')).toBeInTheDocument();
+    await user.click(line);
+    expect(onOpenAudit).toHaveBeenCalledOnce();
+
+    line.focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(onOpenAudit).toHaveBeenCalledTimes(3);
+  });
+
+  it('says there is nothing to fix when the audit finds nothing', () => {
+    renderInShell(state, medicinesId);
+
+    expect(
+      within(checks()).getByRole('button', { name: 'Audit: nothing to fix' }),
+    ).toBeInTheDocument();
+  });
+
+  it('counts a single finding in the singular', () => {
+    const { state: empty, journeyId } = emptyJourneyWorkspace();
+    // A stage with no intended outcome is the one finding.
+    const one = withCommands(empty, journeyId, [
+      addStageCommand({ name: 'Only stage', index: 0, id: seedId('s') }),
+    ]);
+    renderInShell(one, journeyId);
+
+    expect(within(checks()).getByRole('button', { name: 'Audit: 1 finding' })).toBeInTheDocument();
+  });
+
+  it('counts what the audit counts, at the time it is given', () => {
+    // A year later every element has gone unverified for long enough to be flagged.
+    const later = '2027-10-17T12:00:00.000Z';
+    const medicines = journeyOf(state, medicinesId);
+    const count = audit(medicines.draft, medicines.records, later).length;
+    expect(count).toBeGreaterThan(1);
+    expect(audit(medicines.draft, medicines.records, NOW)).toHaveLength(0);
+
+    renderInShell(state, medicinesId, { now: later });
+
+    expect(
+      within(checks()).getByRole('button', { name: `Audit: ${count} findings` }),
+    ).toBeInTheDocument();
+  });
+
+  it('counts the selected journey at level 0, as the panel shows it', () => {
+    renderInShell(state, null, { selection: { kind: 'journey', journeyId: frailtyId } });
+
+    expect(within(checks()).getByRole('button', { name: 'Audit: 3 findings' })).toBeInTheDocument();
+  });
+
+  it('is plain text, not a button, outside the shell, where there is no Audit panel to open', () => {
+    renderPanel(state, frailtyId);
+
+    const section = checks();
+    expect(within(section).getByText('Audit: 3 findings')).toBeInTheDocument();
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
     expect(within(section).queryByRole('list')).not.toBeInTheDocument();
   });
 
-  it('checks at the time it is given', () => {
-    // A year later every element has gone unverified for long enough to be flagged.
-    renderPanel(state, medicinesId, { now: '2027-10-17T12:00:00.000Z' });
+  it('marks the Purpose section, where a hard limit’s finding leads', () => {
+    renderInShell(state, frailtyId);
 
-    const items = within(screen.getByRole('region', { name: 'Checks' })).getAllByRole('listitem');
-    expect(items.length).toBeGreaterThan(0);
-    expect(items.some((item) => item.textContent.includes("hasn't been verified"))).toBe(true);
+    const holder = document.getElementById(JOURNEY_PURPOSE_ID);
+    expect(holder).toContainElement(screen.getByRole('region', { name: 'Purpose' }));
+    expect(holder?.querySelector('h3')).toHaveTextContent('Purpose');
   });
 });
 
@@ -216,7 +302,7 @@ describe('JourneyPanel: adding a stage or a lane at the end', () => {
     const expectedId = idFactory()();
     renderPanel(empty, journeyId, { send, newId: idFactory() });
     expect(screen.getByText('0 stages · 0 lanes · 0 elements')).toBeInTheDocument();
-    expect(screen.getByText('No warnings.')).toBeInTheDocument();
+    expect(screen.getByText('Audit: nothing to fix')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Add stage' }));
     await user.type(screen.getByLabelText('Stage name'), 'First');
