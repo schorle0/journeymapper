@@ -462,7 +462,7 @@ Opening a proposal shows it in the panel and puts the grid in **proposal mode** 
 - The title, the journey, where it came from, and when. A decided proposal says how it was decided and links to the decision.
 - **Why:** the rationale. `Edit` swaps the title and rationale for a form (`Save`, `Cancel`).
 - **Evidence:** each evidence item with its strength in words, summary, source and who added it (`Claude (claude-code)` for Claude's), and **Accounts behind it**: each branch's role and account, collapsed under the role.
-- **What it changes:** the impact summary in words: `Stages: Return home`, `Steps: Call the pharmacy, Start the home care visits`, `Roles: …`, `Agents: …`, `Outcomes: …`, each list `None` when empty; `Checks after: 3 warnings`, expandable to the list.
+- **What it changes:** the impact summary in words: `Stages: Return home`, `Steps: Call the pharmacy, Start the home care visits`, `Roles: …`, `Agents: …`, `Outcomes: …`, each list `None` when empty; `Checks after: 4 warnings`, expandable to the list.
 - **Conflicts**, when there are any: each with its line and the model's message.
 - **Released with it**, when the draft holds unreleased changes: `The draft has 2 changes that aren't in version 2 yet. Merging releases them too.` and the lines.
 - **Lines:** each line's text, marked `Conflict` when it has one, with `Remove line`. Removing a line that others need asks first: `Remove this line and the 2 lines that need it?`.

@@ -14,13 +14,15 @@ import { createFakeStore, failure } from '../shell/test-kit';
 import type { FakeStore } from '../shell/test-kit';
 import { suggestionOf } from '../suggestions/test-kit';
 import { SEED_NOW, seedWorkspace } from '../test/seed-state';
-import { journeyOf, withCommands } from './test-kit';
+import { journeyOf, removeSourcesCommands, withCommands } from './test-kit';
 
 // A step's sources in the working app (CONTEXT-CONTRACT 2.7), on the frailty demo with the fake
 // store in place of the server: the panel's actions go through the shell's own store path as one
 // command each, Ctrl+Z and Ctrl+Shift+Z undo and redo them as the server's log does, the level 3
 // card lists the sources read-only, and a suggestion's preview, which is read-only, offers no way
-// to change them. jsdom does no layout, so the canvas area is given a size.
+// to change them. The seed gives "Decide if they are ready to go home" a source of its own, so the
+// tests take it off first and add the two they use. jsdom does no layout, so the canvas area is
+// given a size.
 
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>();
@@ -62,6 +64,7 @@ const agreement: Source = {
   },
 };
 const sourced = withCommands(seeded, FRAILTY, [
+  ...removeSourcesCommands(journeyOf(seeded, FRAILTY).draft, READY),
   { type: 'addSource', elementId: READY, source: policy },
   { type: 'addSource', elementId: READY, source: agreement },
 ]);

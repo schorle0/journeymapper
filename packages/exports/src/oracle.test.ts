@@ -30,7 +30,8 @@ describe('the Digital lead manual (the oracle of DEPTH-CONTRACT 8)', () => {
   //    to four other steps, so not here. "A person can always ask to speak to a person" applies to
   //    "Take the first call" and to the Access care stage, which this step is in. "Information is
   //    shared only with the people involved in the person’s care" applies to this step itself.
-  //  - The seed gives no step any sources yet, so the step ends in "Sources: none recorded".
+  //  - The seed gives this step no source (its sources are on other steps), so it ends in
+  //    "Sources: none recorded".
   //  - Access care's intended outcome ends in a full stop, so it gets no second one.
   const expected = [
     '# Delivery manual: Digital lead',
@@ -102,7 +103,9 @@ describe('the Duty nurse manual', () => {
   //    "Draft the call summary", and "A person can always ask to speak to a person" names the
   //    Access care stage, so both Access care steps have both, in the purpose's order. Nothing
   //    applies in Manage change.
-  //  - No detail page is addressed to Duty nurse. No step has a source, so each says none recorded.
+  //  - No detail page is addressed to Duty nurse. "Decide how urgent it is" has one source in the
+  //    seed, "Duty nurses’ own triage rules of thumb", with neither a system nor an address, so its
+  //    line is the label alone. The other three steps have none, so each says none recorded.
   const expected = [
     '# Delivery manual: Duty nurse',
     '',
@@ -118,7 +121,7 @@ describe('the Duty nurse manual', () => {
     '',
     '- Escalation: none recorded',
     '- Hard limits: An agent never makes a clinical decision; A person can always ask to speak to a person',
-    '- Sources: none recorded',
+    '- Sources: Duty nurses’ own triage rules of thumb',
     '',
     '### Draft the call summary',
     'Agent task. Its agent, Intake assistant, escalates to you.',
@@ -154,6 +157,72 @@ describe('the Duty nurse manual', () => {
   });
 });
 
+describe('the Practice nurse manual', () => {
+  // The seed's first source, by hand. Practice nurse owns one step, "Review who is at risk" (Stay
+  // well, Backstage, an Action). No agent names the role, no handoff or escalation link touches
+  // the step (its links are flow links), no detail page is addressed to it and no hard limit
+  // applies to it or to Stay well. It has one source, "Frailty register guidance for practices",
+  // with both a system and an address, which the line gives in brackets.
+  const expected = [
+    '# Delivery manual: Practice nurse',
+    '',
+    'Frailty pathway, end to end (demo), version 1, released 17 Oct 2026. ' +
+      'Every step this role owns or touches, stage by stage.',
+    '',
+    '## Stay well',
+    'What good looks like: People stay active and independent at home for as long as they can, ' +
+      'and someone notices early when that starts to change.',
+    '',
+    '### Review who is at risk',
+    'Action. You own this step.',
+    'The practice nurse looks through the frailty list and picks who needs a conversation.',
+    '',
+    '- Escalation: none recorded',
+    '- Hard limits: none',
+    '- Sources: Frailty register guidance for practices ' +
+      '(Frailty register, https://example.org/frailty-register/guidance)',
+    '',
+  ].join('\n');
+
+  it('is exactly the manual written by hand', () => {
+    expect(manual('Practice nurse')).toBe(expected);
+  });
+});
+
+describe('the Consultant geriatrician manual', () => {
+  // The seed's one stale source, by hand. Consultant geriatrician owns one step, "Decide if they
+  // are ready to go home" (Return home, Backstage, a Decision). Its links out are flow links, no
+  // agent escalates to the role and no page is addressed to it. "An agent never makes a clinical
+  // decision" applies to the step, and no other limit applies to it or to Return home. Its one
+  // source, "Local hospital discharge policy", was last checked 150 days before the release, but
+  // the manual doesn't say so: only a stage's brief counts days, so the line reads as for any
+  // other source.
+  const expected = [
+    '# Delivery manual: Consultant geriatrician',
+    '',
+    'Frailty pathway, end to end (demo), version 1, released 17 Oct 2026. ' +
+      'Every step this role owns or touches, stage by stage.',
+    '',
+    '## Return home',
+    'What good looks like: The person gets home safely, with help in place before they arrive ' +
+      'and a family who knows what happens next.',
+    '',
+    '### Decide if they are ready to go home',
+    'Decision. You own this step.',
+    'The geriatrician weighs how the person is doing against what is ready for them at home.',
+    '',
+    '- Escalation: none recorded',
+    '- Hard limits: An agent never makes a clinical decision',
+    '- Sources: Local hospital discharge policy ' +
+      '(SharePoint, https://example.org/sharepoint/discharge/discharge-policy)',
+    '',
+  ].join('\n');
+
+  it('is exactly the manual written by hand', () => {
+    expect(manual('Consultant geriatrician')).toBe(expected);
+  });
+});
+
 describe('the Integration engineer manual', () => {
   it('has the one step the role only has a page on, with the page and without "You own"', () => {
     const text = manual('Integration engineer');
@@ -167,7 +236,7 @@ describe('the Integration engineer manual', () => {
 });
 
 // The manuals of the sourced fixture (`sourcedJourneySnapshot` in the model's testing fixtures),
-// which has sources the seed doesn't yet, written by hand from the fixture's definitions: the
+// whose sources are its own, written by hand from the fixture's definitions: the
 // small journey "Hospital discharge" plus the rich one's purpose and pages, and four sources.
 //  - "Ready to go home?" (Assess, Ward staff lane, a Decision, owned by the Geriatrician) has two:
 //    "Frailty register guidance" (system "Intranet") then "Discharge policy" (system "SharePoint"

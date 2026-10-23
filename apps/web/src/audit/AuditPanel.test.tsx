@@ -94,7 +94,7 @@ describe('AuditPanel', () => {
 
   it('shows each finding as a button: the message, then the fix, in the audit’s order', () => {
     const findings = findingsOf(everyTier, FRAILTY);
-    expect(findings).toHaveLength(8);
+    expect(findings).toHaveLength(9);
     renderAudit({ findings });
 
     const buttons = within(panel()).getAllByRole('button');
@@ -125,8 +125,12 @@ describe('AuditPanel', () => {
       expect.stringMatching(/^The handoff "Hand over to home care"/),
       expect.stringMatching(/^"Decide if they are ready to go home" is a decision/),
     ]);
+    // The stale sources come first, in the grid's order, then the step that wasn't verified.
     expect(tier('Freshness')).toStrictEqual([
       expect.stringMatching(new RegExp(`^The source "${STALE_SOURCE}" on "Take the first call"`)),
+      expect.stringMatching(
+        /^The source "Local hospital discharge policy" on "Decide if they are ready to go home"/,
+      ),
       expect.stringMatching(/^"Book transport to the clinic" hasn't been verified/),
     ]);
     expect(tier('Tidiness')).toStrictEqual([
@@ -138,11 +142,11 @@ describe('AuditPanel', () => {
   });
 
   it('leaves out the tiers with no findings', () => {
-    // The demo as seeded: two findings in tier 2 and one in tier 3.
+    // The demo as seeded: two findings in tier 2 and two in tier 3.
     renderAudit({ findings: findingsOf(workspace, FRAILTY) });
 
     expect(tierNames()).toStrictEqual(['Ownership and hand-offs', 'Freshness']);
-    expect(within(panel()).getAllByRole('button')).toHaveLength(3);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(4);
   });
 
   it('says there is nothing to fix when there are no findings', () => {
@@ -198,10 +202,10 @@ describe('AuditPanel', () => {
 
   it('shows what it is given, so a new draft’s findings show at once', () => {
     const { rerender, props } = renderAudit({ findings: findingsOf(workspace, FRAILTY) });
-    expect(within(panel()).getAllByRole('button')).toHaveLength(3);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(4);
 
     rerender(<AuditPanel {...props} findings={findingsOf(everyTier, FRAILTY)} />);
 
-    expect(within(panel()).getAllByRole('button')).toHaveLength(8);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(9);
   });
 });

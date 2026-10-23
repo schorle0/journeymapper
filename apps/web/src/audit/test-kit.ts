@@ -11,8 +11,8 @@ import type {
 /** The hard limit the commands add, which applies to nothing. */
 export const UNATTACHED_LIMIT = 'Nobody goes home on a Friday night.';
 
-/** The source the commands add, last checked long ago. */
-export const STALE_SOURCE = 'Call handling guide';
+/** The source the commands add, last checked long ago, beside the seed's own stale source. */
+export const STALE_SOURCE = 'Rota for the call team';
 
 /** When the stale source was last checked: a year before the seed's clock. */
 export const STALE_CHECKED_AT = '2025-10-17T12:00:00.000Z';
@@ -34,16 +34,18 @@ function stageNamed(draft: JourneySnapshot, name: string): Id {
 }
 
 /**
- * Commands that give the frailty demo's draft a finding in every tier, beside the three it has
- * (two in tier 2, one in tier 3):
+ * Commands that give the frailty demo's draft a finding in every tier, beside the four it has
+ * (two in tier 2, two in tier 3: the stale source on "Decide if they are ready to go home" and
+ * the step "Book transport to the clinic"):
  *
  * - tier 1: the agent on "Draft the call summary" loses its escalation, and a hard limit that
  *   applies to nothing is added;
  * - tier 2: "Decide how urgent it is" loses its owner role;
- * - tier 3: "Take the first call" gains a source last checked a year ago;
+ * - tier 3: "Take the first call", which has two fresh sources in the seed, gains a third one last
+ *   checked a year ago;
  * - tier 4: "Access care" loses its intended outcome.
  *
- * So the audit has eight findings, five of them in tiers 1 and 2.
+ * So the audit has nine findings, five of them in tiers 1 and 2.
  */
 export function everyTierCommands(
   draft: JourneySnapshot,

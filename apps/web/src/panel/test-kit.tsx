@@ -119,6 +119,18 @@ export function withCommands(
   return result.state;
 }
 
+/**
+ * The commands that remove every source an element has. The seed gives some steps their own
+ * (seed/src/frailty.ts), so a test of the source editor that starts from a step with none or with
+ * exactly the sources it adds takes the seed's off first.
+ */
+export function removeSourcesCommands(draft: JourneySnapshot, elementId: Id): Command[] {
+  return (draft.elements[elementId]?.sources ?? []).map((source): Command => ({
+    type: 'removeSource',
+    sourceId: source.id,
+  }));
+}
+
 function found<T>(item: T | undefined, what: string): T {
   if (item === undefined) {
     throw new Error(`Expected the journey to hold ${what}.`);

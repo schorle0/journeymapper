@@ -435,13 +435,13 @@ describe('the past release', () => {
     expect(step.freshness.verifiedAt).toBe(NOW);
   });
 
-  it('keeps the medicines lint at zero warnings and the frailty lint at the three of B15', () => {
+  it('keeps the medicines lint at zero warnings and the frailty lint at the four the plan expects', () => {
     expect(warningsFor(atVersionOne, medicines.journey.id)).toStrictEqual([]);
     expect(warningsFor(afterRelease, medicines.journey.id)).toStrictEqual([]);
     const expected = plan.expectedLint
       .map((entry) => `${entry.rule} ${seedId(entry.targetKey)}`)
       .toSorted();
-    expect(expected).toHaveLength(3);
+    expect(expected).toHaveLength(4);
     expect(warningsFor(afterRelease, frailty.journey.id)).toStrictEqual(expected);
   });
 

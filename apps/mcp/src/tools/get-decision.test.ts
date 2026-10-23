@@ -253,7 +253,7 @@ describe('get_decision for an open proposal', () => {
     expect(got.review).toStrictEqual({
       nextVersion: 2,
       conflicts: [],
-      checksAfter: 3,
+      checksAfter: 4,
       sourceChanges: [],
       unreleased: [],
       suggestedLoop: 'double',

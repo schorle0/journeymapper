@@ -67,6 +67,8 @@ function contentOf(journey: SeedJourney) {
     purposes: ofType(journey.commands, 'setPurpose').map((command) => command.purpose),
     hardLimits: ofType(journey.commands, 'addHardLimit').map((command) => command.hardLimit),
     detailPages: ofType(journey.commands, 'addDetailPage').map((command) => command.page),
+    sourceCommands: ofType(journey.commands, 'addSource'),
+    sources: ofType(journey.commands, 'addSource').map((command) => command.source),
     childAttachments: ofType(journey.commands, 'attachChildJourney'),
     evidence: ofType(journey.records, 'addEvidence').map((command) => command.evidence),
     metrics: ofType(journey.records, 'addMetric').map((command) => command.metric),
@@ -88,6 +90,7 @@ function createdIds(journey: SeedJourney): Id[] {
     ...content.purposes.map((purpose) => purpose.id),
     ...content.hardLimits.map((hardLimit) => hardLimit.id),
     ...content.detailPages.map((page) => page.id),
+    ...content.sources.map((source) => source.id),
     ...content.evidence.map((evidence) => evidence.id),
     ...content.metrics.map((metric) => metric.id),
   ];
@@ -145,6 +148,11 @@ function warningsFor(journey: SeedJourney): string[] {
     }
     if (element.agent !== undefined && element.agent.escalatesTo.trim() === '') {
       warn('agent-without-escalation', element.id);
+    }
+  }
+  for (const { elementId, source } of content.sourceCommands) {
+    if (daysBeforeNow(source.freshness.verifiedAt) > NOT_VERIFIED_DAYS) {
+      warn('source-stale', elementId);
     }
   }
   const attachable = new Set<Id>([
@@ -289,9 +297,10 @@ describe('the frailty seed plan', () => {
 // --- The expected lint warnings ----------------------------------------------------------------
 
 describe('the expected lint warnings', () => {
-  it('are exactly three, all in the main journey', () => {
-    expect(plan.expectedLint).toHaveLength(3);
+  it('are exactly four, all in the main journey', () => {
+    expect(plan.expectedLint).toHaveLength(4);
     expect(plan.expectedLint.map((expected) => expected.journeyKey)).toStrictEqual([
+      'frailty',
       'frailty',
       'frailty',
       'frailty',
@@ -300,6 +309,7 @@ describe('the expected lint warnings', () => {
       'decision-on-weak-evidence',
       'element-not-verified',
       'handoff-without-link',
+      'source-stale',
     ]);
   });
 
@@ -325,12 +335,21 @@ describe('the expected lint warnings', () => {
     expect(target('decision-on-weak-evidence').type).toBe('decision');
     expect(target('handoff-without-link').type).toBe('handoff');
     expect(daysBeforeNow(target('element-not-verified').freshness.verifiedAt)).toBe(120);
+    // The stale source sits on a step whose own freshness is recent, so only the source warns.
+    const staleSource = must(
+      main.sourceCommands.find(
+        (command) => daysBeforeNow(command.source.freshness.verifiedAt) > NOT_VERIFIED_DAYS,
+      ),
+      'a stale source',
+    );
+    expect(target('source-stale').id).toBe(staleSource.elementId);
+    expect(daysBeforeNow(target('source-stale').freshness.verifiedAt)).toBeLessThanOrEqual(60);
   });
 
   it('are the only warnings the contract’s lint rules find in either journey', () => {
     expect(warningsFor(frailty)).toStrictEqual(expectedWarningsFor(plan, 'frailty'));
     expect(warningsFor(medicines)).toStrictEqual([]);
-    expect(warningsFor(frailty)).toHaveLength(3);
+    expect(warningsFor(frailty)).toHaveLength(4);
   });
 
   it('leave the other decisions and handoffs clean', () => {
@@ -612,6 +631,193 @@ describe('the main journey: evidence', () => {
   });
 });
 
+describe('the main journey: sources', () => {
+  // Written by hand: each step with sources, in stage order, and what its sources say. A missing
+  // key means the source has no system or no location.
+  const EXPECTED: readonly {
+    stage: string;
+    title: string;
+    sources: readonly { label: string; system?: string; url?: string }[];
+  }[] = [
+    {
+      stage: 'Stay well',
+      title: 'Review who is at risk',
+      sources: [
+        {
+          label: 'Frailty register guidance for practices',
+          system: 'Frailty register',
+          url: 'https://example.org/frailty-register/guidance',
+        },
+      ],
+    },
+    {
+      stage: 'Access care',
+      title: 'Take the first call',
+      sources: [
+        {
+          label: 'Call-handling guide',
+          system: 'SharePoint',
+          url: 'https://example.org/sharepoint/care-navigation/call-handling-guide',
+        },
+        { label: 'Prompt card for the first call', system: 'Shared drive' },
+      ],
+    },
+    {
+      stage: 'Access care',
+      title: 'Decide how urgent it is',
+      sources: [{ label: 'Duty nurses’ own triage rules of thumb' }],
+    },
+    {
+      stage: 'Cared for',
+      title: 'Reconcile the medicines list',
+      sources: [
+        {
+          label: 'Medicines reconciliation standard operating procedure',
+          system: 'SharePoint',
+          url: 'https://example.org/sharepoint/pharmacy/medicines-reconciliation-sop',
+        },
+      ],
+    },
+    {
+      stage: 'Cared for',
+      title: 'Pass the plan to the community team',
+      sources: [
+        {
+          label: 'Information-sharing agreement',
+          url: 'Shared care record > Governance > Agreement v3',
+        },
+      ],
+    },
+    {
+      stage: 'Return home',
+      title: 'Decide if they are ready to go home',
+      sources: [
+        {
+          label: 'Local hospital discharge policy',
+          system: 'SharePoint',
+          url: 'https://example.org/sharepoint/discharge/discharge-policy',
+        },
+      ],
+    },
+  ];
+
+  const stageName = new Map(main.stages.map((stage) => [stage.id, stage.name]));
+
+  /** The sources the plan adds to each step, in the order the commands add them. */
+  function sourcesByStep(): Map<Id, { label: string; system?: string; url?: string }[]> {
+    const byStep = new Map<Id, { label: string; system?: string; url?: string }[]>();
+    for (const { elementId, source } of main.sourceCommands) {
+      const { label, system, url } = source;
+      byStep.set(elementId, [
+        ...(byStep.get(elementId) ?? []),
+        {
+          label,
+          ...(system === undefined ? {} : { system }),
+          ...(url === undefined ? {} : { url }),
+        },
+      ]);
+    }
+    return byStep;
+  }
+
+  it('gives six steps in four stages their sources, as written by hand', () => {
+    const byStep = sourcesByStep();
+    expect(byStep.size).toBe(6);
+    expect(main.sources).toHaveLength(7);
+    for (const expected of EXPECTED) {
+      const step = elementTitled(main, expected.title);
+      expect(stageName.get(step.stageId), expected.title).toBe(expected.stage);
+      expect(byStep.get(step.id), expected.title).toStrictEqual(expected.sources);
+    }
+    expect(new Set(EXPECTED.map((expected) => expected.stage)).size).toBe(4);
+    // Manage change has none, so its brief shows the line for no sources.
+    expect(EXPECTED.map((expected) => expected.stage)).not.toContain('Manage change');
+  });
+
+  it('adds each source after its step is created, at the end of its list, and none to the child journey', () => {
+    for (const [index, command] of frailty.commands.entries()) {
+      if (command.type !== 'addSource') {
+        continue;
+      }
+      const stepIndex = frailty.commands.findIndex(
+        (other) => other.type === 'addElement' && other.element.id === command.elementId,
+      );
+      expect(stepIndex, command.source.label).toBeGreaterThanOrEqual(0);
+      expect(stepIndex, command.source.label).toBeLessThan(index);
+      expect(command).not.toHaveProperty('index');
+    }
+    expect(new Set(main.sources.map((source) => source.id)).size).toBe(main.sources.length);
+    expect(child.sources).toHaveLength(0);
+  });
+
+  it('shows every way a source can be written: system and location, either alone, or neither', () => {
+    const shapes = new Set(
+      main.sources.map(
+        (source) =>
+          `${source.system === undefined ? 'no system' : 'system'}, ${source.url === undefined ? 'no location' : 'location'}`,
+      ),
+    );
+    expect([...shapes].toSorted()).toStrictEqual([
+      'no system, location',
+      'no system, no location',
+      'system, location',
+      'system, no location',
+    ]);
+    expect(
+      main.sources.filter((source) => source.url?.startsWith('https://example.org/')),
+    ).not.toHaveLength(0);
+    expect(
+      main.sources.some(
+        (source) => source.url === 'Shared care record > Governance > Agreement v3',
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps exactly one source stale, and checks the rest 5 to 60 days ago', () => {
+    const stale = main.sources.filter(
+      (source) => daysBeforeNow(source.freshness.verifiedAt) > NOT_VERIFIED_DAYS,
+    );
+    expect(stale.map((source) => source.label)).toStrictEqual(['Local hospital discharge policy']);
+    expect(daysBeforeNow(must(stale[0], 'a stale source').freshness.verifiedAt)).toBe(150);
+    for (const source of main.sources.filter((item) => !stale.includes(item))) {
+      expect(daysBeforeNow(source.freshness.verifiedAt), source.label).toBeGreaterThanOrEqual(5);
+      expect(daysBeforeNow(source.freshness.verifiedAt), source.label).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it('is checked by the local user, in a label and a system of one line, sentence case', () => {
+    for (const source of main.sources) {
+      expect(source.freshness.verifiedBy, source.label).toStrictEqual(LOCAL_USER);
+      expect(source.label, source.label).toBe(
+        source.label.charAt(0).toUpperCase() + source.label.slice(1).toLowerCase(),
+      );
+      for (const text of [source.label, source.system ?? '-', source.url ?? '-']) {
+        expect(text, text).not.toMatch(/\n/);
+      }
+    }
+  });
+
+  it('leaves the Digital lead’s step without sources, which that manual’s oracle expects', () => {
+    const step = elementTitled(main, 'Open the shared care record');
+    expect(main.sourceCommands.some((command) => command.elementId === step.id)).toBe(false);
+  });
+
+  it('builds the same source ids at another time, and changes only when each was checked', () => {
+    const later = contentOf(
+      journeyOf(buildFrailtySeed(createSeedContext('2027-03-02T08:30:00.000Z')), 'frailty'),
+    );
+    expect(later.sources.map((source) => source.id)).toStrictEqual(
+      main.sources.map((source) => source.id),
+    );
+    expect(later.sources.map((source) => source.label)).toStrictEqual(
+      main.sources.map((source) => source.label),
+    );
+    expect(later.sources.map((source) => source.freshness.verifiedAt)).not.toStrictEqual(
+      main.sources.map((source) => source.freshness.verifiedAt),
+    );
+  });
+});
+
 describe('the main journey: detail', () => {
   it('has one technical detail page with a paragraph, a list and no URLs', () => {
     expect(main.detailPages).toHaveLength(1);
@@ -671,6 +877,8 @@ describe('the demo content', () => {
         ]),
         ...content.hardLimits.map((hardLimit) => hardLimit.text),
         ...content.detailPages.flatMap((page) => [page.title, page.body]),
+        // Not the locations: one names the version of an agreement.
+        ...content.sources.flatMap((source) => [source.label, source.system ?? '']),
       ];
       for (const text of texts) {
         expect(text, text).not.toMatch(/\d/);
@@ -678,8 +886,14 @@ describe('the demo content', () => {
     }
   });
 
-  it('carries no web address anywhere', () => {
-    expect(JSON.stringify(plan)).not.toMatch(/https?:|www\./i);
+  it('carries no real web address: the only ones are on example.org', () => {
+    const text = JSON.stringify(plan);
+    expect(text).not.toMatch(/www\./i);
+    const addresses = text.match(/https?:[^"\s]*/gi) ?? [];
+    expect(addresses.length).toBeGreaterThan(0);
+    for (const address of addresses) {
+      expect(address.startsWith('https://example.org/'), address).toBe(true);
+    }
   });
 });
 

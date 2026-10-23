@@ -16,7 +16,8 @@ import type { ExpectedLint, SeedContext, SeedJourney, SeedPlan, SeedVersion } fr
 
 // The "Frailty pathway (demo)" seed: one service, the main journey with its purpose, and a small
 // child journey for medication reconciliation. Everything here is made up. Numbers appear only in
-// the synthetic metric series and thresholds, and every evidence source is a placeholder.
+// the synthetic metric series and thresholds, and every evidence source is a placeholder. A step's
+// sources have example.org addresses or plain-text locations, never a real address.
 //
 // The text comes first, then the code that turns it into commands. The text is written to be read
 // in the app: it keeps the older person at the centre, and the Person lane says what they do and
@@ -78,6 +79,15 @@ interface EvidenceSpec {
   summary: string;
   source: string;
   addedDaysAgo: number;
+}
+
+/** A source on a step: where what the step relies on is written down, and when it was last checked. */
+interface SourceSpec {
+  element: string; // an element title
+  label: string;
+  system?: string; // where it lives
+  url?: string; // a web address or plain text, as the source's `url` allows
+  checkedDaysAgo: number;
 }
 
 const SERVICE_NAME = 'Frailty pathway (demo)';
@@ -648,7 +658,61 @@ const FRAILTY_EVIDENCE: readonly EvidenceSpec[] = [
   },
 ];
 
-// The three warnings the main journey is meant to produce, and none in the child journey.
+// Where six steps are written down, in stage order and, within a step, in the order shown. Four
+// stages have sources; Manage change has none, so a brief shows both a Sources section and the line
+// for none. Every location is made up: an example.org address, or plain text. The sources show
+// each way a brief can write one: a system and a location, a system alone, a location alone, and
+// neither, because the duty nurses keep that knowledge to themselves. The discharge policy was
+// last checked 150 days ago, so it is the one stale source.
+const FRAILTY_SOURCES: readonly SourceSpec[] = [
+  {
+    element: 'Review who is at risk',
+    label: 'Frailty register guidance for practices',
+    system: 'Frailty register',
+    url: 'https://example.org/frailty-register/guidance',
+    checkedDaysAgo: 21,
+  },
+  {
+    element: 'Take the first call',
+    label: 'Call-handling guide',
+    system: 'SharePoint',
+    url: 'https://example.org/sharepoint/care-navigation/call-handling-guide',
+    checkedDaysAgo: 38,
+  },
+  {
+    element: 'Take the first call',
+    label: 'Prompt card for the first call',
+    system: 'Shared drive',
+    checkedDaysAgo: 26,
+  },
+  {
+    element: 'Decide how urgent it is',
+    label: 'Duty nurses’ own triage rules of thumb',
+    checkedDaysAgo: 12,
+  },
+  {
+    element: 'Reconcile the medicines list',
+    label: 'Medicines reconciliation standard operating procedure',
+    system: 'SharePoint',
+    url: 'https://example.org/sharepoint/pharmacy/medicines-reconciliation-sop',
+    checkedDaysAgo: 17,
+  },
+  {
+    element: 'Pass the plan to the community team',
+    label: 'Information-sharing agreement',
+    url: 'Shared care record > Governance > Agreement v3',
+    checkedDaysAgo: 44,
+  },
+  {
+    element: 'Decide if they are ready to go home',
+    label: 'Local hospital discharge policy',
+    system: 'SharePoint',
+    url: 'https://example.org/sharepoint/discharge/discharge-policy',
+    checkedDaysAgo: 150,
+  },
+];
+
+// The four warnings the main journey is meant to produce, and none in the child journey.
 const FRAILTY_EXPECTED_LINT: readonly ExpectedLint[] = [
   {
     journeyKey: 'frailty',
@@ -664,6 +728,11 @@ const FRAILTY_EXPECTED_LINT: readonly ExpectedLint[] = [
     journeyKey: 'frailty',
     rule: 'handoff-without-link',
     targetKey: 'element.hand-over-to-home-care',
+  },
+  {
+    journeyKey: 'frailty',
+    rule: 'source-stale',
+    targetKey: 'element.decide-if-they-are-ready-to-go-home',
   },
 ];
 
@@ -904,6 +973,20 @@ function evidenceCommands(
   }));
 }
 
+function sourceCommands(ctx: SeedContext, scope: Scope, sources: readonly SourceSpec[]): Command[] {
+  return sources.map((item): Command => ({
+    type: 'addSource',
+    elementId: scope.element(item.element),
+    source: {
+      id: scope.other('source', `${item.element} ${item.label}`),
+      label: item.label,
+      ...(item.url === undefined ? {} : { url: item.url }),
+      ...(item.system === undefined ? {} : { system: item.system }),
+      freshness: { verifiedAt: ctx.at(item.checkedDaysAgo), verifiedBy: { ...ctx.actor } },
+    },
+  }));
+}
+
 function metricCommands(
   ctx: SeedContext,
   scope: Scope,
@@ -988,6 +1071,7 @@ function buildFrailtyJourney(
     ...hardLimitCommands(scope, FRAILTY_HARD_LIMITS),
     ...outcomeCommands(scope, FRAILTY_OUTCOMES),
     ...attachMetricCommands(scope, FRAILTY_METRICS),
+    ...sourceCommands(ctx, scope, FRAILTY_SOURCES),
     {
       type: 'addDetailPage',
       page: {

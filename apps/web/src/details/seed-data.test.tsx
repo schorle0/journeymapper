@@ -163,13 +163,71 @@ describe('the demo’s expanded card body', () => {
 
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-    ).toStrictEqual(['Description', 'Evidence', 'Metrics', 'History']);
+    ).toStrictEqual(['Description', 'Sources', 'Evidence', 'Metrics', 'History']);
     expect(screen.getByText(decision.description ?? '')).toBeInTheDocument();
+    // Its one source has no system and no location, so it says only when it was checked: 12 days
+    // before the seed's now, 5 October.
+    expect(screen.getByText('Duty nurses’ own triage rules of thumb')).toBeInTheDocument();
+    expect(
+      screen.getByText(`Checked ${formatDate('2026-10-05T12:00:00.000Z', 'UTC')}`),
+    ).toBeInTheDocument();
     expect(screen.getByText('Quantitative')).toBeInTheDocument();
     expect(screen.getByText('Wait before a call is answered')).toBeInTheDocument();
     expect(screen.getByText('Emergency admissions for people with frailty')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
     expect(screen.getByText('Added')).toBeInTheDocument();
+  });
+
+  it('shows a step’s sources, a web address as a link and a plain location as text', () => {
+    const agreement = elementTitled('Pass the plan to the community team');
+    render(
+      <ExpandedCardBody
+        element={agreement}
+        snapshot={frailty.draft}
+        records={frailty.records}
+        history={{ entries: [], loading: false, error: null }}
+        now={SEED_NOW}
+        timeZone="UTC"
+      />,
+    );
+
+    expect(screen.getByRole('heading', { level: 3, name: 'Sources' })).toBeInTheDocument();
+    expect(screen.getByText('Information-sharing agreement')).toBeInTheDocument();
+    expect(screen.getByText('Shared care record > Governance > Agreement v3')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Information-sharing agreement' })).toBeNull();
+    // Checked 44 days before the seed's now, on 3 September, so it is fresh.
+    expect(
+      screen.getByText(`Checked ${formatDate('2026-09-03T12:00:00.000Z', 'UTC')}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Not verified for/)).not.toBeInTheDocument();
+  });
+
+  it('warns on the one stale source, a link with its system, and on no other', () => {
+    const policy = elementTitled('Decide if they are ready to go home');
+    render(
+      <ExpandedCardBody
+        element={policy}
+        snapshot={frailty.draft}
+        records={frailty.records}
+        history={{ entries: [], loading: false, error: null }}
+        now={SEED_NOW}
+        timeZone="UTC"
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Local hospital discharge policy' });
+    expect(link).toHaveAttribute(
+      'href',
+      'https://example.org/sharepoint/discharge/discharge-policy',
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText('SharePoint')).toBeInTheDocument();
+    // Checked 150 days before the seed's now, on 20 May.
+    expect(
+      screen.getByText(`Checked ${formatDate('2026-05-20T12:00:00.000Z', 'UTC')}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Not verified for 90 days')).toBeInTheDocument();
   });
 
   it('leaves out Evidence for an element with none, and keeps the rest', () => {

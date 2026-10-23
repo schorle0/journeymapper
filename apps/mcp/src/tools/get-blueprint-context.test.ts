@@ -1064,6 +1064,9 @@ describe('the brief (DEPTH-CONTRACT 5)', () => {
 /** The step the sources below are on, and the two other steps that get one each. */
 const SOURCED_STEP = 'Draft the call summary';
 
+/** How many steps of the frailty seed already have sources, written by hand from the seed. */
+const SEED_STEPS_WITH_SOURCES = 6;
+
 /** A source checked a fortnight before the seed's clock, and one checked 169 days before it. */
 const FRESH_CHECKED = '2026-10-03T12:00:00.000Z';
 const STALE_CHECKED = '2026-05-01T12:00:00.000Z';
@@ -1142,9 +1145,10 @@ describe('sources in the context and the brief', () => {
         stale: true,
       },
     ]);
-    // A step with no source has an empty list, and the whole result is the model's own.
+    // A step with no source has an empty list, and the whole result is the model's own. Six steps
+    // have sources in the seed (seed/src/frailty.ts), and this test gives two more of its own.
     expect(elements.filter((element) => element.sources.length === 0).length).toBe(
-      elements.length - 2,
+      elements.length - (SEED_STEPS_WITH_SOURCES + 2),
     );
     expect(three.structuredContent).toStrictEqual({
       ...modelContext({ depth: 3, journeyId }),
@@ -1178,11 +1182,11 @@ describe('sources in the context and the brief', () => {
     }
     expect(withoutClock.brief).not.toContain('not checked for');
     expect(brief).not.toBe(withoutClock.brief);
-    // A stage with no source says so.
+    // A stage with no source says so: Manage change is the one stage the seed gives none.
     const other = await contextCall({
       depth: 1,
       journeyId,
-      focus: { kind: 'stage', id: stageId('Stay well') },
+      focus: { kind: 'stage', id: stageId('Manage change') },
     });
     expect(briefOf(other)).toContain('\n## Sources\nNo sources are recorded.');
     expect(briefOf(other)).not.toContain('not checked for');

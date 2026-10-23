@@ -21,6 +21,7 @@ import {
   pendingSend,
   recordingSend,
   rejection,
+  removeSourcesCommands,
   renderPanel,
   withCommands,
 } from './test-kit';
@@ -28,7 +29,9 @@ import {
 // The element panel's Sources (CONTEXT-CONTRACT 2.7) on the frailty demo, with three sources on
 // "Decide if they are ready to go home": a web link in SharePoint, a location that isn't a web
 // address (unchecked for 91 days, so stale), and a bare label checked exactly 90 days ago (not
-// stale). Every command sent is put to the model as well.
+// stale). The seed gives that step, and "Decide how urgent it is", a source each, so the tests take
+// those off first and start from steps that have none. Every command sent is put to the model as
+// well.
 
 const MS_PER_DAY = 86_400_000;
 const daysBeforeNow = (days: number) => new Date(Date.parse(NOW) - days * MS_PER_DAY).toISOString();
@@ -70,8 +73,13 @@ const medicines: Source = {
 };
 const SOURCES = [policy, agreement, medicines];
 
+/** The seed with no source on either of the two steps the tests use. */
+const cleared = withCommands(seeded, journeyId, [
+  ...removeSourcesCommands(journeyOf(seeded, journeyId).draft, ready.id),
+  ...removeSourcesCommands(journeyOf(seeded, journeyId).draft, plain.id),
+]);
 const state = withCommands(
-  seeded,
+  cleared,
   journeyId,
   SOURCES.map((source) => ({ type: 'addSource', elementId: ready.id, source })),
 );
@@ -900,7 +908,7 @@ describe('SourceEditor: undo and redo', () => {
 
   it('removing the only source: the section says none, and undo brings it back', async () => {
     const user = userEvent.setup();
-    const single = withCommands(seeded, journeyId, [
+    const single = withCommands(cleared, journeyId, [
       { type: 'addSource', elementId: plain.id, source: medicines },
     ]);
     const history = renderWithHistory(single, { selection: elementEntity(plain) });

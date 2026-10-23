@@ -331,7 +331,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
           ) +
           '[0-9A-Z]{26}' +
           literally(
-            ' If every line were accepted, lint would warn about 2 things; see lintAfter.',
+            ' If every line were accepted, lint would warn about 3 things; see lintAfter.',
           ) +
           '$',
       ),
@@ -348,7 +348,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
   },
   lint_blueprint: {
     valid: () => ({ journeyId: frailtyId() }),
-    sentence: () => `'${FRAILTY_NAME}' has 3 lint warnings.`,
+    sentence: () => `'${FRAILTY_NAME}' has 4 lint warnings.`,
     invalid: { journeyId: 'frailty' },
     issues: ['journeyId: must be a 26-character ULID'],
     refused: () => ({
@@ -540,7 +540,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
   },
   audit_blueprint: {
     valid: () => ({ journeyId: frailtyId() }),
-    sentence: () => `'${FRAILTY_NAME}' has 3 audit findings: 2 in tier 2, 1 in tier 3.`,
+    sentence: () => `'${FRAILTY_NAME}' has 4 audit findings: 2 in tier 2, 2 in tier 3.`,
     // The text block groups the findings by tier, so it is the model's ranking in words, not JSON.
     body: (structured) => {
       const { findings } = structured as unknown as AuditBlueprintResult;

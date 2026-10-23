@@ -8,6 +8,7 @@ import {
   branchSnapshot,
   computeGaps,
   describeGaps,
+  isStale,
   journeyVersions,
   LOCAL_USER,
   lint,
@@ -110,7 +111,7 @@ describe('loadSeed', () => {
   });
 
   it('gives the lint warnings the plan expects for each journey, and nothing else', () => {
-    expect(plan.expectedLint).toHaveLength(3);
+    expect(plan.expectedLint).toHaveLength(4);
     for (const { key } of plan.journeys) {
       const { draft, records } = journeyOf(store, journeyIdOf(seeded, key));
       const actual = lint(draft, { evidence: records.evidence, now: NOW })
@@ -124,7 +125,7 @@ describe('loadSeed', () => {
     }
     const frailtyIssues = lint(main.draft, { evidence: main.records.evidence, now: NOW });
     const medicinesIssues = lint(child.draft, { evidence: child.records.evidence, now: NOW });
-    expect(frailtyIssues).toHaveLength(3);
+    expect(frailtyIssues).toHaveLength(4);
     expect(medicinesIssues).toStrictEqual([]);
   });
 
@@ -251,6 +252,96 @@ describe('loadSeed', () => {
       expect(entry.kind).toBe('do');
       expect(entry.actor).toStrictEqual(LOCAL_USER);
       expect(entry.at).toBe(NOW);
+    }
+  });
+});
+
+describe('loadSeed sources (M7-12)', () => {
+  // What the frailty journey's six steps with sources hold, written by hand from the seed
+  // (seed/src/frailty.ts): step title, then the labels in the order shown.
+  const SOURCED: readonly (readonly [step: string, labels: readonly string[]])[] = [
+    ['Review who is at risk', ['Frailty register guidance for practices']],
+    ['Take the first call', ['Call-handling guide', 'Prompt card for the first call']],
+    ['Decide how urgent it is', ['Duty nurses’ own triage rules of thumb']],
+    ['Reconcile the medicines list', ['Medicines reconciliation standard operating procedure']],
+    ['Pass the plan to the community team', ['Information-sharing agreement']],
+    ['Decide if they are ready to go home', ['Local hospital discharge policy']],
+  ];
+
+  function sourcedStepsOf(draft: JourneyState['draft']): [string, string[]][] {
+    return Object.values(draft.elements)
+      .filter((element) => element.sources !== undefined)
+      .map((element): [string, string[]] => [
+        element.title,
+        (element.sources ?? []).map((source) => source.label),
+      ])
+      .toSorted(([a], [b]) => a.localeCompare(b));
+  }
+
+  it('gives six steps their sources in the draft and in version 1, and the medicines journey none', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const seeded = must(loadSeed(store, { now: NOW }));
+      const { draft } = journeyOf(store, journeyIdOf(seeded, 'frailty'));
+      const expected = SOURCED.map(([step, labels]): [string, string[]] => [
+        step,
+        [...labels],
+      ]).toSorted(([a], [b]) => a.localeCompare(b));
+      expect(sourcedStepsOf(draft)).toStrictEqual(expected);
+
+      const version = versionOf(store, seeded.versionIds.frailty ?? '');
+      expect(sourcedStepsOf(version.snapshot)).toStrictEqual(expected);
+      for (const element of Object.values(draft.elements)) {
+        expect(version.snapshot.elements[element.id]?.sources, element.title).toStrictEqual(
+          element.sources,
+        );
+      }
+      const medicines = journeyOf(store, journeyIdOf(seeded, 'medicines'));
+      expect(sourcedStepsOf(medicines.draft)).toStrictEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('is stale for exactly one source at the seed’s clock, and fresh for the rest', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const seeded = must(loadSeed(store, { now: NOW }));
+      const { draft } = journeyOf(store, journeyIdOf(seeded, 'frailty'));
+      const sources = Object.values(draft.elements).flatMap((element) => element.sources ?? []);
+      expect(sources).toHaveLength(7);
+      expect(
+        sources.filter((source) => isStale(source.freshness, NOW)).map((source) => source.label),
+      ).toStrictEqual(['Local hospital discharge policy']);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('gives the same source ids when the seed is loaded into a second fresh store', () => {
+    const first = BlueprintStore.open(':memory:');
+    const second = BlueprintStore.open(':memory:');
+    try {
+      const firstSeeded = must(loadSeed(first, { now: NOW }));
+      const secondSeeded = must(loadSeed(second, { now: NOW }));
+      const idsOf = (store: BlueprintStore, seeded: LoadedSeed): Id[] =>
+        Object.values(journeyOf(store, journeyIdOf(seeded, 'frailty')).draft.elements)
+          .flatMap((element) => element.sources ?? [])
+          .map((source) => source.id);
+      const ids = idsOf(first, firstSeeded);
+      expect(ids).toHaveLength(7);
+      expect(new Set(ids).size).toBe(7);
+      expect(idsOf(second, secondSeeded)).toStrictEqual(ids);
+      for (const { key } of plan.journeys) {
+        expect(second.state().journeys[journeyIdOf(secondSeeded, key)]).toStrictEqual(
+          first.state().journeys[journeyIdOf(firstSeeded, key)],
+        );
+      }
+      // The sources are in the plan's commands, so the log replays to the same state.
+      expect(first.rebuild()).toStrictEqual(first.state());
+    } finally {
+      first.close();
+      second.close();
     }
   });
 });

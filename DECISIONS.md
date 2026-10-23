@@ -79,7 +79,7 @@ A merge conflict on a slot means the element at the target position in the curre
 
 ### B15. The M0 seed covers the blueprint only
 
-17 Oct 2026. M0 seeds the service, the journey with its purpose, stages, lanes, elements, links, outcomes, metrics, evidence and detail, and the child journey for medication reconciliation. The three branches, the proposal, the past decision and the investigation need storage that M3 and M4 build, so they're seeded then. The seed produces exactly three lint warnings, each one a small demo story: one element not verified for 120 days, one decision backed only by an anecdote, and one handoff without a link.
+17 Oct 2026. M0 seeds the service, the journey with its purpose, stages, lanes, elements, links, outcomes, metrics, evidence and detail, and the child journey for medication reconciliation. The three branches, the proposal, the past decision and the investigation need storage that M3 and M4 build, so they're seeded then. The seed produces exactly three lint warnings, each one a small demo story: one element not verified for 120 days, one decision backed only by an anecdote, and one handoff without a link. Since M7 (23 Oct 2026) the seed also gives seven steps' sources, one stale, so it produces four lint warnings: the fourth is `source-stale` on the discharge policy.
 
 ### B16. Test helpers ship as a subpath, for tests only
 

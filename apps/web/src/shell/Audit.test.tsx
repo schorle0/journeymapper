@@ -30,9 +30,9 @@ import type { FakeStore } from './test-kit.js';
 // and the read-only modes, which the Audit button closes as the Decisions button does. jsdom does
 // no layout, so the canvas area is given a size.
 //
-// The demo's frailty journey, at the app's clock below, has three findings: a handoff with no link
-// and a decision on anecdote (tier 2), and a step not verified for 123 days (tier 3). The
-// medicines journey has none.
+// The demo's frailty journey, at the app's clock below, has four findings: a handoff with no link
+// and a decision on anecdote (tier 2), a source not checked for 153 days and a step not verified
+// for 123 days (tier 3). The medicines journey has none.
 
 vi.mock('../api/client.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client.js')>();
@@ -85,7 +85,7 @@ function kitId(n: number): Id {
   return encodeUlid(9_000, random);
 }
 
-/** The commands that give the frailty draft a finding in every tier: eight, five in tiers 1–2. */
+/** The commands that give the frailty draft a finding in every tier: nine, five in tiers 1–2. */
 const EVERY_TIER = everyTierCommands(frailty, { limit: kitId(1), source: kitId(2) });
 const everyTier = withCommands(workspace, FRAILTY, EVERY_TIER);
 
@@ -463,10 +463,18 @@ describe('Shell: the Audit panel', () => {
     await user.click(auditButton());
 
     expect(tierNames()).toStrictEqual(['Ownership and hand-offs', 'Freshness']);
-    expect(
-      within(within(panel()).getByRole('region', { name: 'Freshness' })).getByRole('button'),
-    ).toHaveTextContent(
-      // 120 days at the seed's clock, three more at the app's.
+    // The stale source first, then the step; 150 and 120 days at the seed's clock, three more at
+    // the app's.
+    const [source, step, ...rest] = within(
+      within(panel()).getByRole('region', { name: 'Freshness' }),
+    ).getAllByRole('button');
+    expect(rest).toStrictEqual([]);
+    expect(source).toHaveTextContent(
+      'The source "Local hospital discharge policy" on "Decide if they are ready to go home" ' +
+        "hasn't been checked for 153 days. Check that it still holds, then mark it as checked. " +
+        'Check the source still holds, then mark it as checked.',
+    );
+    expect(step).toHaveTextContent(
       '"Book transport to the clinic" hasn\'t been verified for 123 days. Ask its owner to ' +
         'confirm it still holds. Ask the owner to confirm the step still holds.',
     );
@@ -495,7 +503,7 @@ describe('Shell: the Audit panel', () => {
     expect(finding('The stage "Access care"')).toHaveTextContent(
       /Say what the stage should achieve\.$/,
     );
-    expect(within(panel()).getAllByRole('button')).toHaveLength(8);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(9);
   });
 
   it('updates live as the draft changes, with the panel open', async () => {
@@ -511,7 +519,7 @@ describe('Shell: the Audit panel', () => {
       'Freshness',
       'Tidiness',
     ]);
-    expect(within(panel()).getAllByRole('button')).toHaveLength(8);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(9);
     expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
   });
 
@@ -632,7 +640,7 @@ describe('Shell: the journey panel’s Audit line', () => {
   it('opens the Audit panel in its place, with focus on its heading', async () => {
     const { user } = await renderApp();
     const side = details() ?? document.body;
-    const line = within(side).getByRole('button', { name: 'Audit: 3 findings' });
+    const line = within(side).getByRole('button', { name: 'Audit: 4 findings' });
     expect(within(side).queryByText(/doesn't lead to anything/)).not.toBeInTheDocument();
 
     await user.click(line);
@@ -642,7 +650,7 @@ describe('Shell: the journey panel’s Audit line', () => {
     expect(
       within(panel()).getByRole('heading', { level: 2, name: `Audit: ${FRAILTY_NAME}` }),
     ).toHaveFocus();
-    expect(within(panel()).getAllByRole('button')).toHaveLength(3);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(4);
 
     // Escape closes it, and focus goes to the top bar's button, as the Decisions panel's does.
     await user.keyboard('{Escape}');
@@ -692,7 +700,7 @@ describe('Shell: the Audit button in the read-only modes', () => {
     expect(screen.queryByText(/^Previewing Claude/)).not.toBeInTheDocument();
     expect(canvas()).not.toHaveAttribute('data-readonly');
     expect(screen.queryByRole('complementary', { name: 'Suggestions' })).not.toBeInTheDocument();
-    expect(within(panel()).getAllByRole('button')).toHaveLength(3);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(4);
   });
 
   it('takes a branch’s overlay, and side by side, off the grid as it opens', async () => {
