@@ -17,3 +17,5 @@ export { OpenDetailButton, openDetailLabel } from './OpenDetailButton';
 export type { OpenDetailButtonProps, OpenDetailContents } from './OpenDetailButton';
 export { OutcomeList } from './OutcomeList';
 export type { OutcomeListProps } from './OutcomeList';
+export { checkedText, SourceLine, SourceList } from './SourceList';
+export type { SourceLineProps, SourceListProps } from './SourceList';

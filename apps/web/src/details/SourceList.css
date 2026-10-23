@@ -1,0 +1,69 @@
+/* A step's sources (CONTEXT-CONTRACT 2.7), as the side panel and the level 3 card show them. The
+   stale warning is the freshness badge's own, so it looks and reads as an element's does. Long
+   labels, addresses and paths wrap rather than push the panel or the card wider. */
+.jm-source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jm-source__name,
+.jm-source__meta {
+  margin: 0;
+}
+
+.jm-source__name {
+  font-size: var(--jm-text-md);
+}
+
+.jm-source__label {
+  font-weight: 600;
+}
+
+.jm-source__link {
+  font-weight: 600;
+  color: var(--jm-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.jm-source__link:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* A location that isn't a web address: a SharePoint path, a file path. It sits on its own line
+   after the label, so a long path doesn't run into it. */
+.jm-source__location {
+  display: block;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-source__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-1) var(--jm-space-3);
+}
+
+.jm-source__system {
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  color: var(--jm-color-text-muted);
+}
+
+.jm-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-source-list__item {
+  padding-left: var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-border);
+}

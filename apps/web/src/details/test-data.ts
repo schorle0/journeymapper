@@ -9,6 +9,7 @@ import type {
   LogEntry,
   Metric,
   Outcome,
+  Source,
 } from '@journeymapper/model';
 
 // Small hand-made records for the detail components' tests. They name no real ULIDs: the
@@ -38,6 +39,18 @@ export function makeElement(overrides: Partial<Element> = {}): Element {
     slot: 0,
     type: 'action',
     title: 'Take the first call',
+    freshness: verifiedDaysAgo(10),
+    ...overrides,
+  };
+}
+
+/** A source on a step (D38): a web link in SharePoint, checked 10 days before `NOW`. */
+export function makeSource(overrides: Partial<Source> = {}): Source {
+  return {
+    id: 'source-1',
+    label: 'Discharge policy',
+    url: 'https://example.org/sharepoint/discharge-policy',
+    system: 'SharePoint',
     freshness: verifiedDaysAgo(10),
     ...overrides,
   };

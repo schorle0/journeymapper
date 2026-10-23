@@ -33,10 +33,17 @@ import type { PanelGaps } from './BranchesAndGaps';
 import { ElementInvestigations } from './ElementInvestigations';
 import type { SelectInvestigation, SetInvestigationStatus } from './ElementInvestigations';
 import { LinkEditor } from './LinkEditor';
+import { SourceEditor } from './SourceEditor';
 import type { PanelActions } from './types';
 import { useEdits } from './use-edits';
 import { pendingText, useSubmit } from './use-submit';
-import { AGENT_TASK_HINT, BLANK_ELEMENT_TITLE, ELEMENT_TYPES, pick } from './words';
+import {
+  AGENT_TASK_HINT,
+  BLANK_ELEMENT_TITLE,
+  ELEMENT_TYPES,
+  pick,
+  SOURCES_HEADING,
+} from './words';
 
 export interface ElementPanelProps extends PanelActions {
   element: BlueprintElement;
@@ -87,9 +94,10 @@ function storedFields(values: ElementFields): ElementFields {
 }
 
 /**
- * Edits an element and shows everything about it (contract 9.6): its fields, freshness, links,
- * evidence, its stage's outcomes, its branches and gaps, its investigations and its history.
- * Mounted with a `key` of the element's id, so choosing another element starts a new draft.
+ * Edits an element and shows everything about it (contract 9.6): its fields, its sources
+ * (CONTEXT-CONTRACT 2.7), freshness, links, evidence, its stage's outcomes, its branches and gaps,
+ * its investigations and its history. Mounted with a `key` of the element's id, so choosing
+ * another element starts a new draft.
  */
 export function ElementPanel({
   element,
@@ -219,6 +227,10 @@ export function ElementPanel({
           </Button>
         </div>
       </form>
+
+      <PanelSection title={SOURCES_HEADING}>
+        <SourceEditor element={element} send={send} newId={newId} now={now} actor={actor} />
+      </PanelSection>
 
       <PanelSection title="Freshness">
         <FreshnessBadge freshness={element.freshness} now={now} />

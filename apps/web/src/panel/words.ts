@@ -11,6 +11,23 @@ export const BLANK_ELEMENT_TITLE = 'Give the element a title.';
 export const BLANK_STAGE_NAME = 'Give the stage a name.';
 export const BLANK_LANE_NAME = 'Give the lane a name.';
 
+// A step's sources (CONTEXT-CONTRACT 2.7). The checks match the model's limits for a source.
+export const SOURCES_HEADING = 'Sources';
+export const NO_SOURCES = 'No sources yet.';
+export const ADD_SOURCE = 'Add source';
+export const SAVE_SOURCE = 'Save source';
+export const SOURCE_LABEL_FIELD = 'Label';
+export const SOURCE_URL_FIELD = 'Link or location';
+export const SOURCE_SYSTEM_FIELD = 'System';
+export const BLANK_SOURCE_LABEL = 'Give the source a label.';
+export const SOURCE_LABEL_ONE_LINE = 'Keep the label on one line.';
+export const SOURCE_SYSTEM_ONE_LINE = 'Keep the system on one line.';
+
+/** "Keep the label to 200 characters or fewer.", with a thousands comma: "2,000". */
+export function sourceTooLong(what: string, max: number): string {
+  return `Keep ${what} to ${max.toLocaleString('en-GB')} characters or fewer.`;
+}
+
 /** The element panel's section of its investigations (DECISION-CONTRACT 6.5): the tab's name. */
 export const INVESTIGATIONS_HEADING = INVESTIGATIONS_TAB;
 

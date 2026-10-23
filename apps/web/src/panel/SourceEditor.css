@@ -1,0 +1,58 @@
+/* The element panel's Sources (CONTEXT-CONTRACT 2.7): each source with its buttons under it, then
+   Add source. The forms keep a white surface so the inputs' and buttons' borders keep their 3:1
+   against what is around them. */
+.jm-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-sources__empty {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-sources__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-sources__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  padding-left: var(--jm-space-3);
+  border-left: 2px solid var(--jm-color-border);
+}
+
+.jm-sources__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}
+
+.jm-sources__add {
+  display: flex;
+}
+
+.jm-source-form {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+  padding: var(--jm-space-3);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+}
+
+.jm-source-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+}

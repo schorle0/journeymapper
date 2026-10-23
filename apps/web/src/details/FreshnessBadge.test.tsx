@@ -74,4 +74,15 @@ describe('FreshnessBadge', () => {
     render(<FreshnessBadge freshness={verifiedDaysAgo(0)} now={NOW} />);
     expect(screen.getByText('Verified today by you')).toBeInTheDocument();
   });
+
+  it('says what it is given in place of when and by whom, with the same warning', () => {
+    const { container } = render(
+      <FreshnessBadge freshness={verifiedDaysAgo(120)} now={NOW} text="Checked 19 Jun 2026" />,
+    );
+
+    expect(screen.getByText('Checked 19 Jun 2026')).toBeInTheDocument();
+    expect(screen.queryByText(/^Verified/)).not.toBeInTheDocument();
+    expect(screen.getByText('Not verified for 90 days')).toBeInTheDocument();
+    expect(container.firstElementChild).toHaveClass('jm-freshness', 'jm-freshness--stale');
+  });
 });

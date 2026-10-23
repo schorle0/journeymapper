@@ -45,6 +45,16 @@ textarea.jm-panel-field__control {
   color: var(--jm-color-text-muted);
 }
 
+/* What is wrong with a field, under it. The words say it; the colour and the border back it up. */
+.jm-panel-field__problem {
+  margin: 0;
+  padding-left: var(--jm-space-2);
+  border-left: 2px solid var(--jm-color-off-target);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+  color: var(--jm-color-off-target);
+}
+
 .jm-panel-button {
   min-height: 32px;
   padding: var(--jm-space-1) var(--jm-space-3);

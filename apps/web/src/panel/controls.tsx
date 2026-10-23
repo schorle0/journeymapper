@@ -12,21 +12,28 @@ export interface TextFieldProps {
   onChange: (value: string) => void;
   required?: boolean;
   invalid?: boolean;
+  /**
+   * What is wrong with the value: shown under the field, tied to it with `aria-describedby`, and
+   * the field marked invalid, so a screen reader hears it when the focus moves there.
+   */
+  problem?: string;
   autoFocus?: boolean;
   inputRef?: Ref<HTMLInputElement>;
 }
 
-/** A single-line text field with its label above it. */
+/** A single-line text field with its label above it, and its problem under it when it has one. */
 export function TextField({
   label,
   value,
   onChange,
   required = false,
   invalid = false,
+  problem,
   autoFocus = false,
   inputRef,
 }: TextFieldProps) {
   const id = useId();
+  const problemId = useId();
   return (
     <div className={required ? 'jm-panel-field jm-panel-field--required' : 'jm-panel-field'}>
       <label className="jm-panel-field__label" htmlFor={id}>
@@ -39,12 +46,18 @@ export function TextField({
         type="text"
         value={value}
         required={required}
-        aria-invalid={invalid ? true : undefined}
+        aria-invalid={invalid || problem !== undefined ? true : undefined}
+        aria-describedby={problem === undefined ? undefined : problemId}
         autoFocus={autoFocus}
         onChange={(event) => {
           onChange(event.target.value);
         }}
       />
+      {problem !== undefined && (
+        <p id={problemId} className="jm-panel-field__problem">
+          {problem}
+        </p>
+      )}
     </div>
   );
 }

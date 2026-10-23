@@ -853,6 +853,98 @@ describe('ProposalView: what it changes', () => {
   });
 });
 
+describe('ProposalView: sources in what it changes (CONTEXT-CONTRACT 2.3)', () => {
+  const READY = seedId('element.decide-if-they-are-ready-to-go-home');
+  const checked = { verifiedAt: FILED_AT, verifiedBy: LOCAL_USER };
+  const policy = {
+    id: kitId(80),
+    label: 'Discharge policy',
+    url: 'https://example.org/discharge-policy',
+    system: 'SharePoint',
+    freshness: checked,
+  };
+  const guidance = { id: kitId(81), label: 'Frailty register guidance', freshness: checked };
+  const checklist = { id: kitId(82), label: 'Ward checklist', freshness: checked };
+  const addChecklist: Command = { type: 'addSource', elementId: CALL_SUMMARY, source: checklist };
+
+  /** The items of What it changes, in order. */
+  const impactItems = () =>
+    Array.from(section('What it changes').querySelectorAll('.jm-proposal__impact > li')).map(
+      (item) => item.textContent,
+    );
+
+  it('puts a line for each step whose sources change right after the steps', () => {
+    renderView({ proposal: proposalOf({ commands: [...COMMANDS, addChecklist] }) });
+
+    const items = impactItems();
+    const steps = items.findIndex((text) => text.startsWith('Steps: '));
+    expect(steps).toBe(1);
+    expect(items[steps + 1]).toBe('Sources on "Draft the call summary": 1 added');
+    expect(items[steps + 2]).toMatch(/^Roles: /);
+    expect(items.filter((text) => text.startsWith('Sources on '))).toHaveLength(1);
+  });
+
+  it('counts sources added, removed and changed on a version that has some', () => {
+    const versionId = kitId(84);
+    const withSources = applied(state, FRAILTY, [
+      { type: 'addSource', elementId: READY, source: policy },
+      { type: 'addSource', elementId: READY, source: guidance },
+    ]);
+    const released2 = applied(withSources, null, [
+      {
+        type: 'releaseVersion',
+        version: {
+          id: versionId,
+          journeyId: FRAILTY,
+          number: 2,
+          note: 'Sources',
+          releasedAt: SEED_NOW,
+          decisionId: kitId(85),
+        },
+      },
+    ]);
+    renderView({
+      workspace: released2,
+      proposal: proposalOf({
+        baseVersionId: versionId,
+        commands: [
+          { type: 'removeSource', sourceId: guidance.id },
+          {
+            type: 'updateSource',
+            sourceId: policy.id,
+            patch: { freshness: { verifiedAt: SEED_NOW, verifiedBy: LOCAL_USER } },
+          },
+          { type: 'addSource', elementId: READY, source: checklist },
+        ],
+      }),
+    });
+
+    expect(impactItems()).toContain(
+      'Sources on "Decide if they are ready to go home": 1 added, 1 removed, 1 changed',
+    );
+    expect(impactItems()[1]).toBe('Steps: Decide if they are ready to go home');
+    expect(impactItems()[2]).toBe(
+      'Sources on "Decide if they are ready to go home": 1 added, 1 removed, 1 changed',
+    );
+  });
+
+  it('shows a decided proposal’s source lines as it was written', () => {
+    renderView({
+      workspace: released,
+      proposal: proposalOf({ status: 'decided', commands: [...COMMANDS, addChecklist] }),
+      decisions: [decisionOf()],
+    });
+
+    expect(impactItems()).toContain('Sources on "Draft the call summary": 1 added');
+  });
+
+  it('has no source line when no step’s sources change', () => {
+    renderView();
+
+    expect(impactItems().some((text) => text.startsWith('Sources on '))).toBe(false);
+  });
+});
+
 describe('ProposalView: conflicts and what is released with it', () => {
   it('lists each conflict with its line and the model’s message', () => {
     const review = reviewOf(diverged, proposalOf());

@@ -1,8 +1,11 @@
 import {
+  computeImpact,
   describeCommands,
+  diffSnapshots,
   LOCAL_USER,
   proposalState,
   removeProposalLines,
+  sourceChanges,
 } from '@journeymapper/model';
 import type {
   Branch,
@@ -242,6 +245,36 @@ export function impactWords(
     ),
     warnings: impact.lintAfter.map((issue) => issue.message),
   };
+}
+
+/**
+ * One line for each step whose sources differ from `before` to `after` (CONTEXT-CONTRACT 2.3), as
+ * the model words it: `Sources on "Assess": 1 added, 1 removed, 2 changed`. In the diff's order. A
+ * step that is added or removed brings or takes its sources with it, so it has no line of its own.
+ * For an open proposal, `before` is the draft and `after` the review's next version.
+ */
+export function sourceLines(before: JourneySnapshot, after: JourneySnapshot): string[] {
+  return sourceChanges(diffSnapshots(before, after)).map((change) => change.line);
+}
+
+/**
+ * A decided proposal's source lines as it was written: its commands replayed on the version it
+ * was written against (or the draft, if that version is gone), skipping any that don't apply
+ * there, as its lines are described. None without a journey.
+ */
+export function decidedSourceLines(state: WorkspaceState, proposal: Proposal): string[] {
+  const base = baseSnapshotOf(state, proposal) ?? own(state.journeys, proposal.journeyId)?.draft;
+  if (base === undefined) {
+    return [];
+  }
+  // Lint's warnings and the evidence play no part in the diff, so none is passed.
+  const { diff } = computeImpact({
+    draft: base,
+    commands: proposal.commands,
+    evidence: {},
+    now: proposal.createdAt,
+  });
+  return sourceChanges(diff).map((change) => change.line);
 }
 
 /**

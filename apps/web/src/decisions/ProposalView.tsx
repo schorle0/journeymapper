@@ -18,6 +18,7 @@ import {
   baseSnapshotOf,
   branchesBehind,
   decidedLines,
+  decidedSourceLines,
   draftOf,
   editPatch,
   editProblems,
@@ -25,6 +26,7 @@ import {
   impactWords,
   journeyNameOf,
   linesGoingWith,
+  sourceLines,
   sourceText,
   standingOf,
   wholeDaysBetween,
@@ -140,14 +142,20 @@ export function Section({ title, action, headingRef, children }: SectionProps) {
   );
 }
 
-/** What it changes, in words: the lists, each "None" when empty, and the checks after it. */
-function ImpactList({ words }: { words: ImpactWords }) {
+/**
+ * What it changes, in words: the lists, each "None" when empty, with a line for each step whose
+ * sources change after the steps (CONTEXT-CONTRACT 2.3), and the checks after it.
+ */
+function ImpactList({ words, sources }: { words: ImpactWords; sources: readonly string[] }) {
   const { warnings } = words;
   return (
     <>
       <ul className="jm-proposal__impact">
         <li>{listText(STAGES_LABEL, words.stages)}</li>
         <li>{listText(STEPS_LABEL, words.steps)}</li>
+        {sources.map((line, index) => (
+          <li key={index}>{line}</li>
+        ))}
         <li>{listText(ROLES_LABEL, words.roles)}</li>
         <li>{listText(AGENTS_LABEL, words.agents)}</li>
         <li>
@@ -261,12 +269,15 @@ export function ProposalView({
   const lastDecision = standing?.decision;
 
   let words: ImpactWords | null = null;
+  let sources: string[] = [];
   let lines: ViewLine[] | null = null;
   if (live !== null) {
     words = impactWords(
       live.impact,
       draft === null ? [live.after, live.base.snapshot] : [live.after, draft, live.base.snapshot],
     );
+    // What the next version does to the draft's sources, as the impact is what it does to the draft.
+    sources = sourceLines(draft ?? live.base.snapshot, live.after);
     lines = live.lines;
   } else if (!open) {
     const base = baseSnapshotOf(state, proposal);
@@ -274,6 +285,7 @@ export function ProposalView({
       proposal.impact,
       [draft, base].filter((snapshot) => snapshot !== null),
     );
+    sources = decidedSourceLines(state, proposal);
     lines = decidedLines(state, proposal).map((text, index) => ({ index, text }));
   }
   const conflicted = live?.lines.filter((line) => line.conflict !== undefined) ?? [];
@@ -548,7 +560,7 @@ export function ProposalView({
 
       {words !== null && (
         <Section title={CHANGES_HEADING}>
-          <ImpactList words={words} />
+          <ImpactList words={words} sources={sources} />
         </Section>
       )}
 

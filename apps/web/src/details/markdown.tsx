@@ -61,8 +61,11 @@ function isWord(char: string | undefined): boolean {
   return char !== undefined && WORD.test(char);
 }
 
-/** Whether an address may be a link: `http://` and `https://` only, as written. */
-function isWebAddress(address: string): boolean {
+/**
+ * Whether an address may be a link: `http://` and `https://` only, as written. A source's link
+ * follows the same rule (CONTEXT-CONTRACT 2.7).
+ */
+export function isWebAddress(address: string): boolean {
   return address.startsWith('http://') || address.startsWith('https://');
 }
 

@@ -1,12 +1,20 @@
-import { applyToWorkspace, encodeUlid, LOCAL_USER, proposalReview } from '@journeymapper/model';
+import {
+  applyAll,
+  applyToWorkspace,
+  encodeUlid,
+  LOCAL_USER,
+  proposalReview,
+} from '@journeymapper/model';
 import type {
   Command,
   Decision,
   Id,
   ImpactSummary,
   Investigation,
+  JourneySnapshot,
   Proposal,
   ProposalReview,
+  Source,
   WorkspaceState,
 } from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
@@ -396,6 +404,140 @@ describe('impactWords', () => {
 
     expect(words.stages).toStrictEqual([]);
     expect(words.outcomes).toStrictEqual([]);
+  });
+});
+
+// --- Sources on the steps it changes (CONTEXT-CONTRACT 2.3) ------------------------------------
+
+const READY = seedId('element.decide-if-they-are-ready-to-go-home');
+const checkedBy = { verifiedAt: FILED_AT, verifiedBy: LOCAL_USER };
+const POLICY: Source = {
+  id: kitId(80),
+  label: 'Discharge policy',
+  url: 'https://example.org/discharge-policy',
+  system: 'SharePoint',
+  freshness: checkedBy,
+};
+const GUIDANCE: Source = {
+  id: kitId(81),
+  label: 'Frailty register guidance',
+  freshness: checkedBy,
+};
+const CHECKLIST: Source = { id: kitId(82), label: 'Ward checklist', freshness: checkedBy };
+
+/** The workspace with two sources on 'Decide if they are ready to go home' in the draft. */
+const sourcedState = (() => {
+  const result = applyToWorkspace(
+    state,
+    FRAILTY,
+    [
+      { type: 'addSource', elementId: READY, source: POLICY },
+      { type: 'addSource', elementId: READY, source: GUIDANCE },
+    ],
+    LOCAL_USER,
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  return result.state;
+})();
+const sourcedDraft: JourneySnapshot = (() => {
+  const draft = sourcedState.journeys[FRAILTY]?.draft;
+  if (draft === undefined) throw new Error('Expected the frailty draft.');
+  return draft;
+})();
+
+function after(commands: Command[]): JourneySnapshot {
+  const result = applyAll(sourcedDraft, commands, LOCAL_USER);
+  if (!result.ok) throw new Error(result.error.message);
+  return result.snapshot;
+}
+
+describe('sourceLines', () => {
+  it('counts what changed among a step’s sources, in the model’s words', () => {
+    const next = after([
+      { type: 'addSource', elementId: READY, source: CHECKLIST },
+      { type: 'removeSource', sourceId: GUIDANCE.id },
+      {
+        type: 'updateSource',
+        sourceId: POLICY.id,
+        patch: { freshness: { verifiedAt: SEED_NOW, verifiedBy: LOCAL_USER } },
+      },
+    ]);
+
+    expect(model.sourceLines(sourcedDraft, next)).toStrictEqual([
+      'Sources on "Decide if they are ready to go home": 1 added, 1 removed, 1 changed',
+    ]);
+  });
+
+  it('names the step as it is after, one line per step', () => {
+    const next = after([
+      { type: 'updateElement', elementId: READY, patch: { title: 'Ready to go home?' } },
+      { type: 'updateSource', sourceId: GUIDANCE.id, patch: { system: 'Intranet' } },
+      { type: 'addSource', elementId: CALL_SUMMARY, source: CHECKLIST },
+    ]);
+
+    expect([...model.sourceLines(sourcedDraft, next)].sort()).toStrictEqual([
+      'Sources on "Draft the call summary": 1 added',
+      'Sources on "Ready to go home?": 1 changed',
+    ]);
+  });
+
+  it('gives no line when no step’s sources change, or for a step added with its sources', () => {
+    expect(model.sourceLines(sourcedDraft, sourcedDraft)).toStrictEqual([]);
+    const draft = state.journeys[FRAILTY]?.draft;
+    if (draft === undefined) throw new Error('Expected the frailty draft.');
+    expect(model.sourceLines(draft, reviewOf(state, proposalOf()).after)).toStrictEqual([]);
+    const added = after([
+      {
+        type: 'addElement',
+        element: {
+          id: kitId(83),
+          stageId: seedId('stage.return-home'),
+          laneId: seedId('lane.backstage'),
+          slot: 0,
+          type: 'action',
+          title: 'Check the checklist',
+          freshness: checkedBy,
+          sources: [CHECKLIST],
+        },
+      },
+    ]);
+    expect(model.sourceLines(sourcedDraft, added)).toStrictEqual([]);
+  });
+});
+
+describe('decidedSourceLines', () => {
+  const sourcing: Command[] = [
+    ...COMMANDS,
+    { type: 'addSource', elementId: CALL_SUMMARY, source: CHECKLIST },
+  ];
+
+  it('replays the commands on the version they were written against', () => {
+    expect(
+      model.decidedSourceLines(state, proposalOf({ status: 'decided', commands: sourcing })),
+    ).toStrictEqual(['Sources on "Draft the call summary": 1 added']);
+    expect(model.decidedSourceLines(state, proposalOf({ status: 'decided' }))).toStrictEqual([]);
+  });
+
+  it('skips a command that doesn’t apply there, and uses the draft when that version is gone', () => {
+    // Version 1 has no sources, so changing one there doesn't apply; the draft has it.
+    const proposal = proposalOf({
+      status: 'decided',
+      commands: [{ type: 'updateSource', sourceId: POLICY.id, patch: { label: 'Policy v4' } }],
+    });
+
+    expect(model.decidedSourceLines(sourcedState, proposal)).toStrictEqual([]);
+    expect(
+      model.decidedSourceLines(sourcedState, { ...proposal, baseVersionId: kitId(99) }),
+    ).toStrictEqual(['Sources on "Decide if they are ready to go home": 1 changed']);
+  });
+
+  it('gives none without a journey', () => {
+    expect(
+      model.decidedSourceLines(
+        state,
+        proposalOf({ commands: sourcing, baseVersionId: kitId(99), journeyId: kitId(98) }),
+      ),
+    ).toStrictEqual([]);
   });
 });
 

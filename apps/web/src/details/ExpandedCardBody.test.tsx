@@ -12,7 +12,9 @@ import {
   makeOutcome,
   makeRecords,
   makeSnapshot,
+  makeSource,
   NOW,
+  verifiedDaysAgo,
 } from './test-data';
 
 const NO_HISTORY: ExpandedCardHistory = { entries: [], loading: false, error: null };
@@ -309,5 +311,85 @@ describe('ExpandedCardBody', () => {
 
     expect(screen.getByText('82 %')).toBeInTheDocument();
     expect(screen.getByText('Off target')).toBeInTheDocument();
+  });
+});
+
+describe('ExpandedCardBody: sources (CONTEXT-CONTRACT 2.7)', () => {
+  const sources = [
+    makeSource({ id: 's-1', label: 'Discharge policy' }),
+    makeSource({
+      id: 's-2',
+      label: 'Information-sharing agreement',
+      url: 'Shared care record > Governance > Agreement v3',
+      system: undefined,
+      freshness: verifiedDaysAgo(91),
+    }),
+    makeSource({ id: 's-3', label: 'Medicines procedure', url: undefined, system: undefined }),
+  ];
+  const sourced = (overrides: Partial<ExpandedCardBodyProps> = {}): ExpandedCardBodyProps => {
+    const element = makeElement({
+      id: 'element-1',
+      description: 'The duty nurse decides how quickly the person needs to be seen.',
+      sources,
+    });
+    return fullProps({ element, snapshot: makeSnapshot({ elements: [element] }), ...overrides });
+  };
+  const sourcesSection = (): HTMLElement => {
+    const parent = screen.getByRole('heading', { level: 3, name: 'Sources' }).parentElement;
+    if (parent === null) throw new Error('The Sources heading has no section.');
+    return parent;
+  };
+
+  it('lists them under their own h3, after the description and before the evidence', () => {
+    render(<ExpandedCardBody {...sourced()} />);
+
+    expect(headings()).toStrictEqual(['Description', 'Sources', 'Evidence', 'History']);
+    const items = within(sourcesSection()).getAllByRole('listitem');
+    expect(items.map((item) => item.querySelector('.jm-source__name')?.textContent)).toStrictEqual([
+      'Discharge policy',
+      'Information-sharing agreement Shared care record > Governance > Agreement v3',
+      'Medicines procedure',
+    ]);
+  });
+
+  it('shows the same lines as the panel: a link only for a web address, the system, the date', () => {
+    render(<ExpandedCardBody {...sourced()} />);
+
+    const section = sourcesSection();
+    expect(within(section).getAllByRole('link')).toHaveLength(1);
+    const link = within(section).getByRole('link', { name: 'Discharge policy' });
+    expect(link).toHaveAttribute('href', 'https://example.org/sharepoint/discharge-policy');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(within(section).getByText('SharePoint')).toBeInTheDocument();
+    expect(within(section).getAllByText(/^Checked \d{1,2} [A-Z][a-z]{2} 2026$/)).toHaveLength(3);
+  });
+
+  it('flags a source unchecked for over 90 days, by the card’s clock', () => {
+    const { rerender } = render(<ExpandedCardBody {...sourced()} />);
+    expect(within(sourcesSection()).getAllByText('Not verified for 90 days')).toHaveLength(1);
+
+    // A day earlier by the clock, the same source is exactly 90 days old: not stale.
+    rerender(<ExpandedCardBody {...sourced({ now: daysBefore(1) })} />);
+    expect(within(sourcesSection()).queryByText('Not verified for 90 days')).toBeNull();
+  });
+
+  it('is read-only: nothing in it to press or type in, but its one link', () => {
+    render(<ExpandedCardBody {...sourced()} />);
+
+    const section = sourcesSection();
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(section).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(section).queryByRole('form')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Add source|Mark as checked|Edit|Remove/ }),
+    ).toBeNull();
+  });
+
+  it('is left out when the element has no sources', () => {
+    render(<ExpandedCardBody {...fullProps()} />);
+
+    expect(headings()).not.toContain('Sources');
+    expect(screen.queryByText(/^Checked /)).not.toBeInTheDocument();
   });
 });

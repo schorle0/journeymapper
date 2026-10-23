@@ -10,6 +10,11 @@ export interface FreshnessBadgeProps {
   now: string;
   /** How many days without a check make something stale. Defaults to the model's 90. */
   notVerifiedDays?: number;
+  /**
+   * What it says before any warning, in place of "Verified 12 days ago by you": a source says
+   * "Checked 17 Oct 2026" (CONTEXT-CONTRACT 2.7), with the same warning when it is stale.
+   */
+  text?: string;
 }
 
 /**
@@ -21,11 +26,12 @@ export function FreshnessBadge({
   freshness,
   now,
   notVerifiedDays = DEFAULT_NOT_VERIFIED_DAYS,
+  text,
 }: FreshnessBadgeProps) {
   const stale = isStale(freshness, now, notVerifiedDays);
   return (
     <span className={stale ? 'jm-freshness jm-freshness--stale' : 'jm-freshness'}>
-      <span className="jm-freshness__text">{freshnessText(freshness, now)}</span>
+      <span className="jm-freshness__text">{text ?? freshnessText(freshness, now)}</span>
       {stale && (
         <span className="jm-freshness__warning">
           <svg
