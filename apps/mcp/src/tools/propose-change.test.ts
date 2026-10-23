@@ -3,7 +3,9 @@ import {
   BLUEPRINT_COMMAND_TYPES,
   isId,
   lint,
+  LOCAL_USER,
   MAX_PROPOSAL_COMMANDS,
+  newId,
 } from '@journeymapper/model';
 import type { Branch, Command, Id, Proposal, WorkspaceState } from '@journeymapper/model';
 import type { CallToolResult } from '@modelcontextprotocol/server';
@@ -20,6 +22,7 @@ import {
   postAsApp,
   postWithoutOrigin,
   readCommandsFixture,
+  releaseFrailtyWithSources,
   SEED_NOW,
   snapshotBranches,
   snapshotFlow,
@@ -229,6 +232,7 @@ describe('propose_change from the three shared branches behind the pharmacy gap'
         outcomes: ['People feel safe and looked after in their first weeks back at home.'],
         conflicts: [],
         checksAfter: 3,
+        sourceChanges: [],
       },
       reviewUrl,
     });
@@ -1136,7 +1140,10 @@ describe('tools/list', () => {
       properties?: { type?: { const?: string } };
     }[];
 
-    expect(members).toHaveLength(30);
+    expect(members).toHaveLength(33);
+    expect(members.map((member) => member.properties?.type?.const)).toStrictEqual(
+      BLUEPRINT_COMMAND_TYPES,
+    );
     expect(members.map((member) => member.properties?.type?.const)).toContain('addElement');
     expect(tool?.inputSchema.properties).not.toHaveProperty('sourceText');
     const size = Buffer.byteLength(JSON.stringify(tool?.inputSchema), 'utf8');
@@ -1156,6 +1163,100 @@ describe('proposeSentence', () => {
     expect(proposeSentence(count, name, URL_)).toBe(
       `${start} A person decides on it in the app: ${URL_}`,
     );
+  });
+});
+
+describe('propose_change and sources', () => {
+  /** The frailty step has two sources in version 2; a proposal against it changes all three ways. */
+  async function proposeSourceChanges(): Promise<CallToolResult> {
+    const { stepId, policyId, guidanceId } = await releaseFrailtyWithSources(local);
+    before = snapshotStore(local.store);
+    flowBefore = snapshotFlow(local.store);
+    return await proposeCall({
+      journeyId: frailtyId(),
+      title: 'Keep the sources up to date',
+      rationale: 'The policy was renamed, the guidance is gone and the SOP is new.',
+      commands: [
+        {
+          type: 'updateSource',
+          sourceId: policyId,
+          patch: {
+            label: 'Local discharge policy v4',
+            freshness: {
+              verifiedAt: SEED_NOW,
+              verifiedBy: { kind: 'assistant', client: 'claude-code' },
+            },
+          },
+        },
+        { type: 'removeSource', sourceId: guidanceId },
+        {
+          type: 'addSource',
+          elementId: stepId,
+          source: { id: '$sop', label: 'Medicines reconciliation procedure' },
+        },
+      ],
+    });
+  }
+
+  it('says in impact.sourceChanges, in the model’s words, what the proposal does to the sources of a step', async () => {
+    const result = await proposeSourceChanges();
+
+    const structured = structuredOf(result);
+    expect(structured.baseVersion.number).toBe(2);
+    expect(structured.lines).toHaveLength(3);
+    expect(structured.impact.sourceChanges).toStrictEqual([
+      'Sources on "Draft the call summary": 1 added, 1 removed, 1 changed',
+    ]);
+    // The same line, as the text block has it in its JSON.
+    expect(textOf(result)).toContain(
+      '"sourceChanges": [\n      "Sources on \\"Draft the call summary\\": 1 added, 1 removed, 1 changed"\n    ]',
+    );
+  });
+
+  it('leaves it empty when the proposal changes no source, and out when the state could not be read', async () => {
+    const none = structuredOf(await proposeCall(ownCall()));
+    expect(none.impact.sourceChanges).toStrictEqual([]);
+
+    const proposal = proposalOf(none.proposalId);
+    expect(impactIn(proposal, local.store.state()).sourceChanges).toStrictEqual([]);
+    expect(impactIn(proposal, undefined)).not.toHaveProperty('sourceChanges');
+  });
+
+  it('names the step as the draft the proposal is replayed on has it, and counts only what the proposal itself changes', async () => {
+    const { stepId, guidanceId } = await releaseFrailtyWithSources(local);
+    // The draft moves on after the release: its own change to a source is not the proposal's.
+    const other = Object.values(
+      local.store.state().journeys[frailtyId()]?.draft.elements ?? {},
+    ).find((element) => element.title === 'Open the shared care record');
+    const moved = await postAsApp(local, '/api/commands', {
+      journeyId: frailtyId(),
+      commands: [
+        { type: 'updateElement', elementId: stepId, patch: { title: 'Draft the call note' } },
+        {
+          type: 'addSource',
+          elementId: other?.id,
+          source: {
+            id: newId(),
+            label: 'Sharing agreement',
+            freshness: { verifiedAt: SEED_NOW, verifiedBy: LOCAL_USER },
+          },
+        },
+      ],
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    before = snapshotStore(local.store);
+    flowBefore = snapshotFlow(local.store);
+
+    const result = await proposeCall({
+      journeyId: frailtyId(),
+      title: 'Drop the guidance',
+      rationale: 'It is gone.',
+      commands: [{ type: 'removeSource', sourceId: guidanceId }],
+    });
+
+    expect(structuredOf(result).impact.sourceChanges).toStrictEqual([
+      'Sources on "Draft the call note": 1 removed',
+    ]);
   });
 });
 
@@ -1242,6 +1343,7 @@ describe('impactIn', () => {
       outcomes: [outcome.statement],
       conflicts: ['Line 1: The step is gone.', 'Line 5: The slot is taken.'],
       checksAfter: 0,
+      sourceChanges: [],
     });
   });
 });

@@ -3,6 +3,7 @@ import type { z } from 'zod';
 
 import type { LocalApi } from '../api.js';
 import { addEvidenceTool } from './add-evidence.js';
+import { auditBlueprintTool } from './audit-blueprint.js';
 import { getBlueprintContextTool } from './get-blueprint-context.js';
 import { getBoardDataTool } from './get-board-data.js';
 import { getDecisionTool } from './get-decision.js';
@@ -76,4 +77,5 @@ export const TOOLS: readonly ToolDefinition[] = Object.freeze([
   addEvidenceTool,
   getBoardDataTool,
   setBoardNarrativeTool,
+  auditBlueprintTool,
 ]);

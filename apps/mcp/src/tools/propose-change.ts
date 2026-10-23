@@ -1,10 +1,12 @@
 import {
+  computeImpact,
   DraftCommandSchema,
   IdSchema,
   MAX_PROPOSAL_COMMANDS,
   MAX_PROPOSAL_TITLE_LENGTH,
   MAX_RATIONALE_LENGTH,
   NonBlankSchema,
+  sourceChanges,
 } from '@journeymapper/model';
 import type { Command, Id, JourneySnapshot, Proposal, WorkspaceState } from '@journeymapper/model';
 import { z } from 'zod';
@@ -161,6 +163,12 @@ export interface ProposedImpact {
   conflicts: string[];
   /** How many lint warnings the draft would have after the proposal. */
   checksAfter: number;
+  /**
+   * One line for each step whose sources the proposal changes, as the model words it
+   * (CONTEXT-CONTRACT 2.3): `Sources on "Assess": 1 added, 1 changed`. Empty when it changes none.
+   * Left out when the state couldn't be read, which a proposal can't be compared in.
+   */
+  sourceChanges?: string[];
 }
 
 /** What `propose_change` returns. */
@@ -232,6 +240,31 @@ function nameOf(names: ReadonlyMap<Id, string>, id: Id, unnamed: string): string
 }
 
 /**
+ * What the proposal does to the sources of each step, in the model's words: its commands replayed
+ * on the journey's draft as it is now, written against the version it names, exactly as the
+ * server worked out its impact. Undefined when the state doesn't have the journey or the version.
+ */
+function sourceLinesIn(
+  proposal: Proposal,
+  state: WorkspaceState | undefined,
+): string[] | undefined {
+  const journey = state === undefined ? undefined : own(state.journeys, proposal.journeyId);
+  const base = state === undefined ? undefined : own(state.versions, proposal.baseVersionId);
+  if (journey === undefined || base === undefined) {
+    return undefined;
+  }
+  // Lint plays no part in the diff, so no evidence is passed and the clock is the proposal's own.
+  const { diff } = computeImpact({
+    draft: journey.draft,
+    base: base.snapshot,
+    commands: proposal.commands,
+    evidence: {},
+    now: proposal.createdAt,
+  });
+  return sourceChanges(diff).map((change) => change.line);
+}
+
+/**
  * The proposal's impact by name. Stages, steps and outcomes are named as the official version
  * the proposal was written against names them, then as the draft does, then by the commands that
  * add them (a step the proposal creates is in neither version). Without the state, only the
@@ -246,6 +279,7 @@ export function impactIn(proposal: Proposal, state: WorkspaceState | undefined):
   addCreatedNames(maps, proposal.commands);
 
   const { impact } = proposal;
+  const sourceLines = sourceLinesIn(proposal, state);
   return {
     stages: impact.stagesTouched.map((id) => nameOf(maps.stages, id, UNNAMED.stage)),
     elements: impact.elementsTouched.map((id) => nameOf(maps.elements, id, UNNAMED.element)),
@@ -254,6 +288,7 @@ export function impactIn(proposal: Proposal, state: WorkspaceState | undefined):
     outcomes: impact.outcomesTouched.map((id) => nameOf(maps.outcomes, id, UNNAMED.outcome)),
     conflicts: impact.conflicts.map(conflictLine),
     checksAfter: impact.lintAfter.length,
+    ...(sourceLines === undefined ? {} : { sourceChanges: sourceLines }),
   };
 }
 
@@ -299,7 +334,8 @@ export const proposeChangeTool: ToolDefinition<typeof inputSchema> = {
     'The result has the proposal id, the official version it is written against, one readable ' +
     'line per command as the person will see it, the id each placeholder got, what it touches ' +
     '(impact: stages, steps, roles, agents and outcomes by name, the conflicts with their line ' +
-    'numbers, and checksAfter, the number of lint warnings after it), and the link where a ' +
+    'numbers, checksAfter, the number of lint warnings after it, and sourceChanges, a line for ' +
+    'each step whose sources it changes), and the link where a ' +
     'person reviews and decides on it, which you should give them.',
   inputSchema,
   advertisedSchema,

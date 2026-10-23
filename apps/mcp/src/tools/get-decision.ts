@@ -1,4 +1,10 @@
-import { describeCommands, IdSchema, proposalReview } from '@journeymapper/model';
+import {
+  describeCommands,
+  diffSnapshots,
+  IdSchema,
+  proposalReview,
+  sourceChanges,
+} from '@journeymapper/model';
 import type { Decision, Id, Investigation, Proposal } from '@journeymapper/model';
 import { z } from 'zod';
 
@@ -36,6 +42,12 @@ export interface DecisionReview {
   conflicts: string[];
   /** How many lint warnings the draft would have after the proposal. */
   checksAfter: number;
+  /**
+   * One line for each step whose sources a merge changes, as the model words it
+   * (CONTEXT-CONTRACT 2.3): `Sources on "Assess": 1 added, 1 changed`. The draft as it is now
+   * against the next version, so the draft's own changes to sources count. Empty when none.
+   */
+  sourceChanges: string[];
   /** The draft's own changes since the official version, which a merge releases too. */
   unreleased: string[];
   suggestedLoop: Decision['loop'];
@@ -140,7 +152,8 @@ export const getDecisionTool: ToolDefinition<typeof inputSchema> = {
     'rationale, source, evidence ids, status and commands) and its lines in plain words, each ' +
     'with its conflict when it no longer fits the draft. For an open proposal, review says what ' +
     'a merge would do now: the number of the next version, the conflicts, how many lint ' +
-    "warnings follow (checksAfter), the draft's own unreleased changes that a merge releases " +
+    'warnings follow (checksAfter), a line for each step whose sources a merge changes ' +
+    "(sourceChanges), the draft's own unreleased changes that a merge releases " +
     'too, the loop level the app suggests, and why it cannot be merged yet (blocked), if it ' +
     'cannot. review is null once the proposal is decided. It also has what was decided on the ' +
     'proposal: the decisions with their rationale and loop level, the versions they released ' +
@@ -179,6 +192,12 @@ export const getDecisionTool: ToolDefinition<typeof inputSchema> = {
         return toolError(reviewed.error.message);
       }
       const { review: now } = reviewed;
+      const draft = own(state.journeys, proposal.journeyId)?.draft;
+      if (draft === undefined) {
+        throw new Error(
+          `The journey ${proposal.journeyId} has no draft to compare the proposal to.`,
+        );
+      }
       lines = now.lines.map((line) => ({
         line: line.index + 1,
         text: line.text,
@@ -188,6 +207,7 @@ export const getDecisionTool: ToolDefinition<typeof inputSchema> = {
         nextVersion: now.nextVersion,
         conflicts: now.impact.conflicts.map(conflictLine),
         checksAfter: now.impact.lintAfter.length,
+        sourceChanges: sourceChanges(diffSnapshots(draft, now.after)).map((change) => change.line),
         unreleased: now.unreleased,
         suggestedLoop: now.suggestedLoop,
         blocked: now.blocked,

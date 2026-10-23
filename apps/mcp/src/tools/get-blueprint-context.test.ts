@@ -1,4 +1,11 @@
-import { blueprintContext, isId, journeyBrief, stageBrief } from '@journeymapper/model';
+import {
+  blueprintContext,
+  isId,
+  journeyBrief,
+  LOCAL_USER,
+  newId,
+  stageBrief,
+} from '@journeymapper/model';
 import type {
   AnyCommand,
   BlueprintContext,
@@ -131,9 +138,9 @@ function frailtyDraft(): JourneySnapshot {
   return draft;
 }
 
-/** The model's brief of one stage of `snapshot`. */
-function stageBriefOf(snapshot: JourneySnapshot, stageId: Id): string {
-  const result = stageBrief(snapshot, stageId);
+/** The model's brief of one stage of `snapshot`, with the clock the tool counts stale sources by. */
+function stageBriefOf(snapshot: JourneySnapshot, stageId: Id, now = SEED_NOW): string {
+  const result = stageBrief(snapshot, stageId, now);
   if (!result.ok) {
     throw new Error(`The model has no brief for the stage: ${result.error.message}`);
   }
@@ -1048,6 +1055,206 @@ describe('the brief (DEPTH-CONTRACT 5)', () => {
     } finally {
       logged.mockRestore();
       await broken.close();
+    }
+  });
+});
+
+// --- Sources (CONTEXT-CONTRACT 2.4 and 2.5) ----------------------------------------------------
+
+/** The step the sources below are on, and the two other steps that get one each. */
+const SOURCED_STEP = 'Draft the call summary';
+
+/** A source checked a fortnight before the seed's clock, and one checked 169 days before it. */
+const FRESH_CHECKED = '2026-10-03T12:00:00.000Z';
+const STALE_CHECKED = '2026-05-01T12:00:00.000Z';
+
+/** The frailty draft with sources on its steps: a fresh one, a stale one and one with no location. */
+async function addFrailtySources(): Promise<{ elementId: Id; staleId: Id; freshId: Id }> {
+  const { elementId } = frailty();
+  const stepId = elementId(SOURCED_STEP);
+  const freshId = newId();
+  const staleId = newId();
+  const bareId = newId();
+  await changeFrailtyDraft([
+    {
+      type: 'addSource',
+      elementId: stepId,
+      source: {
+        id: freshId,
+        label: 'Local discharge policy',
+        system: 'SharePoint',
+        url: 'https://example.org/policies/discharge',
+        freshness: { verifiedAt: FRESH_CHECKED, verifiedBy: LOCAL_USER },
+      },
+    },
+    {
+      type: 'addSource',
+      elementId: stepId,
+      source: {
+        id: staleId,
+        label: 'Frailty register guidance',
+        system: 'Notion',
+        freshness: { verifiedAt: STALE_CHECKED, verifiedBy: LOCAL_USER },
+      },
+    },
+    {
+      type: 'addSource',
+      elementId: elementId('Open the shared care record'),
+      source: {
+        id: bareId,
+        label: 'Information-sharing agreement',
+        freshness: { verifiedAt: STALE_CHECKED, verifiedBy: LOCAL_USER },
+      },
+    },
+  ]);
+  return { elementId: stepId, staleId, freshId };
+}
+
+describe('sources in the context and the brief', () => {
+  it('shows each step its sources at depth 3, with stale as the model says it, and none before depth 3', async () => {
+    const { journeyId } = frailty();
+    const { elementId, staleId, freshId } = await addFrailtySources();
+
+    const three = await contextCall({ depth: 3, journeyId });
+    const two = await contextCall({ depth: 2, journeyId });
+
+    expect(three.isError, textOf(three)).toBeFalsy();
+    const elements = (
+      three.structuredContent as {
+        elements: { id: Id; sources: { id: Id; label: string; stale: boolean }[] }[];
+      }
+    ).elements;
+    const sourced = elements.find((element) => element.id === elementId);
+    expect(sourced?.sources).toStrictEqual([
+      {
+        id: freshId,
+        label: 'Local discharge policy',
+        system: 'SharePoint',
+        url: 'https://example.org/policies/discharge',
+        freshness: { verifiedAt: FRESH_CHECKED, verifiedBy: LOCAL_USER, days: 14 },
+        stale: false,
+      },
+      {
+        id: staleId,
+        label: 'Frailty register guidance',
+        system: 'Notion',
+        freshness: { verifiedAt: STALE_CHECKED, verifiedBy: LOCAL_USER, days: 169 },
+        stale: true,
+      },
+    ]);
+    // A step with no source has an empty list, and the whole result is the model's own.
+    expect(elements.filter((element) => element.sources.length === 0).length).toBe(
+      elements.length - 2,
+    );
+    expect(three.structuredContent).toStrictEqual({
+      ...modelContext({ depth: 3, journeyId }),
+      brief: journeyBrief(frailtyDraft()),
+    });
+    // Depth 2 doesn't have them.
+    expect(JSON.stringify(two.structuredContent)).not.toContain('"sources"');
+  });
+
+  it("ends the line of a stale source in a stage brief with how long it has not been checked, counted to the tool's clock", async () => {
+    const { journeyId, stageId } = frailty();
+    await addFrailtySources();
+    const focus = { kind: 'stage', id: stageId('Access care') } as const;
+
+    const result = await contextCall({ depth: 1, journeyId, focus });
+
+    const brief = briefOf(result);
+    expect(brief).toContain('\n## Sources\n');
+    // The fresh source is plain; the stale one, which has no location, says how long: 169 days
+    // from 1 May to 17 October.
+    expect(brief).toContain(
+      `- "${SOURCED_STEP}": Local discharge policy (SharePoint, https://example.org/policies/discharge); ` +
+        'Frailty register guidance (Notion), not checked for 169 days',
+    );
+    expect(brief).toBe(stageBriefOf(frailtyDraft(), focus.id));
+    // A source can't be stale without a clock, so the model's brief with none has no suffix, and
+    // this one is the brief with the call's.
+    const withoutClock = stageBrief(frailtyDraft(), focus.id);
+    if (!withoutClock.ok) {
+      throw new Error(withoutClock.error.message);
+    }
+    expect(withoutClock.brief).not.toContain('not checked for');
+    expect(brief).not.toBe(withoutClock.brief);
+    // A stage with no source says so.
+    const other = await contextCall({
+      depth: 1,
+      journeyId,
+      focus: { kind: 'stage', id: stageId('Stay well') },
+    });
+    expect(briefOf(other)).toContain('\n## Sources\nNo sources are recorded.');
+    expect(briefOf(other)).not.toContain('not checked for');
+  });
+
+  it("counts the days to the tool's clock, so a later clock gives a bigger number and turns a source stale", async () => {
+    const { journeyId, elementId } = frailty();
+    const later = '2026-12-17T12:00:00.000Z';
+    await addFrailtySources();
+    const focus = { kind: 'element', id: elementId(SOURCED_STEP) } as const;
+    const laterClient = await connectClient(
+      createMcpServer({ api: createLocalApi(local.url), now: () => later }),
+    );
+    try {
+      const result = await laterClient.client.callTool({
+        name: 'get_blueprint_context',
+        arguments: { depth: 2, journeyId, focus },
+      });
+
+      // 1 May to 17 December is 230 days. The policy, checked on 3 October, is 75 days old: not
+      // stale yet, so its line has no suffix.
+      expect(briefOf(result)).toContain(
+        `- "${SOURCED_STEP}": Local discharge policy (SharePoint, https://example.org/policies/discharge); ` +
+          'Frailty register guidance (Notion), not checked for 230 days',
+      );
+    } finally {
+      await laterClient.close();
+    }
+  });
+
+  it("marks a stale source in the official version's stage brief too", async () => {
+    const { journeyId, stageId, elementId } = frailty();
+    const state = structuredClone(local.store.state());
+    const version = state.versions[local.seed.versionIds.frailty ?? ''];
+    const step = version?.snapshot.elements[elementId(SOURCED_STEP)];
+    if (version === undefined || step === undefined) {
+      throw new Error('The seed has no version 1 with that step.');
+    }
+    step.sources = [
+      {
+        id: newId(),
+        label: 'Frailty register guidance',
+        system: 'Notion',
+        freshness: { verifiedAt: STALE_CHECKED, verifiedBy: LOCAL_USER },
+      },
+    ];
+    const fake = await connectClient(
+      createMcpServer({
+        api: fakeApi({ state: () => Promise.resolve({ ok: true, value: { seq: 1, state } }) }),
+        now: () => SEED_NOW,
+      }),
+    );
+    try {
+      const result = await fake.client.callTool({
+        name: 'get_blueprint_context',
+        arguments: {
+          depth: 1,
+          journeyId,
+          focus: { kind: 'stage', id: stageId('Access care') },
+          version: 'official',
+        },
+      });
+
+      expect(result.isError, textOf(result)).toBeFalsy();
+      expect(briefOf(result)).toContain(
+        `- "${SOURCED_STEP}": Frailty register guidance (Notion), not checked for 169 days`,
+      );
+      expect(briefOf(result)).toBe(
+        stageBriefOf(version.snapshot, stageId('Access care'), SEED_NOW),
+      );
+    } finally {
+      await fake.close();
     }
   });
 });

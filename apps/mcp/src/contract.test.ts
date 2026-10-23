@@ -45,6 +45,8 @@ import type {
   StoreSnapshot,
 } from './testing.js';
 import { TESTED_MESSAGE } from './tools/add-evidence.js';
+import { auditBody } from './tools/audit-blueprint.js';
+import type { AuditBlueprintResult } from './tools/audit-blueprint.js';
 import { unknownDecisionMessage } from './tools/get-decision.js';
 import { TOOLS } from './tools/index.js';
 import type { ToolDefinition } from './tools/index.js';
@@ -258,6 +260,11 @@ interface ToolCase {
   valid: () => Record<string, unknown>;
   /** The sentence the valid call answers with, or a pattern for it. */
   sentence: () => string | RegExp;
+  /**
+   * What follows the sentence and the blank line in the text block, from the structured result:
+   * the result as JSON with two-space indents unless a tool writes its text another way.
+   */
+  body?: (structured: Record<string, unknown>) => string;
   invalid: Record<string, unknown>;
   /** Every input problem the invalid call is told about, one per line. */
   issues: string[];
@@ -531,10 +538,29 @@ const TOOL_CASES: Record<string, ToolCase> = {
     }),
     moves: ['narratives'],
   },
+  audit_blueprint: {
+    valid: () => ({ journeyId: frailtyId() }),
+    sentence: () => `'${FRAILTY_NAME}' has 3 audit findings: 2 in tier 2, 1 in tier 3.`,
+    // The text block groups the findings by tier, so it is the model's ranking in words, not JSON.
+    body: (structured) => {
+      const { findings } = structured as unknown as AuditBlueprintResult;
+      // Every finding names what it is about, and the text says it.
+      for (const finding of findings) {
+        expect(finding.targetName).toMatch(/\S/u);
+      }
+      return auditBody(findings);
+    },
+    invalid: { journeyId: 'frailty' },
+    issues: ['journeyId: must be a 26-character ULID'],
+    refused: () => ({
+      args: { journeyId: UNKNOWN_ID },
+      message: unknownJourneyMessage(UNKNOWN_ID),
+    }),
+  },
 };
 
 describe('every tool', () => {
-  it('covers all seventeen tools, in the order tools/list shows them', async () => {
+  it('covers all eighteen tools, in the order tools/list shows them', async () => {
     const { tools } = await connected.client.listTools();
     expect(tools.map((tool) => tool.name)).toStrictEqual([
       'list_journeys',
@@ -554,6 +580,7 @@ describe('every tool', () => {
       'add_evidence',
       'get_board_data',
       'set_board_narrative',
+      'audit_blueprint',
     ]);
     expect(TOOLS.map((tool) => tool.name)).toStrictEqual(tools.map((tool) => tool.name));
     expect(Object.keys(TOOL_CASES)).toStrictEqual(tools.map((tool) => tool.name));
@@ -583,7 +610,9 @@ describe('every tool', () => {
         expect(first).toMatch(expected);
       }
       expect(blank).toBe('');
-      expect(json.join('\n')).toBe(JSON.stringify(structured, null, 2));
+      const { body = (found: Record<string, unknown>) => JSON.stringify(found, null, 2) } =
+        toolCase();
+      expect(json.join('\n')).toBe(body(structured));
     });
 
     it('answers invalid input with a plain error, and changes nothing', async () => {
@@ -710,6 +739,7 @@ describe('every tool', () => {
       add_evidence: ['log', 'state'],
       get_board_data: [],
       set_board_narrative: ['narratives'],
+      audit_blueprint: [],
     });
   });
 
@@ -829,7 +859,8 @@ describe('get_blueprint_context and its brief', () => {
     if (stage === undefined) {
       throw new Error(`The frailty journey has no stage "${name}".`);
     }
-    const result = stageBrief(snapshot, stage.id);
+    // The tool counts stale sources to its own clock, which is the seed's.
+    const result = stageBrief(snapshot, stage.id, SEED_NOW);
     if (!result.ok) {
       throw new Error(result.error.message);
     }
@@ -872,12 +903,15 @@ describe('get_blueprint_context and its brief', () => {
     const written = [...brief.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
     const start = MODELLING_GUIDE.indexOf('\n## Briefs and exports\n');
     expect(start).toBeGreaterThan(-1);
-    const guided = [...MODELLING_GUIDE.slice(start).matchAll(/^- `([^`]+)`: /gmu)].map(
-      (match) => match[1],
-    );
+    // From the heading to the next one: later sections have bullets of their own.
+    const next = MODELLING_GUIDE.indexOf('\n## ', start + 1);
+    const guided = [
+      ...MODELLING_GUIDE.slice(start, next === -1 ? undefined : next).matchAll(/^- `([^`]+)`: /gmu),
+    ].map((match) => match[1]);
 
     expect(guided).toStrictEqual(written);
-    expect(written).toHaveLength(7);
+    expect(written).toHaveLength(8);
+    expect(written.at(-1)).toBe('Sources');
     // Its heading and its first line are the stage's name and its journey, as the guide says.
     expect(brief.startsWith(`# Cared for\n\nPart of ${FRAILTY_NAME}.\n`)).toBe(true);
   });
@@ -1071,6 +1105,7 @@ describe('the pharmacy proposal fixture, filed through propose_change', () => {
       nextVersion: 2,
       conflicts: [],
       checksAfter: (proposed.impact as { checksAfter: number }).checksAfter,
+      sourceChanges: [],
       unreleased: [],
       suggestedLoop: 'double',
       blocked: null,
@@ -1619,7 +1654,12 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
         name: 'structure_account',
         arguments: { account: readFixture('account-nurse.md') },
       });
-      for (const name of ['draft_proposal', 'group_gaps', 'write_board_summary']) {
+      for (const name of [
+        'draft_proposal',
+        'group_gaps',
+        'write_board_summary',
+        'audit_blueprint',
+      ]) {
         await watched.client.getPrompt({ name, arguments: { journeyId: frailtyId() } });
       }
       await watched.client.readResource({ uri: 'journeymapper://guide/modelling' });

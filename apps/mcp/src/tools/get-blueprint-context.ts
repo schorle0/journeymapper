@@ -171,13 +171,15 @@ function focusedStageId(
  * Read from `snapshot`, the one the call read. A focus the context accepted is in that snapshot,
  * and so is an element's stage, so one that can't be found means the snapshot breaks the model's
  * invariants: that is an internal error, which the runner answers in plain words, not a guess.
+ * A stage brief is given the call's clock, so a source not checked for more than 90 days ends
+ * `, not checked for <n> days` (CONTEXT-CONTRACT 2.5); the journey brief doesn't change.
  */
-function briefFor(snapshot: JourneySnapshot, focus: ContextFocus | undefined): string {
+function briefFor(snapshot: JourneySnapshot, focus: ContextFocus | undefined, now: string): string {
   const stageId = focusedStageId(snapshot, focus);
   if (stageId === undefined) {
     return journeyBrief(snapshot);
   }
-  const brief = stageBrief(snapshot, stageId);
+  const brief = stageBrief(snapshot, stageId, now);
   if (!brief.ok) {
     throw new Error(brief.error.message);
   }
@@ -239,7 +241,7 @@ function officialContext(
   return toolResult(contextSentence(result.context, input.focus, official.number), {
     ...result.context,
     version: 'official',
-    brief: briefFor(official.snapshot, input.focus),
+    brief: briefFor(official.snapshot, input.focus, now),
   });
 }
 
@@ -270,11 +272,13 @@ export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
       return apiErrorResult(answer.error);
     }
     const input: BlueprintContextInput = { depth, journeyId, focus };
+    // One reading of the clock, so the context and its brief agree on which sources are stale.
+    const now = ctx.now();
     // Depth 0 is the overview of every service: there is no journey whose version could differ.
     if (version === 'official' && depth !== 0) {
-      return officialContext(answer.value.state, input, ctx.now());
+      return officialContext(answer.value.state, input, now);
     }
-    const result = blueprintContext(answer.value.state, input, ctx.now());
+    const result = blueprintContext(answer.value.state, input, now);
     if (!result.ok) {
       return toolError(result.error.message);
     }
@@ -288,6 +292,6 @@ export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
     if (draft === undefined) {
       throw new Error(`The journey ${context.journey.id} has no draft to read a brief from.`);
     }
-    return toolResult(sentence, { ...context, brief: briefFor(draft, focus) });
+    return toolResult(sentence, { ...context, brief: briefFor(draft, focus, now) });
   },
 };

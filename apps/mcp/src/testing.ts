@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 
-import { newId } from '@journeymapper/model';
+import { LOCAL_USER, newId } from '@journeymapper/model';
 import type {
   BoardNarrative,
   Branch,
@@ -314,4 +314,60 @@ export function readCommandsFixture(name: string): Record<string, unknown> & {
     throw new Error(`The fixture ${name} isn't a suggest_changes call with commands.`);
   }
   return parsed as Record<string, unknown> & { commands: unknown[] };
+}
+
+/** The step the frailty journey's sources are on, and the ids of its two sources. */
+export interface FrailtySources {
+  stepId: Id;
+  policyId: Id;
+  guidanceId: Id;
+}
+
+/**
+ * Gives the seed's frailty step "Draft the call summary" two sources, the way a person does in the
+ * app, then merges the seed's open proposal as the app does, which releases the draft as version 2.
+ * So the official version has sources that a proposal written against it can change. It changes
+ * the blueprint, so call it before taking a snapshot, or take one again after.
+ */
+export async function releaseFrailtyWithSources(local: SeededServer): Promise<FrailtySources> {
+  const journeyId = local.seed.journeyIds.frailty;
+  const draft = journeyId === undefined ? undefined : local.store.getJourney(journeyId)?.draft;
+  const step = Object.values(draft?.elements ?? {}).find(
+    (element) => element.title === 'Draft the call summary',
+  );
+  if (journeyId === undefined || step === undefined) {
+    throw new Error('The seed has no frailty step "Draft the call summary".');
+  }
+  const policyId = newId();
+  const guidanceId = newId();
+  const freshness = { verifiedAt: '2026-10-03T12:00:00.000Z', verifiedBy: LOCAL_USER };
+  const added = await postAsApp(local, '/api/commands', {
+    journeyId,
+    commands: [
+      {
+        type: 'addSource',
+        elementId: step.id,
+        source: { id: policyId, label: 'Local discharge policy', system: 'SharePoint', freshness },
+      },
+      {
+        type: 'addSource',
+        elementId: step.id,
+        source: { id: guidanceId, label: 'Frailty register guidance', freshness },
+      },
+    ],
+  });
+  if (added.status !== 200) {
+    throw new Error(
+      `Adding the sources failed (HTTP ${added.status}): ${JSON.stringify(added.body)}`,
+    );
+  }
+  const merged = await postAsApp(
+    local,
+    `/api/proposals/${local.seed.flow.proposalIds.open}/decide`,
+    { outcome: 'merge', rationale: 'Release the sources.', loop: 'single', note: 'With sources' },
+  );
+  if (merged.status !== 200) {
+    throw new Error(`Merging failed (HTTP ${merged.status}): ${JSON.stringify(merged.body)}`);
+  }
+  return { stepId: step.id, policyId, guidanceId };
 }

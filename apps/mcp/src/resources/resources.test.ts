@@ -32,7 +32,7 @@ describe('resources/list', () => {
     expect(guide).toMatchObject({
       uri: GUIDE_URI,
       name: 'modelling-guide',
-      title: 'Modelling guide (v4)',
+      title: 'Modelling guide (v5)',
       mimeType: 'text/markdown',
     });
     // Written for Claude: it says to read the guide before writing anything.

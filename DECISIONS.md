@@ -400,3 +400,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B87. Lint runs with a 4 GB heap
 
 23 Oct 2026. Type-aware linting loads every package's TypeScript program at once, and with M7's model tests the whole-repo `pnpm lint` passed Node's default heap here (about 2 GB) and stopped. The script now starts ESLint with `--max-old-space-size=4096`, through `node` itself so it works the same on Windows.
+
+### B88. Claude adds sources; a person marks them checked
+
+23 Oct 2026. Claude can add, change and remove a step's sources through suggestions, branches and proposals, and a source it adds is checked now, by Claude, as a step it verifies is. But marking an existing source as checked needs a time and a checker given in full, and Claude has no reliable clock, so the guide tells it to ask the person instead; in the app it is one click. The audit tool lists findings with the target's name, and with no `journeyId` it audits the only journey, or asks which one.

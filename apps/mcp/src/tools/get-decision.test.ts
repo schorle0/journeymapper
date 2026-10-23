@@ -18,6 +18,7 @@ import {
   fakeApi,
   postAsApp,
   readCommandsFixture,
+  releaseFrailtyWithSources,
   SEED_NOW,
   snapshotBranches,
   snapshotFlow,
@@ -197,6 +198,7 @@ describe('get_decision for an open proposal', () => {
       nextVersion: 2,
       conflicts: [],
       checksAfter: stored.impact.lintAfter.length,
+      sourceChanges: [],
       unreleased: [],
       suggestedLoop: 'double',
       blocked: null,
@@ -252,6 +254,7 @@ describe('get_decision for an open proposal', () => {
       nextVersion: 2,
       conflicts: [],
       checksAfter: 3,
+      sourceChanges: [],
       unreleased: [],
       suggestedLoop: 'double',
       blocked: null,
@@ -725,6 +728,78 @@ describe('get_decision input', () => {
   });
 });
 
+describe('get_decision and sources', () => {
+  /** Files a proposal against version 2, whose step has two sources, that changes all three ways. */
+  async function fileSourceChanges(): Promise<{ id: Id; guidanceId: Id }> {
+    const { stepId, policyId, guidanceId } = await releaseFrailtyWithSources(local);
+    before = snapshotStore(local.store);
+    branchesBefore = snapshotBranches(local.store);
+    flowBefore = snapshotFlow(local.store);
+    const result = await connected.client.callTool({
+      name: 'propose_change',
+      arguments: {
+        journeyId: frailtyId(),
+        title: 'Keep the sources up to date',
+        rationale: 'The policy was renamed, the guidance is gone and the SOP is new.',
+        commands: [
+          {
+            type: 'updateSource',
+            sourceId: policyId,
+            patch: { label: 'Local discharge policy v4' },
+          },
+          { type: 'removeSource', sourceId: guidanceId },
+          {
+            type: 'addSource',
+            elementId: stepId,
+            source: { id: '$sop', label: 'Medicines reconciliation procedure' },
+          },
+        ],
+      },
+    });
+    expect(result.isError, textOf(result)).toBeFalsy();
+    flowBefore = snapshotFlow(local.store);
+    return { id: (result.structuredContent as { proposalId: Id }).proposalId, guidanceId };
+  }
+
+  it('says in review.sourceChanges what a merge would do to the sources of a step, as the model words it', async () => {
+    const { id } = await fileSourceChanges();
+
+    const got = gotOf(await getCall(id));
+
+    expect(got.review?.sourceChanges).toStrictEqual([
+      'Sources on "Draft the call summary": 1 added, 1 removed, 1 changed',
+    ]);
+    expect(got.review?.unreleased).toStrictEqual([]);
+    expect(got.review?.blocked).toBeNull();
+  });
+
+  it("counts the proposal's own changes only: a source the draft has already removed is a conflict, and the draft's own change is listed as unreleased", async () => {
+    const { id, guidanceId } = await fileSourceChanges();
+    // After the proposal was filed, a person removes the guidance from the draft themselves.
+    await editDraft([{ type: 'removeSource', sourceId: guidanceId }]);
+
+    const got = gotOf(await getCall(id));
+
+    expect(got.review?.conflicts).toHaveLength(1);
+    expect(got.review?.conflicts[0]).toMatch(/^Line 2: /u);
+    // The removal is the draft's own, so only the proposal's other two changes are counted.
+    expect(got.review?.sourceChanges).toStrictEqual([
+      'Sources on "Draft the call summary": 1 added, 1 changed',
+    ]);
+    expect(got.review?.unreleased).toStrictEqual([
+      expect.stringContaining('Remove the source') as unknown,
+    ]);
+  });
+
+  it('leaves it empty for a proposal that changes no source, and has none once it is decided', async () => {
+    const open = gotOf(await getCall(local.seed.flow.proposalIds.open));
+    expect(open.review?.sourceChanges).toStrictEqual([]);
+
+    const decided = gotOf(await getCall(local.seed.flow.proposalIds.release));
+    expect(decided.review).toBeNull();
+  });
+});
+
 describe('tools/list', () => {
   it('shows get_decision with its title, a read-only annotation and a described input', async () => {
     const { tools } = await connected.client.listTools();
@@ -734,6 +809,7 @@ describe('tools/list', () => {
     expect(tool?.annotations).toStrictEqual({ readOnlyHint: true, openWorldHint: false });
     expect(tool?.description).toContain('review');
     expect(tool?.description).toContain('checksAfter');
+    expect(tool?.description).toContain('sourceChanges');
     expect(tool?.description).toContain('You never decide');
     expect(tool?.description).toMatch(/only reads: nothing changes/);
     expect(tool?.inputSchema).toMatchObject({
@@ -751,6 +827,7 @@ describe('decisionSentence', () => {
     nextVersion: 4,
     conflicts: [],
     checksAfter: 0,
+    sourceChanges: [],
     unreleased: [],
     suggestedLoop: 'single',
     blocked,

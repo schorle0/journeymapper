@@ -2,6 +2,7 @@ import type { GetPromptResult } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 
 import type { McpContext } from '../tools/index.js';
+import { auditBlueprintPrompt } from './audit-blueprint.js';
 import { draftProposalPrompt } from './draft-proposal.js';
 import { groupGapsPrompt } from './group-gaps.js';
 import { mapDocumentPrompt } from './map-document.js';
@@ -36,4 +37,5 @@ export const PROMPTS: readonly PromptDefinition[] = Object.freeze([
   draftProposalPrompt,
   groupGapsPrompt,
   writeBoardSummaryPrompt,
+  auditBlueprintPrompt,
 ]);

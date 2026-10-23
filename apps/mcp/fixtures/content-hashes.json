@@ -19,8 +19,12 @@
     "version": 1,
     "sha256": "4f236ec22dcc1120a0d16d267ffc594e0096114a257a0424578190739ee2b245"
   },
+  "audit_blueprint": {
+    "version": 1,
+    "sha256": "a6741d4d7591a4152f0b30dc375533ccff91416ee5fe9e172c1e0c78dd416bea"
+  },
   "guide/modelling": {
-    "version": 4,
-    "sha256": "35033c9babef82496672b0b693b8d63fce532d5daae86101315af636e04407d5"
+    "version": 5,
+    "sha256": "cc38ec0a0408d47d0bded9c48e07d336dcece5c836c2dbab7430037a33795320"
   }
 }

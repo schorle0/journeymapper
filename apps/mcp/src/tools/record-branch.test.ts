@@ -1000,7 +1000,10 @@ describe('tools/list', () => {
       properties?: { type?: { const?: string } };
     }[];
 
-    expect(members).toHaveLength(30);
+    expect(members).toHaveLength(33);
+    expect(members.map((member) => member.properties?.type?.const)).toStrictEqual(
+      BLUEPRINT_COMMAND_TYPES,
+    );
     expect(members.map((member) => member.properties?.type?.const)).toContain('addElement');
     expect(tool?.inputSchema.properties).not.toHaveProperty('sourceText');
     const size = Buffer.byteLength(JSON.stringify(tool?.inputSchema), 'utf8');

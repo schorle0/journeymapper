@@ -11,6 +11,7 @@ import type { GetPromptResult } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { auditBlueprintPrompt } from '../prompts/audit-blueprint.js';
 import { draftProposalPrompt } from '../prompts/draft-proposal.js';
 import { groupGapsPrompt } from '../prompts/group-gaps.js';
 import { mapDocumentPrompt } from '../prompts/map-document.js';
@@ -18,6 +19,7 @@ import { structureAccountPrompt } from '../prompts/structure-account.js';
 import { writeBoardSummaryPrompt } from '../prompts/write-board-summary.js';
 import { MODELLING_GUIDE } from './guide.js';
 import {
+  AUDIT_RULES,
   BOARD_SUMMARY_RULES,
   BRANCH_RULES,
   fenced,
@@ -31,7 +33,7 @@ import type { ContentName } from './versions.js';
 import { fakeApi, SEED_NOW } from '../testing.js';
 
 // The hashes and snapshots of the texts that travel with the server (MCP-CONTRACT 7.8, B43): the
-// guide and the five prompts as rendered for the fixture arguments. A prompt's hash covers the
+// guide and the six prompts as rendered for the fixture arguments. A prompt's hash covers the
 // text the prompt owns, its instructions and the line or fence after the guide, and not the guide
 // it embeds: the guide has its own version and hash, so a new guide version doesn't change the
 // version of a prompt whose own text is the same. A text that changes without a new version
@@ -120,6 +122,11 @@ async function renderWriteBoardSummary(): Promise<GetPromptResult> {
   return await writeBoardSummaryPrompt.render({ journeyId: JOURNEY_ID }, ctx);
 }
 
+/** `audit_blueprint` rendered for its one argument. */
+async function renderAuditBlueprint(): Promise<GetPromptResult> {
+  return await auditBlueprintPrompt.render({ journeyId: JOURNEY_ID }, ctx);
+}
+
 /**
  * The text a prompt owns: the text messages of a rendered prompt, joined with a blank line. The
  * embedded guide is left out, because it has its own version and hash.
@@ -141,7 +148,8 @@ function ownText(result: GetPromptResult): string {
 /**
  * The current text of each versioned text: the guide, `map_document` rendered for its fixture,
  * `structure_account` and `draft_proposal` rendered in each of their modes, because each mode has
- * its own instructions, and `group_gaps` and `write_board_summary`, which have one.
+ * its own instructions, and `group_gaps`, `write_board_summary` and `audit_blueprint`, which have
+ * one.
  */
 async function currentText(name: ContentName): Promise<string> {
   switch (name) {
@@ -165,6 +173,8 @@ async function currentText(name: ContentName): Promise<string> {
       return ownText(await renderGroupGaps());
     case 'write_board_summary':
       return ownText(await renderWriteBoardSummary());
+    case 'audit_blueprint':
+      return ownText(await renderAuditBlueprint());
   }
 }
 
@@ -180,6 +190,7 @@ const RecordedHashesSchema = z.strictObject({
   draft_proposal: RecordedSchema,
   group_gaps: RecordedSchema,
   write_board_summary: RecordedSchema,
+  audit_blueprint: RecordedSchema,
   'guide/modelling': RecordedSchema,
 });
 type Recorded = z.infer<typeof RecordedSchema>;
@@ -306,9 +317,10 @@ describe('content hashes', () => {
     expect(await currentText('draft_proposal')).toBe(texts.join('\n\n'));
   });
 
-  it('hashes group_gaps and write_board_summary as they render for their one argument', async () => {
+  it('hashes group_gaps, write_board_summary and audit_blueprint as they render for their one argument', async () => {
     expect(await currentText('group_gaps')).toBe(ownText(await renderGroupGaps()));
     expect(await currentText('write_board_summary')).toBe(ownText(await renderWriteBoardSummary()));
+    expect(await currentText('audit_blueprint')).toBe(ownText(await renderAuditBlueprint()));
   });
 });
 
@@ -391,6 +403,13 @@ describe('snapshots', () => {
     const result = await renderWriteBoardSummary();
     await expect(describeMessages(result)).toMatchFileSnapshot(
       './__snapshots__/write_board_summary.md',
+    );
+  });
+
+  it('keeps audit_blueprint as rendered for a journey', async () => {
+    const result = await renderAuditBlueprint();
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/audit_blueprint.md',
     );
   });
 });
@@ -536,6 +555,37 @@ describe('promptMessages', () => {
     expect(oneCall).toContain('one `set_board_narrative` call');
     expect(tellPerson).toContain('on the board page');
   });
+
+  it('states the rules of audit_blueprint: work from the audit, explain the top findings, offer the fixes it can make as one suggestion, ask for what only the person knows, never decide', () => {
+    expect(AUDIT_RULES).toHaveLength(8);
+    const [guideRule, audit, explain, fixes, ask, decide, oneCall, tellPerson] = AUDIT_RULES;
+    expect(guideRule).toContain('"The audit"');
+    expect(guideRule).toContain('"Sources"');
+    expect(audit).toContain('Work from what `audit_blueprint` returns');
+    expect(audit).toContain('never add a finding it did not give');
+    expect(explain).toContain('in plain words');
+    expect(explain).toContain('start with tier 1, then tier 2');
+    expect(explain).toContain('which step, stage or hard limit it is about');
+    expect(fixes).toContain('Say which fixes you can make from what you know');
+    expect(fixes).toContain('linking a hand-off to the step that receives it');
+    expect(fixes).toContain('attaching a hard limit');
+    expect(fixes).toContain('`get_blueprint_context`');
+    expect(ask).toContain('Ask the person for what only they know');
+    for (const only of ['owns a step', 'an agent escalates to', 'whether a source still holds']) {
+      expect(ask, only).toContain(only);
+    }
+    expect(ask).toContain('Never mark a source as checked');
+    expect(decide).toContain('Never decide');
+    expect(oneCall).toContain('one `suggest_changes` call');
+    expect(oneCall).toContain('only when the person agrees');
+    expect(oneCall).toContain('Nothing was filed');
+    expect(tellPerson).toContain('review link');
+    expect(tellPerson).toContain('findings that are left for them');
+    for (const rule of AUDIT_RULES) {
+      expect(rule).not.toContain('record_branch');
+      expect(rule).not.toContain('propose_change');
+    }
+  });
 });
 
 // --- The guide ---------------------------------------------------------------------------------
@@ -555,7 +605,7 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
   ['the invariants a command can break', '## 8. What a command can break'],
   ['how suggestions work', '## 9. How suggestions work'],
   ['the draft-command rules', '## 10. Draft command rules'],
-  ['every command with its fields', '## 11. All 30 commands'],
+  ['every command with its fields', '## 11. All 33 commands'],
   ['the worked example', '## 12. Worked example'],
   ['how to read and fix an error', '## 13. Reading an error'],
   [
@@ -573,6 +623,11 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
     'briefs and exports (what the brief holds, the SKILL.md and manual exports, follow the brief)',
     '## Briefs and exports',
   ],
+  [
+    'sources (what they are, the three commands, when to add one, marking one checked)',
+    '## Sources',
+  ],
+  ['the audit (the four tiers, what to fix and what to ask)', '## The audit'],
 ];
 
 interface JsonObjectSchema {
@@ -615,9 +670,9 @@ function commandRows(): Map<string, string> {
 
 describe('the modelling guide', () => {
   it('has the version in its heading', () => {
-    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v4)\n')).toBe(true);
+    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v5)\n')).toBe(true);
     expect(`Modelling guide (v${CONTENT_VERSIONS['guide/modelling']})`).toBe(
-      'Modelling guide (v4)',
+      'Modelling guide (v5)',
     );
   });
 
@@ -643,6 +698,7 @@ describe('the modelling guide', () => {
       'add_evidence',
       'get_board_data',
       'set_board_narrative',
+      'audit_blueprint',
     ]) {
       expect(MODELLING_GUIDE).toContain(`\`${tool}\``);
     }
@@ -671,6 +727,7 @@ describe('the modelling guide', () => {
       'add_evidence',
       'get_board_data',
       'set_board_narrative',
+      'audit_blueprint',
     ]);
     expect(tools).toContain(
       '`add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours.',
@@ -686,6 +743,13 @@ describe('the modelling guide', () => {
     );
   });
 
+  it('says in "The tools" that get_blueprint_context gives each step its sources at depth 3', () => {
+    const line = MODELLING_GUIDE.split('\n').find((text) =>
+      text.startsWith('- `get_blueprint_context`: '),
+    );
+    expect(line).toContain("Depth 3 adds descriptions, evidence, metrics and each step's sources.");
+  });
+
   it('names the six lane kinds and the six element types', () => {
     for (const kind of ['person', 'frontstage', 'backstage', 'support', 'data', 'agent']) {
       expect(MODELLING_GUIDE).toContain(`| \`${kind}\` |`);
@@ -695,10 +759,11 @@ describe('the modelling guide', () => {
     }
   });
 
-  it('has a row for each of the 30 commands, with the fields the draft schemas have', () => {
+  it('has a row for each of the 33 commands, with the fields the draft schemas have', () => {
     const rows = commandRows();
     expect([...rows.keys()].sort()).toStrictEqual([...BLUEPRINT_COMMAND_TYPES].sort());
-    expect(DraftCommandSchema.options).toHaveLength(30);
+    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(33);
+    expect(DraftCommandSchema.options).toHaveLength(33);
     for (const option of DraftCommandSchema.options) {
       const schema = z.toJSONSchema(option, { io: 'input' }) as unknown as JsonObjectSchema;
       const type = schema.properties?.type?.const;
@@ -721,9 +786,11 @@ describe('the modelling guide', () => {
       '`$` and a letter, then up to 63 letters, digits, `_` or `-`',
       'at most 500 commands',
       '200,000 characters',
-      '`stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id` and `purpose.id`',
+      '`stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id`, `purpose.id` and `source.id`',
       '`stage.order`, `lane.order`, `element.slot` and the `slot` of `moveElement`',
-      '`element.freshness` in `addElement`, `page.freshness` in `addDetailPage` and `freshness` in `verifyElement`',
+      '`element.freshness` in `addElement`, `page.freshness` in `addDetailPage`, `source.freshness` in `addSource` (and in the `sources` of `addElement`) and `freshness` in `verifyElement`',
+      'purpose or source. Each field expects a kind:',
+      '`sourceId` a source',
       '`stage.intendedOutcome` is `""`, `outcome.metricIds` is `[]`, `page.audienceRoles` is `[]` and `page.refs` is `[]`',
       'refused with `NOT_ALLOWED`',
       '`newJourney`',
@@ -801,15 +868,17 @@ describe('the modelling guide', () => {
     return MODELLING_GUIDE.slice(start, next === -1 ? undefined : next);
   }
 
-  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches, and then the section of M5', () => {
+  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches, then the section of M5 and the two of M7', () => {
     const headings = [...MODELLING_GUIDE.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
-    expect(headings.slice(-6)).toStrictEqual([
+    expect(headings.slice(-8)).toStrictEqual([
       'Branches',
       'Proposals and decisions',
       'Evidence',
       'Gaps and labels',
       'The board',
       'Briefs and exports',
+      'Sources',
+      'The audit',
     ]);
   });
 
@@ -923,7 +992,7 @@ describe('the modelling guide', () => {
   describe('the Briefs and exports section', () => {
     const briefs = section('## Briefs and exports');
 
-    it('comes last, after The board, and holds no other section', () => {
+    it('comes after The board, and holds no other section', () => {
       expect(MODELLING_GUIDE.indexOf('\n## Briefs and exports\n')).toBeGreaterThan(
         MODELLING_GUIDE.indexOf('\n## The board\n'),
       );
@@ -942,7 +1011,7 @@ describe('the modelling guide', () => {
       expect(briefs).toContain('Depth 0 has none.');
     });
 
-    it('lists the seven sections of a stage brief, in the order the model writes them, one line each', () => {
+    it('lists the eight sections of a stage brief, in the order the model writes them, one line each', () => {
       const sections = [...briefs.matchAll(/^- `([^`]+)`: /gmu)].map((match) => match[1]);
       expect(sections).toStrictEqual([
         'Purpose',
@@ -952,6 +1021,7 @@ describe('the modelling guide', () => {
         'When to escalate',
         'Hard limits',
         'Hand-offs',
+        'Sources',
       ]);
       expect(briefs).toContain(
         "A stage brief starts with the stage's name and the journey it is part of",
@@ -979,6 +1049,9 @@ describe('the modelling guide', () => {
       expect(briefs).toContain(
         'one delivery manual per role, which lists every step the role owns or touches, stage by stage',
       );
+      expect(briefs).toContain(
+        'with its escalation, its hard limits, its sources and the detail pages written for that role',
+      );
       expect(briefs).toContain('written once for each version and never changed');
       expect(briefs).toContain("You don't write them");
     });
@@ -995,6 +1068,145 @@ describe('the modelling guide', () => {
         'A brief only describes the blueprint and gives you no extra rights',
       );
       expect(briefs).toContain('suggestions, branches and proposals');
+    });
+  });
+
+  describe('the Sources section', () => {
+    const sources = section('## Sources');
+
+    it('says what a source is and what it holds, with the limits', () => {
+      expect(sources).toContain('A source says where what a step relies on is written down');
+      expect(sources).toContain('It points to the document and never copies it');
+      for (const field of ['label', 'url', 'system', 'freshness']) {
+        expect(sources, field).toContain(`\`${field}\``);
+      }
+      for (const limit of [
+        'at most 200 characters',
+        'at most 2,000 characters',
+        'at most 100 characters',
+      ]) {
+        expect(sources, limit).toContain(limit);
+      }
+      expect(sources).toContain('a web address, a SharePoint path or a file path');
+    });
+
+    it('names the three commands, says they work in suggestions, branches and proposals, and says what depth 3 gives', () => {
+      for (const command of ['addSource', 'updateSource', 'removeSource']) {
+        expect(sources, command).toContain(`\`${command}\``);
+      }
+      expect(sources).toContain('`addElement` can also carry `sources`');
+      expect(sources).toContain('`suggest_changes`, `record_branch` and `propose_change`');
+      expect(sources).toContain(
+        'A `null` in the patch of `updateSource` removes the `url` or the `system`',
+      );
+      expect(sources).toContain("`get_blueprint_context` at depth 3 gives each step's `sources`");
+      expect(sources).toContain(
+        '`stale`, which is true when the source was last checked more than 90 days ago',
+      );
+    });
+
+    it('says when to add a source, and never to invent one', () => {
+      expect(sources).toContain('**When to add one.**');
+      expect(sources).toContain('Only when the text names a document, page or record');
+      expect(sources).toContain('Never invent a source, a location or a system');
+    });
+
+    it('says that marking a source checked is updateSource with a new freshness, written in full, and only when the person says it was checked', () => {
+      expect(sources).toContain(
+        '**Marking a source checked** is `updateSource` with a new `freshness`',
+      );
+      expect(sources).toContain('nothing fills it in for you');
+      expect(sources).toContain('`verifiedAt` as the current time (ISO 8601 UTC)');
+      expect(sources).toContain(
+        '`{ "kind": "assistant", "client": "<the name of your client, such as claude-code>" }`',
+      );
+      expect(sources).toContain(
+        'Do it only when the person tells you they have checked the source',
+      );
+      expect(sources).toContain('Checking a source is not checking the step');
+    });
+
+    it('says that a stale source is a lint warning and an audit finding, and that Claude asks rather than clearing it', () => {
+      expect(sources).toContain('**A stale source.**');
+      expect(sources).toContain('(`source-stale`)');
+      expect(sources).toContain('Freshness tier of the audit');
+      expect(sources).toContain("Don't mark it as checked to clear the warning");
+    });
+
+    it('says where a proposal reports what it does to sources', () => {
+      expect(sources).toContain('`impact.sourceChanges` and `review.sourceChanges`');
+      expect(sources).toContain('Sources on "Plan the discharge": 1 added, 1 changed');
+    });
+
+    it('names no bullet of its own like the brief sections, so the drift test reads only the brief', () => {
+      expect(sources).not.toMatch(/^- `[^`]+`: /mu);
+    });
+  });
+
+  describe('the audit section', () => {
+    const audit = section('## The audit');
+
+    it('says the audit is lint ranked, with one fixed sentence for each finding', () => {
+      expect(audit).toContain('The audit is lint ranked by what to fix first');
+      expect(audit).toContain('every finding is one lint warning');
+      expect(audit).toContain('`audit_blueprint` and `lint_blueprint` never disagree');
+    });
+
+    it('says what the tool takes and returns', () => {
+      expect(audit).toContain('`audit_blueprint` takes `journeyId` and `version`');
+      expect(audit).toContain('and only reads');
+      for (const field of [
+        'counts',
+        'findings',
+        'tier',
+        'tierName',
+        'rule',
+        'message',
+        'fix',
+        'target',
+        'targetName',
+      ]) {
+        expect(audit, field).toContain(`\`${field}\``);
+      }
+    });
+
+    it('gives the four tiers in order with the nine rules, each in its tier', () => {
+      const tiers = [...audit.matchAll(/^- (Tier \d), ([^:]+):(.*)$/gmu)].map((match) => [
+        match[1],
+        match[2],
+        [...(match[3] ?? '').matchAll(/\(`([a-z-]+)`\)/gu)].map((rule) => rule[1]),
+      ]);
+      expect(tiers).toStrictEqual([
+        [
+          'Tier 1',
+          'Agents and hard limits, where an agent or a hard limit may put people at risk',
+          ['agent-without-escalation', 'agent-free-under-hard-limit', 'hard-limit-unattached'],
+        ],
+        [
+          'Tier 2',
+          'Ownership and hand-offs',
+          ['element-without-owner', 'handoff-without-link', 'decision-on-weak-evidence'],
+        ],
+        ['Tier 3', 'Freshness', ['source-stale', 'element-not-verified']],
+        ['Tier 4', 'Tidiness', ['stage-without-intended-outcome']],
+      ]);
+    });
+
+    it('says what Claude can fix from the blueprint, what it must ask, and that it never decides', () => {
+      expect(audit).toContain("**What you can fix and what you can't.**");
+      expect(audit).toContain('link a hand-off to the step that receives it with `linkElements`');
+      expect(audit).toContain('no command changes `appliesTo`');
+      expect(audit).toContain('something only a person knows');
+      expect(audit).toContain('Never guess one of these');
+      expect(audit).toContain(
+        "never lower an agent's authority or change a hard limit on your own",
+      );
+      expect(audit).toContain('one `suggest_changes` call');
+      expect(audit).toContain('The `audit_blueprint` prompt does this for the person');
+    });
+
+    it('names no bullet of its own like the brief sections', () => {
+      expect(audit).not.toMatch(/^- `[^`]+`: /mu);
     });
   });
 

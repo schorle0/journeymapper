@@ -180,6 +180,7 @@ function readToolArguments(server: TestServer, step: Element): Record<string, ob
     list_open_decisions: {},
     get_decision: { id: server.seed.flow.proposalIds.open },
     get_board_data: { journeyId },
+    audit_blueprint: { journeyId },
   };
 }
 

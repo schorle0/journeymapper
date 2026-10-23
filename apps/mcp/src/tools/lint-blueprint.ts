@@ -40,12 +40,14 @@ export const lintBlueprintTool: ToolDefinition<typeof inputSchema> = {
   description:
     "Checks a journey's draft against journeymapper's lint rules and returns every warning: " +
     'stages without an intended outcome, elements without an owner role, decisions with no ' +
-    'or only weak evidence, elements not verified in the last 90 days, handoffs that lead to ' +
-    'nothing, agents with no escalation, and hard limits that apply to nothing. Each warning ' +
+    'or only weak evidence, elements and sources not verified in the last 90 days, handoffs ' +
+    'that lead to nothing, agents with no escalation, agents with delegated or autonomous ' +
+    'authority under a hard limit, and hard limits that apply to nothing. Each warning ' +
     "has its rule, the kind and id of what it's about, and a plain message. Warnings never " +
     'block anything. ' +
     'Use it to find gaps worth suggesting fixes for, and after suggest_changes to check what a ' +
-    'suggestion leaves. It only reads: nothing changes.',
+    'suggestion leaves. audit_blueprint gives the same warnings ranked by what to fix first. It ' +
+    'only reads: nothing changes.',
   inputSchema,
   annotations: { readOnlyHint: true, openWorldHint: false },
   async handler({ journeyId }, ctx) {

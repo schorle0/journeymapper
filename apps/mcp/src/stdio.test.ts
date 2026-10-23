@@ -213,6 +213,16 @@ describe('the stdio entry', () => {
         issues: lint(journey.draft, { evidence: journey.records.evidence, now }),
       });
 
+      // The audit of M7 (CONTEXT-CONTRACT 3.3) ranks the same warnings.
+      const audited = await client.callTool({ name: 'audit_blueprint', arguments: { journeyId } });
+      expect(audited.isError).toBeFalsy();
+      const ranked = audited.structuredContent as { findings: { rule: string }[] };
+      expect(ranked.findings.map((finding) => finding.rule).toSorted()).toStrictEqual(
+        lint(journey.draft, { evidence: journey.records.evidence, now })
+          .map((issue) => issue.rule)
+          .toSorted(),
+      );
+
       await vi.waitFor(() => {
         expect(stderr).toContain(`journeymapper MCP server, using ${local.url}${NEWLINE}`);
       });

@@ -1,11 +1,11 @@
-# Modelling guide (v4)
+# Modelling guide (v5)
 
 Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. What you write becomes a suggestion, a branch or a proposal that a person reviews in the app, so write for someone who will approve, reject or decide on it line by line. Three things you write directly, each marked as yours: evidence, gap labels and the board summary (see Evidence, Gaps and labels and The board).
 
 ## The tools
 
 - `list_journeys`: the services and journeys with their ids. Start here.
-- `get_blueprint_context`: a journey's draft as JSON. `depth` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence and metrics. Depth 4 adds detail pages and child journeys. `focus` narrows the elements to one stage, lane or element. `version` is `"draft"` (the default) or `"official"`, the journey's official version, which is what a branch is written against (see Branches). From depth 1 the result also has a `brief`, the plain-language summary of the stage or journey you are working in, with who does what, when to escalate and the hard limits (see Briefs and exports).
+- `get_blueprint_context`: a journey's draft as JSON. `depth` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence, metrics and each step's sources. Depth 4 adds detail pages and child journeys. `focus` narrows the elements to one stage, lane or element. `version` is `"draft"` (the default) or `"official"`, the journey's official version, which is what a branch is written against (see Branches). From depth 1 the result also has a `brief`, the plain-language summary of the stage or journey you are working in, with who does what, when to escalate and the hard limits (see Briefs and exports).
 - `get_element_detail`: one element's detail pages and child journey.
 - `lint_blueprint`: the lint warnings for a journey's draft.
 - `list_suggestions`: the suggestions already filed and what became of them.
@@ -21,6 +21,7 @@ Read this before you write anything to journeymapper. It says how a service is m
 - `add_evidence`: adds a piece of evidence, at most `quantitative`, marked as yours (see Evidence).
 - `get_board_data`: what a journey's board page shows: its metrics, top gaps, open investigations, decisions waiting and last decisions.
 - `set_board_narrative`: writes the summary at the top of a journey's board page.
+- `audit_blueprint`: a journey's lint warnings ranked by what to fix first, in four tiers, each with what it is about and one sentence on how to fix it (see The audit).
 
 `suggest_changes`, `record_branch` and `propose_change` file work that a person reviews and decides on. `add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours. Every other tool only reads. Use ids exactly as the tools give them. Never make one up.
 
@@ -32,7 +33,7 @@ A service holds journeys, and a journey belongs to one service. A journey is a g
 - Lanes run down, top to bottom. A lane has a name and one of six kinds (section 2).
 - Elements are the steps. An element sits in one cell, where one stage meets one lane, and takes its place in that cell by its slot: 0 for the first, 1 for the second, and so on. There are no coordinates anywhere. A step's place is its stage, its lane and its slot.
 - Links join elements: this step leads to that one.
-- A stage can hold outcomes. A journey can have a purpose with hard limits. An element can have detail pages and a child journey.
+- A stage can hold outcomes. A journey can have a purpose with hard limits. An element can have detail pages, a child journey and sources.
 
 A journey has one working draft. It is what `get_blueprint_context` reads and what a suggestion changes.
 
@@ -115,7 +116,7 @@ A command that breaks one of these rules fails, and the server tells you which c
 - **Things must exist.** An id that names nothing fails with `NOT_FOUND`: an element needs a real stage and lane, a link needs two real elements, and so on. Inside one suggestion, what an earlier command creates exists for the commands after it.
 - **Ids are unique** across the whole journey, whatever they name (`DUPLICATE_ID`). Placeholders get fresh ids, so only an id you write out yourself can clash.
 - **Positions are in range** (`INVALID_POSITION`, section 4).
-- **Names and titles aren't blank:** a stage's name, a lane's name, an element's title, a detail page's title, a hard limit's text, `agentName` and `accountableRole`. Other text can be empty, and lint may warn.
+- **Names and titles aren't blank:** a stage's name, a lane's name, an element's title, a detail page's title, a hard limit's text, a source's label, `agentName` and `accountableRole`. Other text can be empty, and lint may warn.
 - **Removing needs `cascade`.** A stage that still holds elements or outcomes, or a lane that still holds elements, can't be removed unless you send `cascade: true` (`STAGE_NOT_EMPTY`, `LANE_NOT_EMPTY`). With it, the elements go too, with their links and detail pages, and a stage's outcomes go with it. Use it only when the text says the whole stage or lane goes.
 - **An `agentTask` sits in an `agent` lane** (`AGENT_LANE_REQUIRED`) **and has an agent binding** with an accountable role (`AGENT_BINDING_REQUIRED`). So `addElement` of an `agentTask` needs `element.agent`. `updateElement` can make an element an `agentTask` only if it already sits in an agent lane and has a binding. `moveElement` can't take an `agentTask` out of an agent lane. `unbindAgent` can't remove an `agentTask`'s binding.
 - **Links** never join an element to itself (`SELF_LINK`), and a link with the same `from`, `to` and `kind` can't be added twice (`DUPLICATE_LINK`).
@@ -155,15 +156,15 @@ A draft command is a command with a few relaxations, so you don't have to make u
 
 - A placeholder is defined where it stands as the `id` of the thing a command creates, and used anywhere else an id goes.
 - Define each placeholder once, in an earlier command than the ones that use it. A command can't use the placeholder it defines.
-- A placeholder has a kind, from where it is defined: stage, lane, element, link, outcome, detailPage, hardLimit or purpose. Each field expects a kind: `stageId` a stage, `laneId` a lane, `elementId`, `link.from` and `link.to` an element, `linkId` a link, `outcomeId` an outcome, `pageId` a detail page, `hardLimitId` a hard limit, and `hardLimit.appliesTo` an element or a stage.
+- A placeholder has a kind, from where it is defined: stage, lane, element, link, outcome, detailPage, hardLimit, purpose or source. Each field expects a kind: `stageId` a stage, `laneId` a lane, `elementId`, `link.from` and `link.to` an element, `linkId` a link, `outcomeId` an outcome, `pageId` a detail page, `hardLimitId` a hard limit, `sourceId` a source, and `hardLimit.appliesTo` an element or a stage.
 - `metricId`, `outcome.metricIds` and `childJourneyId` take the ids of things that already exist. No command creates a metric or a journey, so a placeholder there is an error.
 - An existing thing is referred to by its real id from the tools.
 
-**Ids you can leave out.** The `id` of the thing a command creates can be a placeholder or left out: `stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id` and `purpose.id`. Left out, it gets a fresh id that no other command in the suggestion can refer to. Leave it out when nothing refers to it. `purpose.id` left out means the journey's existing purpose, or a new one when it has none.
+**Ids you can leave out.** The `id` of the thing a command creates can be a placeholder or left out: `stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id`, `purpose.id` and `source.id`. Left out, it gets a fresh id that no other command in the suggestion can refer to. Leave it out when nothing refers to it. `purpose.id` left out means the journey's existing purpose, or a new one when it has none.
 
 **Positions you can leave out:** `stage.order`, `lane.order`, `element.slot` and the `slot` of `moveElement`. They default to the end (section 4).
 
-**Freshness you can leave out:** `element.freshness` in `addElement`, `page.freshness` in `addDetailPage` and `freshness` in `verifyElement`. It becomes now, verified by you. Use `verifyElement` only when the text confirms that the step is still true.
+**Freshness you can leave out:** `element.freshness` in `addElement`, `page.freshness` in `addDetailPage`, `source.freshness` in `addSource` (and in the `sources` of `addElement`) and `freshness` in `verifyElement`. It becomes now, verified by you. Use `verifyElement` only when the text confirms that the step is still true. The `freshness` in the patch of `updateSource` can't be left out (see Sources).
 
 **Four defaults:** `stage.intendedOutcome` is `""`, `outcome.metricIds` is `[]`, `page.audienceRoles` is `[]` and `page.refs` is `[]` when left out.
 
@@ -171,9 +172,9 @@ A draft command is a command with a few relaxations, so you don't have to make u
 
 **Blueprint commands only.** Evidence and metric commands (`addEvidence`, `removeEvidence`, `addMetric`, `removeMetric`, `setMetricSeries`) and workspace commands (`createService`, `createJourney`) are refused with `NOT_ALLOWED`. To propose a new journey, use `newJourney`.
 
-## 11. All 30 commands
+## 11. All 33 commands
 
-Every command is an object with a `type`, which is the command's name, and the fields in its row. A field ending in `?` can be left out. A field with `{ … }` is an object with the fields shown. `id?` is the placeholder rule of section 10. `freshness` is `{ verifiedAt, verifiedBy }`, an ISO 8601 UTC time and who verified it. You almost always leave it out. `agent` is an agent binding (section 3), and `refs` is a list of `{ label, url?, system? }`.
+Every command is an object with a `type`, which is the command's name, and the fields in its row. A field ending in `?` can be left out. A field with `{ … }` is an object with the fields shown. `id?` is the placeholder rule of section 10. `freshness` is `{ verifiedAt, verifiedBy }`, an ISO 8601 UTC time and who verified it. You almost always leave it out. `agent` is an agent binding (section 3), `refs` is a list of `{ label, url?, system? }`, and `sources` is a list of sources, each `{ id?, label, url?, system?, freshness? }` (see Sources).
 
 | Command | Fields | What it does |
 | --- | --- | --- |
@@ -184,7 +185,7 @@ Every command is an object with a `type`, which is the command's name, and the f
 | `addLane` | `lane: { id?, kind, name, order? }` | Adds a lane of one of the six kinds. |
 | `moveLane` | `laneId`, `toIndex` | Moves a lane to another position. |
 | `removeLane` | `laneId`, `cascade?` | Removes a lane. `cascade: true` if it holds elements. |
-| `addElement` | `element: { id?, stageId, laneId, slot?, type, title, description?, ownerRole?, freshness?, agent?, childJourneyId? }` | Adds a step in the cell where a stage meets a lane. |
+| `addElement` | `element: { id?, stageId, laneId, slot?, type, title, description?, ownerRole?, freshness?, agent?, childJourneyId?, sources? }` | Adds a step in the cell where a stage meets a lane. |
 | `updateElement` | `elementId`, `patch: { type?, title?, description?, ownerRole? }` | Changes those fields, at least one. `null` clears `description` or `ownerRole`. |
 | `moveElement` | `elementId`, `stageId`, `laneId`, `slot?` | Moves a step to another cell, or to another slot in its own. |
 | `removeElement` | `elementId` | Removes a step with its links and detail pages. |
@@ -205,6 +206,9 @@ Every command is an object with a `type`, which is the command's name, and the f
 | `addDetailPage` | `page: { id?, elementId, kind, title, body, audienceRoles?, refs?, freshness? }`, `index?` | Adds a detail page to a step. |
 | `updateDetailPage` | `pageId`, `patch: { kind?, title?, body?, audienceRoles?, refs?, freshness? }` | Changes those fields, at least one. |
 | `removeDetailPage` | `pageId` | Removes a detail page. |
+| `addSource` | `elementId`, `source: { id?, label, url?, system?, freshness? }`, `index?` | Adds a source to a step. |
+| `updateSource` | `sourceId`, `patch: { label?, url?, system?, freshness? }` | Changes those fields, at least one. `null` clears `url` or `system`. A new `freshness` marks the source as checked. |
+| `removeSource` | `sourceId` | Removes a source from its step. |
 | `attachChildJourney` | `elementId`, `childJourneyId` | Makes another existing journey the step's child. |
 | `detachChildJourney` | `elementId` | Removes a step's child journey. |
 
@@ -342,7 +346,7 @@ So write only what your source supports. When the source is some branches, that 
 
 **Who decides.** Only a person decides, in the app. They merge the proposal, decline it or investigate first, they say why, and they choose a loop level: single (tactics within the current design), double (changes the design itself) or triple (changes the purpose). The app suggests one. A merge replays the lines on the draft and releases it as the next version, linked to the decision. A decline closes the proposal. An investigation leaves it open until it is decided again. You never decide: you can't merge, decline or investigate, and you can't edit a proposal or remove its lines. Say what you proposed and give the review link. To see what became of a proposal and why, use `list_open_decisions` for the open ones and `get_decision` for one proposal or decision.
 
-**What comes back.** `propose_change` returns `proposalId`, `journeyId`, `journeyName`, `status` (always `open`), `baseVersion` (`{ id, number }`), `lines` (each command's line, as `{ line, text }`), `ids` (each placeholder and the id it got), `impact` and `reviewUrl`. `impact` counts and names what the proposal touches: stages, elements, roles, agents and outcomes, the conflicts with their line numbers, and `checksAfter`, the number of lint warnings after it. Errors come back as in section 13, under the sentence `The proposal has N problems, so nothing was filed. Fix them and send it again.` (the code is `INVALID_PROPOSAL`). Tell the person what you proposed, line by line in plain words, and give them the review link.
+**What comes back.** `propose_change` returns `proposalId`, `journeyId`, `journeyName`, `status` (always `open`), `baseVersion` (`{ id, number }`), `lines` (each command's line, as `{ line, text }`), `ids` (each placeholder and the id it got), `impact` and `reviewUrl`. `impact` counts and names what the proposal touches: stages, elements, roles, agents and outcomes, the conflicts with their line numbers, and `checksAfter`, the number of lint warnings after it. When the proposal changes the sources of a step, `impact.sourceChanges` has a line for each such step, such as `Sources on "Plan the discharge": 1 added, 1 changed`. Errors come back as in section 13, under the sentence `The proposal has N problems, so nothing was filed. Fix them and send it again.` (the code is `INVALID_PROPOSAL`). Tell the person what you proposed, line by line in plain words, and give them the review link.
 
 **Worked example.** An invented example that follows the demo journey "Frailty pathway, end to end (demo)", which has an official version. `list_gaps` shows one gap that has reached the threshold: an extra step in Return home that three shared branches add. The community nurse, the home care worker and the GP each add a call to the pharmacy there. The nurse rings about the new medicines, the care worker when the medicines in the house don't match the list, and the GP before signing any change. All three put it after the other backstage steps, leading into "Start the home care visits".
 
@@ -425,9 +429,43 @@ A stage brief starts with the stage's name and the journey it is part of, then h
 - `When to escalate`: each escalation link that starts or ends in the stage, and the role each agent escalates to.
 - `Hard limits`: the rules that must always hold for the stage or its steps.
 - `Hand-offs`: each hand-off link that starts or ends in the stage.
+- `Sources`: the sources of each step in the stage, each with its system and location, and for one not checked for more than 90 days how long it has been (see Sources).
 
 A section with nothing in it says so in one sentence, such as `No hard limits apply here.`, so an empty section can't be mistaken for a missing one. A journey brief gives the purpose, each stage with its intended outcome, the roles, every agent with its stage, and every hard limit with what it applies to. Neither brief has an id in it: take ids from the rest of the result.
 
-Every released version of a journey also writes its briefs to files, beside the database: one `SKILL.md` per stage, which is that stage's brief in the Agent Skills format, and one delivery manual per role, which lists every step the role owns or touches, stage by stage, with its escalation, its hard limits and the detail pages written for that role. They are written once for each version and never changed, and the stage brief you get with `version: "official"` is the body of that stage's `SKILL.md` in the latest version. They are made to be handed to an agent that has no access to journeymapper. You don't write them: they follow from the version.
+Every released version of a journey also writes its briefs to files, beside the database: one `SKILL.md` per stage, which is that stage's brief in the Agent Skills format, and one delivery manual per role, which lists every step the role owns or touches, stage by stage, with its escalation, its hard limits, its sources and the detail pages written for that role. They are written once for each version and never changed, and the stage brief you get with `version: "official"` is the body of that stage's `SKILL.md` in the latest version. They are made to be handed to an agent that has no access to journeymapper. You don't write them: they follow from the version.
 
 When you work in a stage, follow its brief. Read it first, with a focus on that stage. Keep within the authority it gives each agent, never break a hard limit, and when it says a case escalates, tell the person and leave it to the role it names rather than settling it yourself. A brief only describes the blueprint and gives you no extra rights: changing the blueprint still goes through suggestions, branches and proposals, as the sections above describe.
+
+## Sources
+
+A source says where what a step relies on is written down: a policy, a procedure, a standard operating procedure, a record, a page. It points to the document and never copies it. A step has an ordered list of sources. They show on its expanded card and in its panel, and the stage brief lists them in its `Sources` section.
+
+A source has a `label`, which is what it is, on one line, at most 200 characters, such as "Local discharge policy". It has an optional `url`, where to find it, at most 2,000 characters. It can be any text: a web address, a SharePoint path or a file path. It has an optional `system`, where it lives, on one line, at most 100 characters, such as "SharePoint". And it has `freshness`, who last checked the source and when. `get_blueprint_context` at depth 3 gives each step's `sources`, each with its freshness and `stale`, which is true when the source was last checked more than 90 days ago.
+
+Three commands change sources: `addSource` (`elementId`, `source` and an optional `index`), `updateSource` (`sourceId` and a `patch`) and `removeSource` (`sourceId`). `addElement` can also carry `sources`. They are draft commands like the rest, so they work in `suggest_changes`, `record_branch` and `propose_change`, and the server writes one line for each, such as `Add the source "Local discharge policy" to "Plan the discharge"`. Source ids are unique across the journey. A `null` in the patch of `updateSource` removes the `url` or the `system`.
+
+**When to add one.** Only when the text names a document, page or record that a step relies on, or the person gives you one. Use its own name as the label, and give a `url` or a `system` only when the text does. Never invent a source, a location or a system. A step with no source is fine: leave it without one.
+
+**Marking a source checked** is `updateSource` with a new `freshness`. Unlike `addSource`, nothing fills it in for you: write both parts, `verifiedAt` as the current time (ISO 8601 UTC) and `verifiedBy` as `{ "kind": "assistant", "client": "<the name of your client, such as claude-code>" }`. If you don't know the time, ask the person. Do it only when the person tells you they have checked the source, or the text confirms it still holds. Checking a source is not checking the step: use `verifyElement` for that, under the same condition.
+
+**A stale source.** A source not checked for more than 90 days is a lint warning (`source-stale`) and a finding in the Freshness tier of the audit. You cannot know whether it still holds, so ask the person. Don't mark it as checked to clear the warning.
+
+When a proposal changes the sources of a step, `propose_change` and `get_decision` say so in a line such as `Sources on "Plan the discharge": 1 added, 1 changed`, in `impact.sourceChanges` and `review.sourceChanges`.
+
+## The audit
+
+The audit is lint ranked by what to fix first. It adds no checks of its own: every finding is one lint warning, so `audit_blueprint` and `lint_blueprint` never disagree about what is wrong, and each finding has one fixed sentence on what to do about it.
+
+`audit_blueprint` takes `journeyId` and `version` (`"draft"`, the default, or `"official"`), and only reads. The text lists the findings tier by tier, the first to fix first, each with its message, what it is about (a step with its stage, a stage, or a hard limit) and its fix. The result has `counts`, how many findings each tier has, and `findings`. Each finding has its `tier`, `tierName`, `rule`, `message`, `fix`, its `target` (`{ kind, id }`) and `targetName`.
+
+There are four tiers:
+
+- Tier 1, Agents and hard limits, where an agent or a hard limit may put people at risk: an agent that escalates to no one (`agent-without-escalation`), an agent with delegated or autonomous authority under a hard limit (`agent-free-under-hard-limit`), and a hard limit that applies to nothing (`hard-limit-unattached`).
+- Tier 2, Ownership and hand-offs: a step with no owner role (`element-without-owner`), a hand-off that leads nowhere (`handoff-without-link`) and a decision on weak evidence (`decision-on-weak-evidence`).
+- Tier 3, Freshness: a source not checked for more than 90 days (`source-stale`) and a step not verified for more than 90 days (`element-not-verified`).
+- Tier 4, Tidiness: a stage with no intended outcome (`stage-without-intended-outcome`).
+
+**What you can fix and what you can't.** Fix from what the blueprint says only what it settles: link a hand-off to the step that receives it with `linkElements`, or, when a hard limit's text says what it governs, remove it with `removeHardLimit` and add it again with `appliesTo` set, since no command changes `appliesTo`. Everything else needs something only a person knows: the role that owns a step (`updateElement`), the role an agent escalates to (`bindAgent`), whether an agent's authority is right under a hard limit, whether a source still holds, whether a step is still true, what a stage should achieve. Ask for it. Never guess one of these, never mark a source or a step as checked to clear a finding, and never lower an agent's authority or change a hard limit on your own: say what the options are and let the person choose. A finding can be fixed in more than one way. Put the fixes you can make in one `suggest_changes` call, and tell the person which findings are left for them.
+
+The `audit_blueprint` prompt does this for the person: it runs the audit, explains the top findings in plain words, offers the fixes you can make as one suggestion and asks for the rest.
