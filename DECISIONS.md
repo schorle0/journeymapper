@@ -388,3 +388,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B84. The ideas from Uno Blueprint are built as M7, a milestone after the MVP
 
 23 Oct 2026. D38's four ideas touch the model, the MCP server, the app and the packaging, so they run as one more gated milestone with its own contract ([CONTEXT-CONTRACT.md](docs/CONTEXT-CONTRACT.md)), after M6 and before Sebastian's end-of-MVP sitting, which then covers them too. Sources live on the step as an ordered list with their own freshness, like hard limits on the purpose, so older snapshots stay valid and undo restores them with their step. The audit ranks lint's warnings rather than adding a second checker, so the app, Claude and `lint_blueprint` never disagree about what is wrong.
+
+### B85. One bundled server file serves both installs
+
+23 Oct 2026. A Claude Code plugin installed from GitHub is copied without anything outside its folder, and a Claude Desktop extension must carry its own dependencies, so both use one file: the MCP server bundled with everything it needs, which `pnpm build` writes into the plugin folder. The plugin is installed from the local clone, which Claude Code loads in place, so it never needs the bundle committed; the Desktop extension is a plain zip of that file and its manifest, written with Node's own `zlib`, and checked with the official `mcpb validate`. The manual config routes stay as the fallback.

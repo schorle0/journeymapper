@@ -127,7 +127,36 @@ interface AuditFinding {
 
 ## 4. One-step install for Claude (D38)
 
-To follow once the plugin and extension formats are confirmed.
+Formats as documented on 23 Oct 2026: Claude Code plugins and marketplaces (code.claude.com/docs/en/plugins), Claude Desktop extensions (MCPB, github.com/modelcontextprotocol/mcpb, `manifest_version` 0.3). B85 records the design.
+
+### 4.1 The bundled server
+
+- `pnpm build` also writes **`plugins/journeymapper/server/journeymapper-mcp.mjs`**: the MCP server as one ESM file with every dependency inlined (the MCP SDK, zod, the model package), Node's built-ins left external, for Node 22. Built with `rolldown` (already in the workspace through Vite; added to `apps/mcp`'s devDependencies at the same version). It takes the same arguments as `apps/mcp/dist/index.js` and behaves the same. Git ignores it.
+- It needs no `package.json` beside it (the `.mjs` extension makes it ESM), so Claude Code never tries to install anything for the plugin.
+
+### 4.2 The Claude Code plugin
+
+- **`.claude-plugin/marketplace.json`** at the repo root: `{ "name": "journeymapper", "owner": { "name": "Sebastian Nause-Blüml" }, "plugins": [{ "name": "journeymapper", "source": "./plugins/journeymapper", "description": "…" }] }`.
+- **`plugins/journeymapper/.claude-plugin/plugin.json`**: `name` `journeymapper`, `description`, `author`, `version` equal to the MCP server's version (a test keeps them equal).
+- **`plugins/journeymapper/.mcp.json`**: `{ "mcpServers": { "journeymapper": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/journeymapper-mcp.mjs"] } } }`. The server's own default address, http://127.0.0.1:4280, applies.
+- No commands or skills: Claude Code already offers the server's prompts as slash commands.
+- **Install**, from the local clone, which Claude Code loads in place, so the bundle `pnpm build` wrote is the one it runs:
+  ```
+  claude plugin marketplace add C:\path\to\journeymapper
+  claude plugin install journeymapper@journeymapper
+  ```
+  A GitHub install would copy only committed files, which the bundle isn't, so the README gives the local one only.
+
+### 4.3 The Claude Desktop extension
+
+- `pnpm build` also writes **`apps/mcp/dist/journeymapper.mcpb`**: a zip (deflate, forward-slash entry names) holding `manifest.json` and `server/journeymapper-mcp.mjs`, written by `scripts/package-claude.mjs` with Node's own `zlib` (no new dependency).
+- **`manifest.json`**: `manifest_version` `"0.3"`, `name` `journeymapper`, `display_name` `journeymapper`, `version` equal to the MCP server's, `description`, `author: { name: "Sebastian Nause-Blüml" }`, `server: { type: "node", entry_point: "server/journeymapper-mcp.mjs", mcp_config: { command: "node", args: ["${__dirname}/server/journeymapper-mcp.mjs", "--server", "${user_config.server_url}"] } }`, and `user_config: { server_url: { type: "string", title: "journeymapper address", description: "Where journeymapper runs on this computer.", default: "http://127.0.0.1:4280", required: false } }`.
+- **Install:** double-click the file, or in Claude Desktop Settings, Extensions, Advanced settings, Install Extension. Claude Desktop brings its own Node.
+- The extension must pass the official checker: `npx @anthropic-ai/mcpb@2.1.2 validate` on its `manifest.json` (run at review and at the gate; not a dependency).
+
+### 4.4 What doesn't change
+
+`apps/mcp/dist/index.js` and the manual `claude mcp add` and config-file routes stay, as the fallback the README gives last. The bundle, the plugin and the extension change nothing in the MCP server's behaviour or its tests.
 
 ## 5. The agent guide (D38)
 

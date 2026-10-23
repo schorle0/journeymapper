@@ -254,7 +254,7 @@ Started 23 Oct 2026 in the cloud session on `claude/m3-code-review-vt0gkx`, from
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M7-01 | M7 | Context contract, D38, B84, Uno Blueprint in the landscape, spec and model contract lines, ledger | 1 | Orch | `docs/*`, `DECISIONS.md`, `tasks.md`, `CLAUDE.md` | PASS | 0 | Sebastian took the four recommended options |
 | M7-02 | M7 | Sources in the model: type, commands, inverses, describe, diff, impact, diff-to-commands (2.1 to 2.3) | 1 | Opus | `packages/model/src/**` except lint, audit, context, brief, board | IN-FLIGHT | 0 | |
-| M7-03 | M7 | Install: the bundled MCP server, the Claude Code plugin and marketplace, the Claude Desktop extension (4) | 1 | Sonnet | `plugins/journeymapper/*`, `.claude-plugin/*`, `scripts/package-claude.mjs` and tests, build wiring | QUEUED | 0 | Contract 4 waits for the format facts |
+| M7-03 | M7 | Install: the bundled MCP server, the Claude Code plugin and marketplace, the Claude Desktop extension (4) | 1 | Sonnet | `plugins/journeymapper/*`, `.claude-plugin/*`, `scripts/package-claude.mjs` and tests, build wiring | IN-FLIGHT | 0 | Formats checked against the docs on 23 Oct 2026 (B85) |
 | M7-04 | M7 | Lint rules, `audit()` (3.1, 3.2) | 2 | Sonnet | `packages/model/src/lint.ts`, `audit.ts` | QUEUED | 0 | |
 | M7-05 | M7 | Context depth 3, the brief's Sources section, the manual's lines, the seed's sources (2.4 to 2.6) | 2 | Sonnet | `packages/model/src/context/*`, `brief/*`, `packages/exports/src/*`, `seed/*` | QUEUED | 0 | |
 | M7-06 | M7 | Sources in the element panel and on the expanded card (2.7) | 2 | Opus | `apps/web/src/panel/*`, `details/*` | QUEUED | 0 | |
