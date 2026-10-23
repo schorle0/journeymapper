@@ -65,8 +65,8 @@ function fitted(text: string): string {
 
 /**
  * The SKILL.md for one stage of a released version. `journeyName` is the journey as the file names
- * it; the stage brief is the version's own, so the file says what the version said and never
- * changes.
+ * it; the stage brief is the version's own, counted to the day it was released, so the file says
+ * what the version said and never changes.
  *
  * The skill's folder is its `name`, so `path` is `skills/<name>/SKILL.md` and the `name:` line is
  * the same text. `name` is the journey's slug and the stage's, cut to 64 characters, unless the
@@ -82,7 +82,8 @@ export function stageSkill(
   name?: string,
 ): ExportFile {
   const { snapshot } = version;
-  const brief = stageBrief(snapshot, stageId);
+  // The brief counts staleness to the day of the release, so the file says what was stale then.
+  const brief = stageBrief(snapshot, stageId, version.releasedAt);
   const stage = snapshot.stages[stageId];
   if (!brief.ok || stage === undefined) {
     throw new RangeError(

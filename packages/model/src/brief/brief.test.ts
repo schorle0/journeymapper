@@ -4,6 +4,7 @@ import {
   deepFreeze,
   emptyJourneySnapshot,
   entityAt,
+  fixedActor,
   fixedFreshness,
   fixtureId,
   IDS,
@@ -32,8 +33,8 @@ import { journeyBrief, stageBrief } from './brief.js';
 const { stages, lanes, elements } = IDS;
 
 /** The brief for a stage, or a thrown error naming the failure. */
-function briefOf(snapshot: JourneySnapshot, stageId: Id): string {
-  const result = stageBrief(snapshot, stageId);
+function briefOf(snapshot: JourneySnapshot, stageId: Id, now?: string): string {
+  const result = stageBrief(snapshot, stageId, now);
   if (!result.ok) {
     throw new Error(`${result.error.code}. ${result.error.message}`);
   }
@@ -822,7 +823,7 @@ describe('sources', () => {
       }
     });
 
-    it('does not say which source is stale: the brief reads no clock', () => {
+    it('does not say which source is stale when it is given no clock', () => {
       // "Information-sharing agreement" was last checked 169 days before the fixture's date.
       const sources = sectionOf(briefOf(sourcedJourneySnapshot, stages.goHome), 'Sources');
       expect(sources).not.toContain('not checked');
@@ -951,6 +952,161 @@ describe('sources', () => {
       const removed = mustApplyAll(one, [{ type: 'removeSource', sourceId: fixtureId(181) }]);
       expect(sectionOf(briefOf(removed, stages.arrive), 'Sources')).toBe(
         'No sources are recorded.',
+      );
+    });
+  });
+
+  describe('a stale source, given a clock', () => {
+    const NOW = '2026-10-21T09:00:00.000Z';
+    const DAY = 24 * 60 * 60 * 1000;
+    const HOUR = 60 * 60 * 1000;
+
+    /** `source`, checked `ageMs` before `NOW`. */
+    const checkedAgo = (source: Source, ageMs: number): Source => ({
+      ...source,
+      freshness: {
+        verifiedAt: new Date(Date.parse(NOW) - ageMs).toISOString(),
+        verifiedBy: fixedActor,
+      },
+    });
+
+    /** The "Check" stage with these sources on "Take the call". */
+    const calling = (...sources: Source[]): JourneySnapshot =>
+      mustApplyAll(
+        withSteps,
+        sources.map((source) => addSourceTo(STEP.call, source)),
+      );
+
+    /** The Sources section of the "Check" stage, given a clock (or none). */
+    const lineWith = (snapshot: JourneySnapshot, now: string | undefined): string =>
+      sectionOf(briefOf(snapshot, stages.arrive, now), 'Sources');
+
+    /** The same, given `NOW`. */
+    const lineAt = (snapshot: JourneySnapshot): string => lineWith(snapshot, NOW);
+
+    it('says nothing at 90 days, which is not stale', () => {
+      expect(lineAt(calling(checkedAgo(sourceOf(1, 'Policy'), 90 * DAY)))).toBe(
+        '- "Take the call": Policy',
+      );
+    });
+
+    it('says how long at 90 days and a millisecond, as stale as `isStale` counts it', () => {
+      expect(lineAt(calling(checkedAgo(sourceOf(1, 'Policy'), 90 * DAY + 1)))).toBe(
+        '- "Take the call": Policy, not checked for 90 days',
+      );
+    });
+
+    it('says how long at 91 days', () => {
+      expect(lineAt(calling(checkedAgo(sourceOf(1, 'Policy'), 91 * DAY)))).toBe(
+        '- "Take the call": Policy, not checked for 91 days',
+      );
+    });
+
+    it('counts whole days, rounding down', () => {
+      expect(lineAt(calling(checkedAgo(sourceOf(1, 'Policy'), 100 * DAY + 23 * HOUR)))).toBe(
+        '- "Take the call": Policy, not checked for 100 days',
+      );
+    });
+
+    it('says nothing for a source checked just before, or after, the day of the clock', () => {
+      for (const ageMs of [89 * DAY, 0, -5 * DAY]) {
+        expect(lineAt(calling(checkedAgo(sourceOf(1, 'Policy'), ageMs)))).toBe(
+          '- "Take the call": Policy',
+        );
+      }
+    });
+
+    it('ends the source’s own text, after its brackets, in each of the four formats', () => {
+      const lines = [
+        sourceOf(1, 'Both', { system: 'SharePoint', url: 'https://example.org/p' }),
+        sourceOf(2, 'System only', { system: 'Intranet' }),
+        sourceOf(3, 'Location only', { url: 'Shared drive > SOPs' }),
+        sourceOf(4, 'Neither'),
+      ].map((source) => lineAt(calling(checkedAgo(source, 120 * DAY))));
+      expect(lines).toStrictEqual([
+        '- "Take the call": Both (SharePoint, https://example.org/p), not checked for 120 days',
+        '- "Take the call": System only (Intranet), not checked for 120 days',
+        '- "Take the call": Location only (Shared drive > SOPs), not checked for 120 days',
+        '- "Take the call": Neither, not checked for 120 days',
+      ]);
+    });
+
+    it('marks only the stale source among several, each with its own number of days', () => {
+      expect(
+        lineAt(
+          calling(
+            sourceOf(1, 'Fresh one', { system: 'EPR' }),
+            checkedAgo(sourceOf(2, 'Old one'), 120 * DAY),
+            checkedAgo(sourceOf(3, 'Older one', { url: 'N:\\sop' }), 200 * DAY),
+            checkedAgo(sourceOf(4, 'Just fresh'), 90 * DAY),
+          ),
+        ),
+      ).toBe(
+        '- "Take the call": Fresh one (EPR); Old one, not checked for 120 days; ' +
+          'Older one (N:\\sop), not checked for 200 days; Just fresh',
+      );
+    });
+
+    it('marks the stale sources of each step on its own line', () => {
+      const two = mustApplyAll(withSteps, [
+        addSourceTo(STEP.call, checkedAgo(sourceOf(1, 'Old'), 120 * DAY)),
+        addSourceTo(STEP.review, sourceOf(2, 'New')),
+        addSourceTo(STEP.draft, checkedAgo(sourceOf(3, 'Older'), 150 * DAY)),
+      ]);
+      expect(lineAt(two)).toBe(
+        [
+          '- "Take the call": Old, not checked for 120 days',
+          '- "Review it": New',
+          '- "Draft the summary": Older, not checked for 150 days',
+        ].join('\n'),
+      );
+    });
+
+    it('gives the same brief with or without a clock when no source is stale', () => {
+      const fresh = calling(checkedAgo(sourceOf(1, 'Policy'), 30 * DAY));
+      expect(briefOf(fresh, stages.arrive, NOW)).toBe(briefOf(fresh, stages.arrive));
+      expect(briefOf(richJourneySnapshot, stages.assess, NOW)).toBe(
+        briefOf(richJourneySnapshot, stages.assess),
+      );
+    });
+
+    it('says nothing about staleness without a clock, whatever the age', () => {
+      const old = calling(checkedAgo(sourceOf(1, 'Policy'), 400 * DAY));
+      expect(lineWith(old, undefined)).toBe('- "Take the call": Policy');
+      expect(briefOf(old, stages.arrive)).not.toContain('not checked');
+    });
+
+    it('says nothing when the clock is not a time, which no source is older than', () => {
+      const old = calling(checkedAgo(sourceOf(1, 'Policy'), 400 * DAY));
+      expect(lineWith(old, 'yesterday')).toBe('- "Take the call": Policy');
+    });
+
+    it('changes only the Sources section: the rest of the brief is the same', () => {
+      const old = calling(checkedAgo(sourceOf(1, 'Policy'), 120 * DAY));
+      const withClock = briefOf(old, stages.arrive, NOW).split('\n\n');
+      const without = briefOf(old, stages.arrive).split('\n\n');
+      expect(withClock).toHaveLength(10);
+      expect(withClock.slice(0, 9)).toStrictEqual(without.slice(0, 9));
+      expect(withClock[9]).not.toBe(without[9]);
+    });
+
+    it('marks the fixture’s one stale source, written out by hand', () => {
+      // 1 May 2026, 12:00 to 21 October 2026, 09:00: 172 days and 21 hours. The other three
+      // sources were checked on 17 October.
+      expect(sectionOf(briefOf(sourcedJourneySnapshot, stages.goHome, NOW), 'Sources')).toBe(
+        '- "Leave the ward": Information-sharing agreement (Shared care record > Governance > Agreement v3), not checked for 172 days',
+      );
+      expect(sectionOf(briefOf(sourcedJourneySnapshot, stages.assess, NOW), 'Sources')).toBe(
+        '- "Ready to go home?": Frailty register guidance (Intranet); Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+      );
+      expect(sectionOf(briefOf(sourcedJourneySnapshot, stages.arrive, NOW), 'Sources')).toBe(
+        '- "Admission check": Medicines reconciliation procedure',
+      );
+    });
+
+    it('leaves the journey brief as it was: it takes no clock', () => {
+      expect(journeyBrief(calling(checkedAgo(sourceOf(1, 'Policy'), 400 * DAY)))).toBe(
+        journeyBrief(withSteps),
       );
     });
   });
@@ -1202,8 +1358,10 @@ describe('lines and ids', () => {
         hardLimit: { id: fixtureId(73), text: 'Stale', appliesTo: [missingId(3), stages.assess] },
       },
     ]);
+    // With a clock, as a SKILL.md has: the one stale source gets its suffix, and still no id.
     const texts = [
       ...Object.values(IDS.stages).map((id) => briefOf(stale, id)),
+      ...Object.values(IDS.stages).map((id) => briefOf(stale, id, '2026-10-21T09:00:00.000Z')),
       journeyBrief(stale),
     ];
     for (const brief of texts) {

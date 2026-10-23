@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
+import { daysSinceVerified, isStale } from '../freshness.js';
 import { orderedStages, snapshotIds, sortByPosition } from '../snapshot.js';
 import {
   arbIntents,
@@ -30,9 +31,15 @@ const arbSnapshot: fc.Arbitrary<JourneySnapshot> = arbIntents({ maxLength: 40 })
   return steps.at(-1)?.after ?? richJourneySnapshot;
 });
 
+/**
+ * A clock for the briefs that have one, late enough that many of the random sources are stale and
+ * some are not.
+ */
+const NOW = '2027-03-01T00:00:00.000Z';
+
 /** The text of a stage brief, or a thrown error for a stage it should have found. */
-function stageText(snapshot: JourneySnapshot, stageId: Id): string {
-  const result = stageBrief(snapshot, stageId);
+function stageText(snapshot: JourneySnapshot, stageId: Id, now?: string): string {
+  const result = stageBrief(snapshot, stageId, now);
   if (!result.ok) {
     throw new Error(`${result.error.code}. ${result.error.message}`);
   }
@@ -148,13 +155,15 @@ describe('the briefs, over random snapshots', () => {
       fc.assert(
         fc.property(arbSnapshot, (snapshot) => {
           for (const stage of orderedStages(snapshot)) {
-            const brief = stageText(snapshot, stage.id);
-            const blocks = blocksOf(brief);
-            expect(blocks).toHaveLength(10);
-            expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
-              STAGE_HEADINGS,
-            );
-            expect(brief.endsWith('\n') && !brief.endsWith('\n\n')).toBe(true);
+            for (const now of [undefined, NOW]) {
+              const brief = stageText(snapshot, stage.id, now);
+              const blocks = blocksOf(brief);
+              expect(blocks).toHaveLength(10);
+              expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
+                STAGE_HEADINGS,
+              );
+              expect(brief.endsWith('\n') && !brief.endsWith('\n\n')).toBe(true);
+            }
           }
           const journey = journeyBrief(snapshot);
           expect(
@@ -178,7 +187,10 @@ describe('the briefs, over random snapshots', () => {
           const ids = [...snapshotIds(snapshot), ...sourceIds(snapshot)];
           const briefs = [
             journeyBrief(snapshot),
-            ...orderedStages(snapshot).map((stage) => stageText(snapshot, stage.id)),
+            ...orderedStages(snapshot).flatMap((stage) => [
+              stageText(snapshot, stage.id),
+              stageText(snapshot, stage.id, NOW),
+            ]),
           ];
           for (const brief of briefs) {
             expect(brief).not.toMatch(ULID);
@@ -219,7 +231,7 @@ describe('the briefs, over random snapshots', () => {
         fc.property(arbSnapshot, (snapshot) => {
           const odd = pollute(snapshot);
           for (const stage of orderedStages(odd)) {
-            const blocks = blocksOf(stageText(odd, stage.id));
+            const blocks = blocksOf(stageText(odd, stage.id, NOW));
             expect(blocks).toHaveLength(10);
             expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
               STAGE_HEADINGS,
@@ -297,6 +309,23 @@ describe('the briefs, over random snapshots', () => {
                 }
               }
             }
+
+            // With a clock, exactly the stale sources end `, not checked for <n> days`; without
+            // one, none does.
+            const sources = sourced.flatMap((element) => element.sources ?? []);
+            const stale = sources.filter((source) => isStale(source.freshness, NOW));
+            const suffix = (source: (typeof sources)[number]): string =>
+              `, not checked for ${daysSinceVerified(source.freshness, NOW)} days`;
+            const dated = bodyOf(
+              blocksOf(stageText(snapshot, stage.id, NOW)).find((block) =>
+                block.startsWith('## Sources\n'),
+              ) ?? '',
+            );
+            expect(dated.split(', not checked for ')).toHaveLength(stale.length + 1);
+            for (const source of stale) {
+              expect(dated.includes(suffix(source))).toBe(true);
+            }
+            expect(sourceLines.join('\n')).not.toContain(', not checked for ');
 
             // The hard limits are exactly those that reach the stage, in the purpose's order.
             const reach = new Set([stage.id, ...mine.map((element) => element.id)]);

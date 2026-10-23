@@ -1,4 +1,5 @@
 import { notFound } from '../errors.js';
+import { daysSinceVerified, isStale } from '../freshness.js';
 import { rolesIn } from '../mystep.js';
 import { linksTouching, orderedStages, sortById, sortByPosition } from '../snapshot.js';
 import type {
@@ -154,14 +155,18 @@ function linkPairs(
 /**
  * One source as the brief writes it: its label, then in brackets the system and the location (a
  * web address, a path, any text), separated by a comma; only the one that is there when the other
- * is missing, and no brackets when both are. Every part goes on one line.
+ * is missing, and no brackets when both are. Every part goes on one line. With a clock (`now`), a
+ * source `isStale` ends `, not checked for <n> days`, n being the whole days since it was checked.
  */
-function sourceText(source: Source): string {
+function sourceText(source: Source, now: string | undefined): string {
   const where = [source.system, source.url]
     .map((part) => oneLine(part ?? ''))
     .filter((part) => part !== '')
     .join(', ');
-  return where === '' ? oneLine(source.label) : `${oneLine(source.label)} (${where})`;
+  const text = where === '' ? oneLine(source.label) : `${oneLine(source.label)} (${where})`;
+  return now !== undefined && isStale(source.freshness, now)
+    ? `${text}, not checked for ${daysSinceVerified(source.freshness, now)} days`
+    : text;
 }
 
 // --- A stage -----------------------------------------------------------------------------------
@@ -246,14 +251,18 @@ function limitsOf(snapshot: JourneySnapshot, stage: Stage, ids: ReadonlySet<Id>)
  *
  * Steps and agents come in position order (lane order, then slot), escalation and hand-off links
  * by link id, outcomes by level and then id, hard limits in the purpose's order, and each step's
- * sources in the order shown. The brief reads no clock, so it can't say which source has gone
- * stale: that is in the context (`stale`) and in the lint warning.
+ * sources in the order shown.
+ *
+ * `now` is the time staleness is counted to: with it, a source that `isStale` says is old ends
+ * `, not checked for <n> days` (a SKILL.md passes the day its version was released). Without it the
+ * brief reads no clock and says nothing about staleness.
  *
  * Fails with `NOT_FOUND` for a stage the snapshot doesn't have.
  */
 export function stageBrief(
   snapshot: JourneySnapshot,
   stageId: Id,
+  now?: string,
 ): { ok: true; brief: string } | { ok: false; error: CommandError } {
   const stage = Object.hasOwn(snapshot.stages, stageId) ? snapshot.stages[stageId] : undefined;
   if (stage === undefined) {
@@ -270,7 +279,9 @@ export function stageBrief(
   const sources = steps.flatMap((step) =>
     step.sources === undefined || step.sources.length === 0
       ? []
-      : [`${quoted(step.title)}: ${step.sources.map(sourceText).join('; ')}`],
+      : [
+          `${quoted(step.title)}: ${step.sources.map((source) => sourceText(source, now)).join('; ')}`,
+        ],
   );
 
   return {
