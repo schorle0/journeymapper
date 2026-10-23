@@ -11,3 +11,8 @@ test-results/
 
 # Vitest 5 writes its run report here.
 .vitest/
+
+# `pnpm build` writes the MCP server as one bundled file for the Claude Code plugin, and the Claude
+# Desktop extension (a zip of it and its manifest, in apps/mcp/dist).
+plugins/journeymapper/server/journeymapper-mcp.mjs
+*.mcpb

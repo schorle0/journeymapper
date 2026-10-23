@@ -12,3 +12,6 @@ scripts/hooks
 **/*.md
 
 .vitest
+
+# The bundled MCP server, written by `pnpm build`.
+plugins/journeymapper/server

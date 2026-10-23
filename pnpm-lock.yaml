@@ -54,6 +54,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: ^2.3.1
         version: 2.3.1
+      rolldown:
+        specifier: 1.2.14
+        version: 1.2.14
 
   apps/server:
     dependencies:
