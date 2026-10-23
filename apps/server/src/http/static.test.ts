@@ -38,6 +38,7 @@ const FILES: [string, string][] = [
   ['favicon.ico', 'image/x-icon'],
   ['manifest.json', 'application/json; charset=utf-8'],
   ['robots.txt', 'text/plain; charset=utf-8'],
+  ['journeymapper.md', 'text/markdown; charset=utf-8'],
   ['about.html', 'text/html; charset=utf-8'],
   ['data.bin', 'application/octet-stream'],
 ];

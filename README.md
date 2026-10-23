@@ -55,7 +55,7 @@ Allow 15 minutes from a fresh clone to the demo. Most of that is waiting for dow
 
 4. Open http://127.0.0.1:4280 in your browser. journeymapper doesn't open it for you.
 
-   You see the service **Frailty pathway (demo)** with two journeys: "Frailty pathway, end to end (demo)" and "Medication reconciliation (demo)". Each row shows its stages with their health. The top bar has **Suggestions**, **Branches**, **Decisions**, **My step** and **Board**. The demo data is made up: it holds no real people.
+   You see the service **Frailty pathway (demo)** with two journeys: "Frailty pathway, end to end (demo)" and "Medication reconciliation (demo)". Each row shows its stages with their health. The top bar has **Suggestions**, **Branches**, **Decisions**, **Audit**, **My step** and **Board**. The demo data is made up: it holds no real people.
 
 To stop journeymapper, press Ctrl+C in its terminal. It prints `journeymapper stopped.`
 
@@ -68,38 +68,52 @@ Try these on the demo. None of them needs Claude.
 - **Suggestions.** The **Suggestions** button opens what Claude has suggested. Each one shows on the grid before you accept it. The list is empty until you connect Claude.
 - **Branches and Gaps.** The **Branches** button opens two tabs. **Branches** lists yours and the ones others shared (the demo has three). **Gaps** shows where shared branches differ from the official version.
 - **Decisions and Versions.** The **Decisions** button opens four tabs: **Waiting**, **Decided**, **Versions** and **Investigations**. The demo has one proposal waiting. Read it, then merge it into a new version, decline it or open an investigation. **Versions** compares versions and lists each one's **Exports**. A merge changes your data, and `pnpm seed --reset` brings the demo back.
+- **Sources and the Audit.** Select a step and look in its side panel. **Sources** says where the step is written down and when someone last checked it. **Add source** adds one, and **Mark as checked** renews it. A source not checked for 90 days gets a warning. The **Audit** button in the top bar opens a ranked list of what to fix first, from agents and hard limits down to tidying. Choose a finding to go to its step.
 - **The board.** The **Board** link (`/board`) shows one journey on one A4 page: the official version, Claude's summary, metrics, top gaps, decisions waiting and open investigations.
 
 ## Connect Claude
 
 Claude works on the blueprint through journeymapper's MCP server, a small program that Claude Code or Claude Desktop starts for you. Everything Claude writes arrives as a suggestion in the app's Suggestions panel, a draft branch in My step, or a proposal in the Decisions panel, and nothing changes until you accept, save, share or decide it there. Claude writes three things directly, each marked as its own: evidence, labels on gaps, and the board summary. The MCP server only talks to journeymapper on this computer (`127.0.0.1`), so it sends nothing anywhere else.
 
-1. Start journeymapper as in [Start the demo](#start-the-demo) and leave it running. `pnpm start` builds the MCP server too, at `apps/mcp/dist/index.js`, and loads the demo journey into an empty database.
+1. Start journeymapper as in [Start the demo](#start-the-demo) and leave it running. `pnpm start` builds everything Claude needs: the MCP server (`apps/mcp/dist/index.js`), the Claude Code plugin's copy of it and the Claude Desktop extension (`apps\mcp\dist\journeymapper.mcpb`). It also loads the demo journey into an empty database.
 
-2. Tell Claude where the MCP server is. Use the full path to your copy of the repo.
+2. Connect Claude. Use the full path to your copy of the repo.
 
-   **Claude Desktop, chat and Code tab.** Open `%APPDATA%\Claude\claude_desktop_config.json` (Settings, Developer, Edit Config) and add a `journeymapper` entry under `mcpServers`. In JSON every `\` in a Windows path is written `\\`:
+   **Claude Code: the plugin.** Two commands, with no JSON to edit:
 
-   ```json
-   {
-     "mcpServers": {
-       "journeymapper": {
-         "command": "node",
-         "args": ["C:\\path\\to\\journeymapper\\apps\\mcp\\dist\\index.js"]
+   ```
+   claude plugin marketplace add C:\path\to\journeymapper
+   claude plugin install journeymapper@journeymapper
+   ```
+
+   Claude Code loads the plugin from your local clone, so `pnpm start` must have built it first, as in step 1. If you added journeymapper by hand before, with `claude mcp add`, remove that entry with `claude mcp remove journeymapper`. Otherwise Claude Code runs two servers.
+
+   **Claude Desktop: the extension.** Double-click `apps\mcp\dist\journeymapper.mcpb`, or open Settings, Extensions, Advanced settings, Install Extension and choose that file. It asks for journeymapper's address and starts with `http://127.0.0.1:4280`, so keep that unless you run on another port. If you added a `journeymapper` entry to `claude_desktop_config.json` by hand before, remove it first (Settings, Developer, Edit Config), then quit Claude Desktop completely (from the tray too) and open it again.
+
+   The plugin uses `http://127.0.0.1:4280`. On another port, use the extension, or the manual route below.
+
+   **The manual route.** If neither works, point Claude at the MCP server yourself.
+
+   - In Claude Desktop, open `%APPDATA%\Claude\claude_desktop_config.json` and add a `journeymapper` entry under `mcpServers`. In JSON every `\` in a Windows path is written `\\`. Quit Claude Desktop completely and open it again. The Code tab reads the same entry.
+
+     ```json
+     {
+       "mcpServers": {
+         "journeymapper": {
+           "command": "node",
+           "args": ["C:\\path\\to\\journeymapper\\apps\\mcp\\dist\\index.js"]
+         }
        }
      }
-   }
-   ```
+     ```
 
-   Quit Claude Desktop completely (from the tray too) and open it again. The Code tab reads the same entry.
+   - In Claude Code, run:
 
-   **Claude Code on the command line.**
+     ```
+     claude mcp add --scope user journeymapper -- node "C:\path\to\journeymapper\apps\mcp\dist\index.js"
+     ```
 
-   ```
-   claude mcp add --scope user journeymapper -- node "C:\path\to\journeymapper\apps\mcp\dist\index.js"
-   ```
-
-   journeymapper listens on `http://127.0.0.1:4280`. If you run it on another port, add `--server http://127.0.0.1:<port>` after the path, in either app.
+   - For another port, add `--server http://127.0.0.1:<port>` after the path, in either app.
 
 3. Ask Claude, for example "Map this document into a journey" with the text, or use the `map_document` prompt. Then open the app, click **Suggestions**, review the lines on the grid, untick any you don't want, and accept.
 
@@ -108,6 +122,8 @@ Claude works on the blueprint through journeymapper's MCP server, a small progra
 5. When enough people say the same thing, a gap is ready for a proposal (**Branches**, then **Gaps**). Ask Claude to "Turn this gap into a proposal", or use the `draft_proposal` prompt. Claude files an open proposal; it never decides. Open **Decisions** in the app, read the proposal with its evidence, the accounts behind it and what it changes, then merge it into a new version, decline it, or open an investigation. A merge releases the next version, and **Versions** compares any two.
 
 6. Ask Claude to "Write the board summary" (`write_board_summary`) or "Group the new gaps" (`group_gaps`). The summary shows on the board page (`/board`), marked as Claude's, and the page prints on one A4 page.
+
+**For other AI agents.** While journeymapper runs, it serves a short guide for AI agents at http://127.0.0.1:4280/journeymapper.md. It says how a blueprint is laid out, lists the tools and prompts, and sets the rules for working with them. It's in the repo at `apps/web/public/journeymapper.md`, and `AGENTS.md` at the top of the repo points any coding agent to it.
 
 For a full check in Claude Code and Claude Desktop, follow [docs/LIVE-CHECK.md](docs/LIVE-CHECK.md).
 
@@ -173,7 +189,7 @@ Run these from the journeymapper folder.
 
 ## When something goes wrong
 
-- **"Port 4280 is already in use."** Another copy of journeymapper is probably running in another window (`pnpm dev` uses 4280 too). Press Ctrl+C there, or start on another port with `pnpm start --port 4290` and open http://127.0.0.1:4290. If Claude is connected, add `--server http://127.0.0.1:4290` after the path in its setup.
+- **"Port 4280 is already in use."** Another copy of journeymapper is probably running in another window (`pnpm dev` uses 4280 too). Press Ctrl+C there, or start on another port with `pnpm start --port 4290` and open http://127.0.0.1:4290. If Claude is connected, tell it the new address: in the Claude Desktop extension's settings, or with `--server http://127.0.0.1:4290` after the path in a manual setup. The Claude Code plugin always uses port 4280, so use the manual route for another port.
 - **"journeymapper needs Node 22.13 or later; this is Node …"** Install the Node 22 LTS from https://nodejs.org, open a new terminal and run `pnpm start` again.
 - **The terminal can't find `pnpm`.** Run `corepack enable`. If that is refused, run `npm install --global pnpm`. Then open a new terminal.
 - **"Run pnpm install first, then pnpm start."** Run `pnpm install` in the journeymapper folder.
@@ -184,7 +200,7 @@ Run these from the journeymapper folder.
 
 - **`pnpm dev`** builds the server and the MCP server, then runs the server and Vite's dev server side by side. Open http://127.0.0.1:5173.
 - **Checks.** `pnpm check` runs types, lint, formatting and the unit tests. `pnpm test:e2e` runs the end-to-end tests, which drive the Microsoft Edge that Windows already has, so nothing downloads a browser. Never run `playwright install`. Without Edge, set `JOURNEYMAPPER_E2E_CHROMIUM` to the path of a Chromium you already have: `$env:JOURNEYMAPPER_E2E_CHROMIUM = "C:\path\to\chrome.exe"` in PowerShell, or `JOURNEYMAPPER_E2E_CHROMIUM=/path/to/chromium pnpm test:e2e` on macOS and Linux.
-- **The docs.** `docs/PLANNING.md` holds the vision, the decisions and the roadmap, and `docs/MVP-BUILD-SPEC.md` the build spec. Each milestone has a contract in `docs/` (`docs/PACKAGING-CONTRACT.md` is the latest). `DECISIONS.md` records the build choices, and `tasks.md` is the task ledger. `CLAUDE.md` holds the working rules.
+- **The docs.** `docs/PLANNING.md` holds the vision, the decisions and the roadmap, and `docs/MVP-BUILD-SPEC.md` the build spec. Each milestone has a contract in `docs/` (`docs/CONTEXT-CONTRACT.md` is the latest). `DECISIONS.md` records the build choices, and `tasks.md` is the task ledger. `CLAUDE.md` holds the working rules.
 - **The layout.** `apps/web`, `apps/server` and `apps/mcp` are the three programs. `packages/model` and `packages/exports` are shared, and `seed` holds the demo.
 
 ## Licence

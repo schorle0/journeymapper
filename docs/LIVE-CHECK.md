@@ -24,9 +24,24 @@ pnpm start
 
 ## 2. Connect Claude
 
-Use the paths exactly as written. In JSON, every `\` is written `\\`.
+`pnpm start` in section 1 has already built what both routes use: the plugin's copy of the MCP server and the Desktop extension, `apps\mcp\dist\journeymapper.mcpb`. Use the paths exactly as written.
 
-- **Claude Desktop (chat and the Code tab).** Settings, Developer, Edit Config. Under `mcpServers`, set the `journeymapper` entry to:
+- **Claude Code: the plugin.** Two commands, no JSON. Claude Code loads the plugin from the local clone, so it needs the build from section 1.
+
+  ```
+  claude plugin marketplace add C:\Users\sebas\Documents\GitHub\journeymapper
+  claude plugin install journeymapper@journeymapper
+  ```
+
+  If you added journeymapper by hand before (`claude mcp add`), run `claude mcp remove journeymapper` first, so Claude Code doesn't run two servers.
+
+- **Claude Desktop: the extension.** Double-click `C:\Users\sebas\Documents\GitHub\journeymapper\apps\mcp\dist\journeymapper.mcpb`, or open Settings, Extensions, Advanced settings, Install Extension and choose that file. It asks for the address: keep the default, `http://127.0.0.1:4280`. If an older `journeymapper` entry is in `claude_desktop_config.json` (Settings, Developer, Edit Config), for a worktree or port 4290 for example, remove it. Then quit Claude Desktop completely (the tray icon, then Quit) and open it again. This stops any Code sessions that are running, so do it when no build is running.
+
+  Then check that a Code tab lists journeymapper's tools. If it doesn't, install the plugin too, or use the manual config below, which the Code tab reads.
+
+- **Fallback: the manual config.** Use it only if an install above fails. In JSON, every `\` is written `\\`.
+
+  Claude Desktop: Settings, Developer, Edit Config. Under `mcpServers`, set the `journeymapper` entry to:
 
   ```json
   "journeymapper": {
@@ -35,8 +50,9 @@ Use the paths exactly as written. In JSON, every `\` is written `\\`.
   }
   ```
 
-  If an older entry points at a worktree or port 4290, replace it. Then quit Claude Desktop completely (the tray icon, then Quit) and open it again. This stops any Code sessions that are running, so do it when no build is running.
-- **Claude Code on the command line** (optional, the same server):
+  Then quit Claude Desktop completely and open it again. Remove the extension first, or Claude Desktop runs two servers.
+
+  Claude Code on the command line:
 
   ```
   claude mcp add --scope user journeymapper -- node "C:\Users\sebas\Documents\GitHub\journeymapper\apps\mcp\dist\index.js"

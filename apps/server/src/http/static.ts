@@ -22,6 +22,8 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
+  // The agent guide, /journeymapper.md (CONTEXT-CONTRACT 5).
+  '.md': 'text/markdown; charset=utf-8',
 };
 
 /** Files with no known type are sent as plain bytes, which `nosniff` keeps from running. */
