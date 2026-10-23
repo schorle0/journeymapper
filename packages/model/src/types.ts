@@ -334,13 +334,26 @@ export type LintRule =
   | 'element-not-verified'
   | 'handoff-without-link'
   | 'agent-without-escalation'
-  | 'hard-limit-unattached';
+  | 'hard-limit-unattached'
+  | 'source-stale' // D38 (CONTEXT-CONTRACT 3.1)
+  | 'agent-free-under-hard-limit';
 export interface LintIssue {
   rule: LintRule;
   severity: 'warning';
   targetKind: 'stage' | 'element' | 'hardLimit';
   targetId: Id;
   message: string;
+}
+
+// D38 (CONTEXT-CONTRACT 3.2): one lint warning ranked by what to fix first, with a fixed sentence
+// on what to do about it. `target` is the warning's `targetKind` and `targetId`.
+export interface AuditFinding {
+  tier: 1 | 2 | 3 | 4;
+  tierName: 'Agents and hard limits' | 'Ownership and hand-offs' | 'Freshness' | 'Tidiness';
+  rule: LintRule;
+  message: string; // lint's message
+  fix: string; // one plain sentence on what to do about it
+  target: { kind: LintIssue['targetKind']; id: Id };
 }
 
 export interface Conflict {

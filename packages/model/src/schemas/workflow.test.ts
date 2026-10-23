@@ -324,7 +324,7 @@ describe('valid workflow types', () => {
 
   it('lists every error code, lint rule and entity kind of the contract', () => {
     expect(ErrorCodeSchema.options).toHaveLength(27);
-    expect(LintRuleSchema.options).toHaveLength(7);
+    expect(LintRuleSchema.options).toHaveLength(9);
     expect(EntityKindSchema.options).toHaveLength(13);
   });
 

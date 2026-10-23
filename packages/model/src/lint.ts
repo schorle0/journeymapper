@@ -1,5 +1,6 @@
 // Lint: the seven warnings of docs/MODEL-CONTRACT.md section 6, plus the readings in DECISIONS.md
-// B10 and B11. Warnings only, never blocking.
+// B10 and B11, and the two that D38 adds (docs/CONTEXT-CONTRACT.md section 3.1). Warnings only,
+// never blocking.
 //
 // `lint` is pure. It reads no clock (the caller passes `now`), does no I/O and never changes its
 // inputs. The same input always gives the same array: rules in the order of `LINT_RULES`, and
@@ -29,6 +30,8 @@ export const LINT_RULES: readonly LintRule[] = Object.freeze([
   'handoff-without-link',
   'agent-without-escalation',
   'hard-limit-unattached',
+  'source-stale',
+  'agent-free-under-hard-limit',
 ] satisfies LintRule[]);
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -178,6 +181,59 @@ const CHECKS: Record<LintRule, (input: LintInput) => LintIssue[]> = {
           `The hard limit ${quoted(limit.text)} applies to nothing in this journey. Attach it to the stages or elements it governs.`,
         ),
       ),
+
+  // One warning per stale source, in the order the element lists them. The same comparison as
+  // `element-not-verified`, so a source and its element go stale by the same rule.
+  'source-stale': ({ elements, nowMs, maxAgeMs }) =>
+    elements.flatMap((element) =>
+      (element.sources ?? []).flatMap((source) => {
+        const ageMs = nowMs - Date.parse(source.freshness.verifiedAt);
+        if (!(ageMs > maxAgeMs)) {
+          return [];
+        }
+        const days = Math.floor(ageMs / MS_PER_DAY);
+        return [
+          warning(
+            'source-stale',
+            'element',
+            element.id,
+            `The source ${quoted(source.label)} on ${quoted(element.title)} hasn't been checked for ${days} ${days === 1 ? 'day' : 'days'}. Check that it still holds, then mark it as checked.`,
+          ),
+        ];
+      }),
+    ),
+
+  // Only an agent that acts without a person on each step (`delegated` or `autonomous`) is free.
+  // A limit counts once, whether it names the element, its stage or both.
+  'agent-free-under-hard-limit': ({ snapshot, elements }) => {
+    const hardLimits = snapshot.purpose?.hardLimits ?? [];
+    return elements.flatMap((element) => {
+      const authority = element.agent?.authority;
+      if (authority !== 'delegated' && authority !== 'autonomous') {
+        return [];
+      }
+      const applying = hardLimits.filter(
+        (limit) =>
+          limit.appliesTo.includes(element.id) || limit.appliesTo.includes(element.stageId),
+      );
+      const [first] = applying;
+      if (first === undefined) {
+        return [];
+      }
+      const single = applying.length === 1;
+      const subject = single
+        ? `the hard limit ${quoted(first.text)} applies`
+        : `${applying.length} hard limits apply`;
+      return [
+        warning(
+          'agent-free-under-hard-limit',
+          'element',
+          element.id,
+          `The agent on ${quoted(element.title)} has ${authority} authority, and ${subject} to it. Check it stays within ${single ? 'the limit' : 'the limits'}, or lower its authority.`,
+        ),
+      ];
+    });
+  },
 };
 
 // --- Helpers -----------------------------------------------------------------------------------

@@ -272,6 +272,8 @@ Warnings only, never blocking. The result is ordered by rule (in the order of th
 | `handoff-without-link` | A `handoff` element has no outgoing link (`from` is the element) of kind `handoff` or `flow` | element |
 | `agent-without-escalation` | The element has an agent binding with a blank `escalatesTo` | element |
 | `hard-limit-unattached` | A hard limit's `appliesTo` holds no id of an existing element or stage | hardLimit |
+| `source-stale` (M7) | A source's `freshness.verifiedAt` is more than `notVerifiedDays` × 24 hours before `now` ([CONTEXT-CONTRACT.md](CONTEXT-CONTRACT.md) 3.1) | element |
+| `agent-free-under-hard-limit` (M7) | An element's agent has `delegated` or `autonomous` authority and a hard limit applies to it or its stage (CONTEXT-CONTRACT 3.1) | element |
 
 Two readings of the spec's wording: a decision "backed only by assumption or anecdote" includes one with no evidence at all, and a hard limit attached to a stage counts as attached, because the spec lets hard limits apply to stages.
 

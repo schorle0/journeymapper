@@ -105,7 +105,7 @@ interface AuditFinding {
   rule: LintRule;
   message: string;            // lint's message
   fix: string;                // one plain sentence on what to do about it
-  target: LintIssue['target'];
+  target: { kind: LintIssue['targetKind']; id: Id };
 }
 ```
 

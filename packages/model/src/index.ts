@@ -1,11 +1,13 @@
 // The model package's public API: types, Zod schemas, ids, the pure command functions,
-// invariants, lint, diff, diff to commands, impact, layout, health and freshness, and from M2
-// suggestions and the context Claude reads, from M3 branches, and from M4 decisions and the board.
+// invariants, lint, the ranked audit, diff, diff to commands, impact, layout, health and freshness,
+// and from M2 suggestions and the context Claude reads, from M3 branches, and from M4 decisions and
+// the board.
 export const MODEL_PACKAGE = '@journeymapper/model';
 
 export { apply, applyAll } from './apply/index.js';
 export { applyRecord } from './apply/records.js';
 export type { ApplyRecordResult } from './apply/records.js';
+export { audit } from './audit.js';
 export * from './context/index.js';
 export * from './board/index.js';
 export * from './brief/index.js';

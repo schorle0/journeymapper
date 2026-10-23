@@ -82,6 +82,8 @@ export const LintRuleSchema = z.enum([
   'handoff-without-link',
   'agent-without-escalation',
   'hard-limit-unattached',
+  'source-stale',
+  'agent-free-under-hard-limit',
 ]);
 
 export const LintIssueSchema = z.strictObject({
