@@ -44,6 +44,8 @@ export interface McpSession {
   call(name: string, args: Record<string, unknown>): Promise<ToolAnswer>;
   /** Every tool the server lists (`tools/list`), in its order. */
   listTools(): Promise<ListedTool[]>;
+  /** The name and version the server gave when the client connected (`initialize`). */
+  serverInfo(): { name: string; version: string };
   /** Everything the process has written to stderr so far. */
   stderr(): string;
   /** Closes the client, which ends the process. Closing twice does nothing. */
@@ -147,6 +149,13 @@ export async function startMcp(
         name: tool.name,
         readOnly: tool.annotations?.readOnlyHint === true,
       }));
+    },
+    serverInfo() {
+      const info = client.getServerVersion();
+      if (info === undefined) {
+        throw new Error('The MCP server gave no name and version when the client connected.');
+      }
+      return { name: info.name, version: info.version };
     },
     stderr: () => stderr,
     close,

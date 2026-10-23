@@ -61,7 +61,7 @@ The build spec's data model gains these lines. Older snapshots have no `sources`
 - `addElement` may carry `sources` (ids checked as `addSource` checks them); `removeElement`'s inverse `addElement` carries the element's sources as they were. Marking a source checked is `updateSource` with a new `freshness`.
 - All three are blueprint commands: Claude may use them in `suggest_changes`, `record_branch` and `propose_change` (the draft-command rules), and they diff, branch and merge like any other.
 - Each emits a `changed` event for its element.
-- **Describe** (one line in a suggestion or a proposal): `Add the source "<label>" to "<step>"`, `Change the source "<label>" on "<step>"` (`Mark the source "<label>" on "<step>" as checked` when only `freshness` changes), `Remove the source "<label>" from "<step>"`.
+- **Describe** (one line in a suggestion or a proposal, quoting with single quotes and cutting long text as every other line does, MCP-CONTRACT 3.4): `Add the source '<label>' to '<step>'`, `Change the source '<label>' on '<step>'` (`Mark the source '<label>' on '<step>' as checked` when only `freshness` changes), `Remove the source '<label>' from '<step>'`.
 
 ### 2.3 Diff and impact
 
