@@ -276,3 +276,16 @@ Started 23 Oct 2026 in the cloud session on `claude/m3-code-review-vt0gkx`, from
 
 Carried: the Audit panel repeats some advice (lint's messages already end with what to do); hard limits can't be attached to steps in the app yet; the guide v5 shows one describe line in double quotes; Claude can't mark a source checked (B88); Claude Desktop, Windows and Edge are untested here.
 
+
+## M8 Visual design (after the MVP)
+
+Gate: to be set in the M8 contract once Sebastian signs off the mock-up (D39). Draft criteria on the tracker: the mock-up signed off; any step can carry a picture with a description, stored on this computer, with undo; the four lines drawn and labelled from lane kinds, lanes coloured by kind; the frailty demo shows its drawn pictures with no outside requests.
+
+Started 24 Oct 2026 in the cloud session on `claude/m3-code-review-vt0gkx`, from main at 5a0f744 (on GitHub). Design comes first, as a claude.ai design canvas (https://claude.ai/artifact/P3iz87eCj5Z7kUNXm7mLex). The picture tests are throwaway spikes in the session's scratchpad, not repo code: they answer how pictures get drawn on demand for new or edited journeys (one recipe format, three renderers).
+
+| ID | Milestone | Task | Wave | Tier | Scope (files) | State | Redos | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M8-01 | M8 | Copy Sebastian's design system; D39; mock-up round 1 (journey view, kit, demo art) | 0 | Orch | `docs/design-system/*`, `docs/PLANNING.md`, the canvas | PASS | 0 | Sebastian: the storyboard pictures help but need work; pictures must be drawable on demand through the MCP, and look cleaner, more 3D, like Airbnb's |
+| M8-S1 | M8 | Picture test: scene recipes drawn with three.js | 1 | Opus | scratchpad `pictures/three/` | BUILDING | 0 | Same three recipes and cast as S2 and S3 |
+| M8-S2 | M8 | Picture test: scene recipes drawn as isometric SVG | 1 | Opus | scratchpad `pictures/iso/` | BUILDING | 0 | |
+| M8-S3 | M8 | Picture test: scene recipes rendered by Blender (Cycles) | 1 | Opus | scratchpad `pictures/blender/` | BUILDING | 0 | Sebastian asked whether Blender or three.js could make the scenes |
