@@ -15,3 +15,5 @@ scripts/hooks
 
 # The bundled MCP server, written by `pnpm build`.
 plugins/journeymapper/server
+# A verbatim copy of the portfolio's design system (docs/design-system/README.md).
+docs/design-system/

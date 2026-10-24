@@ -1,0 +1,122 @@
+# ==============================================================================
+# BRAND COLOR PALETTE
+# ==============================================================================
+#
+# These colors are ADDITIVE. They do NOT replace any shadcn/ui semantic tokens.
+# Use them ONLY when a design explicitly calls for brand-specific color treatment.
+#
+# Default UI (buttons, inputs, cards, text) → always use shadcn tokens.
+# Brand treatments (hero sections, badges, marketing, illustrations) → use these.
+# ==============================================================================
+
+surfaces:
+  light_background:
+    hex: "#FFF3EF"
+    css_var: "--brand-surface"          # adaptive — #FFF3EF in light, #0E1233 in dark
+    css_var_light: "--brand-surface-light"  # always #FFF3EF
+    context: "light theme — also used as --background"
+    use: "Default page-level background in light mode"
+
+  dark_background:
+    hex: "#0E1233"
+    css_var: "--brand-surface"         # adaptive — resolves to this in dark mode
+    css_var_dark: "--brand-surface-dark"   # always #0E1233
+    context: "dark theme — also used as --background"
+    use: "Default page-level background in dark mode"
+
+highlights:
+  navy:
+    hex: "#0E1233"
+    css_var: "--brand-highlight-navy"
+    context: "light and blue modes — on light and blue surfaces"
+    use: "Deep brand anchor, text on light surfaces, strong emphasis, dark badges"
+
+  light:
+    hex: "#FFFDFD"
+    css_var: "--brand-highlight-light"
+    context: "dark and blue modes — on dark and blue surfaces only"
+    use: "Near-white for text, soft highlights, and card accents on dark/blue backgrounds"
+
+offsets:
+  # Each offset is a SINGLE value — the same hex in light and dark modes.
+  # One CSS variable per color (css_var). No -light/-dark primitives.
+  # These pastels read best as fills/tints/badges; on the light blush surface
+  # use them sparingly for text (lower contrast than the old saturated set).
+
+  lavender:
+    hex: "#A2A2FA"
+    css_var: "--brand-offset-lavender"
+    context: "same value across all surfaces"
+    use: "Secondary accent, decorative elements, category tags, subtle brand tints"
+
+  green:
+    hex: "#9BEBA4"
+    css_var: "--brand-offset-green"
+    context: "same value across all surfaces"
+    use: "Positive/success-adjacent emphasis, growth indicators, complementary accent"
+
+  yellow:
+    hex: "#FAD384"
+    css_var: "--brand-offset-yellow"
+    context: "same value across all surfaces"
+    use: "Warmth, attention, star ratings, highlight callouts"
+
+  coral:
+    hex: "#F89482"
+    css_var: "--brand-offset-coral"
+    context: "same value across all surfaces"
+    use: "Energetic accent, notification badges, heat indicators — not for errors (use --destructive)"
+
+  blue:
+    hex: "#8AB4FB"
+    css_var: "--brand-offset-blue"
+    context: "same value across all surfaces"
+    use: "Primary blue accent, links, interactive highlights, informational emphasis"
+
+# ==============================================================================
+# COLOR USAGE PHILOSOPHY
+# ==============================================================================
+# Keep it minimal. The UI should be mostly neutral.
+#
+# Tier 1 — Neutrals (default):
+#   --foreground, --muted-foreground, --border, --background, surfaces, greys.
+#   Use for the vast majority of UI.
+#
+# Tier 2 — Brand highlights (purposeful):
+#   --brand-highlight-blue / --brand-highlight-navy / --brand-highlight-light.
+#   May be decorative (avatars, badges, accents) but must still serve a purpose.
+#   Don't scatter brand color without intent.
+#
+# Tier 3 — Offset accents (sparing):
+#   --brand-offset-* colors. Use one per composition maximum.
+#   Each must earn its place — never two offsets competing in the same section.
+#
+# Tier 4 — Non-brand colors (functional only):
+#   --destructive (red), etc. Only when the color itself conveys meaning
+#   (errors, warnings, overdue). Never purely decorative.
+# ==============================================================================
+
+# ==============================================================================
+# USAGE RULES
+# ==============================================================================
+
+when_to_use:
+  - "Hero sections and marketing pages — brand highlights on headings or CTAs"
+  - "Status badges and tags — highlight colors for special emphasis"
+  - "Illustrated content — brand palette for custom illustrations or icons"
+  - "Custom branded backgrounds — use --brand-surface variants"
+  - "Avatars, branded accents — decorative but purposeful identity touches"
+  - "Gradient accents using brand blue / navy pair"
+  - "Any element the design explicitly marks as 'brand colored'"
+
+when_NOT_to_use:
+  - "Standard UI components (buttons, inputs, cards) — use shadcn defaults"
+  - "Body text — use --foreground / --muted-foreground"
+  - "Borders and dividers — use --border"
+  - "Error states — use --destructive"
+  - "Focus rings — use --ring"
+  - "Functional indicators where color conveys status (e.g. priority levels) — use neutrals"
+  - "Any UI element not explicitly marked as 'brand colored' in the design"
+  - "--brand-highlight-light on light backgrounds (insufficient contrast)"
+  - "--brand-highlight-navy on dark backgrounds (insufficient contrast)"
+  - "Two offset colors in the same visual section"

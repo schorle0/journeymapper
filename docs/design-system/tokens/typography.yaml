@@ -1,0 +1,65 @@
+# =============================================================================
+# TYPOGRAPHY - reading-typography tokens and rules.
+# Families and role split are defined in DESIGN-SYSTEM.md section 2.
+# This file adds the measured reading scale, informed by studying ZEIT Online's
+# article typography (August 2026), which happens to use the same sans family
+# (Tablet Gothic) with a serif (Franziska) in exactly our Lora role.
+# =============================================================================
+
+families:
+  heading_ui: '"Tablet Gothic", "Trebuchet MS", "Segoe UI", system-ui, sans-serif'
+  body: '"Lora", Georgia, "Times New Roman", serif'
+
+# --- Reading scale (desktop targets; use clamp() for fluid sizes) -----------
+reading:
+  body:
+    size: "clamp(1rem, 1.5vw, 1.1875rem)"   # 16 -> 19px; generous, ZEIT sits at 20px
+    line_height: 1.55                        # text is loose; never below 1.5 for prose
+    max_width: "60ch"                        # measure 60-66ch; never wider
+  long_form:                                 # scroll pages (about), not deck cards
+    size: "1.1875rem"                        # 19px
+    line_height: 1.6
+  compact:                                   # modals, dense UI surfaces
+    size: "1.0625rem"                        # 17px floor for running prose
+    line_height: 1.6
+  minimum: "1rem"                            # running prose never below 16px
+
+# --- Display scale ------------------------------------------------------------
+display:
+  line_height: "1.05-1.2"                    # display is tight; text is loose
+  headline_ratio: "~2x body"                 # e.g. 40px headline over 19px body
+
+# --- In-prose subheads (ZEIT's Zwischenueberschrift pattern) -----------------
+# A subhead inside running prose is bold sans at roughly body size: the contrast
+# comes from weight (700) and the family switch, never from shrinking the
+# subhead below the prose, muting it, or setting it in caps.
+subhead:
+  family: heading_ui
+  weight: 700
+  size: "1.0-1.15x body"                     # e.g. clamp(1.1rem, 1.7vw, 1.3rem) over 19px body
+  line_height: 1.3
+  color: ink
+  text_transform: none
+
+# --- The lede pattern (ZEIT's quiet hierarchy move) --------------------------
+# A lede/dek may sit at the SAME size as body prose, differentiated by family
+# (Tablet Gothic over Lora) and colour (muted over ink) instead of a size jump.
+lede:
+  family: heading_ui
+  size: "same as body"
+  weight: 400-600
+  color: "muted (e.g. 78-82% ink)"
+
+# --- Weight discipline --------------------------------------------------------
+# In reading contexts (case-study decks, about, articles) use only 400 and 700:
+# bold belongs to headlines and stays scarce. 500/600 are UI weights (buttons,
+# labels, nav, badges) and do not appear inside running prose.
+weights:
+  prose_context: [400, 700]
+  ui_context: [400, 600, 700]
+
+# --- Colour hierarchy (third axis, after family and size) --------------------
+# content: ink (--ink / --foreground)
+# secondary (ledes, bylines): ~78-82% ink
+# metadata (dates, counts, kickers-as-labels): --muted-foreground
+# accent: exactly one per page (category colour / --accent-case)

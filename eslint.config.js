@@ -17,6 +17,8 @@ export default defineConfig(
       // Claude Code tooling, not product code. `.claude/worktrees/` holds whole checkouts.
       '.claude/**',
       'scripts/hooks/**',
+      // A verbatim copy of the portfolio's design system, kept for reference.
+      'docs/design-system/**',
       // The bundled MCP server that `pnpm build` writes for the Claude Code plugin.
       'plugins/journeymapper/server/**',
     ],
