@@ -81,11 +81,17 @@
   white-space: nowrap;
 }
 
+/* The buttons keep to one line wherever they fit, as at 1024 px, where they wrap under where you
+   are. On a window too narrow for them on one line (below about 820 px with the demo's counts),
+   they give way to the row's width and wrap among themselves, right-aligned, so nothing runs past
+   the window (B82, M8-30). Where they fit, the row never asks them to shrink, so nothing changes
+   there. */
 .jm-topbar__actions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--jm-space-1);
   margin-left: auto;
 }

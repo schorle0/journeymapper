@@ -3,8 +3,9 @@ import type { Command, GapExtras, Id, LayoutEntity, WorkspaceState } from '@jour
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ApiResult, BranchResponse, WriteResponse } from '../api/types';
-import { AuditPanel, OpenAuditContext } from '../audit';
+import { AUDIT_LABEL, AuditPanel, OpenAuditContext } from '../audit';
 import { BranchesPanel } from '../branches';
+import { BRANCHES_LABEL } from '../branches/words';
 import { Canvas, entityDomId, sameEntity, SideBySide } from '../canvas';
 import type { CanvasSendResult, JourneyCounts } from '../canvas';
 import { DecisionsPanel, DecisionView, ProposalView } from '../decisions';
@@ -12,10 +13,11 @@ import { describeRemoval } from '../editing/removal';
 import { loadFontCss } from '../export';
 import { ConfirmDialog, panelJourneyId, SidePanel } from '../panel';
 import type { PanelSendResult } from '../panel';
+import { PanelSheet, PhoneView, usePhone } from '../phone';
 import type { WorkspaceStore, WorkspaceView } from '../state/workspace';
 import { SuggestionInbox, SuggestionReview } from '../suggestions';
 import { formatUrl, goTo, select } from '../view';
-import type { Level } from '../view';
+import type { Focus, Level } from '../view';
 import { DRAFT_KEY } from '../view/url';
 import { Announcer } from './Announcer';
 import { AdjustBanner, OverlayBanner } from './BranchBanners';
@@ -41,7 +43,14 @@ import { draftChanges, useLineFit, useOfficialLine } from './use-official-line';
 import { useReview } from './use-review';
 import type { Report } from './use-review';
 import { useUndoKeys } from './use-undo-keys';
-import { APP_NAME, levelAnnouncement, NO_JOURNEY_TEXT, pageTitle } from './words';
+import {
+  APP_NAME,
+  DECISIONS_BUTTON_LABEL,
+  levelAnnouncement,
+  NO_JOURNEY_TEXT,
+  pageTitle,
+  SUGGESTIONS_LABEL,
+} from './words';
 import './Shell.css';
 
 export interface ShellProps {
@@ -102,9 +111,15 @@ function focusSelection(area: HTMLElement | null, selection: LayoutEntity | null
  * (CONTEXT-CONTRACT 3.4), which lists the journey's findings and goes to each one's step. One of
  * the four panels is open at a time, and one mode is on the grid. It decides nothing about zoom,
  * selection or layout itself: those come from the view model, the canvas and the panel.
+ *
+ * Below 768 px the grid gives way to the phone's reading view (VISUAL-CONTRACT 7): the same view
+ * state, a stage at a time, with the top bar's panels, Export, My step and Board in a menu, and
+ * each panel opening over the view as a full-width sheet. Nothing on a phone edits the journey, so
+ * the undo keys are off there.
  */
 export function Shell({ store, workspace, state, onNavigate, now: clock }: ShellProps) {
   const main = useRef<HTMLElement>(null);
+  const phone = usePhone();
   const systemNow = useNow();
   const now = clock?.() ?? systemNow;
   const { flow } = workspace;
@@ -205,6 +220,19 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
       start({ width: box.width, height: box.height });
     }
   }, [view, start]);
+
+  // A window widened past a phone's brings the grid back fitted to its canvas, at the level and
+  // focus the phone left, as a reload there would open it (VISUAL-CONTRACT 7). This runs after the
+  // canvas has measured itself, so the fit is to its new size.
+  const { shownState } = review;
+  const wasPhone = useRef(phone);
+  useLayoutEffect(() => {
+    const before = wasPhone.current;
+    wasPhone.current = phone;
+    if (before && !phone) {
+      setView((current) => goTo(current, shownState(), current.level, {}));
+    }
+  }, [phone, setView, shownState]);
 
   // --- The focus journey, undo and redo (8.1) ---
 
@@ -493,6 +521,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
 
   useUndoKeys({
     enabled:
+      !phone &&
       !dialogOpen &&
       !reviewing &&
       !overlaying &&
@@ -733,13 +762,186 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   const detailsShown =
     panel === null && branchesPanel === null && decisionsPanel === null && auditPanel === null;
 
+  // --- What the grid and the phone share: the top bar's panels, the banners and the dialogs ---
+
+  const goUp = (level: Level) => {
+    setView((current) => goTo(current, review.shownState(), level, {}));
+  };
+  const suggestionsButton = {
+    waiting: review.waiting,
+    open: panel !== null,
+    panelId: review.panelId,
+    onToggle: toggleSuggestions,
+    ref: review.button,
+  };
+  const branchesButton = {
+    shared: branches.shared,
+    open: branchesPanel !== null,
+    panelId: branches.panelId,
+    onToggle: toggleBranches,
+    ref: branches.button,
+  };
+  const decisionsButton = {
+    waiting: decisions.waiting,
+    open: decisionsPanel !== null,
+    panelId: decisions.panelId,
+    onToggle: toggleDecisions,
+    ref: decisions.button,
+  };
+  const auditButton = {
+    first: audit.first,
+    open: auditPanel !== null,
+    panelId: audit.panelId,
+    onToggle: toggleAudit,
+    ref: audit.button,
+  };
+
+  const banners = (
+    <>
+      {reviewing && <ReviewBanner onClose={review.closePreview} />}
+      {banner?.kind === 'overlay' && <OverlayBanner {...banner.props} />}
+      {banner?.kind === 'adjust' && <AdjustBanner {...banner.props} />}
+      {decisionBanner !== null && <DecisionBanner {...decisionBanner} />}
+    </>
+  );
+
+  // The Suggestions, Branches, Decisions or Audit panel, whichever is open, with its name and the
+  // way its button closes it. Beside the grid it stands in the side panel's place; on a phone it
+  // covers the view as a sheet.
+  const openPanel =
+    panel !== null
+      ? {
+          label: SUGGESTIONS_LABEL,
+          close: toggleSuggestions,
+          holder: (
+            <div key="suggestions" id={review.panelId} className="jm-app__suggestions">
+              {panel.kind === 'inbox' ? (
+                <SuggestionInbox {...panel.props} />
+              ) : (
+                // A review of another suggestion starts afresh: no message or busy state carries
+                // over.
+                <SuggestionReview key={panel.props.suggestion.id} {...panel.props} />
+              )}
+            </div>
+          ),
+        }
+      : branchesPanel !== null
+        ? {
+            label: BRANCHES_LABEL,
+            close: toggleBranches,
+            holder: (
+              <div key="branches" id={branches.panelId} className="jm-app__suggestions">
+                <BranchesPanel
+                  {...branchesPanel}
+                  onOpenProposal={openProposalFromBranches}
+                  onOpenInvestigation={decisions.openInvestigation}
+                />
+              </div>
+            ),
+          }
+        : decisionsPanel !== null
+          ? {
+              label: DECISIONS_BUTTON_LABEL,
+              close: toggleDecisions,
+              holder: (
+                <div key="decisions" id={decisions.panelId} className="jm-app__suggestions">
+                  {decisionsPanel.kind === 'list' && <DecisionsPanel {...decisionsPanel.props} />}
+                  {/* Another proposal or decision starts afresh: no form or message carries over. */}
+                  {decisionsPanel.kind === 'proposal' && (
+                    <ProposalView
+                      key={decisionsPanel.props.proposal.id}
+                      {...decisionsPanel.props}
+                    />
+                  )}
+                  {decisionsPanel.kind === 'decision' && (
+                    <DecisionView
+                      key={decisionsPanel.props.decision.id}
+                      {...decisionsPanel.props}
+                    />
+                  )}
+                </div>
+              ),
+            }
+          : auditPanel !== null
+            ? {
+                label: AUDIT_LABEL,
+                close: toggleAudit,
+                holder: (
+                  <div key="audit" id={audit.panelId} className="jm-app__suggestions">
+                    <AuditPanel {...auditPanel} />
+                  </div>
+                ),
+              }
+            : null;
+
+  const dialogs = (
+    <>
+      <Announcer text={announced.text} />
+      <ConfirmDialog
+        open={dialogOpen}
+        title={removal?.title ?? ''}
+        message={removal?.message ?? ''}
+        confirmLabel={removal?.confirmLabel ?? ''}
+        busy={deleting?.busy ?? false}
+        error={deleting?.error ?? null}
+        onConfirm={confirmDelete}
+        onCancel={cancelDelete}
+      />
+      <ConfirmDialog {...branches.shareDialog} />
+      <ConfirmDialog {...official.dialog} />
+    </>
+  );
+
+  // --- On a phone (VISUAL-CONTRACT 7) ---
+
+  if (phone) {
+    return (
+      <div className="jm-app jm-app--phone">
+        <PhoneView
+          state={shown}
+          view={view}
+          now={now}
+          crumbs={crumbs}
+          onGo={goUp}
+          onGoTo={(level: Level, focus: Partial<Focus>) => {
+            setView((current) => goTo(current, review.shownState(), level, focus));
+          }}
+          menu={{
+            suggestions: suggestionsButton,
+            branches: branchesButton,
+            decisions: decisionsButton,
+            audit: auditButton,
+            exportMenu: {
+              canExport: focusJourneyId !== null,
+              exporting,
+              onExport: runExport,
+              backingUp,
+              onBackup: runBackup,
+            },
+            boardHref: boardHref(focusJourneyId),
+            onNavigate,
+          }}
+          history={expandedHistory}
+          covered={openPanel !== null}
+          mainRef={main}
+          status={<StatusArea messages={statusMessages} />}
+          banners={banners}
+        />
+        {openPanel !== null && (
+          <PanelSheet label={openPanel.label} onClose={openPanel.close}>
+            {openPanel.holder}
+          </PanelSheet>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
   return (
     <div className="jm-app">
       <TopBar
         crumbs={crumbs}
-        onGo={(level: Level) => {
-          setView((current) => goTo(current, review.shownState(), level, {}));
-        }}
+        onGo={goUp}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={() => {
@@ -753,34 +955,10 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
         onExport={runExport}
         backingUp={backingUp}
         onBackup={runBackup}
-        suggestions={{
-          waiting: review.waiting,
-          open: panel !== null,
-          panelId: review.panelId,
-          onToggle: toggleSuggestions,
-          ref: review.button,
-        }}
-        branches={{
-          shared: branches.shared,
-          open: branchesPanel !== null,
-          panelId: branches.panelId,
-          onToggle: toggleBranches,
-          ref: branches.button,
-        }}
-        decisions={{
-          waiting: decisions.waiting,
-          open: decisionsPanel !== null,
-          panelId: decisions.panelId,
-          onToggle: toggleDecisions,
-          ref: decisions.button,
-        }}
-        audit={{
-          first: audit.first,
-          open: auditPanel !== null,
-          panelId: audit.panelId,
-          onToggle: toggleAudit,
-          ref: audit.button,
-        }}
+        suggestions={suggestionsButton}
+        branches={branchesButton}
+        decisions={decisionsButton}
+        audit={auditButton}
         boardHref={boardHref(focusJourneyId)}
         onNavigate={onNavigate}
         live={workspace.live}
@@ -796,10 +974,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
               : 'jm-app__main'
           }
         >
-          {reviewing && <ReviewBanner onClose={review.closePreview} />}
-          {banner?.kind === 'overlay' && <OverlayBanner {...banner.props} />}
-          {banner?.kind === 'adjust' && <AdjustBanner {...banner.props} />}
-          {decisionBanner !== null && <DecisionBanner {...decisionBanner} />}
+          {banners}
           {view !== null && side !== null && (
             <SideBySide
               official={side.official}
@@ -852,97 +1027,45 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
         {/* There from the first render, so the canvas area is measured beside it. The
             Suggestions, Branches, Decisions or Audit panel takes its place, at the same width,
             while it is open. */}
-        {panel !== null && (
-          <div id={review.panelId} className="jm-app__suggestions">
-            {panel.kind === 'inbox' ? (
-              <SuggestionInbox {...panel.props} />
-            ) : (
-              // A review of another suggestion starts afresh: no message or busy state carries over.
-              <SuggestionReview key={panel.props.suggestion.id} {...panel.props} />
-            )}
-          </div>
-        )}
-        {panel === null && branchesPanel !== null && (
-          <div id={branches.panelId} className="jm-app__suggestions">
-            <BranchesPanel
-              {...branchesPanel}
-              onOpenProposal={openProposalFromBranches}
-              onOpenInvestigation={decisions.openInvestigation}
-            />
-          </div>
-        )}
-        {panel === null && branchesPanel === null && decisionsPanel !== null && (
-          <div id={decisions.panelId} className="jm-app__suggestions">
-            {decisionsPanel.kind === 'list' && <DecisionsPanel {...decisionsPanel.props} />}
-            {/* Another proposal or decision starts afresh: no form or message carries over. */}
-            {decisionsPanel.kind === 'proposal' && (
-              <ProposalView key={decisionsPanel.props.proposal.id} {...decisionsPanel.props} />
-            )}
-            {decisionsPanel.kind === 'decision' && (
-              <DecisionView key={decisionsPanel.props.decision.id} {...decisionsPanel.props} />
-            )}
-          </div>
-        )}
-        {panel === null &&
-          branchesPanel === null &&
-          decisionsPanel === null &&
-          auditPanel !== null && (
-            <div id={audit.panelId} className="jm-app__suggestions">
-              <AuditPanel {...auditPanel} />
-            </div>
-          )}
-        {panel === null &&
-          branchesPanel === null &&
-          decisionsPanel === null &&
-          auditPanel === null && (
-            // While a branch is adjusted, the panel shows and changes the branch's state. The
+        {openPanel !== null
+          ? openPanel.holder
+          : // While a branch is adjusted, the panel shows and changes the branch's state. The
             // journey panel's `Audit: <n> findings` line opens the Audit panel in its place.
-            <OpenAuditContext value={showAudit}>
-              <SidePanel
-                state={adjusting === null ? state : shown}
-                journeyId={view?.focus.journeyId ?? null}
-                selection={selection}
-                now={now}
-                history={selectedHistory}
-                send={panelSend}
-                onRequestDelete={requestDelete}
-                onSelect={onSelect}
-                editRequest={editRequest}
-                newId={newId}
-                actor={LOCAL_USER}
-                gaps={
-                  view?.level === 3 && plain
+            detailsShown && (
+              <OpenAuditContext value={showAudit}>
+                <SidePanel
+                  state={adjusting === null ? state : shown}
+                  journeyId={view?.focus.journeyId ?? null}
+                  selection={selection}
+                  now={now}
+                  history={selectedHistory}
+                  send={panelSend}
+                  onRequestDelete={requestDelete}
+                  onSelect={onSelect}
+                  editRequest={editRequest}
+                  newId={newId}
+                  actor={LOCAL_USER}
+                  gaps={
+                    view?.level === 3 && plain
+                      ? {
+                          gaps: branches.gapsFor(view.focus.journeyId),
+                          onOpenBranch: branches.openAtElement,
+                        }
+                      : undefined
+                  }
+                  {...(view?.level === 3 && plain
                     ? {
-                        gaps: branches.gapsFor(view.focus.journeyId),
-                        onOpenBranch: branches.openAtElement,
+                        investigations: flow.investigations,
+                        onSetInvestigationStatus: decisions.setInvestigationStatus,
+                        onSelectInvestigation: decisions.selectInvestigation,
                       }
-                    : undefined
-                }
-                {...(view?.level === 3 && plain
-                  ? {
-                      investigations: flow.investigations,
-                      onSetInvestigationStatus: decisions.setInvestigationStatus,
-                      onSelectInvestigation: decisions.selectInvestigation,
-                    }
-                  : {})}
-                touchpointId={touchpointId}
-              />
-            </OpenAuditContext>
-          )}
+                    : {})}
+                  touchpointId={touchpointId}
+                />
+              </OpenAuditContext>
+            )}
       </div>
-      <Announcer text={announced.text} />
-      <ConfirmDialog
-        open={dialogOpen}
-        title={removal?.title ?? ''}
-        message={removal?.message ?? ''}
-        confirmLabel={removal?.confirmLabel ?? ''}
-        busy={deleting?.busy ?? false}
-        error={deleting?.error ?? null}
-        onConfirm={confirmDelete}
-        onCancel={cancelDelete}
-      />
-      <ConfirmDialog {...branches.shareDialog} />
-      <ConfirmDialog {...official.dialog} />
+      {dialogs}
     </div>
   );
 }

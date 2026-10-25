@@ -295,6 +295,17 @@
   font-weight: 400;
 }
 
+/* On screen each title is a 44 px target (VISUAL-CONTRACT 7): the padding makes the box that
+   tall, and the negative margin gives the room back, so the list doesn't move. */
+@media screen {
+  .jm-board-item__title {
+    display: inline-block;
+    min-height: 44px;
+    margin-block: -12px;
+    padding-block: 12px;
+  }
+}
+
 /* Under the title: the small facts in a line, set apart by dots that are drawn, not read out. */
 .jm-board-meta {
   margin: 0;

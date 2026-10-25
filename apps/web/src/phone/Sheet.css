@@ -1,0 +1,171 @@
+/* The phone's sheets (VISUAL-CONTRACT 7): a step's panel rising from the foot of the window over
+   a dimmed page, and the shell's panels covering the window. Both are full width, sized in dvh so
+   a phone's browser bars never hide their foot, and scroll inside themselves; the page behind
+   keeps still (Phone.css). A sheet slides up only when motion is welcome. */
+
+/* --- A step's sheet ---------------------------------------------------------------------------- */
+
+.jm-step-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.jm-step-sheet__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(10 10 10 / 32%);
+}
+
+.jm-step-sheet__dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  border-top: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-2) var(--jm-radius-2) 0 0;
+  background: var(--jm-color-surface);
+  box-shadow: 0 -4px 16px rgb(10 10 10 / 8%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jm-step-sheet__dialog {
+    animation: jm-sheet-rise var(--jm-motion-fast) var(--jm-ease) both;
+  }
+}
+
+@keyframes jm-sheet-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.jm-step-sheet__bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 52px;
+  padding: var(--jm-space-1) var(--jm-space-3) 0;
+}
+
+/* The grip says the sheet came up from the foot; it is drawn, not a control. */
+.jm-step-sheet__grip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--jm-color-border);
+  transform: translateX(-50%);
+}
+
+.jm-step-sheet__close,
+.jm-panel-sheet__close {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* What the side panel shows, in its sections divided by hairlines (SidePanel.css). */
+.jm-step-sheet__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--jm-space-5);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--jm-space-4) var(--jm-space-6);
+  overflow-wrap: anywhere;
+}
+
+.jm-step-sheet__body > * {
+  flex: none;
+}
+
+.jm-step-sheet__body h2:focus {
+  outline: none;
+}
+
+.jm-step-sheet__body h2:focus-visible {
+  outline: 2px solid var(--jm-color-focus);
+  outline-offset: 2px;
+}
+
+.jm-step-sheet__note {
+  margin: calc(-1 * var(--jm-space-3)) 0 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+}
+
+.jm-step-sheet__description {
+  margin: 0;
+  font-family: var(--jm-font-prose);
+  font-size: var(--jm-text-md);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+/* --- The shell's panels ------------------------------------------------------------------------ */
+
+/* The panel covers the window: its own width (360 px beside the grid) gives way to the window's,
+   and it scrolls on its own as it does there. */
+.jm-panel-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--jm-color-surface);
+  overflow-wrap: anywhere;
+}
+
+.jm-panel-sheet__bar {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border-bottom: 1px solid var(--jm-color-border);
+}
+
+.jm-panel-sheet__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.jm-panel-sheet__body > .jm-app__suggestions {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.jm-panel-sheet__body > .jm-app__suggestions > * {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  border-left: 0;
+}
+
+/* Every control in a panel is a 44 px target on a phone, whatever its pointer. */
+.jm-panel-sheet button,
+.jm-panel-sheet select,
+.jm-panel-sheet input:not([type='checkbox'], [type='radio']),
+.jm-panel-sheet summary {
+  min-height: 44px;
+}

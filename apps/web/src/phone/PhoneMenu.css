@@ -1,0 +1,80 @@
+/* The phone's menu (VISUAL-CONTRACT 7): a 44 px button at the right of the top bar and, under it,
+   a panel as the design system's menus are, white with a hairline and a soft shadow, its right
+   edge under the button's and its width clamped to the window. Each item is a full row, 44 px
+   tall at least. */
+.jm-phone-menu {
+  position: relative;
+  flex: none;
+}
+
+.jm-phone-menu__button {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--jm-color-text);
+}
+
+.jm-phone-menu__button[aria-expanded='true'] {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-phone-menu__panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(280px, calc(100vw - 3rem));
+  margin-top: var(--jm-space-1);
+  padding: var(--jm-space-1);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-2);
+  background: var(--jm-color-surface);
+  box-shadow: 0 4px 12px rgb(10 10 10 / 6%);
+}
+
+.jm-phone-menu__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jm-phone-menu__group + .jm-phone-menu__group {
+  margin-top: var(--jm-space-1);
+  padding-top: var(--jm-space-1);
+  border-top: 1px solid var(--jm-color-border);
+}
+
+/* The panels' buttons and Export as rows: the name at the left, the count after it. */
+.jm-phone-menu__panel .jm-button {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+
+.jm-phone-menu__panel .jm-export {
+  width: 100%;
+}
+
+/* Export's own items open under it, inside the menu, rather than over its other rows. */
+.jm-phone-menu__panel .jm-export__panel {
+  position: static;
+  max-width: none;
+  margin-top: 2px;
+  box-shadow: none;
+}
+
+.jm-phone-menu__panel .jm-export__chevron {
+  margin-left: auto;
+}
+
+.jm-phone-menu__group--links .jm-page-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--jm-space-3);
+}

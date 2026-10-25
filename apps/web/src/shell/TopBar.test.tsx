@@ -231,6 +231,23 @@ describe('TopBar', () => {
     expect(css).toMatch(/\.jm-topbar__actions \{[^}]*flex-wrap: wrap;/);
     expect(css).not.toMatch(/\.jm-topbar[^{]*\{[^}]*overflow: hidden/);
   });
+
+  it('lets its buttons wrap among themselves on a window narrower than they are, from the stylesheet', () => {
+    // jsdom does no layout, so this reads the rule; a browser check measured 768 to 1920 px, with
+    // nothing past the window, and the bar unchanged wherever the buttons fit (B82, M8-30).
+    const css = readFileSync(resolve(import.meta.dirname, 'TopBar.css'), 'utf8').replaceAll(
+      /\s+/g,
+      ' ',
+    );
+    const actions = /\.jm-topbar__actions \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    // They may give way to the row's width, never below their widest button, and wrap there,
+    // right-aligned under where you are.
+    expect(actions).toContain('flex: 0 1 auto;');
+    expect(actions).toContain('flex-wrap: wrap;');
+    expect(actions).toContain('justify-content: flex-end;');
+    expect(actions).not.toContain('flex: none;');
+    expect(actions).not.toContain('min-width: 0;');
+  });
 });
 
 describe('mainActionOf', () => {

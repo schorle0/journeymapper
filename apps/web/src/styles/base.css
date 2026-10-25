@@ -8,6 +8,13 @@
   box-sizing: border-box;
 }
 
+/* The design system's mobile overflow rules (its rule 9, VISUAL-CONTRACT 7): from 320 px the page
+   never scrolls sideways (`clip`, not `hidden`, so sticky positioning still works), long words
+   wrap, and media are never wider than what holds them. */
+html {
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
   font-family: var(--jm-font-sans);
@@ -15,6 +22,25 @@ body {
   line-height: 1.4;
   color: var(--jm-color-text);
   background: var(--jm-color-bg);
+  overflow-wrap: break-word;
+}
+
+img,
+video,
+svg {
+  max-width: 100%;
+}
+
+/* The canvas draws each level at its layout's exact size, in world pixels under a camera, so its
+   lines, connectors and pictures keep the sizes the layout gives them. */
+.jm-canvas img,
+.jm-canvas svg {
+  max-width: none;
+}
+
+/* Code that runs long scrolls in its own box, never the page. */
+pre {
+  overflow-x: auto;
 }
 
 /* Form controls don't inherit the page's font by default. */

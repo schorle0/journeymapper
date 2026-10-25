@@ -1,0 +1,483 @@
+/* The journey view on a phone (VISUAL-CONTRACT 7), as the round 6 mock-up's fifth screen draws it:
+   on the page's colour, a top bar with the breadcrumb and the menu, the stage tabs in a strip of
+   their own, then the stage, which scrolls by itself under them. Nothing here is wider than the
+   window from 320 px: long words wrap, the tabs scroll inside their strip, and every target is
+   44 px. Heights are in dvh (App.css). Nothing moves, so there is nothing for reduced motion to
+   turn off. */
+
+.jm-app--phone {
+  background: var(--jm-color-page);
+}
+
+.jm-phone {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.jm-phone__page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* --- The top bar ------------------------------------------------------------------------------ */
+
+.jm-phone-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+  min-height: 44px;
+  padding: var(--jm-space-2) var(--jm-space-2) 0 var(--jm-space-3);
+}
+
+.jm-phone-bar > .jm-breadcrumb {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Each step of the breadcrumb is a 44 px target, in the mock-up's 13 px: the service, before the
+   journey, gives way down to an ellipsis no narrower than that. */
+.jm-phone-bar .jm-breadcrumb__button,
+.jm-phone-bar .jm-breadcrumb__current {
+  min-height: 44px;
+  padding-block: 12px;
+  font-size: var(--jm-text-sm);
+  line-height: 20px;
+}
+
+.jm-phone-bar .jm-breadcrumb__button {
+  min-width: 44px;
+}
+
+.jm-phone-bar .jm-breadcrumb__item:first-child:not(:last-child) {
+  min-width: 44px;
+}
+
+/* --- The stage tabs --------------------------------------------------------------------------- */
+
+/* They scroll sideways inside their strip, never the page. The strip's hairline is a shadow, so
+   the chosen tab's rule can lie on it without the strip scrolling down by a pixel. */
+.jm-phone-tabs {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: var(--jm-space-5);
+  margin-top: var(--jm-space-1);
+  padding: 0 var(--jm-space-4);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px 0 var(--jm-color-border);
+  white-space: nowrap;
+}
+
+.jm-phone-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.jm-phone-tabs__tab {
+  flex: none;
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jm-phone-tabs__tab[aria-selected='true'] {
+  border-bottom-color: var(--jm-color-text);
+  color: var(--jm-color-text);
+}
+
+.jm-phone-tabs__tab:hover {
+  color: var(--jm-color-text);
+}
+
+/* Inside the strip, which clips, the ring sits within the tab. */
+.jm-phone-tabs__tab:focus-visible {
+  outline-offset: -2px;
+}
+
+/* --- The stage, scrolling under the tabs ------------------------------------------------------ */
+
+.jm-phone__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: var(--jm-space-4) var(--jm-space-4) var(--jm-space-6);
+  overflow-wrap: anywhere;
+}
+
+/* While a sheet covers it, the stage behind keeps still. */
+.jm-phone__main--still {
+  overflow-y: hidden;
+}
+
+/* One reading column, as wide as a large phone held sideways. */
+.jm-phone__stage,
+.jm-phone-journeys {
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+.jm-phone__stage:focus {
+  outline: none;
+}
+
+.jm-phone__note {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-md);
+}
+
+/* The stage: its name, its health as a dot and a word, and its outcome in Lora. */
+.jm-phone-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+}
+
+.jm-phone-stage__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+  min-width: 0;
+}
+
+.jm-phone-stage__name {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.jm-phone-stage__health {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--jm-color-text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.jm-phone-stage__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jm-color-grey-line);
+}
+
+.jm-phone-stage__health--on-target .jm-phone-stage__dot {
+  background: var(--jm-color-text-muted);
+}
+
+/* The dot is red only when off target; the word carries the meaning. */
+.jm-phone-stage__health--off-target .jm-phone-stage__dot {
+  background: var(--jm-color-fix);
+}
+
+.jm-phone-stage__intended {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-family: var(--jm-font-prose);
+  font-size: var(--jm-text-md);
+  line-height: 1.45;
+}
+
+.jm-phone-stage__intended--empty {
+  font-family: var(--jm-font-sans);
+}
+
+/* --- The lanes, the lines and the touchpoints ------------------------------------------------- */
+
+.jm-phone-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: var(--jm-space-4);
+}
+
+.jm-phone-lane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-phone-lane__name {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-xs);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.jm-phone-lane__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-phone-lane__empty {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+}
+
+/* A line: a hairline with its name in small capitals over it, as the grid labels it. Visibility is
+   solid near-black; interaction and automation dashed grey; internal interaction dotted grey. */
+.jm-phone-line {
+  position: relative;
+  margin-top: 2px;
+}
+
+.jm-phone-line::before {
+  content: '';
+  position: absolute;
+  top: 11px;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed var(--jm-color-grey-line);
+}
+
+.jm-phone-line__label {
+  position: relative;
+  padding-right: 6px;
+  background: var(--jm-color-page);
+  color: var(--jm-color-text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.jm-phone-line--visibility::before {
+  border-top: 1px solid var(--jm-color-text);
+}
+
+.jm-phone-line--visibility .jm-phone-line__label {
+  color: var(--jm-color-text);
+}
+
+.jm-phone-line--internal::before {
+  border-top-style: dotted;
+}
+
+/* --- A step's card ---------------------------------------------------------------------------- */
+
+.jm-phone-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+}
+
+/* A person's picture across the top, at the frame's 12:7, flush with the card. */
+.jm-phone-card__frame {
+  aspect-ratio: 12 / 7;
+  overflow: hidden;
+  border-bottom: 1px solid var(--jm-color-border);
+  border-radius: 1px 1px 0 0;
+  background: var(--jm-color-canvas);
+}
+
+.jm-phone-card__body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px var(--jm-space-3);
+}
+
+/* A square thumbnail at the left of any other step's card. */
+.jm-phone-card__thumb {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin-block: 6px;
+  overflow: hidden;
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-canvas);
+}
+
+/* The title and owner: the card's button, 44 px at least, stretched over the whole card. */
+.jm-phone-card__open {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-phone-card__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* The ring goes round the whole card, which is what the button stands for. */
+.jm-phone-card__open:focus-visible {
+  outline: none;
+}
+
+.jm-phone-card:has(.jm-phone-card__open:focus-visible) {
+  outline: 2px solid var(--jm-color-focus);
+  outline-offset: 2px;
+}
+
+.jm-phone-card__title {
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.jm-phone-card__owner {
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-xs);
+  line-height: 1.3;
+}
+
+/* The marks at the right: the person's face and word, the status, the findings. */
+.jm-phone-card__marks {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--jm-space-1);
+  max-width: 50%;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.jm-phone-card__feeling {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Low feelings are red, as the face is (5.26:1 on white). */
+.jm-phone-card__feeling--low {
+  color: var(--jm-color-fix);
+}
+
+.jm-phone-card__status {
+  color: var(--jm-color-text-muted);
+}
+
+/* At risk is the one status that needs fixing: its word is red. */
+.jm-phone-card__status--fix {
+  color: var(--jm-color-fix);
+}
+
+/* The one marker: the audit's findings, as a red dot and the count. */
+.jm-phone-card__findings {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  color: var(--jm-color-fix);
+}
+
+.jm-phone-card__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jm-color-fix);
+}
+
+/* Proposed and planned: an idea or a plan, not yet in use, with a dashed grey outline. */
+.jm-phone-card--dashed {
+  border: 1.5px dashed var(--jm-color-grey-line);
+}
+
+/* Retired: faded and struck through. The surface and the picture fade to 55%; the words stay
+   opaque, in the muted grey, so they keep 4.5:1 or better (B97). */
+.jm-phone-card--status-retired {
+  border-color: color-mix(in srgb, var(--jm-color-border) 55%, transparent);
+  background: color-mix(in srgb, var(--jm-color-surface) 55%, transparent);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-phone-card--status-retired .jm-phone-card__frame,
+.jm-phone-card--status-retired .jm-phone-card__thumb {
+  opacity: 0.55;
+}
+
+.jm-phone-card--status-retired .jm-phone-card__title {
+  text-decoration: line-through;
+}
+
+/* --- Level 0: the service's journeys ---------------------------------------------------------- */
+
+.jm-phone-journeys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-phone-journeys__heading {
+  margin: 0;
+  font-size: var(--jm-text-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.jm-phone-journeys__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-phone-journeys__item {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: var(--jm-space-3);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-phone-journeys__item:hover {
+  border-color: var(--jm-color-grey-line);
+}

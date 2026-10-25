@@ -539,6 +539,8 @@ a.jm-mystep-choice:hover {
 .jm-mystep-preview__canvas {
   position: relative;
   height: clamp(280px, 60vh, 560px);
+  /* The dynamic height, so a phone's browser bars don't count (VISUAL-CONTRACT 7). */
+  height: clamp(280px, 60dvh, 560px);
   /* Out to the branch's own edges: a phone has no width to spare for the stage. */
   margin-inline: calc(-1 * var(--jm-space-4));
   border-block: 1px solid var(--jm-color-border-strong);

@@ -151,6 +151,20 @@
 
 /* --- Touch ------------------------------------------------------------------------------------ */
 
+/* A window narrower than 768 px is a phone's, whatever its pointer (VISUAL-CONTRACT 7): every
+   button and single-line field there is a 44 px target too. */
+@media (max-width: 767.98px) {
+  .jm-button,
+  .jm-input,
+  .jm-select {
+    min-height: 44px;
+  }
+
+  .jm-button {
+    min-width: 44px;
+  }
+}
+
 @media (pointer: coarse) {
   .jm-button,
   .jm-input,
