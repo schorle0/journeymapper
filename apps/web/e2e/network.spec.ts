@@ -16,9 +16,16 @@ import {
   openMyStep,
   overlayBannerText,
   SAVED_ACCOUNT_TEXT,
+  SEED_PLAN,
   versionOf,
 } from './branches.js';
-import { decisionsTab, openDecisions, openDecisionsTab, proposalView } from './decisions.js';
+import {
+  decisionsTab,
+  openDecisions,
+  openDecisionsTab,
+  proposalView,
+  waitingItem,
+} from './decisions.js';
 import {
   currentLayer,
   getExports,
@@ -31,7 +38,7 @@ import { expect, test as base, testServer } from './fixtures.js';
 import type { TestServer } from './fixtures.js';
 import { expectGridMatchesServer } from './grid.js';
 import { readMcpFixture, readSuggestCall, startMcp } from './mcp.js';
-import type { McpSession } from './mcp.js';
+import type { McpSession, ToolAnswer } from './mcp.js';
 import {
   childEnvironment,
   HOOK_URL,
@@ -53,6 +60,17 @@ import {
   suggestionsButton,
   suggestThroughMcp,
 } from './review.js';
+import {
+  cardPicture,
+  DRAWING_LIMIT_MS,
+  describeScene,
+  expectPictureShown,
+  kitchenScene,
+  panelPicture,
+  PictureWatch,
+  pictureSection,
+  renderKeyOf,
+} from './visual.js';
 
 // The network check (docs/PACKAGING-CONTRACT.md 5.2, D37, B80), run by `pnpm check:network` and
 // with the rest of the end-to-end suite. Each of journeymapper's own Node processes runs with the
@@ -62,12 +80,13 @@ import {
 // 1. The built server, `node apps/server/dist/main.js --seed --port 0`, on a temporary database.
 // 2. The MCP server, `node apps/mcp/dist/index.js --server <url>`, with the hook through
 //    NODE_OPTIONS, as a child process gets it. It calls every tool that says it only reads, and
-//    `suggest_changes` once.
-// 3. The browser drives the app on that server through its main flows: levels 0 to 4,
-//    Suggestions, My step, Branches and Gaps, Decisions with every tab and a version's exports
-//    with a file downloaded, the board, and every item of the Export menu. The browser's side is
-//    the fixture's guards: any request off the app's own origin, console error or CSP violation
-//    fails the test.
+//    `suggest_changes` once. `get_picture` reads one of the demo's drawings from the server.
+// 3. The browser drives the app on that server through its main flows: levels 0 to 4 with the
+//    demo's drawings, a scene written in the panel and drawn in the page (its Web Worker and
+//    three.js, bundled with the app) then kept on the server, Suggestions, My step, Branches and
+//    Gaps, Decisions with every tab and a version's exports with a file downloaded, the board,
+//    and every item of the Export menu. The browser's side is the fixture's guards: any request
+//    off the app's own origin, console error or CSP violation fails the test.
 // 4. The built restore command, on the backup the browser downloaded, into another file.
 //
 // Then everything is stopped and the logs are read: no entry may be anything but local. The MCP
@@ -95,6 +114,12 @@ const EXPORT_ITEMS = [
 
 /** The Decisions panel's four tabs (DECISION-CONTRACT 6.2). */
 const DECISIONS_TABS = ['Waiting', 'Decided', 'Investigations', 'Versions'] as const;
+
+/** A frontstage step whose scene the demo ships drawn (B96): `get_picture` reads it. */
+const PICTURED_STEP = 'Visit at home each week';
+
+/** A frontstage step without a picture: the browser writes a scene for it, and draws it. */
+const SCENE_STEP = 'Check medicines at home';
 
 /** Writes a measurement to the test's output and its annotations. */
 function report(text: string): void {
@@ -164,9 +189,14 @@ function described(what: string, attempts: readonly NetworkAttempt[]): string {
 /**
  * The arguments for each MCP tool that only reads, so each is called with something it accepts.
  * The check calls the tools the server lists as read-only, and this list must name exactly
- * those: a new read tool fails the check until it is added here.
+ * those: a new read tool fails the check until it is added here. `pictured` is a step with a
+ * scene the server holds a drawing of, so `get_picture` fetches it.
  */
-function readToolArguments(server: TestServer, step: Element): Record<string, object> {
+function readToolArguments(
+  server: TestServer,
+  step: Element,
+  pictured: Element,
+): Record<string, object> {
   const journeyId = server.journeyId;
   return {
     list_journeys: {},
@@ -181,25 +211,33 @@ function readToolArguments(server: TestServer, step: Element): Record<string, ob
     get_decision: { id: server.seed.flow.proposalIds.open },
     get_board_data: { journeyId },
     audit_blueprint: { journeyId },
+    get_picture_kit: { journeyId },
+    get_picture: { elementId: pictured.id },
   };
 }
 
-/** Calls every tool the MCP server lists as read-only, once each; none may answer an error. */
+/**
+ * Calls every tool the MCP server lists as read-only, once each; none may answer an error.
+ * Returns each tool's answer, by name.
+ */
 async function callEveryReadTool(
   claude: McpSession,
   server: TestServer,
   step: Element,
-): Promise<string[]> {
+  pictured: Element,
+): Promise<Map<string, ToolAnswer>> {
   const reads = (await claude.listTools()).filter((tool) => tool.readOnly).map((tool) => tool.name);
-  const args = readToolArguments(server, step);
+  const args = readToolArguments(server, step, pictured);
   expect(reads.toSorted(), 'the check has arguments for exactly the tools that read').toEqual(
     Object.keys(args).toSorted(),
   );
+  const answers = new Map<string, ToolAnswer>();
   for (const name of reads) {
     const answer = await claude.call(name, { ...args[name] });
     expect(answer.isError, `${name}: ${answer.text}`).toBe(false);
+    answers.set(name, answer);
   }
-  return reads;
+  return answers;
 }
 
 // --- The browser ---------------------------------------------------------------------------------
@@ -280,6 +318,33 @@ async function driveTheApp(
     currentLayer(page).getByRole('heading', { name: TECHNICAL_PAGE.title }),
   ).toBeVisible();
 
+  // Pictures: the demo's drawings at level 1, then a scene written for a step without one, drawn
+  // in the page's worker and kept on the server.
+  const watch = new PictureWatch(page);
+  await openApp(page, appPath(server, 1), 1);
+  const pictured = elementByTitle(draft, PICTURED_STEP);
+  await expectPictureShown(cardPicture(page, pictured.id));
+  const sceneStep = elementByTitle(draft, SCENE_STEP);
+  await openApp(
+    page,
+    appPath(server, 3, { stageId: sceneStep.stageId, elementId: sceneStep.id }),
+    3,
+  );
+  await expect(pictureSection(page).getByText('No picture', { exact: true })).toBeVisible();
+  await describeScene(
+    page,
+    kitchenScene(draft, 'network-check'),
+    'The community nurse checks the medicines with Grace at her table.',
+  );
+  await expectPictureShown(panelPicture(page), DRAWING_LIMIT_MS);
+  const key = await renderKeyOf(await server.draft(), sceneStep.id, 'frame');
+  await expect
+    .poll(() => watch.stored().map((answer) => `${answer.key} ${answer.status}`), {
+      message: 'the drawing to be kept on the server',
+    })
+    .toStrictEqual([`${key} 200`]);
+  expect(watch.workers, 'the page drew it in its worker').toHaveLength(1);
+
   // Suggestions: the one Claude filed, opened for review.
   await openApp(page, appPath(server, 1), 1);
   await expect(suggestionsButton(page)).toHaveAccessibleName('Suggestions, 1 waiting');
@@ -346,7 +411,7 @@ async function driveTheApp(
   );
   expect(await readFile(await download.path(), 'utf8')).toBe(skill.text);
   await openDecisionsTab(page, 'Waiting');
-  await decisionsTab(page, 'Waiting').getByRole('button').first().click();
+  await waitingItem(page, SEED_PLAN.flow.openProposal.title).click();
   await expect(proposalView(page).getByRole('heading', { level: 2 })).toBeVisible();
   await waitForSettled(page, 1);
 
@@ -393,11 +458,17 @@ test.describe('The network check', () => {
     await expect
       .poll(() => claude.stderr(), { message: 'the MCP server to say which server it uses' })
       .toContain(`journeymapper MCP server, using ${server.url}\n`);
-    const reads = await callEveryReadTool(claude, server, step);
+    const pictured = elementByTitle(draft, PICTURED_STEP);
+    const answers = await callEveryReadTool(claude, server, step, pictured);
+    // get_picture read the drawing the server keeps for the step's scene, from 127.0.0.1.
+    const picture = answers.get('get_picture');
+    expect(picture?.structured).toMatchObject({ drawn: true, framing: 'frame' });
+    expect(picture?.images.map((image) => image.mimeType)).toStrictEqual(['image/png']);
     const filed = await suggestThroughMcp(claude, ACCOUNT, ACCOUNT_TEXT, (id) =>
       server.suggestion(id),
     );
     expect(filed.suggestion.status).toBe('pending');
+    const reads = [...answers.keys()];
     report(`MCP: called ${reads.length} read tools (${reads.join(', ')}) and suggest_changes`);
 
     // The browser, through the main flows, under the guards.

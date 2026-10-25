@@ -13,6 +13,8 @@ import {
   auditSentence,
   auditThroughMcp,
   cardSources,
+  checkButton,
+  chooseSourceAction,
   expectAuditShown,
   expectCheckedBetween,
   expectSourcesShown,
@@ -30,9 +32,9 @@ import {
   readJsonFile,
   readZip,
   REPO_FOLDER,
-  sourceButton,
   sourceByLabel,
   sourceForm,
+  sourceMore,
   sourcesOf,
   sourcesSection,
   STALE_SOURCE,
@@ -188,10 +190,10 @@ test.describe('Gate 1: sources on steps', () => {
     await expect(addedItem.getByRole('link')).toHaveCount(0);
     await expect(addedItem.locator('.jm-source__location')).toHaveText(ADDED.url);
 
-    // Edit: the form starts with what the source holds; changing the system sends one
-    // updateSource with that field alone, and the focus goes back to Edit.
+    // Edit, from the source's `···` menu: the form starts with what the source holds; changing
+    // the system sends one updateSource with that field alone, and the focus goes back to `···`.
     seq = await server.seq();
-    await sourceButton(page, 'Edit', ADDED.label).click();
+    await chooseSourceAction(page, 'Edit', ADDED.label);
     const edit = sourceForm(page, 'Edit source');
     await expect(edit.label).toBeFocused();
     await expect(edit.label).toHaveValue(ADDED.label);
@@ -205,13 +207,13 @@ test.describe('Gate 1: sources on steps', () => {
     const edited: Source = { ...added, system: EDITED_SYSTEM };
     expect(after).toStrictEqual(withSources(draft, step.id, [...seeded, edited]));
     await expect(edit.form).toHaveCount(0);
-    await expect(sourceButton(page, 'Edit', ADDED.label)).toBeFocused();
+    await expect(sourceMore(page, ADDED.label)).toBeFocused();
     await expectSourcesShown(page, server, step.id);
 
     // Mark as checked, on the stale one: only its freshness changes, to now, by the local user,
     // and the warning goes from the panel and the card.
     seq = await server.seq();
-    await sourceButton(page, 'Mark as checked', STALE_SOURCE).click();
+    await checkButton(page, STALE_SOURCE).click();
     await server.waitForSeq(seq + 1);
     expect(await server.seq(), 'one command').toBe(seq + 1);
     after = await server.draft();
@@ -224,12 +226,13 @@ test.describe('Gate 1: sources on steps', () => {
     await expectSourcesShown(page, server, step.id);
     await expect(staleItem.locator('.jm-freshness__warning')).toHaveCount(0);
     await expect(cardSources(page, step.id).locator('.jm-freshness__warning')).toHaveCount(0);
-    await expect(sourceButton(page, 'Mark as checked', STALE_SOURCE)).toBeFocused();
+    await expect(checkButton(page, STALE_SOURCE)).toBeFocused();
 
-    // Remove asks first, then sends one removeSource; the focus goes to the Remove that is left.
+    // Remove, from the `···` menu, asks first, then sends one removeSource; the focus goes to the
+    // `···` of the source that is left.
     const beforeRemove = after;
     seq = await server.seq();
-    await sourceButton(page, 'Remove', ADDED.label).click();
+    await chooseSourceAction(page, 'Remove', ADDED.label);
     const dialog = page.getByRole('dialog', { name: `Remove "${ADDED.label}"?` });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(
@@ -244,7 +247,7 @@ test.describe('Gate 1: sources on steps', () => {
     expect(after).toStrictEqual(withSources(draft, step.id, checkedSources));
     await expect(dialog).toHaveCount(0);
     await expectSourcesShown(page, server, step.id);
-    await expect(sourceButton(page, 'Remove', STALE_SOURCE)).toBeFocused();
+    await expect(sourceMore(page, STALE_SOURCE)).toBeFocused();
 
     // Ctrl + Z restores it: the draft is exactly as it was before the removal.
     seq = await server.seq();
@@ -252,7 +255,7 @@ test.describe('Gate 1: sources on steps', () => {
     await server.waitForSeq(seq + 1);
     expect(await server.draft()).toStrictEqual(beforeRemove);
     await expectSourcesShown(page, server, step.id);
-    await expect(sourceButton(page, 'Edit', ADDED.label)).toBeVisible();
+    await expect(sourceMore(page, ADDED.label)).toBeVisible();
   });
 
   test('Claude adds a source and renames one through a suggestion, and accepting it puts both in the draft', async ({
@@ -357,7 +360,7 @@ test.describe('Gate 1: sources on steps', () => {
         .locator(`li[data-source-id="${sourceId}"]`)
         .getByRole('link', { name: CLAUDE_SOURCE.label, exact: true }),
     ).toHaveAttribute('href', CLAUDE_SOURCE.url);
-    await expect(sourceButton(page, 'Edit', RENAMED_TO)).toBeVisible();
+    await expect(sourceMore(page, RENAMED_TO)).toBeVisible();
   });
 });
 
@@ -427,7 +430,7 @@ test.describe('Gate 2: the ranked audit', () => {
       detailsPanel(page).getByRole('heading', { name: `Element: ${STALE_STEP}` }),
     ).toBeVisible();
     const seq = await server.seq();
-    await sourceButton(page, 'Mark as checked', STALE_SOURCE).click();
+    await checkButton(page, STALE_SOURCE).click();
     await server.waitForSeq(seq + 1);
     const checked = sourceByLabel(await server.draft(), step.id, STALE_SOURCE);
     expectCheckedBetween(checked.freshness, opened, Date.now(), LOCAL_USER);

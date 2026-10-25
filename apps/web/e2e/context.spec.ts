@@ -9,6 +9,7 @@ import {
   auditSentence,
   auditThroughMcp,
   cardSources,
+  chooseSourceAction,
   expectAuditShown,
   expectSourcesShown,
   findingButton,
@@ -17,9 +18,9 @@ import {
   officialSnapshot,
   openAudit,
   PLAN_HANDOVER,
-  sourceButton,
   sourceByLabel,
   sourceForm,
+  sourceMore,
   sourcesOf,
   sourcesSection,
   STALE_SOURCE,
@@ -134,25 +135,26 @@ test.describe('Sources in the app', () => {
     await expect(add.form).toHaveCount(0);
     await expect(addSourceButton(page)).toBeFocused();
 
-    // An edit that changes nothing closes the form and sends nothing; so does Cancel.
-    await sourceButton(page, 'Edit', source.label).click();
+    // An edit that changes nothing closes the form and sends nothing; so does Cancel. Edit and
+    // Remove are in the source's `···` menu, which takes the focus back as each closes.
+    await chooseSourceAction(page, 'Edit', source.label);
     const edit = sourceForm(page, 'Edit source');
     await expect(edit.label).toHaveValue(source.label);
     await edit.submit.click();
     await expect(edit.form).toHaveCount(0);
-    await expect(sourceButton(page, 'Edit', source.label)).toBeFocused();
-    await sourceButton(page, 'Edit', source.label).click();
+    await expect(sourceMore(page, source.label)).toBeFocused();
+    await chooseSourceAction(page, 'Edit', source.label);
     await edit.label.fill('Something else');
     await edit.cancel.click();
     await expect(edit.form).toHaveCount(0);
-    await expect(sourceButton(page, 'Edit', source.label)).toBeFocused();
+    await expect(sourceMore(page, source.label)).toBeFocused();
 
     // Remove, then Cancel in the dialog: nothing is removed.
-    await sourceButton(page, 'Remove', source.label).click();
+    await chooseSourceAction(page, 'Remove', source.label);
     const dialog = page.getByRole('dialog', { name: `Remove "${source.label}"?` });
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(sourceButton(page, 'Remove', source.label)).toBeFocused();
+    await expect(sourceMore(page, source.label)).toBeFocused();
 
     expect(await server.seq(), 'nothing was sent').toBe(seq);
     await expectSourcesShown(page, server, elementId);
@@ -176,7 +178,7 @@ test.describe('Sources in the app', () => {
 
     // A web address and a system: one updateSource with both, and the label becomes a link.
     let seq = await server.seq();
-    await sourceButton(page, 'Edit', source.label).click();
+    await chooseSourceAction(page, 'Edit', source.label);
     const edit = sourceForm(page, 'Edit source');
     await edit.location.fill(address);
     await edit.system.fill('SharePoint');
@@ -196,7 +198,7 @@ test.describe('Sources in the app', () => {
 
     // Emptying the system removes it.
     seq = await server.seq();
-    await sourceButton(page, 'Edit', source.label).click();
+    await chooseSourceAction(page, 'Edit', source.label);
     await edit.system.fill('');
     await edit.submit.click();
     await server.waitForSeq(seq + 1);
@@ -212,7 +214,7 @@ test.describe('Sources in the app', () => {
 
     // Removing the only source: the step has none, the panel says so, the card lists none.
     seq = await server.seq();
-    await sourceButton(page, 'Remove', source.label).click();
+    await chooseSourceAction(page, 'Remove', source.label);
     await page
       .getByRole('dialog', { name: `Remove "${source.label}"?` })
       .getByRole('button', { name: 'Remove source', exact: true })

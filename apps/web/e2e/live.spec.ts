@@ -5,12 +5,14 @@ import {
   appPath,
   boxById,
   canvasBox,
+  cardNamePattern,
   centreOf,
   laneIdByName,
   openApp,
   pointInside,
   stageIdByName,
 } from './app.js';
+import { auditOnServer, findingsAbout, findingsWords } from './context.js';
 import { expect, test } from './fixtures.js';
 import { cardDomId } from './grid.js';
 
@@ -57,7 +59,12 @@ test.describe('A command sent to the API from outside appears on the grid within
       const elapsed = performance.now() - started;
 
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      await expect(card).toHaveAccessibleName(`Action: ${title}`);
+      // Named by what it shows: its type and title, and since M8 the audit's findings about it,
+      // as the model counts them (a level 1 card shows no owner when it has none).
+      const findings = findingsAbout(await auditOnServer(server), id);
+      await expect(card).toHaveAccessibleName(
+        cardNamePattern([`Action: ${title}`, ...findingsWords(findings)]),
+      );
       // On the grid: inside its cell, which is on screen.
       const cell = await boxById(page, `jm-cell-${stageId}-${laneId}`);
       expect(pointInside(cell, centreOf(await boxById(page, cardDomId(id))))).toBe(true);

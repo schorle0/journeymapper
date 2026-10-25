@@ -1,7 +1,15 @@
 import type { Id } from '@journeymapper/model';
 import type { Page } from '@playwright/test';
 
-import { boxById, centreOf, elementByTitle, focusInfo, openApp, stageIdByName } from './app.js';
+import {
+  boxById,
+  cardNamePattern,
+  centreOf,
+  elementByTitle,
+  focusInfo,
+  openApp,
+  stageIdByName,
+} from './app.js';
 import {
   accountForm,
   ADJUST_BANNER_TEXT,
@@ -110,9 +118,14 @@ test('adjusting a draft by hand: a title changed in the side panel goes to the b
     patch: { title: newTitle },
   });
   expect(await server.state(), 'the draft and version 1 are unchanged').toStrictEqual(before);
+  // Its name, from what the card shows (since M8 the owner too), ends with the mark's words.
+  const owner = target.ownerRole ?? '';
+  expect(owner).not.toBe('');
   const card = page.locator(`[id="${cardDomId(target.id)}"]`);
   await expect(card).toHaveAttribute('data-mark', 'changed');
-  await expect(card).toHaveAccessibleName(new RegExp(`${newTitle}, changed in this branch$`));
+  await expect(card).toHaveAccessibleName(
+    cardNamePattern([`Action: ${newTitle}`, owner, 'changed in this branch']),
+  );
 
   // Undo, from the canvas: the edit comes off the branch, and the card is as it was.
   if (!(await focusInfo(page)).inCanvas) {
@@ -125,7 +138,7 @@ test('adjusting a draft by hand: a title changed in the side panel goes to the b
     })
     .toStrictEqual(draft.commands);
   await expect(card).not.toHaveAttribute('data-mark');
-  await expect(card).toHaveAccessibleName(new RegExp(`${target.title}$`));
+  await expect(card).toHaveAccessibleName(cardNamePattern([`Action: ${target.title}`, owner]));
   await expect.poll(async () => idsByMark(await cardsOnCanvas(page))).toStrictEqual(marked);
   expect(await server.state(), 'the draft and version 1 are unchanged').toStrictEqual(before);
 

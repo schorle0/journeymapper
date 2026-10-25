@@ -11,6 +11,7 @@ import type { Page } from '@playwright/test';
 import {
   appPath,
   boxById,
+  cardNamePattern,
   centreOf,
   laneIdByName,
   openApp,
@@ -232,8 +233,11 @@ test.describe('Suggestions filed through MCP', () => {
     for (const laneId of preview.after.journey.laneIds) {
       await expect(page.locator(`[id="jm-lane-${laneId}"]`)).toHaveAttribute('data-mark', 'added');
     }
+    // A card is named by what it shows: its type and title, since M8 its owner, then the mark.
+    const asked = preview.after.elements[idOf(filed, '$ask-matters')];
+    expect(asked?.ownerRole).toBe('Ward nurse');
     await expect(card(page, idOf(filed, '$ask-matters'))).toHaveAccessibleName(
-      'Touchpoint: Ask what matters most, suggested',
+      cardNamePattern(['Touchpoint: Ask what matters most', 'Ward nurse', 'suggested']),
     );
 
     // Hovering a line marks what it touches; moving to another line moves the mark.

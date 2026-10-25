@@ -58,11 +58,18 @@ import { cardDomId, expectGridMatchesServer } from './grid.js';
 //   without detail opens level 3.
 // - Nothing at level 4 edits: the keys that change the grid elsewhere send nothing and move
 //   nothing.
-// - At levels 1 to 3 exactly the steps with detail carry the marker, their names end ", has
-//   detail", and every box is still where the model's layout puts it.
+// - At levels 1 to 3 exactly the steps with detail are marked as having it and their names end
+//   ", has detail"; the drawn tag is on the expanded card alone (a collapsed card draws only its
+//   findings since M8), and every box is still where the model's layout puts it.
 
 /** The fit margin `goTo` leaves around fitted content (view-state.ts `FIT_MARGIN`). */
 const FIT_MARGIN = 32;
+
+/**
+ * The room a fit leaves at the foot of the canvas for the floating toolbar since M8 (APP-CONTRACT
+ * 7.4, `FIT_MARGIN_BOTTOM`): its 54 px, its 16 px gap, and 16 px more.
+ */
+const FIT_MARGIN_BOTTOM = 86;
 
 /** The medicines journey's name, the child journey of "Reconcile the medicines list". */
 const MEDICINES_NAME = 'Medication reconciliation (demo)';
@@ -84,17 +91,27 @@ async function expectFittedLevel4(page: Page, bounds: Box): Promise<void> {
   expect(root.x - canvas.x, 'the frame is centred across, or at the margin').toBeCloseTo(left, 2);
 }
 
-/** Expects level 3 fitted as `goTo` fits it: the expanded card centred at scale 1, all on screen. */
+/**
+ * Expects level 3 fitted as `goTo` fits it: the expanded card at scale 1, centred across the
+ * canvas and down the room between the fit margin at the top and the toolbar's room at the foot
+ * (APP-CONTRACT 7.4), so all of it is on screen and none of it under the toolbar.
+ */
 async function expectFittedCard(page: Page, elementId: Id): Promise<void> {
   const canvas = await canvasBox(page);
   const card = await boxById(page, cardDomId(elementId));
   expect(card.width, 'the expanded card at scale 1').toBeCloseTo(656, 2);
   expect(card.height).toBeCloseTo(560, 2);
   const centre = centreOf(card);
-  const middle = centreOf(canvas);
+  const middle = {
+    x: canvas.x + canvas.width / 2,
+    y: canvas.y + FIT_MARGIN + (canvas.height - FIT_MARGIN - FIT_MARGIN_BOTTOM) / 2,
+  };
   expect(Math.abs(centre.x - middle.x), 'the card is centred across').toBeLessThanOrEqual(0.5);
   expect(Math.abs(centre.y - middle.y), 'the card is centred down').toBeLessThanOrEqual(0.5);
   expect(boxInside(canvas, card), 'the whole card is on screen').toBe(true);
+  expect(card.y + card.height, "the card ends above the toolbar's room").toBeLessThanOrEqual(
+    canvas.y + canvas.height - FIT_MARGIN_BOTTOM + 0.5,
+  );
 }
 
 test.describe('Open detail with the keyboard', () => {
@@ -346,7 +363,11 @@ test.describe('Level 4 is read-only', () => {
 });
 
 test.describe('Detail markers at levels 1 to 3', () => {
-  /** Expects exactly `withDetail` among the current layer's cards to carry the marker. */
+  /**
+   * Expects exactly `withDetail` among the current layer's cards to be marked as having detail,
+   * and the drawn tag on the expanded card alone, when it has detail: a collapsed card draws one
+   * marker, its findings (VISUAL-CONTRACT 5.2).
+   */
   async function expectMarkers(
     page: Page,
     shown: readonly Element[],
@@ -357,17 +378,21 @@ test.describe('Detail markers at levels 1 to 3', () => {
     expect(markers.map((marker) => marker.id).toSorted()).toStrictEqual(
       shown.map((element) => cardDomId(element.id)).toSorted(),
     );
-    const marked = markers.filter((marker) => marker.tag).map((marker) => marker.id);
+    const marked = markers.filter((marker) => marker.hasDetail).map((marker) => marker.id);
     expect(marked.toSorted(), `level ${level}: exactly the steps with detail are marked`).toEqual(
       shown
         .filter((element) => withDetail.has(element.id))
         .map((element) => cardDomId(element.id))
         .toSorted(),
     );
+    const tagged = markers.filter((marker) => marker.tag).map((marker) => marker.id);
+    expect(tagged, `level ${level}: only an expanded card with detail draws the tag`).toEqual(
+      markers.filter((marker) => marker.expanded && marker.hasDetail).map((marker) => marker.id),
+    );
     for (const marker of markers.filter((candidate) => candidate.tag)) {
       expect(marker, `${marker.id}'s marker at level ${level}`).toMatchObject({
-        iconOnly: level === 1,
-        word: level === 1 ? null : 'Detail',
+        iconOnly: false,
+        word: 'Detail',
         hidden: true,
         inside: true,
       });
@@ -428,6 +453,13 @@ test.describe('Detail markers at levels 1 to 3', () => {
       await openApp(page, appPath(server, 3, { stageId: target.stageId, elementId: target.id }), 3);
       const inStage = elements.filter((element) => element.stageId === target.stageId);
       await expectMarkers(page, inStage, withDetail, 3);
+      const expanded = (await detailMarkers(page)).find(
+        (marker) => marker.id === cardDomId(target.id),
+      );
+      expect(expanded, `${title} is the expanded card`).toMatchObject({
+        expanded: true,
+        tag: button !== null,
+      });
       const opens = currentLayer(page).getByRole('button', { name: /^Open detail/ });
       if (button === null) {
         await expect(opens).toHaveCount(0);

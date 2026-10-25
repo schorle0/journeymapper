@@ -19,6 +19,7 @@ import {
   versionOf,
 } from './branches.js';
 import {
+  anyMainAction,
   compareBannerText,
   dayText,
   decideForm,
@@ -30,6 +31,7 @@ import {
   getProposal,
   investigationMarker,
   investigationStatus,
+  mainAction,
   officialLine,
   openDecisions,
   openDecisionsTab,
@@ -54,12 +56,14 @@ import { statusArea } from './review.js';
 //   and the versions don't change.
 // - Removing a line of a proposal filed through the real MCP server that two other lines need: the
 //   app asks first, then removes exactly those three, as the server's proposal shows.
-// - An investigation opened from a gap in the Gaps tab: its element's card carries the marker at
-//   levels 1 to 3 (the ring alone at level 1, `Investigating` from level 2) and says so in its
-//   name, the element's side panel lists it, and the Investigations tab moves it to reporting and
-//   closes it. One opened from a decision keeps the proposal waiting, marked `Investigating`.
+// - An investigation opened from a gap in the Gaps tab: its element's card is marked at levels 1
+//   to 3 and says so in its name, the expanded card draws the ring and `Investigating` (a
+//   collapsed card draws only its findings since M8), the element's side panel lists it, and the
+//   Investigations tab moves it to reporting and closes it. One opened from a decision keeps the
+//   proposal waiting, marked `Investigating`.
 // - The official line on the medicines journey: version 2, then one change after an edit, its
-//   compare with the draft, and a person's proposal to release it, which merging makes version 3.
+//   compare with the draft, and a person's proposal to release it from the top bar's main action,
+//   which merging makes version 3.
 
 /** The seed's open proposal, Claude's, on the frailty pathway (DECISION-CONTRACT 7). */
 const OPEN_PROPOSAL = SEED_PLAN.flow.openProposal;
@@ -282,32 +286,25 @@ test.describe('Investigations', () => {
       dueAt: '2026-11-03T00:00:00.000Z',
     });
 
-    // Level 1: the ring alone, and the name says it.
+    // Levels 1 and 2: the card is marked as investigating and its name says so; a collapsed card
+    // draws one marker only, its findings, so the tag waits for the expanded card
+    // (VISUAL-CONTRACT 5.2).
     const card = page.locator(`.jm-canvas__layer--current [id="${cardDomId(element.id)}"]`);
     await expect
       .poll(() => investigationMarker(page, element.id))
-      .toStrictEqual({
-        ring: true,
-        word: null,
-      });
+      .toStrictEqual({ investigating: true, tag: null });
     await expect(card).toHaveAccessibleName(/, under investigation$/);
-
-    // Level 2 and level 3: the ring and the word.
     await openApp(page, appPath(server, 2, { stageId: element.stageId }), 2);
     await expect
       .poll(() => investigationMarker(page, element.id))
-      .toStrictEqual({
-        ring: true,
-        word: 'Investigating',
-      });
+      .toStrictEqual({ investigating: true, tag: null });
     await expect(card).toHaveAccessibleName(/, under investigation$/);
+
+    // Level 3: the expanded card draws the ring and the word.
     await openApp(page, appPath(server, 3, { stageId: element.stageId, elementId: element.id }), 3);
     await expect
       .poll(() => investigationMarker(page, element.id))
-      .toStrictEqual({
-        ring: true,
-        word: 'Investigating',
-      });
+      .toStrictEqual({ investigating: true, tag: { ring: true, word: 'Investigating' } });
     await expect(card).toHaveAccessibleName(/, under investigation$/);
 
     // The element's side panel lists it, with its words.
@@ -336,7 +333,9 @@ test.describe('Investigations', () => {
     // Closed, the step carries no marker.
     await decisionsButton(page).click();
     await expect(decisionsPanel(page)).toHaveCount(0);
-    await expect.poll(() => investigationMarker(page, element.id)).toBeNull();
+    await expect
+      .poll(() => investigationMarker(page, element.id))
+      .toStrictEqual({ investigating: false, tag: null });
     await expect(card).not.toHaveAccessibleName(/, under investigation$/);
   });
 
@@ -416,6 +415,7 @@ test.describe('The official line', () => {
       `Official: version 2, released ${dayText(SEED_NOW)}. The draft matches version 2.`,
     );
     await expect(line.getByRole('button')).toHaveCount(0);
+    await expect(anyMainAction(page), 'no main action while the draft matches').toHaveCount(0);
 
     // An edit from outside: one change not released yet.
     const decide = elementByTitle(await server.draft(journeyId), 'Decide what stays');
@@ -446,8 +446,12 @@ test.describe('The official line', () => {
       .click();
     await expect(line).toContainText('The draft has 1 change not released yet.');
 
-    // Propose release: the Waiting tab's form, filed as a person's proposal, which opens.
-    await line.getByRole('button', { name: 'Propose release' }).click();
+    // Propose release, the top bar's one primary button: the Waiting tab's form, filed as a
+    // person's proposal, which opens.
+    const propose = mainAction(page, 'Propose release');
+    await expect(propose).toHaveClass(/jm-button--primary/);
+    await expect(anyMainAction(page)).toHaveCount(1);
+    await propose.click();
     const release = decisionsTab(page, 'Waiting').getByRole('form', {
       name: 'Propose releasing the draft',
     });

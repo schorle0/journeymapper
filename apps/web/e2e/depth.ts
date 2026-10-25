@@ -327,10 +327,19 @@ export async function tabbableInside(page: Page, selector: string): Promise<stri
   }, selector);
 }
 
-/** What a card in the current layer shows of the detail marker. */
+/**
+ * What a card in the current layer shows of the detail marker. Since M8 a collapsed card carries
+ * one marker, its findings (VISUAL-CONTRACT 5.2): the card is marked as having detail at every
+ * level, and the drawn tag, the page icon and "Detail", is on the expanded card only. The name
+ * says it at every level (checked apart).
+ */
 export interface DetailMarker {
   /** The card's DOM id. */
   id: string;
+  /** The card is marked as having detail (`jm-card--has-detail`). */
+  hasDetail: boolean;
+  /** The card is the expanded one, at level 3. */
+  expanded: boolean;
   /** The marker is drawn. */
   tag: boolean;
   /** The marker is the icon alone (the compact card at level 1). */
@@ -350,9 +359,20 @@ export async function detailMarkers(page: Page, prefix = ''): Promise<DetailMark
       `.jm-canvas__layer--current [data-entity="element"][id^="${idPrefix}jm-element-"]`,
     );
     return Array.from(cards, (card) => {
+      const hasDetail = card.classList.contains('jm-card--has-detail');
+      const expanded = card.classList.contains('jm-card--expanded');
       const tag = card.querySelector('.jm-detail-tag');
       if (tag === null) {
-        return { id: card.id, tag: false, iconOnly: false, word: null, hidden: true, inside: true };
+        return {
+          id: card.id,
+          hasDetail,
+          expanded,
+          tag: false,
+          iconOnly: false,
+          word: null,
+          hidden: true,
+          inside: true,
+        };
       }
       const word = tag.querySelector('.jm-detail-tag__word');
       const content = word === null ? null : getComputedStyle(word, '::after').content;
@@ -360,6 +380,8 @@ export async function detailMarkers(page: Page, prefix = ''): Promise<DetailMark
       const inner = tag.getBoundingClientRect();
       return {
         id: card.id,
+        hasDetail,
+        expanded,
         tag: true,
         iconOnly: tag.classList.contains('jm-detail-tag--icon-only'),
         // `content` comes back quoted: "\"Detail\"".

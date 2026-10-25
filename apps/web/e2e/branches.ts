@@ -5,6 +5,7 @@ import { buildFrailtySeed, createSeedContext, seedId } from '@journeymapper/seed
 import type { ExpectedGap, SeedBranch, SeedBranchDiff } from '@journeymapper/seed';
 import type { Locator, Page } from '@playwright/test';
 
+import { escapeRegExp, spokenName } from './app.js';
 import { expect, SEED_NOW, test } from './fixtures.js';
 import type { TestServer } from './fixtures.js';
 import { readMcpFixture, readSummaryLines } from './mcp.js';
@@ -255,10 +256,6 @@ export function journeyLink(page: Page, name: string): Locator {
   return page.getByRole('link', { name: new RegExp(`^${escapeRegExp(name)} Version 1$`) });
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /** Opens My step at a path and waits until the workspace has loaded. */
 export async function openMyStep(page: Page, path = '/my-step'): Promise<void> {
   await page.goto(path);
@@ -331,23 +328,50 @@ export function branchesPanel(page: Page): Locator {
 export interface CardOnCanvas {
   id: string;
   mark: string | null;
+  /** Its accessible name as a person hears it (`spokenName`). */
   name: string;
   cell: string | null;
 }
 
+/**
+ * The accessible name Playwright computes for an element, as its ARIA snapshot gives it: since
+ * M8 a card is named by its content, so the name isn't an attribute to read.
+ */
+export async function accessibleName(locator: Locator): Promise<string> {
+  const [first = ''] = (await locator.ariaSnapshot()).split('\n');
+  // `- button "Name"`, or in YAML's single quotes when the name needs them (a colon, say):
+  // `- 'button "Type: Name"'`, with a quote in it doubled.
+  let entry = first.replace(/^- /, '').replace(/:$/, '');
+  if (entry.startsWith("'") && entry.endsWith("'")) {
+    entry = entry.slice(1, -1).replace(/''/g, "'");
+  }
+  const match = /^[\w-]+ "((?:[^"\\]|\\.)*)"/.exec(entry);
+  if (match?.[1] === undefined) {
+    throw new Error(`The ARIA snapshot names nothing: ${first}`);
+  }
+  return JSON.parse(`"${match[1]}"`) as string;
+}
+
 /** Every element card in the current level layer, with its mark, name and cell, by id prefix. */
 export async function cardsOnCanvas(page: Page, prefix = ''): Promise<CardOnCanvas[]> {
-  return page.evaluate((idPrefix) => {
-    const cards = document.querySelectorAll<HTMLElement>(
+  const cards = await page.evaluate((idPrefix) => {
+    const found = document.querySelectorAll<HTMLElement>(
       `.jm-canvas__layer--current [data-entity="element"][id^="${idPrefix}jm-element-"]`,
     );
-    return Array.from(cards, (card) => ({
+    return Array.from(found, (card) => ({
       id: card.id,
       mark: card.getAttribute('data-mark'),
-      name: card.getAttribute('aria-label') ?? '',
       cell: card.closest('[data-entity="cell"]')?.id ?? null,
     }));
   }, prefix);
+  return Promise.all(
+    cards.map(async (card) => ({
+      ...card,
+      name: spokenName(
+        await accessibleName(page.locator(`.jm-canvas__layer--current [id="${card.id}"]`)),
+      ),
+    })),
+  );
 }
 
 /** Card DOM ids by their mark, each list sorted; unmarked cards are left out. */

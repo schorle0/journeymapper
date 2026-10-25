@@ -42,8 +42,10 @@ import type { Direction, PlannedDrop } from './grid.js';
 // and cell's box matches the layout within 1 px, and the server's draft passes
 // `checkInvariants`; a drop outside every cell, and a move off the edge, send nothing at all.
 
-// Tall enough that level 2 shows a whole stage of six lanes, so every target is on screen.
-test.use({ viewport: { width: 1600, height: 1800 } });
+// Tall enough that level 2 shows a whole stage of seven lanes, with the demo's pictures and the
+// feeling and touchpoint rows (2,071 px at most since M8), above the floating toolbar, so every
+// target is on screen.
+test.use({ viewport: { width: 1600, height: 2400 } });
 
 /** How long to wait before saying nothing was sent: far longer than a local round trip. */
 const NOTHING_SENT_MS = 400;

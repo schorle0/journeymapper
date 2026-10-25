@@ -65,7 +65,7 @@ test.describe('Export', () => {
     expect(Number(parsed.width)).toBe(layout.bounds.width);
     expect(Number(parsed.height)).toBe(layout.bounds.height);
     const titles = Object.values(draft.elements).map((element) => element.title);
-    expect(titles.length).toBe(27);
+    expect(titles.length).toBe(28);
     for (const title of titles) {
       expect(parsed.titles, `the SVG holds "${title}"`).toContain(title);
     }
@@ -99,9 +99,9 @@ test.describe('Export', () => {
     for (const stage of Object.values(draft.stages)) {
       expect(text, `the diagram holds the stage "${stage.name}"`).toContain(`["${stage.name}"]`);
     }
-    // One node line for each of the 27 elements, e1 to e27, and no id from the model.
+    // One node line for each of the 28 elements, e1 to e28, and no id from the model.
     const nodes = text.split('\n').filter((line) => /^\s+e\d+[[({/]/.test(line));
-    expect(nodes).toHaveLength(27);
+    expect(nodes).toHaveLength(28);
     expect(text).not.toContain(draft.journey.id);
     // Nothing went wrong on the way.
     await expect(page.locator('.jm-status')).toBeEmpty();
@@ -169,9 +169,12 @@ test.describe('The Export menu', () => {
     }
     await expect(page.getByRole('button', { name: 'Back up everything (JSON)' })).toBeFocused();
 
+    // Since M8 Export comes after the panels' buttons, and the seed's draft is as released, so
+    // there is no main action after it: Tab closes the menu and moves on to My step, under the bar.
+    await expect(page.locator('.jm-topbar__main')).toHaveCount(0);
     await page.keyboard.press('Tab');
     await expect(exportButton(page)).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByRole('button', { name: /^Suggestions/ })).toBeFocused();
+    await expect(page.getByRole('link', { name: 'My step', exact: true })).toBeFocused();
 
     await exportButton(page).focus();
     await page.keyboard.press('Enter');

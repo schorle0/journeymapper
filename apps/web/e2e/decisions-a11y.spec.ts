@@ -6,6 +6,7 @@ import {
   compareBannerText,
   decideForm,
   decisionView,
+  mainAction,
   officialLine,
   openDecisionsTab,
   proposalBannerText,
@@ -145,7 +146,7 @@ test.describe('Accessibility of decisions on the grid', () => {
     await openApp(page, appPath(server, 1, { journeyId: seedJourneyId(server, 'medicines') }), 1);
     const line = officialLine(page);
     await expect(line).toContainText('The draft has 1 change not released yet.');
-    await expect(line.getByRole('button', { name: 'Propose release' })).toBeVisible();
+    await expect(mainAction(page, 'Propose release')).toBeVisible();
     await expectNoViolations(page, 'the official line with a change not released yet');
   });
 

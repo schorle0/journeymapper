@@ -20,6 +20,13 @@ const MCP_FIXTURES = new URL('../../mcp/fixtures/', import.meta.url);
 /** The MCP package's snapshots of the summary lines the server writes for those commands. */
 const MCP_SNAPSHOTS = new URL('../../mcp/src/content/__snapshots__/', import.meta.url);
 
+/** An image block in a tool's answer, as `get_picture` gives a picture (VISUAL-CONTRACT 6). */
+export interface AnswerImage {
+  mimeType: string;
+  /** The image's bytes in base64. */
+  data: string;
+}
+
 /** What one tool call answered (MCP contract 7.5). */
 export interface ToolAnswer {
   isError: boolean;
@@ -27,6 +34,8 @@ export interface ToolAnswer {
   text: string;
   /** The result object; none for an error. */
   structured: Record<string, unknown> | undefined;
+  /** The images before the text, in order: only `get_picture` gives one. */
+  images: AnswerImage[];
 }
 
 /** A tool as `tools/list` gives it: its name, and whether it says it only reads. */
@@ -44,6 +53,11 @@ export interface McpSession {
   call(name: string, args: Record<string, unknown>): Promise<ToolAnswer>;
   /** Every tool the server lists (`tools/list`), in its order. */
   listTools(): Promise<ListedTool[]>;
+  /**
+   * A prompt as a client fetches it (`prompts/get`), with these arguments: the text of its
+   * messages, joined by blank lines; an embedded resource gives its text.
+   */
+  prompt(name: string, args: Record<string, string>): Promise<string>;
   /** The name and version the server gave when the client connected (`initialize`). */
   serverInfo(): { name: string; version: string };
   /** Everything the process has written to stderr so far. */
@@ -64,13 +78,49 @@ export interface McpStartOptions {
   env?: Record<string, string>;
 }
 
-/** The text of a tool's answer, which is always exactly one text block. */
-function textOf(content: readonly { type: string }[]): string {
-  const [block] = content;
-  if (content.length !== 1 || block === undefined || block.type !== 'text' || !('text' in block)) {
-    throw new Error(`Expected one text block, got ${JSON.stringify(content)}.`);
+/**
+ * The text and images of a tool's answer: always exactly one text block, last, and before it
+ * only images (`get_picture` gives the picture first). Anything else fails.
+ */
+function blocksOf(content: readonly { type: string }[]): { text: string; images: AnswerImage[] } {
+  const block = content.at(-1);
+  if (block === undefined || block.type !== 'text' || !('text' in block)) {
+    throw new Error(`Expected one text block last, got ${JSON.stringify(content)}.`);
   }
-  return String(block.text);
+  const images = content.slice(0, -1).map((image) => {
+    if (
+      image.type !== 'image' ||
+      !('mimeType' in image) ||
+      !('data' in image) ||
+      typeof image.mimeType !== 'string' ||
+      typeof image.data !== 'string'
+    ) {
+      throw new Error(`Expected images before the text, got ${JSON.stringify(image)}.`);
+    }
+    return { mimeType: image.mimeType, data: image.data };
+  });
+  return { text: String(block.text), images };
+}
+
+/** The text of one prompt message's content: its text, or an embedded resource's text. */
+function messageText(content: unknown): string {
+  if (typeof content !== 'object' || content === null || !('type' in content)) {
+    throw new Error(`A prompt message has no content: ${JSON.stringify(content)}.`);
+  }
+  if (content.type === 'text' && 'text' in content && typeof content.text === 'string') {
+    return content.text;
+  }
+  if (
+    content.type === 'resource' &&
+    'resource' in content &&
+    typeof content.resource === 'object' &&
+    content.resource !== null &&
+    'text' in content.resource &&
+    typeof content.resource.text === 'string'
+  ) {
+    return content.resource.text;
+  }
+  throw new Error(`A prompt message isn't text: ${JSON.stringify(content)}.`);
 }
 
 /**
@@ -136,12 +186,19 @@ export async function startMcp(
       const structured: unknown = result.structuredContent;
       return {
         isError: result.isError === true,
-        text: textOf(result.content),
+        ...blocksOf(result.content),
         structured:
           typeof structured === 'object' && structured !== null
             ? (structured as Record<string, unknown>)
             : undefined,
       };
+    },
+    async prompt(name, args) {
+      const result = await client.getPrompt({ name, arguments: args });
+      if (errors.length > 0) {
+        throw new Error(`The MCP connection reported errors: ${errors.join('; ')}`);
+      }
+      return result.messages.map((message) => messageText(message.content)).join('\n\n');
     },
     async listTools() {
       const { tools } = await client.listTools();

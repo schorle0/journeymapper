@@ -197,13 +197,37 @@ export async function expectSourcesShown(
   return shown;
 }
 
-/** One of a source's buttons, named after its own words and the source's label. */
-export function sourceButton(
+/** A source's `Mark as checked` button, named after its words and the source's label. */
+export function checkButton(page: Page, label: string): Locator {
+  return sourcesSection(page).getByRole('button', {
+    name: `Mark as checked: ${label}`,
+    exact: true,
+  });
+}
+
+/**
+ * A source's `···` button, `More for <label>`, which holds Edit and Remove since M8 (round 4,
+ * VISUAL-CONTRACT 5.5). Focus comes back to it when an edit closes or a removal is cancelled.
+ */
+export function sourceMore(page: Page, label: string): Locator {
+  return sourcesSection(page).getByRole('button', { name: `More for ${label}`, exact: true });
+}
+
+/** An item of a source's `···` menu, named after its words and the source's label. */
+export function sourceMenuItem(page: Page, action: 'Edit' | 'Remove', label: string): Locator {
+  return sourcesSection(page).getByRole('menuitem', { name: `${action}: ${label}`, exact: true });
+}
+
+/** Opens a source's `···` menu and chooses Edit or Remove, as a person does. */
+export async function chooseSourceAction(
   page: Page,
-  action: 'Mark as checked' | 'Edit' | 'Remove',
+  action: 'Edit' | 'Remove',
   label: string,
-): Locator {
-  return sourcesSection(page).getByRole('button', { name: `${action}: ${label}`, exact: true });
+): Promise<void> {
+  const more = sourceMore(page, label);
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await sourceMenuItem(page, action, label).click();
 }
 
 /** The section's `Add source` button, there while its form is closed. */
@@ -316,6 +340,18 @@ export async function auditOnServer(
     throw new Error(`The server has no journey ${journeyId}.`);
   }
   return audit(journey.draft, journey.records, nowIso());
+}
+
+/** How many of the findings are about one step: the red dot on its card (VISUAL-CONTRACT 5.2). */
+export function findingsAbout(findings: readonly AuditFinding[], elementId: Id): number {
+  return findings.filter(
+    (finding) => finding.target.kind === 'element' && finding.target.id === elementId,
+  ).length;
+}
+
+/** A card's findings in words, as its name says them: none, "1 finding" or "3 findings". */
+export function findingsWords(count: number): string[] {
+  return count === 0 ? [] : [count === 1 ? '1 finding' : `${count} findings`];
 }
 
 /** How many findings are in tiers 1 and 2: the Audit button's badge. */

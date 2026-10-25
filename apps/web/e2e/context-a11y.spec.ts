@@ -6,13 +6,15 @@ import { expectNoViolations } from './branches.js';
 import {
   addSourceButton,
   auditPanel,
+  chooseSourceAction,
   expectAuditShown,
   expectSourcesShown,
   findingButton,
   FIRST_CALL,
   openAudit,
-  sourceButton,
   sourceForm,
+  sourceMenuItem,
+  sourceMore,
   sourcesOf,
   STALE_SOURCE,
   STALE_STEP,
@@ -26,8 +28,9 @@ import { cardDomId } from './grid.js';
 // A and AA rules, none turned off, as the other axe tests run it, finds nothing at level 3 on the
 // element panel and the expanded card with the stale source (a link, and the warning); on a step
 // with a link and a system alone, with the Add source form open, empty and with its problem, with
-// an Edit form open, and with the remove confirmation open; and on the Audit panel, at level 1
-// and beside the step a finding leads to. Each view is checked once it has settled.
+// a source's `···` menu open, with an Edit form open, and with the remove confirmation open; and
+// on the Audit panel, at level 1 and beside the step a finding leads to. Each view is checked
+// once it has settled.
 
 /** Opens level 3 on a frailty step, with its sources shown in the panel and on its card. */
 async function openStepWithSources(page: Page, server: TestServer, title: string): Promise<Id> {
@@ -72,7 +75,14 @@ test.describe('Accessibility of sources', () => {
     if (first === undefined) {
       throw new Error(`"${FIRST_CALL}" has no source.`);
     }
-    await sourceButton(page, 'Edit', first.label).click();
+    // The source's `···` menu, open on its first item.
+    await sourceMore(page, first.label).click();
+    await expect(sourceMenuItem(page, 'Edit', first.label)).toBeFocused();
+    await expectNoViolations(page, "a source's menu");
+    await page.keyboard.press('Escape');
+    await expect(sourceMore(page, first.label)).toBeFocused();
+
+    await chooseSourceAction(page, 'Edit', first.label);
     const edit = sourceForm(page, 'Edit source');
     await expect(edit.label).toHaveValue(first.label);
     await expect(edit.label).toBeFocused();
@@ -80,7 +90,7 @@ test.describe('Accessibility of sources', () => {
     await edit.cancel.click();
     await expect(edit.form).toHaveCount(0);
 
-    await sourceButton(page, 'Remove', first.label).click();
+    await chooseSourceAction(page, 'Remove', first.label);
     const dialog = page.getByRole('dialog', { name: `Remove "${first.label}"?` });
     await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
     await expectNoViolations(page, 'the confirmation before a source is removed');

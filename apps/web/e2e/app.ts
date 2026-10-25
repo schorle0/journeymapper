@@ -256,6 +256,34 @@ export async function levelRootBox(page: Page): Promise<Box> {
   return box;
 }
 
+// --- Names -------------------------------------------------------------------------------------
+
+/** Text written as it is inside a regular expression. */
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * A name as a person hears it: whitespace collapsed, and no space before a comma. Since M8 a card
+ * is named by its content, its parts joined by commas that only a reader hears ("Decision: Decide
+ * how urgent it is, Duty nurse, 1 finding"). Chromium puts a space before each of those commas,
+ * because the card's parts are flex items ("Decide how urgent it is , Duty nurse"); a screen
+ * reader reads the same words either way, so the tests compare names without it.
+ */
+export function spokenName(name: string): string {
+  return name.replace(/\s+/g, ' ').replace(/ ,/g, ',').trim();
+}
+
+/**
+ * A card's name as a pattern, its parts in order and joined by commas, with or without the space
+ * Chromium puts before each comma (see `spokenName`): `["Action: Ask for help", "Duty nurse"]`.
+ * It matches the whole name, or with `whole: false` the end of the name only.
+ */
+export function cardNamePattern(parts: readonly string[], { whole = true } = {}): RegExp {
+  const body = parts.map(escapeRegExp).join(' ?, ');
+  return new RegExp(`${whole ? '^' : ''}${body}$`);
+}
+
 // --- Focus -------------------------------------------------------------------------------------
 
 /**

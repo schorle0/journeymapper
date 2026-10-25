@@ -326,6 +326,20 @@ export function officialLine(page: Page): Locator {
   return page.getByRole('region', { name: 'Official version', exact: true });
 }
 
+/**
+ * The top bar's main action by its words: the one primary button in the view (VISUAL-CONTRACT
+ * 5.3). Since M8, `Propose release` and `Release version 1` are here rather than on the official
+ * line, which keeps its words and `Show changes`.
+ */
+export function mainAction(page: Page, name: string): Locator {
+  return page.getByRole('banner').getByRole('button', { name, exact: true });
+}
+
+/** The top bar's main action, whatever it says; none while the draft matches the official one. */
+export function anyMainAction(page: Page): Locator {
+  return page.locator('.jm-topbar__main');
+}
+
 /** A day as the app writes it, en-GB in this machine's time zone: "17 Oct 2026". */
 export function dayText(iso: string): string {
   return new Intl.DateTimeFormat('en-GB', {
@@ -380,32 +394,44 @@ export async function drawnLines(page: Page): Promise<DrawnLine[]> {
 
 // --- Cards under investigation ------------------------------------------------------------------
 
-/** What an element's card in the current level layer shows of an investigation. */
+/**
+ * What an element's card in the current level layer shows of an investigation. Since M8 a
+ * collapsed card carries one marker, its findings (VISUAL-CONTRACT 5.2): the card is marked as
+ * investigating at every level, and the drawn tag, a ring and "Investigating", is on the expanded
+ * card only. The name says it at every level (checked apart).
+ */
 export interface InvestigationMarker {
-  /** The ring is drawn. */
-  ring: boolean;
-  /** The word the stylesheet draws beside the ring; `null` when there is none. */
-  word: string | null;
+  /** The card is marked as investigating (`jm-card--investigating`). */
+  investigating: boolean;
+  /** The drawn tag, on the expanded card; `null` when the card has none. */
+  tag: {
+    /** The ring is drawn. */
+    ring: boolean;
+    /** The word the stylesheet draws beside the ring; `null` when there is none. */
+    word: string | null;
+  } | null;
 }
 
-/** The marker on an element's card in the current level layer; `null` when it has none. */
-export async function investigationMarker(
-  page: Page,
-  elementId: Id,
-): Promise<InvestigationMarker | null> {
+/** What an element's card in the current level layer shows of an investigation. */
+export async function investigationMarker(page: Page, elementId: Id): Promise<InvestigationMarker> {
   return page.evaluate((id) => {
-    const tag = document.querySelector(
-      `.jm-canvas__layer--current [id="jm-element-${id}"] .jm-investigation-tag`,
-    );
-    if (tag === null) {
-      return null;
+    const card = document.querySelector(`.jm-canvas__layer--current [id="jm-element-${id}"]`);
+    if (card === null) {
+      throw new Error(`No card for ${id} in the current layer.`);
     }
-    const word = tag.querySelector('.jm-investigation-tag__word');
+    const tag = card.querySelector('.jm-investigation-tag');
+    const word = tag?.querySelector('.jm-investigation-tag__word') ?? null;
     const content = word === null ? null : getComputedStyle(word, '::after').content;
     return {
-      ring: tag.querySelector('.jm-investigation-tag__ring') !== null,
-      // `content` comes back quoted: "\"Investigating\"".
-      word: content === null || content === 'none' ? null : content.replace(/^"|"$/g, ''),
+      investigating: card.classList.contains('jm-card--investigating'),
+      tag:
+        tag === null
+          ? null
+          : {
+              ring: tag.querySelector('.jm-investigation-tag__ring') !== null,
+              // `content` comes back quoted: "\"Investigating\"".
+              word: content === null || content === 'none' ? null : content.replace(/^"|"$/g, ''),
+            },
     };
   }, elementId);
 }
