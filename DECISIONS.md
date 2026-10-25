@@ -473,3 +473,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 - A sheet takes focus to its heading when it opens, because the button that opened it closed with the menu. Closing a step's sheet returns focus to its card.
 - The switch asks `(min-width: 768px)`, and the phone is the answer no. A browser without `matchMedia` gets the grid.
 - The frame keeps the drawing's 12:7 shape rather than the mock-up's shorter crop, so nothing in the scene is cut.
+
+### B104. Tests that add M8 content start from a bare seed
+
+25 Oct 2026. Since M8-23 the demo carries a cast, pictures, feelings, statuses, eight touchpoints and a planned step. Fifteen web test files written in waves 2 and 3 add M8 content of their own to the seed, so they now clash with it (two touchpoints with one name), or assume a person step without a feeling. Raised by the builder of M8-23. Instead of rewriting their fixtures, those tests start from `bareSeedWorkspace()` in `apps/web/src/test/seed-state.ts`. It is the seed with M8's content taken out through the model's own commands, so it can't drift from the seed's structure. Anything about the demo as shipped (counts, the audit, the board, exports, MCP answers) still tests the real seed.
