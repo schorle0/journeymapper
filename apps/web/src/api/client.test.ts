@@ -34,6 +34,7 @@ import {
   fetchFlow,
   fetchGaps,
   fetchHistory,
+  fetchRender,
   fetchState,
   fetchSuggestions,
   fetchUndoState,
@@ -41,14 +42,18 @@ import {
   openInvestigation,
   postCommands,
   postRedo,
+  pictureUrl,
   postUndo,
+  putRender,
   rejectSuggestion,
   releaseVersion,
+  renderUrl,
   saveAccount,
   saveBranch,
   setInvestigationStatus,
   shareBranch,
   undoBranch,
+  uploadPicture,
 } from './client';
 import type { FetchLike } from './client';
 import type {
@@ -264,9 +269,13 @@ const EXPORTS: ExportsResponse = {
   journeySlug: 'frailty-pathway',
   files: EXPORT_FILES,
 };
+// An image someone added, and a drawing the app made (visual contract 4).
+const IMAGE_ID = '0123456789abcdef'.repeat(4);
+const RENDER_KEY = 'abcdef0123456789'.repeat(4);
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 255]);
 const BACKUP: Backup = {
   format: 'journeymapper-backup',
-  formatVersion: 1,
+  formatVersion: 2,
   schemaVersion: 7,
   exportedAt: '2026-10-21T14:03:22.123Z',
   tables: {
@@ -283,7 +292,22 @@ const BACKUP: Backup = {
     ],
     services: [],
     journeys: [],
+    // M8: each image's bytes in base64.
+    pictures: [
+      {
+        id: IMAGE_ID,
+        mime: 'image/png',
+        bytes: 'iVBORw0KGgoBAgP/',
+        created_at: '2026-10-25T09:00:00.000Z',
+      },
+    ],
   },
+};
+// A backup from before M8: format 1, with no pictures table.
+const BACKUP_BEFORE_PICTURES: Backup = {
+  ...BACKUP,
+  formatVersion: 1,
+  tables: Object.fromEntries(Object.entries(BACKUP.tables).filter(([name]) => name !== 'pictures')),
 };
 const BOARD_METRIC: BoardMetric = {
   metricId: '01METRIC',
@@ -2426,6 +2450,30 @@ describe('fetchBackup', () => {
     expect(result).toStrictEqual({ ok: true, value: BACKUP });
   });
 
+  it('accepts a version 2 backup with its pictures, and a version 1 backup from before them', async () => {
+    const current = await createClient(answering(jsonResponse(BACKUP))).fetchBackup();
+    const older = await createClient(answering(jsonResponse(BACKUP_BEFORE_PICTURES))).fetchBackup();
+
+    expect(current).toStrictEqual({ ok: true, value: BACKUP });
+    expect(older).toStrictEqual({ ok: true, value: BACKUP_BEFORE_PICTURES });
+    expect(BACKUP.formatVersion).toBe(2);
+    expect(BACKUP_BEFORE_PICTURES.formatVersion).toBe(1);
+    expect(Object.keys(BACKUP_BEFORE_PICTURES.tables)).not.toContain('pictures');
+  });
+
+  it('keeps the pictures table as the server sent it, the bytes still in base64', async () => {
+    const result = await createClient(answering(jsonResponse(BACKUP))).fetchBackup();
+
+    expect(result.ok && result.value.tables.pictures).toStrictEqual([
+      {
+        id: IMAGE_ID,
+        mime: 'image/png',
+        bytes: 'iVBORw0KGgoBAgP/',
+        created_at: '2026-10-25T09:00:00.000Z',
+      },
+    ]);
+  });
+
   it('keeps every table and row as the server sent them, and any other top-level field', async () => {
     const more = { ...BACKUP, note: 'kept' };
 
@@ -2481,11 +2529,17 @@ describe('fetchBackup', () => {
       { ...BACKUP, format: 'JourneyMapper-Backup' },
       { ...BACKUP, format: ['journeymapper-backup'] },
       { ...BACKUP, format: undefined },
-      // A format the app doesn't know how to name or read.
-      { ...BACKUP, formatVersion: 2 },
+      // A format the app doesn't know how to name or read: newer than 2, or not a version.
+      { ...BACKUP, formatVersion: 3 },
+      { ...BACKUP, formatVersion: 99 },
       { ...BACKUP, formatVersion: 0 },
+      { ...BACKUP, formatVersion: -1 },
       { ...BACKUP, formatVersion: '1' },
+      { ...BACKUP, formatVersion: '2' },
+      { ...BACKUP, formatVersion: [2] },
       { ...BACKUP, formatVersion: 1.5 },
+      { ...BACKUP, formatVersion: 2.5 },
+      { ...BACKUP, formatVersion: null },
       { ...BACKUP, formatVersion: undefined },
       { ...BACKUP, schemaVersion: '7' },
       { ...BACKUP, schemaVersion: null },
@@ -2507,6 +2561,9 @@ describe('fetchBackup', () => {
       { ...BACKUP, tables: { meta: null } },
       { ...BACKUP, tables: { meta: [], services: {} } },
       { ...BACKUP, tables: { ...BACKUP.tables, journeys: 'none' } },
+      { ...BACKUP, tables: { ...BACKUP.tables, pictures: 'none' } },
+      { ...BACKUP, tables: { ...BACKUP.tables, pictures: {} } },
+      { ...BACKUP, tables: { ...BACKUP.tables, pictures: null } },
     ];
     for (const body of wrong) {
       expect(await createClient(answering(jsonResponse(body))).fetchBackup()).toStrictEqual(
@@ -2519,6 +2576,336 @@ describe('fetchBackup', () => {
     const result = await createClient(answering(jsonResponse(BACKUP, 500))).fetchBackup();
 
     expect(result).toStrictEqual(unreadable(500));
+  });
+});
+
+/** A drawing's answer: a PNG, with the type the server gives it unless told otherwise. */
+function pngResponse(contentType: string | null = 'image/png', bytes = PNG_BYTES): Response {
+  return new Response(bytes, {
+    status: 200,
+    headers: contentType === null ? {} : { 'Content-Type': contentType },
+  });
+}
+
+async function bytesOf(blob: Blob): Promise<number[]> {
+  return Array.from(new Uint8Array(await blob.arrayBuffer()));
+}
+
+/** What the server says to a picture or a drawing it turns down (visual contract 4.2). */
+const PICTURE_REFUSALS = [
+  [400, 'BAD_REQUEST', 'The request says the image is image/png, but its bytes are image/jpeg.'],
+  [413, 'PAYLOAD_TOO_LARGE', 'The image is larger than 5 MiB (5242880 bytes). Add a smaller one.'],
+  [415, 'UNSUPPORTED_MEDIA_TYPE', 'Send the image with the header Content-Type: image/png.'],
+  [403, 'FORBIDDEN', 'The request comes from another origin.'],
+] as const;
+
+describe('pictureUrl and renderUrl', () => {
+  it('are the addresses of a stored image and a stored drawing', () => {
+    expect(pictureUrl(IMAGE_ID)).toBe(`/api/pictures/${IMAGE_ID}`);
+    expect(renderUrl(RENDER_KEY)).toBe(`/api/renders/${RENDER_KEY}`);
+  });
+
+  it('keep to their own origin and path whatever the id holds', () => {
+    for (const hostile of [
+      'http://evil.example/x',
+      '//evil.example',
+      '../../state',
+      'a/b',
+      '?x=1',
+    ]) {
+      for (const [url, prefix] of [
+        [pictureUrl(hostile), '/api/pictures/'],
+        [renderUrl(hostile), '/api/renders/'],
+      ] as const) {
+        expect(url.startsWith(prefix)).toBe(true);
+        const parsed = new URL(url, 'http://app.test');
+        expect(parsed.origin).toBe('http://app.test');
+        expect(parsed.search).toBe('');
+        expect(parsed.pathname.slice(prefix.length)).not.toContain('/');
+      }
+    }
+    expect(pictureUrl('../../state')).toBe('/api/pictures/..%2F..%2Fstate');
+    expect(renderUrl('a b')).toBe('/api/renders/a%20b');
+  });
+});
+
+describe('uploadPicture', () => {
+  it.each(['image/png', 'image/jpeg', 'image/webp'] as const)(
+    'posts the bytes themselves to /api/pictures as %s and returns the id',
+    async (type) => {
+      const fake = answering(jsonResponse({ id: IMAGE_ID }));
+      const blob = new Blob([PNG_BYTES], { type });
+
+      const result = await createClient(fake).uploadPicture(blob, type);
+
+      const { url, init } = sentRequest(fake);
+      expect(url).toBe('/api/pictures');
+      expect(init.method).toBe('POST');
+      expect(headersOf(init).get('Content-Type')).toBe(type);
+      expect(init.body).toBe(blob);
+      expect(result).toStrictEqual({ ok: true, value: { id: IMAGE_ID } });
+    },
+  );
+
+  it('sends the type it is given, not the blob’s own', async () => {
+    const fake = answering(jsonResponse({ id: IMAGE_ID }));
+
+    await createClient(fake).uploadPicture(
+      new Blob([PNG_BYTES], { type: 'text/plain' }),
+      'image/webp',
+    );
+
+    expect(headersOf(sentRequest(fake).init).get('Content-Type')).toBe('image/webp');
+  });
+
+  it.each(PICTURE_REFUSALS)(
+    'passes a %i %s through in the server’s own words',
+    async (status, code, message) => {
+      const fake = answering(jsonResponse({ error: { code, message } }, status));
+
+      const result = await createClient(fake).uploadPicture(new Blob([PNG_BYTES]), 'image/png');
+
+      expect(result).toStrictEqual({ ok: false, error: { status, code, message } });
+    },
+  );
+
+  it('is BAD_RESPONSE when the answer is not an id', async () => {
+    const wrong: unknown[] = [
+      {},
+      [],
+      null,
+      'ok',
+      7,
+      { id: 7 },
+      { id: null },
+      { id: '' },
+      { id: 'abc' },
+      // The id is the SHA-256 in lower-case hex: 64 characters, no more, no fewer.
+      { id: IMAGE_ID.toUpperCase() },
+      { id: IMAGE_ID.slice(1) },
+      { id: `${IMAGE_ID}0` },
+      { id: `${IMAGE_ID.slice(1)}g` },
+      { key: IMAGE_ID },
+    ];
+    for (const body of wrong) {
+      expect(
+        await createClient(answering(jsonResponse(body))).uploadPicture(new Blob(), 'image/png'),
+      ).toStrictEqual(unreadable());
+    }
+  });
+
+  it('is BAD_RESPONSE when the answer is not JSON, and NETWORK when nothing answers', async () => {
+    const page = new Response('<html></html>', { status: 200 });
+    expect(
+      await createClient(answering(page)).uploadPicture(new Blob(), 'image/png'),
+    ).toStrictEqual(unreadable());
+    const gateway = new Response('<html>Bad gateway</html>', { status: 502 });
+    expect(
+      await createClient(answering(gateway)).uploadPicture(new Blob(), 'image/png'),
+    ).toStrictEqual({
+      ok: false,
+      error: { status: 502, code: 'NETWORK', message: NETWORK_MESSAGE },
+    });
+    const down = vi.fn<FetchLike>().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await createClient(down).uploadPicture(new Blob(), 'image/png')).toStrictEqual({
+      ok: false,
+      error: { status: 0, code: 'NETWORK', message: NETWORK_MESSAGE },
+    });
+  });
+});
+
+describe('fetchRender', () => {
+  it('gets /api/renders/<key> with no body and returns the PNG', async () => {
+    const fake = answering(pngResponse());
+
+    const result = await createClient(fake).fetchRender(RENDER_KEY);
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe(`/api/renders/${RENDER_KEY}`);
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    if (!result.ok || result.value === null) {
+      throw new Error('Expected the drawing.');
+    }
+    expect(result.value.type).toBe('image/png');
+    expect(await bytesOf(result.value)).toStrictEqual(Array.from(PNG_BYTES));
+  });
+
+  it('gives null for a 404, which is a drawing nobody has made yet, not a failure', async () => {
+    const missing = jsonResponse(
+      { error: { code: 'NOT_FOUND', message: `There is no drawing with the key ${RENDER_KEY}.` } },
+      404,
+    );
+
+    expect(await createClient(answering(missing)).fetchRender(RENDER_KEY)).toStrictEqual({
+      ok: true,
+      value: null,
+    });
+  });
+
+  it('gives null for any 404, whatever the body', async () => {
+    const bodies = [
+      jsonResponse({ error: { code: 'NO_ROUTE', message: 'There is no API route.' } }, 404),
+      new Response('<html>Not found</html>', { status: 404 }),
+      new Response('', { status: 404 }),
+    ];
+    for (const body of bodies) {
+      expect(await createClient(answering(body)).fetchRender(RENDER_KEY)).toStrictEqual({
+        ok: true,
+        value: null,
+      });
+    }
+  });
+
+  it('takes a PNG whatever the case or parameters of its type', async () => {
+    for (const type of ['image/png', 'IMAGE/PNG', 'image/png; charset=binary', ' image/png ']) {
+      const result = await createClient(answering(pngResponse(type))).fetchRender(RENDER_KEY);
+
+      expect(result.ok && result.value !== null && (await bytesOf(result.value))).toStrictEqual(
+        Array.from(PNG_BYTES),
+      );
+    }
+  });
+
+  it('is BAD_RESPONSE for a 200 that does not say it is a PNG, such as a proxy’s page', async () => {
+    const notPng = [
+      pngResponse(null),
+      pngResponse('text/html'),
+      pngResponse('application/json'),
+      pngResponse('image/jpeg'),
+      pngResponse('image/png-ish'),
+      pngResponse(''),
+    ];
+    for (const response of notPng) {
+      expect(await createClient(answering(response)).fetchRender(RENDER_KEY)).toStrictEqual(
+        unreadable(),
+      );
+    }
+  });
+
+  it('passes a server error through in the server’s own words', async () => {
+    const error = { code: 'BAD_REQUEST', message: 'A render key is exactly 64 lower-case hex.' };
+
+    const result = await createClient(answering(jsonResponse({ error }, 400))).fetchRender('x');
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 400, ...error } });
+  });
+
+  it('is BAD_RESPONSE for an error that is not the server’s, and NETWORK for a 5xx that is not JSON', async () => {
+    expect(
+      await createClient(answering(jsonResponse({ nope: 1 }, 500))).fetchRender(RENDER_KEY),
+    ).toStrictEqual(unreadable(500));
+    expect(
+      await createClient(answering(new Response('<html>Nope</html>', { status: 403 }))).fetchRender(
+        RENDER_KEY,
+      ),
+    ).toStrictEqual(unreadable(403));
+    expect(
+      await createClient(
+        answering(new Response('<html>Bad gateway</html>', { status: 502 })),
+      ).fetchRender(RENDER_KEY),
+    ).toStrictEqual({
+      ok: false,
+      error: { status: 502, code: 'NETWORK', message: NETWORK_MESSAGE },
+    });
+  });
+
+  it('is NETWORK when fetch rejects, and when the connection drops while the PNG is read', async () => {
+    const network = { ok: false, error: { status: 0, code: 'NETWORK', message: NETWORK_MESSAGE } };
+    const down = vi.fn<FetchLike>().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await createClient(down).fetchRender(RENDER_KEY)).toStrictEqual(network);
+
+    const dropping = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new TypeError('network error'));
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'image/png' } },
+    );
+    expect(await createClient(answering(dropping)).fetchRender(RENDER_KEY)).toStrictEqual(network);
+
+    const droppingError = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new TypeError('network error'));
+        },
+      }),
+      { status: 500 },
+    );
+    expect(await createClient(answering(droppingError)).fetchRender(RENDER_KEY)).toStrictEqual(
+      network,
+    );
+  });
+
+  it('keeps to its own origin whatever the key holds', async () => {
+    const fake = answering(new Response('', { status: 404 }));
+
+    await createClient(fake).fetchRender('../../state');
+
+    expect(sentRequest(fake).url).toBe('/api/renders/..%2F..%2Fstate');
+  });
+});
+
+describe('putRender', () => {
+  it('puts the PNG to /api/renders/<key> with its type and the kit version, and returns nothing', async () => {
+    const fake = answering(jsonResponse({ key: RENDER_KEY }));
+    const png = new Blob([PNG_BYTES], { type: 'image/png' });
+
+    const result = await createClient(fake).putRender(RENDER_KEY, png, '1.2.0');
+
+    const { url, init } = sentRequest(fake);
+    expect(url).toBe(`/api/renders/${RENDER_KEY}`);
+    expect(init.method).toBe('PUT');
+    const headers = headersOf(init);
+    expect(headers.get('Content-Type')).toBe('image/png');
+    expect(headers.get('X-Kit-Version')).toBe('1.2.0');
+    expect(init.body).toBe(png);
+    expect(result).toStrictEqual({ ok: true, value: undefined });
+  });
+
+  it('says image/png even when the blob has no type of its own', async () => {
+    const fake = answering(jsonResponse({ key: RENDER_KEY }));
+
+    await createClient(fake).putRender(RENDER_KEY, new Blob([PNG_BYTES]), '1');
+
+    expect(headersOf(sentRequest(fake).init).get('Content-Type')).toBe('image/png');
+  });
+
+  it.each(PICTURE_REFUSALS)(
+    'passes a %i %s through in the server’s own words',
+    async (status, code, message) => {
+      const fake = answering(jsonResponse({ error: { code, message } }, status));
+
+      const result = await createClient(fake).putRender(RENDER_KEY, new Blob([PNG_BYTES]), '1');
+
+      expect(result).toStrictEqual({ ok: false, error: { status, code, message } });
+    },
+  );
+
+  it('is BAD_RESPONSE when the answer is not the stored key, and NETWORK when nothing answers', async () => {
+    for (const body of [{}, [], null, 'ok', 7, { key: 7 }, { key: null }, { id: RENDER_KEY }]) {
+      expect(
+        await createClient(answering(jsonResponse(body))).putRender(RENDER_KEY, new Blob(), '1'),
+      ).toStrictEqual(unreadable());
+    }
+    const page = new Response('<html></html>', { status: 200 });
+    expect(
+      await createClient(answering(page)).putRender(RENDER_KEY, new Blob(), '1'),
+    ).toStrictEqual(unreadable());
+    const down = vi.fn<FetchLike>().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await createClient(down).putRender(RENDER_KEY, new Blob(), '1')).toStrictEqual({
+      ok: false,
+      error: { status: 0, code: 'NETWORK', message: NETWORK_MESSAGE },
+    });
+  });
+
+  it('keeps to its own origin whatever the key holds', async () => {
+    const fake = answering(jsonResponse({ key: 'k' }));
+
+    await createClient(fake).putRender('//evil.example', new Blob(), '1');
+
+    expect(sentRequest(fake).url).toBe('/api/renders/%2F%2Fevil.example');
   });
 });
 
@@ -2735,6 +3122,9 @@ describe('a server error', () => {
     expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(expected);
     expect(await makeClient().fetchExports('V')).toStrictEqual(expected);
     expect(await makeClient().fetchBackup()).toStrictEqual(expected);
+    expect(await makeClient().uploadPicture(new Blob(), 'image/png')).toStrictEqual(expected);
+    expect(await makeClient().fetchRender(RENDER_KEY)).toStrictEqual(expected);
+    expect(await makeClient().putRender(RENDER_KEY, new Blob(), '1')).toStrictEqual(expected);
   });
 
   it('passes the issues of a proposal through as the server sent them, from the calls that file and edit one', async () => {
@@ -2811,6 +3201,9 @@ describe('no response at all', () => {
     expect(await client.fetchBoard(JOURNEY)).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchExports('V')).toStrictEqual(NETWORK_FAILURE);
     expect(await client.fetchBackup()).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.uploadPicture(new Blob(), 'image/webp')).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.fetchRender(RENDER_KEY)).toStrictEqual(NETWORK_FAILURE);
+    expect(await client.putRender(RENDER_KEY, new Blob(), '1')).toStrictEqual(NETWORK_FAILURE);
   });
 
   it('is NETWORK when fetch throws before it returns a promise', async () => {
@@ -2872,6 +3265,9 @@ describe('no response at all', () => {
     expect(await makeClient().fetchBoard(JOURNEY)).toStrictEqual(unreachable);
     expect(await makeClient().fetchExports('V')).toStrictEqual(unreachable);
     expect(await makeClient().fetchBackup()).toStrictEqual(unreachable);
+    expect(await makeClient().uploadPicture(new Blob(), 'image/jpeg')).toStrictEqual(unreachable);
+    expect(await makeClient().fetchRender(RENDER_KEY)).toStrictEqual(unreachable);
+    expect(await makeClient().putRender(RENDER_KEY, new Blob(), '1')).toStrictEqual(unreachable);
   });
 
   it('is NETWORK when the connection drops while the body is read', async () => {
@@ -3169,6 +3565,35 @@ describe('the default client', () => {
     expect(url).toBe('/api/backup');
     expect(init.method).toBe('GET');
     expect(result).toStrictEqual({ ok: true, value: BACKUP });
+  });
+
+  it('exports the three picture calls', async () => {
+    const calls: { url: string; method: string | undefined; type: string | null; body: unknown }[] =
+      [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchLike>().mockImplementation((url, init) => {
+        calls.push({
+          url,
+          method: init?.method,
+          type: new Headers(init?.headers).get('Content-Type'),
+          body: init?.body,
+        });
+        return Promise.resolve(jsonResponse(null, 418));
+      }),
+    );
+    const image = new Blob([PNG_BYTES]);
+    const drawing = new Blob([PNG_BYTES]);
+
+    await uploadPicture(image, 'image/jpeg');
+    await fetchRender(RENDER_KEY);
+    await putRender(RENDER_KEY, drawing, '1.2.0');
+
+    expect(calls).toStrictEqual([
+      { url: '/api/pictures', method: 'POST', type: 'image/jpeg', body: image },
+      { url: `/api/renders/${RENDER_KEY}`, method: 'GET', type: null, body: undefined },
+      { url: `/api/renders/${RENDER_KEY}`, method: 'PUT', type: 'image/png', body: drawing },
+    ]);
   });
 
   it('keeps fetchExports on its own origin whatever the id holds', async () => {

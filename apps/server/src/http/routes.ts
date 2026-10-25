@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { LOCAL_USER } from '@journeymapper/model';
 import type { AnyCommand, Id, LogEntry, WorkspaceState } from '@journeymapper/model';
 
-import { answerWrite, param, undoStateOf } from './api.js';
+import { answerWrite, param, requireKnownImages, undoStateOf } from './api.js';
 import type { ApiContext, Handler } from './api.js';
 import { backupHandlers } from './backup.js';
 import { hasBody, readBodyText, readJsonBody, requireJsonContentType } from './body.js';
@@ -138,6 +138,7 @@ const state: Handler = ({ context, res }) => {
 const commands: Handler = async (request) => {
   const { journeyId, commands: list } = parseCommandsBody(await readJsonBody(request.req));
   const { store, now } = request.context;
+  requireKnownImages(store, list);
   answerWrite(request, store.execute(journeyId, list, LOCAL_USER, now()));
 };
 

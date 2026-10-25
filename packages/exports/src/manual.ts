@@ -1,4 +1,4 @@
-import { rolesIn } from '@journeymapper/model';
+import { feelingText, rolesIn, STATUS_WORDS } from '@journeymapper/model';
 import type {
   DetailPage,
   Element,
@@ -19,9 +19,10 @@ import type { ExportFile } from './types.js';
 
 // The delivery manual of one role (DEPTH-CONTRACT 3.2): every step the role owns or touches, stage
 // by stage, with what good looks like in the stage, how the role relates to the step, where the
-// step escalates, the hard limits that apply, the sources the step relies on (CONTEXT-CONTRACT 2.5)
-// and the detail pages addressed to the role. Every release writes one per role, for the people
-// and agents who deliver the service.
+// step escalates, the hard limits that apply, the sources the step relies on (CONTEXT-CONTRACT 2.5),
+// where it stands, the touchpoints it places, its picture and how the person feels (VISUAL-CONTRACT
+// 2.5), and the detail pages addressed to the role. Every release writes one per role, for the
+// people and agents who deliver the service.
 //
 // Roles are compared trimmed and ignoring case. Stored one-line texts (titles, names, roles,
 // descriptions, limits) go on one line, as the briefs do; a detail page's body keeps its own lines.
@@ -47,6 +48,7 @@ const NOT_RECORDED = 'not recorded';
 const NO_ESCALATION = 'none recorded';
 const NO_LIMITS = 'none';
 const NO_SOURCES = 'none recorded';
+const NO_TOUCHPOINTS = 'none';
 // The contract gives no sentence for a role no step names, so this says it the way the briefs do.
 const NO_STEPS = 'No steps are recorded for this role.';
 
@@ -234,6 +236,35 @@ function sourcesText(step: Element): string {
   return sources.length === 0 ? NO_SOURCES : sources.map(referenceText).join('; ');
 }
 
+/**
+ * The names of the touchpoints the step places, in the step's own order and joined with `; ` since
+ * a name may hold a comma; an id the registry no longer holds is skipped. `none` when there are no
+ * names.
+ */
+function touchpointsText(snapshot: JourneySnapshot, step: Element): string {
+  const registry = snapshot.touchpoints ?? {};
+  const names = (step.touchpointIds ?? []).flatMap((id) => {
+    const name = oneLine(Object.hasOwn(registry, id) ? (registry[id]?.name ?? '') : '');
+    return name === '' ? [] : [name];
+  });
+  return names.length === 0 ? NO_TOUCHPOINTS : names.join('; ');
+}
+
+/**
+ * The lines a step adds after its sources: where it stands (unless it is live), its touchpoints,
+ * its picture when it has one, and how the person feels when it has a feeling (on any step, B95).
+ */
+function visualLines(snapshot: JourneySnapshot, step: Element): string[] {
+  return [
+    ...(step.status === undefined || step.status === 'live'
+      ? []
+      : [`- Status: ${STATUS_WORDS[step.status]}`]),
+    `- Touchpoints: ${touchpointsText(snapshot, step)}`,
+    ...(step.picture === undefined ? [] : [`- Picture: ${oneLine(step.picture.description)}`]),
+    ...(step.feeling === undefined ? [] : [`- How the person feels: ${feelingText(step.feeling)}`]),
+  ];
+}
+
 /** A detail page: its heading, its body as written, and its references when it has any. */
 function pageBlocks(page: DetailPage): string[] {
   const body = page.body.trimEnd();
@@ -254,8 +285,12 @@ function stepBlocks(view: RoleView, step: Element): string[] {
   ];
   return [
     lines.join('\n'),
-    `- Escalation: ${escalationText(view, step)}\n- Hard limits: ${limitsText(view.snapshot, step)}\n` +
+    [
+      `- Escalation: ${escalationText(view, step)}`,
+      `- Hard limits: ${limitsText(view.snapshot, step)}`,
       `- Sources: ${sourcesText(step)}`,
+      ...visualLines(view.snapshot, step),
+    ].join('\n'),
     ...pages.flatMap(pageBlocks),
   ];
 }

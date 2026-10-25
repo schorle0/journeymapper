@@ -11,6 +11,7 @@ import type {
   WorkspaceState,
 } from '@journeymapper/model';
 
+import { isHash } from '../store/index.js';
 import type { BlueprintStore, StoreResult, WriteResult } from '../store/index.js';
 import { hasBody, readJsonBody } from './body.js';
 import { HttpError, sendJson } from './respond.js';
@@ -109,6 +110,70 @@ export function answerWrite(request: ApiRequest, result: StoreResult<WriteResult
   const { store, live } = request.context;
   live.sync();
   sendJson(request.res, 200, writeResponseOf(store, result.value));
+}
+
+// --- Images a command names --------------------------------------------------------------------
+
+/**
+ * The image a command gives a step, as the id it names, or undefined. Only `addElement` (its
+ * element) and `updateElement` (its patch) carry a picture (VISUAL-CONTRACT 2.2), and only a
+ * picture of kind `image` names an `imageId`. The commands are read as they arrive, before any
+ * schema has seen them, so anything not shaped like that names no image here: a malformed command
+ * or a malformed id is the schema's to refuse, not this check's.
+ */
+function imageIdNamedBy(command: unknown): string | undefined {
+  if (!isObject(command)) {
+    return undefined;
+  }
+  let carrier: unknown;
+  if (command.type === 'addElement') {
+    carrier = command.element;
+  } else if (command.type === 'updateElement') {
+    carrier = command.patch;
+  }
+  if (!isObject(carrier) || !isObject(carrier.picture)) {
+    return undefined;
+  }
+  const { kind, imageId } = carrier.picture;
+  return kind === 'image' && typeof imageId === 'string' && isHash(imageId) ? imageId : undefined;
+}
+
+/**
+ * Throws `400 UNKNOWN_IMAGE`, with the position of the command as `index`, for the first command
+ * that names an image the `pictures` table doesn't hold (VISUAL-CONTRACT 4.2). Every route where
+ * commands arrive calls it before the commands reach the store: the draft, filing and accepting a
+ * suggestion, recording and adjusting a branch, and filing a proposal. Entries that aren't commands
+ * name no image, so a caller that wants some positions skipped (the lines of a suggestion that
+ * aren't ticked) passes `null` there and keeps every other position. `unit` words the message:
+ * the position of a command in a request, or of a line in a suggestion.
+ */
+export function requireKnownImages(
+  store: BlueprintStore,
+  commands: readonly unknown[],
+  unit: 'command' | 'line' = 'command',
+): void {
+  const known = new Map<string, boolean>();
+  for (const [index, command] of commands.entries()) {
+    const imageId = imageIdNamedBy(command);
+    if (imageId === undefined) {
+      continue;
+    }
+    let held = known.get(imageId);
+    if (held === undefined) {
+      held = store.hasPicture(imageId);
+      known.set(imageId, held);
+    }
+    if (!held) {
+      const message =
+        unit === 'line'
+          ? `Line ${index + 1} uses the image ${imageId}, but no image with that id has been ` +
+            "added, so it can't be applied. Untick that line, or reject the suggestion."
+          : `Command ${index + 1} uses the image ${imageId}, but no image with that id has ` +
+            'been added. Add the image first (POST /api/pictures answers with its id), then ' +
+            'send the command again with that id.';
+      throw new HttpError(400, 'UNKNOWN_IMAGE', message, { index });
+    }
+  }
 }
 
 // --- Who may ask -----------------------------------------------------------------------------

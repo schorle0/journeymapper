@@ -1,11 +1,18 @@
 import { notFound } from '../errors.js';
 import { daysSinceVerified, isStale } from '../freshness.js';
 import { rolesIn } from '../mystep.js';
-import { linksTouching, orderedStages, sortById, sortByPosition } from '../snapshot.js';
+import {
+  findTouchpoint,
+  linksTouching,
+  orderedStages,
+  sortById,
+  sortByPosition,
+} from '../snapshot.js';
 import type {
   AgentBinding,
   CommandError,
   Element,
+  Feeling,
   HardLimit,
   Id,
   JourneySnapshot,
@@ -14,6 +21,7 @@ import type {
   Source,
   Stage,
 } from '../types.js';
+import { BASIS_WORDS, scoreText, STATUS_WORDS } from './words.js';
 
 // The briefs (DEPTH-CONTRACT 2.1): a stage or a whole journey in plain-language Markdown. Claude
 // reads one through `get_blueprint_context`, and every release exports the stage brief as a SKILL.md,
@@ -31,6 +39,9 @@ const NO_STAGE_AGENTS = 'No agents work in this stage.';
 const NO_STAGE_LIMITS = 'No hard limits apply here.';
 const NO_HANDOFFS = 'No hand-offs are recorded.';
 const NO_SOURCES = 'No sources are recorded.';
+const NO_STATUSES = 'Every step is live.';
+const NO_TOUCHPOINTS = 'No touchpoints are recorded.';
+const NO_FEELINGS = 'No feelings are recorded.';
 const NO_ONE_NAMED = 'no one named';
 // The contract gives no sentence for these four empty sections, so each says it the same way.
 const NO_STEPS = 'No steps are recorded in this stage.';
@@ -169,6 +180,50 @@ function sourceText(source: Source, now: string | undefined): string {
     : text;
 }
 
+/**
+ * A feeling as the briefs and the manual write it: `<word> (<score>), <basis>`, the score as
+ * `-2`, `-1`, `0`, `+1` or `+2` and the basis in its plain word (`assumed` for an assumption).
+ * Without the person's own words, which the stage brief adds after it.
+ */
+export function feelingText(feeling: Feeling): string {
+  return `${oneLine(feeling.word)} (${scoreText(feeling.score)}), ${BASIS_WORDS[feeling.basis]}`;
+}
+
+/**
+ * Where a step stands, when it isn't live: its status word, and after `planned` the date it is
+ * planned for. A step with no status, or a status of `live`, has none.
+ */
+function statusText(step: Element): string | undefined {
+  if (step.status === undefined || step.status === 'live') {
+    return undefined;
+  }
+  const word = STATUS_WORDS[step.status];
+  const date = step.status === 'planned' ? oneLine(step.plannedFor ?? '') : '';
+  return date === '' ? word : `${word}, ${date}`;
+}
+
+/**
+ * The names of the touchpoints a step places, in the step's own order, joined with `; ` since a
+ * name may hold a comma. An id the registry no longer holds is skipped.
+ */
+function touchpointNames(snapshot: JourneySnapshot, step: Element): string[] {
+  return (step.touchpointIds ?? []).flatMap((id) => {
+    const name = oneLine(findTouchpoint(snapshot, id)?.name ?? '');
+    return name === '' ? [] : [name];
+  });
+}
+
+/** `- "<step>": <text>` lines for the steps that have something to say, in the steps' order. */
+function stepLines(
+  steps: readonly Element[],
+  textOf: (step: Element) => string | undefined,
+): string[] {
+  return steps.flatMap((step) => {
+    const text = textOf(step);
+    return text === undefined ? [] : [`${quoted(step.title)}: ${text}`];
+  });
+}
+
 // --- A stage -----------------------------------------------------------------------------------
 
 /** The stage's outcomes by level (person, business, operations), then by id. */
@@ -245,13 +300,15 @@ function limitsOf(snapshot: JourneySnapshot, stage: Stage, ids: ReadonlySet<Id>)
 
 /**
  * The brief for one stage of a journey's snapshot: what good looks like, who does what, its
- * agents and their authority, when to escalate, its hard limits, its hand-offs and the sources
- * its steps rely on, as Markdown with the sections of DEPTH-CONTRACT 2.1 and CONTEXT-CONTRACT 2.5
- * in that order.
+ * agents and their authority, when to escalate, its hard limits, its hand-offs, the sources its
+ * steps rely on, and each step's status, touchpoints and feelings, as Markdown with the sections
+ * of DEPTH-CONTRACT 2.1, CONTEXT-CONTRACT 2.5 and VISUAL-CONTRACT 2.5 in that order.
  *
  * Steps and agents come in position order (lane order, then slot), escalation and hand-off links
- * by link id, outcomes by level and then id, hard limits in the purpose's order, and each step's
- * sources in the order shown.
+ * by link id, outcomes by level and then id, hard limits in the purpose's order, each step's
+ * sources in the order shown and its touchpoints in the order it places them. `Status` lists the
+ * steps that aren't live, `Touchpoints` those that place a touchpoint the registry holds, and
+ * `Feelings` those with a feeling, one line each, so no line of the earlier sections changes (B100).
  *
  * `now` is the time staleness is counted to: with it, a source that `isStale` says is old ends
  * `, not checked for <n> days` (a SKILL.md passes the day its version was released). Without it the
@@ -284,6 +341,19 @@ export function stageBrief(
         ],
   );
 
+  const statuses = stepLines(steps, statusText);
+  const touchpoints = stepLines(steps, (step) => {
+    const names = touchpointNames(snapshot, step);
+    return names.length === 0 ? undefined : names.join('; ');
+  });
+  const feelings = stepLines(steps, ({ feeling }) => {
+    if (feeling === undefined) {
+      return undefined;
+    }
+    const quote = oneLine(feeling.quote ?? '');
+    return quote === '' ? feelingText(feeling) : `${feelingText(feeling)}; "${quote}"`;
+  });
+
   return {
     ok: true,
     brief: document([
@@ -303,6 +373,9 @@ export function stageBrief(
       ),
       section('Hand-offs', bullets(handoffs, NO_HANDOFFS)),
       section('Sources', bullets(sources, NO_SOURCES)),
+      section('Status', bullets(statuses, NO_STATUSES)),
+      section('Touchpoints', bullets(touchpoints, NO_TOUCHPOINTS)),
+      section('Feelings', bullets(feelings, NO_FEELINGS)),
     ]),
   };
 }

@@ -167,6 +167,7 @@ function checkedTime(at: string): string {
 export class PictureTables {
   readonly #insertPicture: StatementSync;
   readonly #readPicture: StatementSync;
+  readonly #holdsPicture: StatementSync;
   readonly #readPictures: StatementSync;
   readonly #upsertRender: StatementSync;
   readonly #readRender: StatementSync;
@@ -177,6 +178,7 @@ export class PictureTables {
         'ON CONFLICT (id) DO NOTHING',
     );
     this.#readPicture = db.prepare('SELECT * FROM pictures WHERE id = ?');
+    this.#holdsPicture = db.prepare('SELECT 1 AS found FROM pictures WHERE id = ?');
     this.#readPictures = db.prepare('SELECT * FROM pictures ORDER BY id');
     this.#upsertRender = db.prepare(
       'INSERT INTO renders (key, png, kit_version, created_at) VALUES (?, ?, ?, ?) ' +
@@ -206,6 +208,11 @@ export class PictureTables {
   getPicture(id: string): StoredPicture | undefined {
     const row = this.#readPicture.get(id);
     return row === undefined ? undefined : pictureFromRow(row);
+  }
+
+  /** Whether an image with this id is stored, without reading its bytes. */
+  hasPicture(id: string): boolean {
+    return this.#holdsPicture.get(id) !== undefined;
   }
 
   /**

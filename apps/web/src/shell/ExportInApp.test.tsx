@@ -94,7 +94,7 @@ function withEditedDraft(): { state: WorkspaceState; official: JourneySnapshot }
 const WRITTEN_AT = '2024-02-29T23:59:59.000Z';
 const BACKUP: Backup = {
   format: 'journeymapper-backup',
-  formatVersion: 1,
+  formatVersion: 2,
   schemaVersion: 7,
   exportedAt: WRITTEN_AT,
   tables: {
@@ -109,6 +109,15 @@ const BACKUP: Backup = {
       },
     ],
     services: [],
+    // M8: each image's bytes in base64.
+    pictures: [
+      {
+        id: '0123456789abcdef'.repeat(4),
+        mime: 'image/png',
+        bytes: 'iVBORw0KGgoBAgP/',
+        created_at: '2026-10-25T09:00:00.000Z',
+      },
+    ],
   },
 };
 const BACKUP_NAME = 'journeymapper-backup-2024-02-29.json';

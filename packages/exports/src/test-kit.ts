@@ -5,12 +5,16 @@ import type {
   Command,
   DetailPage,
   ElementType,
+  Feeling,
   Id,
   JourneyRecords,
   JourneySnapshot,
   LaneKind,
   Link,
+  Picture,
   Source,
+  StepStatus,
+  Touchpoint,
   Version,
   WorkspaceState,
 } from '@journeymapper/model';
@@ -122,6 +126,14 @@ export interface StepSpec {
   agent?: AgentBinding;
   /** The step's sources, in the order shown (D38). */
   sources?: Source[];
+  /** Where the step stands; left out means live (VISUAL-CONTRACT 2.1). */
+  status?: StepStatus;
+  /** When a planned step is planned for. */
+  plannedFor?: string;
+  /** The touchpoints the step places, by their `n` in `JourneySpec.touchpoints`, in the order shown. */
+  touchpoints?: number[];
+  picture?: Picture;
+  feeling?: Feeling;
 }
 
 /** A detail page of a small journey, on the step `step`. */
@@ -141,6 +153,8 @@ export interface JourneySpec {
   /** Links between steps, by their `n`. */
   links?: [kind: Link['kind'], from: number, to: number][];
   pages?: PageSpec[];
+  /** The touchpoint registry, each with the number `n` that steps place it by: its id is `touchpointId(n)`. */
+  touchpoints?: (Omit<Touchpoint, 'id'> & { n: number })[];
   /** Hard limits: what they say, and the ids of the stages or steps they apply to. */
   limits?: { text: string; appliesTo: Id[] }[];
 }
@@ -149,6 +163,8 @@ export interface JourneySpec {
 export const stageId = (index: number): Id => fixtureId(10 + index);
 /** The id of the step with the number `n`. */
 export const stepId = (n: number): Id => fixtureId(100 + n);
+/** The id of the touchpoint with the number `n`. */
+export const touchpointId = (n: number): Id => fixtureId(600 + n);
 
 const LANES: { kind: LaneKind; name: string }[] = [
   { kind: 'person', name: 'Person' },
@@ -158,8 +174,8 @@ const LANES: { kind: LaneKind; name: string }[] = [
 
 /**
  * A small journey called "Hospital discharge" (the model's fixture journey), built by applying commands so it satisfies the model's
- * invariants: the stages and the three lanes, each step in its cell in the order given, then the
- * links, the pages and the hard limits.
+ * invariants: the stages and the three lanes, the touchpoint registry, each step in its cell in the
+ * order given, then the links, the pages and the hard limits.
  */
 export function journeyOf(spec: JourneySpec): JourneySnapshot {
   const slots = new Map<string, number>();
@@ -176,6 +192,10 @@ export function journeyOf(spec: JourneySpec): JourneySnapshot {
     ...LANES.map((lane, order): Command => ({
       type: 'addLane',
       lane: { id: fixtureId(20 + order), kind: lane.kind, name: lane.name, order },
+    })),
+    ...(spec.touchpoints ?? []).map(({ n, ...touchpoint }): Command => ({
+      type: 'addTouchpoint',
+      touchpoint: { id: touchpointId(n), ...touchpoint },
     })),
     ...spec.steps.flatMap((step): Command[] => {
       const lane = step.lane ?? 1;
@@ -198,6 +218,13 @@ export function journeyOf(spec: JourneySpec): JourneySnapshot {
             freshness: fixedFreshness,
             ...(isAgentTask && step.agent !== undefined ? { agent: step.agent } : {}),
             ...(step.sources === undefined ? {} : { sources: step.sources }),
+            ...(step.status === undefined ? {} : { status: step.status }),
+            ...(step.plannedFor === undefined ? {} : { plannedFor: step.plannedFor }),
+            ...(step.touchpoints === undefined
+              ? {}
+              : { touchpointIds: step.touchpoints.map(touchpointId) }),
+            ...(step.picture === undefined ? {} : { picture: step.picture }),
+            ...(step.feeling === undefined ? {} : { feeling: step.feeling }),
           },
         },
         ...(!isAgentTask && step.agent !== undefined

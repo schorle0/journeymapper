@@ -16,6 +16,7 @@ import {
   readEmptyBody,
   requireBranchApp,
   requireKeys,
+  requireKnownImages,
 } from './api.js';
 import type { ApiRequest, Body, Handler } from './api.js';
 import { readJsonBody } from './body.js';
@@ -325,6 +326,7 @@ const recordBranch: Handler = async (request) => {
   if ('branchId' in input) {
     requireVisible(request, input.branchId);
   }
+  requireKnownImages(store, input.commands);
   const { client, ...recorded } = input;
   const actor: Actor = { kind: 'assistant', client };
   const { branch, ids } = unwrap(store.recordBranch(recorded, actor, now(), newId));
@@ -373,6 +375,7 @@ const appendCommands: Handler = async (request) => {
   const id = param(request, 'id');
   requireVisible(request, id);
   const { store, live } = request.context;
+  requireKnownImages(store, commands);
   const branch = unwrap(store.appendBranchCommands(id, commands, LOCAL_USER));
   live.sync();
   const answer: BranchResponse = { branch };

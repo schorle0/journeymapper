@@ -1,4 +1,5 @@
-import { sourcedJourneySnapshot } from '@journeymapper/model/testing';
+import { stageBrief } from '@journeymapper/model';
+import { IDS, sourcedJourneySnapshot, visualJourneySnapshot } from '@journeymapper/model/testing';
 import { describe, expect, it } from 'vitest';
 
 import { exportVersion } from './export.js';
@@ -8,7 +9,10 @@ import { NO_RECORDS, seedState, stateOf, versionOf } from './test-kit.js';
 
 // The oracles: delivery manuals written out by hand from reading the frailty seed
 // (seed/src/frailty.ts), the version released at 17 Oct 2026, then compared with what
-// `deliveryManual` writes. Nothing here was copied from the code's output.
+// `deliveryManual` writes. Nothing here was copied from the code's output. The seed gives no step a
+// status, touchpoint, picture or feeling yet (M8-23 adds them), so each of its steps ends in
+// "Touchpoints: none" and has no line about status, picture or feeling; the last oracles, over the
+// visual fixture, are where those lines are written by hand.
 
 const { state, frailty } = seedState();
 const records = state.journeys[frailty.journeyId]?.records ?? { evidence: {}, metrics: {} };
@@ -50,6 +54,7 @@ describe('the Digital lead manual (the oracle of DEPTH-CONTRACT 8)', () => {
     '- Hard limits: A person can always ask to speak to a person; ' +
       'Information is shared only with the people involved in the person’s care',
     '- Sources: none recorded',
+    '- Touchpoints: none',
     '',
     '#### How the shared care record connects (Technical)',
     'The shared care record gives whoever answers the call one view of notes from the surgery, ' +
@@ -122,6 +127,7 @@ describe('the Duty nurse manual', () => {
     '- Escalation: none recorded',
     '- Hard limits: An agent never makes a clinical decision; A person can always ask to speak to a person',
     '- Sources: Duty nurses’ own triage rules of thumb',
+    '- Touchpoints: none',
     '',
     '### Draft the call summary',
     'Agent task. Its agent, Intake assistant, escalates to you.',
@@ -130,6 +136,7 @@ describe('the Duty nurse manual', () => {
     '- Escalation: "Decide how urgent it is"; Duty nurse',
     '- Hard limits: An agent never makes a clinical decision; A person can always ask to speak to a person',
     '- Sources: none recorded',
+    '- Touchpoints: none',
     '',
     '## Manage change',
     'What good looks like: When health or circumstances change, the response is quick and agreed with the person and their family.',
@@ -141,6 +148,7 @@ describe('the Duty nurse manual', () => {
     '- Escalation: none recorded',
     '- Hard limits: none',
     '- Sources: none recorded',
+    '- Touchpoints: none',
     '',
     '### Hand over to the rapid response team',
     'Handoff. You own this step. You hand over to "Visit the same day".',
@@ -149,6 +157,7 @@ describe('the Duty nurse manual', () => {
     '- Escalation: none recorded',
     '- Hard limits: none',
     '- Sources: none recorded',
+    '- Touchpoints: none',
     '',
   ].join('\n');
 
@@ -181,6 +190,7 @@ describe('the Practice nurse manual', () => {
     '- Hard limits: none',
     '- Sources: Frailty register guidance for practices ' +
       '(Frailty register, https://example.org/frailty-register/guidance)',
+    '- Touchpoints: none',
     '',
   ].join('\n');
 
@@ -215,6 +225,7 @@ describe('the Consultant geriatrician manual', () => {
     '- Hard limits: An agent never makes a clinical decision',
     '- Sources: Local hospital discharge policy ' +
       '(SharePoint, https://example.org/sharepoint/discharge/discharge-policy)',
+    '- Touchpoints: none',
     '',
   ].join('\n');
 
@@ -272,6 +283,7 @@ describe('the manuals of the sourced fixture', () => {
     '- Hard limits: none',
     '- Sources: Frailty register guidance (Intranet); ' +
       'Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+    '- Touchpoints: none',
     '',
     '#### How to assess frailty (Manual)',
     'Use the clinical frailty scale.',
@@ -284,6 +296,7 @@ describe('the manuals of the sourced fixture', () => {
     '- Escalation: "Ready to go home?"; Ward doctor',
     '- Hard limits: The agent drafts the letter; a clinician signs it.',
     '- Sources: none recorded',
+    '- Touchpoints: none',
     '',
   ].join('\n');
 
@@ -302,6 +315,7 @@ describe('the manuals of the sourced fixture', () => {
     '- Escalation: none recorded',
     '- Hard limits: none',
     '- Sources: none recorded',
+    '- Touchpoints: none',
     '',
     '#### Welcome script (Note)',
     'Greet the person by name and ask who is at home.',
@@ -315,6 +329,7 @@ describe('the manuals of the sourced fixture', () => {
     '- Escalation: none recorded',
     '- Hard limits: none',
     '- Sources: Medicines reconciliation procedure',
+    '- Touchpoints: none',
     '',
     '## Assess',
     'What good looks like: Needs understood.',
@@ -326,6 +341,7 @@ describe('the manuals of the sourced fixture', () => {
     '- Hard limits: none',
     '- Sources: Frailty register guidance (Intranet); ' +
       'Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+    '- Touchpoints: none',
     '',
     '#### How to assess frailty (Manual)',
     'Use the clinical frailty scale.',
@@ -351,6 +367,307 @@ describe('the manuals of the sourced fixture', () => {
       result.files.find((file) => file.path === path)?.text;
     expect(text('manuals/geriatrician.md')).toBe(geriatrician);
     expect(text('manuals/ward-nurse.md')).toBe(wardNurse);
+  });
+});
+
+// The visual fixture (`visualJourneySnapshot`): the sourced journey plus a cast, four touchpoints and,
+// on five steps, pictures, feelings, statuses and touchpoints, released as version 4 on 21 Oct 2026
+// at 09:00. Everything below is written by hand from the fixture's definitions
+// (packages/model/src/testing/fixtures.ts), not from what the code writes.
+//  - Arrive: "Arrive on the ward" (Patient lane, a Touchpoint owned by the Patient) places "Ward
+//    phone", has a scene picture ("Grace sits on her bed while a nurse greets her.") and the
+//    feeling Welcomed, +1, qualitative, with the words "They knew my name." "Admission check"
+//    (Ward staff lane, owned by the Ward nurse) is built and has the feeling Unsure, 0, anecdote.
+//  - Assess: "Ready to go home?" (owned by the Geriatrician) is proposed and has a scene picture
+//    ("A nurse reviews the frailty score at a desk."). "Book transport" (a Handoff, no owner, with
+//    the agent Transport booker, for whom the Discharge coordinator is accountable) is at risk and
+//    places "Shared care record". No step here has a feeling.
+//  - Go home: "Leave the ward" is planned for Q1 2027, places "Discharge letter" and then "Ward
+//    phone", has an image and the feeling Anxious, -2, assumption. No role owns it and no owned
+//    step links to it, so no manual holds it. "Home" is in the registry and no step places it.
+describe('the visual fixture, written by hand', () => {
+  const version = versionOf(visualJourneySnapshot, {
+    number: 4,
+    releasedAt: '2026-10-21T09:00:00.000Z',
+  });
+  const arrive = IDS.stages.arrive;
+  const assess = IDS.stages.assess;
+
+  const briefOf = (stageId: string, now?: string): string => {
+    const result = stageBrief(version.snapshot, stageId, now);
+    if (!result.ok) {
+      throw new Error(result.error.message);
+    }
+    return result.brief;
+  };
+
+  const purpose = [
+    '## Purpose',
+    'Identity: We help older people leave hospital safely.',
+    'Intent: Nobody goes home without a plan they understand.',
+    'How it operates: Ward teams, the discharge hub and a letter-drafting agent share one plan.',
+  ];
+
+  // Sources: "Admission check" has the bare procedure. In Assess, "Ready to go home?" has two,
+  // checked on 17 October, so fresh even with a clock. Hand-offs: only the link from "Book
+  // transport" to "Leave the ward", which has no end in Arrive.
+  const arriveBrief = [
+    '# Arrive',
+    '',
+    'Part of Hospital discharge.',
+    '',
+    ...purpose,
+    '',
+    '## What good looks like',
+    'Settled on the ward',
+    '',
+    '## Who does what',
+    '- Patient: Arrive on the ward',
+    '- Ward nurse: Admission check',
+    '',
+    '## Agents',
+    'No agents work in this stage.',
+    '',
+    '## When to escalate',
+    'No escalation is recorded.',
+    '',
+    '## Hard limits',
+    'No hard limits apply here.',
+    '',
+    '## Hand-offs',
+    'No hand-offs are recorded.',
+    '',
+    '## Sources',
+    '- "Admission check": Medicines reconciliation procedure',
+    '',
+    '## Status',
+    '- "Admission check": built',
+    '',
+    '## Touchpoints',
+    '- "Arrive on the ward": Ward phone',
+    '',
+    '## Feelings',
+    '- "Arrive on the ward": Welcomed (+1), qualitative; "They knew my name."',
+    '- "Admission check": Unsure (0), anecdote',
+    '',
+  ].join('\n');
+
+  const assessBrief = [
+    '# Assess',
+    '',
+    'Part of Hospital discharge.',
+    '',
+    ...purpose,
+    '',
+    '## What good looks like',
+    'Needs understood',
+    '- Person outcome: The person and their family know the plan.',
+    '',
+    '## Who does what',
+    '- Geriatrician: Ready to go home?',
+    '- Consultant: Draft the discharge letter',
+    '- No owner: Book transport',
+    '',
+    '## Agents',
+    '- Transport booker, on "Book transport": works alongside a person. ' +
+      'Accountable: Discharge coordinator. Escalates to: no one named.',
+    '- Discharge letter drafter, on "Draft the discharge letter": suggests; a person decides and acts. ' +
+      'Accountable: Consultant. Escalates to: Ward doctor.',
+    '',
+    '## When to escalate',
+    '- "Draft the discharge letter" escalates to "Ready to go home?".',
+    '- Discharge letter drafter escalates to Ward doctor.',
+    '',
+    '## Hard limits',
+    '- The agent drafts the letter; a clinician signs it.',
+    '',
+    '## Hand-offs',
+    '- "Book transport" hands over to "Leave the ward".',
+    '',
+    '## Sources',
+    '- "Ready to go home?": Frailty register guidance (Intranet); ' +
+      'Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+    '',
+    '## Status',
+    '- "Ready to go home?": proposed',
+    '- "Book transport": at risk',
+    '',
+    '## Touchpoints',
+    '- "Book transport": Shared care record',
+    '',
+    '## Feelings',
+    'No feelings are recorded.',
+    '',
+  ].join('\n');
+
+  describe('the stage brief', () => {
+    it('is exactly the brief of Arrive written by hand', () => {
+      expect(briefOf(arrive, version.releasedAt)).toBe(arriveBrief);
+    });
+
+    it('is exactly the brief of Assess written by hand', () => {
+      expect(briefOf(assess, version.releasedAt)).toBe(assessBrief);
+    });
+
+    it('is the same with no clock, since none of these sources is stale', () => {
+      expect(briefOf(arrive)).toBe(arriveBrief);
+      expect(briefOf(assess)).toBe(assessBrief);
+    });
+  });
+
+  describe('the SKILL.md of Arrive', () => {
+    const expected = [
+      '---',
+      'name: hospital-discharge-arrive',
+      'description: \'How to act in the stage "Arrive" of "Hospital discharge" (version 4): ' +
+        "what good looks like, who does what, agent authority, when to escalate and the hard limits.'",
+      '---',
+      '',
+      arriveBrief,
+      '---',
+      'Generated by journeymapper from version 4 of "Hospital discharge", ' +
+        "released 21 Oct 2026. It is regenerated on every release, so don't edit it by hand.",
+      '',
+    ].join('\n');
+
+    it('is exactly the file written by hand, the brief between the front matter and the footer', () => {
+      const file = stageSkill(version, 'Hospital discharge', arrive);
+      expect(file.text).toBe(expected);
+      expect(file.path).toBe('skills/hospital-discharge-arrive/SKILL.md');
+      expect(file.title).toBe('Arrive (SKILL.md)');
+    });
+
+    it('is what the export of the version holds', () => {
+      const result = exportVersion(stateOf(version), version.id);
+      if (!result.ok) {
+        throw new Error(result.error.message);
+      }
+      expect(
+        result.files.find((file) => file.path === 'skills/hospital-discharge-arrive/SKILL.md')
+          ?.text,
+      ).toBe(expected);
+    });
+  });
+
+  describe('the Ward nurse manual', () => {
+    //  - The Ward nurse owns "Admission check", and the pages "Welcome script" (on "Arrive on the
+    //    ward") and "How to assess frailty" (on "Ready to go home?") are addressed to the role. So
+    //    three steps are touched, in position order: the first two in Arrive (Patient lane before
+    //    Ward staff lane) and the decision in Assess. "Where the score is stored" has no audience.
+    //  - "Arrive on the ward": a Touchpoint with a picture, one touchpoint and a feeling, without
+    //    the person's words, which only the stage brief has.
+    //  - "Admission check": built, no touchpoint (it says none), no picture, a feeling.
+    //  - "Ready to go home?": proposed, no touchpoint, a picture, two sources, no feeling.
+    const expected = [
+      '# Delivery manual: Ward nurse',
+      '',
+      'Hospital discharge, version 4, released 21 Oct 2026. ' +
+        'Every step this role owns or touches, stage by stage.',
+      '',
+      '## Arrive',
+      'What good looks like: Settled on the ward.',
+      '',
+      '### Arrive on the ward',
+      'Touchpoint. There is detail here for you.',
+      '',
+      '- Escalation: none recorded',
+      '- Hard limits: none',
+      '- Sources: none recorded',
+      '- Touchpoints: Ward phone',
+      '- Picture: Grace sits on her bed while a nurse greets her.',
+      '- How the person feels: Welcomed (+1), qualitative',
+      '',
+      '#### Welcome script (Note)',
+      'Greet the person by name and ask who is at home.',
+      '',
+      'References: Ward welcome leaflet',
+      '',
+      '### Admission check',
+      'Action. You own this step.',
+      'Check medicines, mobility and who is at home.',
+      '',
+      '- Escalation: none recorded',
+      '- Hard limits: none',
+      '- Sources: Medicines reconciliation procedure',
+      '- Status: built',
+      '- Touchpoints: none',
+      '- How the person feels: Unsure (0), anecdote',
+      '',
+      '## Assess',
+      'What good looks like: Needs understood.',
+      '',
+      '### Ready to go home?',
+      'Decision. There is detail here for you.',
+      '',
+      '- Escalation: none recorded',
+      '- Hard limits: none',
+      '- Sources: Frailty register guidance (Intranet); ' +
+        'Discharge policy (SharePoint, https://example.org/sharepoint/discharge-policy)',
+      '- Status: proposed',
+      '- Touchpoints: none',
+      '- Picture: A nurse reviews the frailty score at a desk.',
+      '',
+      '#### How to assess frailty (Manual)',
+      'Use the clinical frailty scale.',
+      '',
+      'References: Clinical frailty scale (https://example.org/cfs)',
+      '',
+    ].join('\n');
+
+    it('is exactly the manual written by hand', () => {
+      expect(deliveryManual(version, NO_RECORDS, 'Ward nurse').text).toBe(expected);
+    });
+
+    it('is what the export of the version holds', () => {
+      const result = exportVersion(stateOf(version), version.id);
+      if (!result.ok) {
+        throw new Error(result.error.message);
+      }
+      expect(result.files.find((file) => file.path === 'manuals/ward-nurse.md')?.text).toBe(
+        expected,
+      );
+    });
+  });
+
+  describe('the Discharge coordinator manual', () => {
+    // The role is named only as accountable for the agent on "Book transport", so that is the one
+    // step it touches. It owns nothing, so there is no link sentence, and "Leave the ward", which
+    // that step hands over to, is not touched. The step is at risk and places one touchpoint.
+    const expected = [
+      '# Delivery manual: Discharge coordinator',
+      '',
+      'Hospital discharge, version 4, released 21 Oct 2026. ' +
+        'Every step this role owns or touches, stage by stage.',
+      '',
+      '## Assess',
+      'What good looks like: Needs understood.',
+      '',
+      '### Book transport',
+      'Handoff. You are accountable for its agent, Transport booker.',
+      '',
+      '- Escalation: none recorded',
+      '- Hard limits: none',
+      '- Sources: none recorded',
+      '- Status: at risk',
+      '- Touchpoints: Shared care record',
+      '',
+    ].join('\n');
+
+    it('is exactly the manual written by hand', () => {
+      expect(deliveryManual(version, NO_RECORDS, 'Discharge coordinator').text).toBe(expected);
+    });
+  });
+
+  it('holds no manual with the step nobody owns, “Leave the ward”, nor the unplaced “Home”', () => {
+    const manuals = manualRoles(version.snapshot).map(
+      (role) => deliveryManual(version, NO_RECORDS, role).text,
+    );
+    for (const text of manuals) {
+      expect(text).not.toContain('### Leave the ward');
+      expect(text).not.toContain('Q1 2027');
+      const touchpointLines = text.split('\n').filter((line) => line.startsWith('- Touchpoints: '));
+      expect(touchpointLines.join('\n')).not.toContain('Home');
+    }
   });
 });
 

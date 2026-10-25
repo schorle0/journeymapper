@@ -41,19 +41,21 @@ import type {
   GapsResponse,
   InvestigationInput,
   InvestigationResponse,
+  PictureMime,
   RejectResponse,
   SaveAccountInput,
   StateResponse,
   SuggestionsQuery,
   SuggestionsResponse,
   UndoState,
+  UploadPictureResponse,
   WriteResponse,
 } from './types';
 
 // A typed client for the local server's HTTP API (contract 3.4 and 6.4, MCP contract 5 and 8.1,
-// branches contract 4 and 6.1, decisions contract 4 and 6.1, depth contract 4.2, and packaging
-// contract 3.3). URLs are relative, so every call goes to the app's own origin and nowhere else.
-// No function throws: a failed call is an `ApiResult` with an `ApiError`, and a server's error
+// branches contract 4 and 6.1, decisions contract 4 and 6.1, depth contract 4.2, packaging
+// contract 3.3, and visual contract 4.2 for pictures). URLs are relative, so every call goes to
+// the app's own origin and nowhere else. No function throws: a failed call is an `ApiResult` with an `ApiError`, and a server's error
 // keeps its own message because the app shows it to the user as it is (8.7).
 
 /** The words for a call that got no response at all. */
@@ -108,6 +110,18 @@ export interface ApiClient {
 export interface ExportsApi {
   fetchExports: (versionId: Id) => Promise<ApiResult<ExportsResponse>>;
   fetchBackup: () => Promise<ApiResult<Backup>>;
+}
+
+/**
+ * The calls for stored pictures (visual contract 4.2), which send and receive bytes rather than
+ * JSON, so they sit beside `ApiClient` too. The picture frame draws and caches with them; the
+ * address of an image or a drawing, for an `<img>`, is `pictureUrl` or `renderUrl`.
+ */
+export interface PicturesApi {
+  uploadPicture: (body: Blob, type: PictureMime) => Promise<ApiResult<UploadPictureResponse>>;
+  /** The cached drawing, or `null` when the server has none under that key (`404`). */
+  fetchRender: (key: string) => Promise<ApiResult<Blob | null>>;
+  putRender: (key: string, png: Blob, kitVersion: string) => Promise<ApiResult<void>>;
 }
 
 // --- Checking a response -----------------------------------------------------------------------
@@ -498,11 +512,22 @@ function isExportsResponse(body: unknown): body is ExportsResponse {
   );
 }
 
+function isUploadPictureResponse(body: unknown): body is UploadPictureResponse {
+  // The id is the image's SHA-256, which is also what a command names.
+  return isRecord(body) && typeof body.id === 'string' && /^[0-9a-f]{64}$/.test(body.id);
+}
+
+/** A stored drawing's answer to `PUT`: `{ key }`. Nothing in it is used. */
+function isRenderStored(body: unknown): body is { key: string } {
+  return isRecord(body) && typeof body.key === 'string';
+}
+
 function isBackup(body: unknown): body is Backup {
   return (
     isRecord(body) &&
     body.format === 'journeymapper-backup' &&
-    body.formatVersion === 1 &&
+    // 2 since M8 added the pictures table; a version 1 file is from before it.
+    (body.formatVersion === 1 || body.formatVersion === 2) &&
     typeof body.schemaVersion === 'number' &&
     // The file is named from this date, so it has to be one.
     typeof body.exportedAt === 'string' &&
@@ -581,6 +606,14 @@ function badResponse(status: number): { ok: false; error: ApiError } {
   return failure(status, 'BAD_RESPONSE', BAD_RESPONSE_MESSAGE);
 }
 
+/**
+ * A body that isn't JSON where the server always answers in JSON: a 5xx comes from something in
+ * between, such as Vite's proxy while the server is down, so the server can't be reached.
+ */
+function notJson(status: number): { ok: false; error: ApiError } {
+  return status >= 500 ? failure(status, 'NETWORK', NETWORK_MESSAGE) : badResponse(status);
+}
+
 /** Sends one request and sorts what comes back into the three kinds of result. */
 async function call<T>(
   doFetch: FetchLike,
@@ -602,15 +635,55 @@ async function call<T>(
   try {
     body = JSON.parse(text);
   } catch {
-    // The server always answers in JSON, so a 5xx that isn't JSON comes from something in
-    // between, such as Vite's proxy while the server is down: the server can't be reached.
-    return response.status >= 500
-      ? failure(response.status, 'NETWORK', NETWORK_MESSAGE)
-      : badResponse(response.status);
+    return notJson(response.status);
   }
 
   if (response.ok) {
     return isValid(body) ? { ok: true, value: body } : badResponse(response.status);
+  }
+  const error = readServerError(body, response.status);
+  return error === undefined ? badResponse(response.status) : { ok: false, error };
+}
+
+/** Whether the response says its body is a PNG, ignoring parameters and case. */
+function isPngResponse(response: Response): boolean {
+  const type = response.headers.get('Content-Type') ?? '';
+  return (type.split(';')[0] ?? '').trim().toLowerCase() === 'image/png';
+}
+
+/**
+ * Sends one request for a drawing: the bytes of a PNG for a `200`, `null` for a `404` (the server
+ * has no drawing under that key, which is not a failure), and the same failures as `call` for
+ * anything else. A `200` that isn't a PNG is something in between, not the server.
+ */
+async function callRender(
+  doFetch: FetchLike,
+  path: string,
+  init: RequestInit,
+): Promise<ApiResult<Blob | null>> {
+  let response: Response;
+  let text: string;
+  try {
+    response = await doFetch(path, init);
+    if (response.ok) {
+      // A connection that drops mid-body is the same problem as no connection.
+      return isPngResponse(response)
+        ? { ok: true, value: await response.blob() }
+        : badResponse(response.status);
+    }
+    text = await response.text();
+  } catch {
+    return networkFailure();
+  }
+
+  if (response.status === 404) {
+    return { ok: true, value: null };
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return notJson(response.status);
   }
   const error = readServerError(body, response.status);
   return error === undefined ? badResponse(response.status) : { ok: false, error };
@@ -638,6 +711,16 @@ function investigationPath(id: Id, rest: string): string {
 
 function versionPath(id: Id, rest: string): string {
   return `/api/versions/${encodeURIComponent(id)}/${rest}`;
+}
+
+/** The address of a stored image, for an `<img>` or a fetch: `GET /api/pictures/:id`. */
+export function pictureUrl(id: string): string {
+  return `/api/pictures/${encodeURIComponent(id)}`;
+}
+
+/** The address of a stored drawing, for an `<img>` or a fetch: `/api/renders/:key`. */
+export function renderUrl(key: string): string {
+  return `/api/renders/${encodeURIComponent(key)}`;
 }
 
 /**
@@ -677,7 +760,7 @@ function decideBody(input: DecideInput): DecideInput {
  * A client that sends its requests with `fetchFn`, which defaults to the browser's `fetch`
  * (looked up on each call, so a replaced global is picked up).
  */
-export function createClient(fetchFn?: FetchLike): ApiClient & ExportsApi {
+export function createClient(fetchFn?: FetchLike): ApiClient & ExportsApi & PicturesApi {
   const doFetch: FetchLike = fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const post = <T>(
     path: string,
@@ -806,6 +889,27 @@ export function createClient(fetchFn?: FetchLike): ApiClient & ExportsApi {
     fetchExports: (versionId) =>
       call(doFetch, versionPath(versionId, 'exports'), { method: 'GET' }, isExportsResponse),
     fetchBackup: () => call(doFetch, '/api/backup', { method: 'GET' }, isBackup),
+    uploadPicture: (body, type) =>
+      call(
+        doFetch,
+        '/api/pictures',
+        { method: 'POST', headers: { 'Content-Type': type }, body },
+        isUploadPictureResponse,
+      ),
+    fetchRender: (key) => callRender(doFetch, renderUrl(key), { method: 'GET' }),
+    putRender: async (key, png, kitVersion) => {
+      const result = await call(
+        doFetch,
+        renderUrl(key),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'image/png', 'X-Kit-Version': kitVersion },
+          body: png,
+        },
+        isRenderStored,
+      );
+      return result.ok ? { ok: true, value: undefined } : result;
+    },
   };
 }
 
@@ -1023,4 +1127,32 @@ export function fetchExports(versionId: Id): Promise<ApiResult<ExportsResponse>>
  */
 export function fetchBackup(): Promise<ApiResult<Backup>> {
   return defaultClient.fetchBackup();
+}
+
+/**
+ * `POST /api/pictures`: stores an image the person added (PNG, JPEG or WebP, at most 5 MB) and
+ * gives back its id, the SHA-256 of its bytes. The same bytes are the same id. `type` is sent as
+ * the `Content-Type` and has to match the bytes, or the server answers `400`.
+ */
+export function uploadPicture(
+  body: Blob,
+  type: PictureMime,
+): Promise<ApiResult<UploadPictureResponse>> {
+  return defaultClient.uploadPicture(body, type);
+}
+
+/**
+ * `GET /api/renders/:key`: the drawing the app cached under a render key, or `null` when there is
+ * none yet (`404`). Whoever draws a picture asks first, so nothing is drawn twice.
+ */
+export function fetchRender(key: string): Promise<ApiResult<Blob | null>> {
+  return defaultClient.fetchRender(key);
+}
+
+/**
+ * `PUT /api/renders/:key`: caches a drawing (a PNG of at most 2 MB) under its render key, with the
+ * version of the picture kit that drew it in `X-Kit-Version`. A drawing already there is replaced.
+ */
+export function putRender(key: string, png: Blob, kitVersion: string): Promise<ApiResult<void>> {
+  return defaultClient.putRender(key, png, kitVersion);
 }

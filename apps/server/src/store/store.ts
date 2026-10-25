@@ -1431,6 +1431,14 @@ export class BlueprintStore {
   }
 
   /**
+   * Whether an image with this id is stored. The HTTP layer asks it of every `imageId` a command
+   * names (VISUAL-CONTRACT 4.2), so it reads no bytes.
+   */
+  hasPicture(id: string): boolean {
+    return this.#pictures.hasPicture(id);
+  }
+
+  /**
    * Stores a drawing under its render key, replacing the one there. Throws a plain error for a
    * key that isn't 64 lower-case hex characters, bytes that aren't a PNG of at most 2 MiB, a kit
    * version that is blank or over 20 characters, or a time that isn't an ISO 8601 datetime.

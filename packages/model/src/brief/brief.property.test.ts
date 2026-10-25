@@ -10,12 +10,13 @@ import {
   richJourneySnapshot,
   runIntents,
 } from '../testing/index.js';
-import type { Id, JourneySnapshot } from '../types.js';
+import type { Feeling, Id, JourneySnapshot, StepStatus } from '../types.js';
 import { journeyBrief, stageBrief } from './brief.js';
 
 // Property tests for the briefs (DEPTH-CONTRACT 2.1). Each run builds a snapshot by applying random
 // commands to the rich fixture journey, so it has stages, steps, agents, links, outcomes and hard
-// limits in every combination, some of them stale or with odd text, and sources on some steps. Every brief of it must keep
+// limits in every combination, some of them stale or with odd text, and sources, statuses, touchpoints
+// and feelings on some steps. Every brief of it must keep
 // its shape, show no id, say the same thing whatever order the records were built in, and mention
 // what the snapshot holds.
 
@@ -60,7 +61,34 @@ const STAGE_HEADINGS = [
   '## Hard limits',
   '## Hand-offs',
   '## Sources',
+  '## Status',
+  '## Touchpoints',
+  '## Feelings',
 ];
+
+// The words the three sections use, written out here rather than taken from the model.
+const STATUS_WORDS_BY_KEY: Record<StepStatus, string> = {
+  proposed: 'proposed',
+  planned: 'planned',
+  built: 'built',
+  live: 'live',
+  atRisk: 'at risk',
+  retired: 'retired',
+};
+const SCORES: Record<Feeling['score'], string> = {
+  '-2': '-2',
+  '-1': '-1',
+  0: '0',
+  1: '+1',
+  2: '+2',
+};
+const BASES: Record<Feeling['basis'], string> = {
+  assumption: 'assumed',
+  anecdote: 'anecdote',
+  qualitative: 'qualitative',
+  quantitative: 'quantitative',
+  tested: 'tested',
+};
 const JOURNEY_HEADINGS = ['## Purpose', '## Stages', '## Roles', '## Agents', '## Hard limits'];
 
 /** The text of a block, without its heading line. */
@@ -84,6 +112,16 @@ function pollute(snapshot: JourneySnapshot): JourneySnapshot {
     elements: mapRecord(snapshot.elements, (element) => ({
       ...element,
       title: add(element.title),
+      ...(element.plannedFor === undefined ? {} : { plannedFor: add(element.plannedFor) }),
+      ...(element.feeling === undefined
+        ? {}
+        : {
+            feeling: {
+              ...element.feeling,
+              word: add(element.feeling.word),
+              ...(element.feeling.quote === undefined ? {} : { quote: add(element.feeling.quote) }),
+            },
+          }),
       ...(element.ownerRole === undefined ? {} : { ownerRole: add(element.ownerRole) }),
       ...(element.agent === undefined
         ? {}
@@ -110,6 +148,14 @@ function pollute(snapshot: JourneySnapshot): JourneySnapshot {
       ...outcome,
       statement: add(outcome.statement),
     })),
+    ...(snapshot.touchpoints === undefined
+      ? {}
+      : {
+          touchpoints: mapRecord(snapshot.touchpoints, (touchpoint) => ({
+            ...touchpoint,
+            name: add(touchpoint.name),
+          })),
+        }),
     ...(snapshot.purpose === undefined
       ? {}
       : {
@@ -158,7 +204,7 @@ describe('the briefs, over random snapshots', () => {
             for (const now of [undefined, NOW]) {
               const brief = stageText(snapshot, stage.id, now);
               const blocks = blocksOf(brief);
-              expect(blocks).toHaveLength(10);
+              expect(blocks).toHaveLength(13);
               expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
                 STAGE_HEADINGS,
               );
@@ -232,7 +278,7 @@ describe('the briefs, over random snapshots', () => {
           const odd = pollute(snapshot);
           for (const stage of orderedStages(odd)) {
             const blocks = blocksOf(stageText(odd, stage.id, NOW));
-            expect(blocks).toHaveLength(10);
+            expect(blocks).toHaveLength(13);
             expect(blocks.slice(2).map((block) => block.split('\n')[0])).toStrictEqual(
               STAGE_HEADINGS,
             );
@@ -252,6 +298,8 @@ describe('the briefs, over random snapshots', () => {
   it(
     'mention every step, agent, outcome, hard limit and source of the stage, and only those',
     () => {
+      // How often the random snapshots reach each case, so the checks below can't pass on nothing.
+      const seen = { status: 0, planned: 0, touchpoints: 0, feelings: 0, quotes: 0 };
       fc.assert(
         fc.property(arbSnapshot, (snapshot) => {
           const elements = sortByPosition(snapshot, Object.values(snapshot.elements));
@@ -327,6 +375,62 @@ describe('the briefs, over random snapshots', () => {
             }
             expect(sourceLines.join('\n')).not.toContain(', not checked for ');
 
+            // Status: one line for each step that isn't live, in order, with the date after
+            // `planned` only; the sentence when every step is live.
+            const marked = mine.filter(
+              (element) => element.status !== undefined && element.status !== 'live',
+            );
+            const statusLines = section('## Status').split('\n');
+            seen.status += marked.length;
+            seen.planned += marked.filter(
+              (element) => element.status === 'planned' && (element.plannedFor ?? '').trim() !== '',
+            ).length;
+            if (marked.length === 0) {
+              expect(statusLines).toStrictEqual(['Every step is live.']);
+            } else {
+              expect(statusLines).toStrictEqual(
+                marked.map((element) => {
+                  const word =
+                    element.status === undefined ? '' : STATUS_WORDS_BY_KEY[element.status];
+                  const date =
+                    element.status === 'planned' ? (element.plannedFor ?? '').trim() : '';
+                  return `- "${element.title.trim()}": ${word}${date === '' ? '' : `, ${date}`}`;
+                }),
+              );
+            }
+
+            // Touchpoints: one line for each step that places a known touchpoint, the names in the
+            // step's order, joined with a semicolon; the sentence when none does.
+            const placing = mine.flatMap((element) => {
+              const names = (element.touchpointIds ?? []).flatMap((id) => {
+                const name = snapshot.touchpoints?.[id]?.name.trim();
+                return name === undefined || name === '' ? [] : [name];
+              });
+              return names.length === 0 ? [] : [`- "${element.title.trim()}": ${names.join('; ')}`];
+            });
+            seen.touchpoints += placing.length;
+            expect(section('## Touchpoints').split('\n')).toStrictEqual(
+              placing.length === 0 ? ['No touchpoints are recorded.'] : placing,
+            );
+
+            // Feelings: one line for each step with a feeling, in order, the quote last.
+            const feeling = mine.flatMap((element) => {
+              const felt = element.feeling;
+              if (felt === undefined) {
+                return [];
+              }
+              const quote = felt.quote?.trim() ?? '';
+              return [
+                `- "${element.title.trim()}": ${felt.word.trim()} (${SCORES[felt.score]}), ` +
+                  `${BASES[felt.basis]}${quote === '' ? '' : `; "${quote}"`}`,
+              ];
+            });
+            seen.feelings += feeling.length;
+            seen.quotes += feeling.filter((line) => line.endsWith('"')).length;
+            expect(section('## Feelings').split('\n')).toStrictEqual(
+              feeling.length === 0 ? ['No feelings are recorded.'] : feeling,
+            );
+
             // The hard limits are exactly those that reach the stage, in the purpose's order.
             const reach = new Set([stage.id, ...mine.map((element) => element.id)]);
             const expected = limits
@@ -340,6 +444,11 @@ describe('the briefs, over random snapshots', () => {
         }),
         RUNS,
       );
+      expect(seen.status).toBeGreaterThan(0);
+      expect(seen.planned).toBeGreaterThan(0);
+      expect(seen.touchpoints).toBeGreaterThan(0);
+      expect(seen.feelings).toBeGreaterThan(0);
+      expect(seen.quotes).toBeGreaterThan(0);
     },
     TIMEOUT_MS,
   );

@@ -14,6 +14,7 @@ export type HttpErrorCode =
   | 'METHOD_NOT_ALLOWED'
   | 'PAYLOAD_TOO_LARGE'
   | 'UNSUPPORTED_MEDIA_TYPE'
+  | 'UNKNOWN_IMAGE'
   | 'INTERNAL';
 
 export interface ErrorBody {

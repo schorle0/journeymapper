@@ -9,6 +9,7 @@ import {
   requireClientName,
   requireDecisionApp,
   requireKeys,
+  requireKnownImages,
   requireList,
   requireText,
   serverUrl,
@@ -300,6 +301,7 @@ const fileProposal: Handler = async (request) => {
     input = parseAppFile(body);
   }
   const { store, live, now } = request.context;
+  requireKnownImages(store, input.commands);
   const filed = unwrapFlow(store.fileProposal(input, actor, now(), newId));
   live.sync();
   const answer: FileProposalResponse = {

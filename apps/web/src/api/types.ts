@@ -16,8 +16,9 @@ import type {
 
 // What the local server's HTTP API sends and what the client makes of it (contract 3.4, 3.5
 // and 6.4, MCP contract 5 and 8.1, branches contract 4 and 6.1, decisions contract 3.2, 4 and 6.1,
-// depth contract 4.2, and packaging contract 3). The server's own copies of the response types live in apps/server; the
-// web app can't import them (they pull in Node), so the shapes are repeated here.
+// depth contract 4.2, packaging contract 3, and the visual contract 4.2 for stored pictures). The
+// server's own copies of the response types live in apps/server; the web app can't import them
+// (they pull in Node), so the shapes are repeated here.
 
 /**
  * `GET /api/state`: the whole workspace, versions included, and the last log seq (0 when the log
@@ -286,14 +287,24 @@ export interface ExportsResponse {
   files: ExportFile[];
 }
 
+/** The image types a picture can be (visual contract 4.2); anything else is `415`. */
+export type PictureMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+/** `POST /api/pictures`: the id of the image, the SHA-256 of its bytes in lower-case hex. */
+export interface UploadPictureResponse {
+  id: string;
+}
+
 /**
  * `GET /api/backup` (packaging contract 3.1 and 3.3): every row of every table, as the server
  * writes it. The app only saves it, under a name made from `exportedAt`, and never reads a row,
- * so `tables` is left as a table name for each list of rows.
+ * so `tables` is left as a table name for each list of rows. A version 2 backup (since M8) also
+ * has a `pictures` table, with each image's bytes in base64; a version 1 backup has none, and
+ * both are saved the same way.
  */
 export interface Backup {
   format: 'journeymapper-backup';
-  formatVersion: 1;
+  formatVersion: 1 | 2;
   /** The store's schema version when the backup was written. */
   schemaVersion: number;
   /** When the server made it, as an ISO date and time. */

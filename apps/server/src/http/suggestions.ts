@@ -25,6 +25,7 @@ import {
   readEmptyBody,
   requireApp,
   requireKeys,
+  requireKnownImages,
   writeResponseOf,
 } from './api.js';
 import type { ApiRequest, Handler, WriteResponse } from './api.js';
@@ -312,6 +313,7 @@ function problemsMessage(count: number): string {
 const fileSuggestion: Handler = async (request) => {
   const { client, target, commands, sourceText } = parseFileBody(await readJsonBody(request.req));
   const { store, live } = request.context;
+  requireKnownImages(store, commands);
   const state = store.state();
   const filing = filingBase(state, target);
 
@@ -397,7 +399,19 @@ const acceptSuggestion: Handler = async (request) => {
   requireSuggestionsApp(request);
   const lines = parseAcceptBody(await readJsonBody(request.req));
   const { store, live, now } = request.context;
-  const result = store.acceptSuggestion(param(request, 'id'), lines, LOCAL_USER, now());
+  const id = param(request, 'id');
+  // A suggestion that is missing or already decided is the store's to answer. Only the ticked
+  // lines are applied, so only they are checked, each at its own position.
+  const suggestion = store.getSuggestion(id);
+  if (suggestion?.status === 'pending') {
+    const ticked = new Set<unknown>(lines);
+    requireKnownImages(
+      store,
+      suggestion.commands.map((command, line) => (ticked.has(line) ? command : null)),
+      'line',
+    );
+  }
+  const result = store.acceptSuggestion(id, lines, LOCAL_USER, now());
   if (!result.ok) {
     throw rejection(result);
   }

@@ -1,9 +1,21 @@
-import type { AgentBinding, DetailPage, JourneySnapshot, Source } from '@journeymapper/model';
-import { fixedFreshness, fixtureId, fixtureSources } from '@journeymapper/model/testing';
+import type {
+  AgentBinding,
+  DetailPage,
+  Feeling,
+  JourneySnapshot,
+  Picture,
+  Source,
+} from '@journeymapper/model';
+import {
+  FIXTURE_IMAGE_ID,
+  fixedFreshness,
+  fixtureId,
+  fixtureSources,
+} from '@journeymapper/model/testing';
 import { describe, expect, it } from 'vitest';
 
 import { deliveryManual, manualRoles } from './manual.js';
-import { journeyOf, NO_RECORDS, stageId, stepId, versionOf } from './test-kit.js';
+import { journeyOf, NO_RECORDS, stageId, stepId, touchpointId, versionOf } from './test-kit.js';
 import type { JourneySpec, StepSpec } from './test-kit.js';
 
 // The delivery manual of a role (DEPTH-CONTRACT 3.2) and the roles that get one. The seed's own
@@ -89,6 +101,7 @@ describe('deliveryManual: the file', () => {
         '- Escalation: none recorded',
         '- Hard limits: none',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
       ].join('\n'),
     );
@@ -227,6 +240,7 @@ describe('deliveryManual: a whole manual', () => {
         '- Escalation: none recorded',
         '- Hard limits: Stage zero rule',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
         '### Admission check',
         'Action. You own this step. "Bring the medicines" hands over to you here. ' +
@@ -237,6 +251,7 @@ describe('deliveryManual: a whole manual', () => {
         '- Escalation: "Call the ward doctor"',
         '- Hard limits: Never leave anyone alone; Stage zero rule',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
         '#### How to check (Technical)',
         'Use the checklist.',
@@ -253,6 +268,7 @@ describe('deliveryManual: a whole manual', () => {
         '- Escalation: "Admission check"; ward nurse',
         '- Hard limits: Letters are signed; Stage zero rule',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
         '## Assess',
         'What good looks like: not recorded.',
@@ -263,6 +279,7 @@ describe('deliveryManual: a whole manual', () => {
         '- Escalation: none recorded',
         '- Hard limits: Every discharge needs a named carer',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
         '### Call the ward doctor',
         'Action.',
@@ -270,6 +287,7 @@ describe('deliveryManual: a whole manual', () => {
         '- Escalation: none recorded',
         '- Hard limits: Every discharge needs a named carer',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
       ].join('\n'),
     );
@@ -293,6 +311,7 @@ describe('deliveryManual: a whole manual', () => {
         '- Escalation: "Call the ward doctor"',
         '- Hard limits: Never leave anyone alone; Stage zero rule',
         '- Sources: none recorded',
+        '- Touchpoints: none',
         '',
         '#### How to check (Technical)',
         'Use the checklist.',
@@ -989,7 +1008,8 @@ describe('deliveryManual: the sources line', () => {
     );
     expect(manualOf(withLimit)).toContain(
       '### Step\nAction. You own this step. There is detail here for you.\n\n' +
-        '- Escalation: none recorded\n- Hard limits: Never alone\n- Sources: Policy (EPR)\n\n' +
+        '- Escalation: none recorded\n- Hard limits: Never alone\n- Sources: Policy (EPR)\n' +
+        '- Touchpoints: none\n\n' +
         '#### Page (Note)\nBody.\n',
     );
   });
@@ -1020,6 +1040,7 @@ describe('deliveryManual: the sources line', () => {
         '- Escalation: none recorded',
         '- Hard limits: none',
         '- Sources: Policy (SharePoint, https://example.org/p)',
+        '- Touchpoints: none',
         '',
       ].join('\n'),
     );
@@ -1143,6 +1164,352 @@ describe('deliveryManual: the sources line', () => {
     );
     expect(manual).not.toContain('not checked');
     expect(manual).not.toContain(fixtureSources.sharingAgreement.id);
+  });
+});
+
+// --- Status, touchpoints, picture and feeling (VISUAL-CONTRACT 2.5) ----------------------------
+
+describe('deliveryManual: the status, touchpoints, picture and feeling lines', () => {
+  /** The list lines under a step's heading: from `- Escalation:` to the line before the next blank. */
+  function listOf(text: string, title: string): string[] {
+    const lines = text.split('\n');
+    const at = lines.indexOf(`### ${title}`);
+    expect(at, `a step block for "${title}"`).toBeGreaterThanOrEqual(0);
+    const rest = lines.slice(lines.indexOf('', at) + 1);
+    const end = rest.indexOf('');
+    return rest.slice(0, end === -1 ? undefined : end);
+  }
+
+  /** The lines a step adds after `- Sources:`. */
+  const addedLines = (text: string, title: string): string[] => listOf(text, title).slice(3);
+
+  /** A registry whose ids sort the other way round from the order the tests place them in. */
+  const registry = [
+    { n: 1, name: 'Ward phone', kind: 'channel' },
+    { n: 2, name: 'Discharge letter', kind: 'document' },
+    { n: 3, name: 'Shared care record', kind: 'system' },
+    { n: 4, name: 'Phone, then letter', kind: 'channel' },
+  ] as const;
+
+  const one = (step: Partial<StepSpec>, rest: Partial<JourneySpec> = {}): JourneySnapshot =>
+    oneStage([{ n: 1, stage: 0, title: 'Check', owner: ROLE, ...step }], rest);
+
+  describe('with nothing recorded', () => {
+    it('writes the touchpoints line as “none” and no other line', () => {
+      const text = manualOf(one({}));
+      expect(listOf(text, 'Check')).toStrictEqual([
+        '- Escalation: none recorded',
+        '- Hard limits: none',
+        '- Sources: none recorded',
+        '- Touchpoints: none',
+      ]);
+    });
+  });
+
+  describe('the status line', () => {
+    it.each([
+      ['proposed', 'proposed'],
+      ['planned', 'planned'],
+      ['built', 'built'],
+      ['atRisk', 'at risk'],
+      ['retired', 'retired'],
+    ] as const)('writes %s as “%s”, between the sources and the touchpoints', (status, word) => {
+      expect(addedLines(manualOf(one({ status })), 'Check')).toStrictEqual([
+        `- Status: ${word}`,
+        '- Touchpoints: none',
+      ]);
+    });
+
+    it('writes no line for a live step, whether it has no status or a stored “live”', () => {
+      expect(addedLines(manualOf(one({})), 'Check')).toStrictEqual(['- Touchpoints: none']);
+      const stored: JourneySnapshot = (() => {
+        const snapshot = one({ status: 'built' });
+        const step = snapshot.elements[stepId(1)];
+        if (step === undefined) throw new Error('Expected the step.');
+        return { ...snapshot, elements: { [step.id]: { ...step, status: 'live' } } };
+      })();
+      expect(addedLines(manualOf(stored), 'Check')).toStrictEqual(['- Touchpoints: none']);
+    });
+
+    it('says “planned” and leaves out the date, which the stage brief has', () => {
+      const text = manualOf(one({ status: 'planned', plannedFor: 'Q1 2027' }));
+      expect(addedLines(text, 'Check')).toStrictEqual(['- Status: planned', '- Touchpoints: none']);
+      expect(text).not.toContain('Q1 2027');
+    });
+  });
+
+  describe('the touchpoints line', () => {
+    it('writes one name alone', () => {
+      const text = manualOf(one({ touchpoints: [1] }, { touchpoints: [...registry] }));
+      expect(addedLines(text, 'Check')).toStrictEqual(['- Touchpoints: Ward phone']);
+    });
+
+    it('joins several names with a semicolon, in the step’s own order', () => {
+      // Neither registry order (1, 2, 3) nor alphabetical order (Discharge, Shared, Ward).
+      const text = manualOf(one({ touchpoints: [3, 1, 2] }, { touchpoints: [...registry] }));
+      expect(addedLines(text, 'Check')).toStrictEqual([
+        '- Touchpoints: Shared care record; Ward phone; Discharge letter',
+      ]);
+    });
+
+    it('keeps a comma inside a name', () => {
+      const text = manualOf(one({ touchpoints: [4, 2] }, { touchpoints: [...registry] }));
+      expect(addedLines(text, 'Check')).toStrictEqual([
+        '- Touchpoints: Phone, then letter; Discharge letter',
+      ]);
+    });
+
+    it('lists only the touchpoints the step places, not the registry', () => {
+      const text = manualOf(one({ touchpoints: [2] }, { touchpoints: [...registry] }));
+      expect(text).not.toContain('Ward phone');
+      expect(text).not.toContain('Shared care record');
+    });
+
+    it('skips an id the registry does not hold, and says “none” when none is left', () => {
+      const snapshot = one({ touchpoints: [3, 1] }, { touchpoints: [...registry] });
+      const step = snapshot.elements[stepId(1)];
+      if (step === undefined) throw new Error('Expected the step.');
+      const stale = (ids: string[]): JourneySnapshot => ({
+        ...snapshot,
+        elements: { [step.id]: { ...step, touchpointIds: ids } },
+      });
+      const [shared, phone] = step.touchpointIds ?? [];
+      expect(
+        addedLines(manualOf(stale([shared ?? '', fixtureId(999), phone ?? ''])), 'Check'),
+      ).toStrictEqual(['- Touchpoints: Shared care record; Ward phone']);
+      expect(addedLines(manualOf(stale([fixtureId(999)])), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+      ]);
+      expect(addedLines(manualOf(stale([])), 'Check')).toStrictEqual(['- Touchpoints: none']);
+      expect(addedLines(manualOf(stale(['constructor', 'toString'])), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+      ]);
+    });
+
+    it('says “none” for a step whose snapshot has no registry at all', () => {
+      const snapshot = one({ touchpoints: [1] }, { touchpoints: [...registry] });
+      const { touchpoints: registered, ...bare } = snapshot;
+      expect(registered).toBeDefined();
+      expect(addedLines(manualOf(bare), 'Check')).toStrictEqual(['- Touchpoints: none']);
+    });
+
+    it('puts a name on one line and leaves out a blank one', () => {
+      const snapshot = one({ touchpoints: [1, 2, 3] }, { touchpoints: [...registry] });
+      const odd: JourneySnapshot = {
+        ...snapshot,
+        touchpoints: {
+          ...snapshot.touchpoints,
+          [touchpointId(1)]: { id: touchpointId(1), name: 'Ward\n## phone', kind: 'channel' },
+          [touchpointId(2)]: { id: touchpointId(2), name: '  \n ', kind: 'document' },
+        },
+      };
+      expect(addedLines(manualOf(odd), 'Check')).toStrictEqual([
+        '- Touchpoints: Ward ## phone; Shared care record',
+      ]);
+    });
+  });
+
+  describe('the picture line', () => {
+    const scene: Picture = {
+      kind: 'scene',
+      recipe: { v: 1, setting: { kind: 'ward' }, people: [], props: [] },
+      description: 'An empty ward bay in the morning light.',
+    };
+    const image: Picture = {
+      kind: 'image',
+      imageId: FIXTURE_IMAGE_ID,
+      description: 'A car waits outside the ward entrance.',
+    };
+
+    it('writes the description of a scene and of an image, after the touchpoints', () => {
+      expect(addedLines(manualOf(one({ picture: scene })), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+        '- Picture: An empty ward bay in the morning light.',
+      ]);
+      expect(addedLines(manualOf(one({ picture: image })), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+        '- Picture: A car waits outside the ward entrance.',
+      ]);
+    });
+
+    it('writes nothing about a picture’s kind, its recipe or its image', () => {
+      const text = manualOf(one({ picture: scene }));
+      expect(text).not.toContain('ward"');
+      expect(manualOf(one({ picture: image }))).not.toContain(FIXTURE_IMAGE_ID);
+    });
+
+    it('puts the description on one line', () => {
+      const snapshot = one({ picture: scene });
+      const step = snapshot.elements[stepId(1)];
+      if (step === undefined) throw new Error('Expected the step.');
+      const wrapped: JourneySnapshot = {
+        ...snapshot,
+        elements: {
+          [step.id]: { ...step, picture: { ...scene, description: 'A bay.\n## Fake\n- item' } },
+        },
+      };
+      expect(addedLines(manualOf(wrapped), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+        '- Picture: A bay. ## Fake - item',
+      ]);
+    });
+  });
+
+  describe('the line about how the person feels', () => {
+    const feeling = (partial: Partial<Feeling> = {}): Feeling => ({
+      score: 1,
+      word: 'Welcomed',
+      basis: 'qualitative',
+      ...partial,
+    });
+
+    it.each([
+      [-2, '-2'],
+      [-1, '-1'],
+      [0, '0'],
+      [1, '+1'],
+      [2, '+2'],
+    ] as const)('writes a score of %i as %s', (score, text) => {
+      expect(addedLines(manualOf(one({ feeling: feeling({ score }) })), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+        `- How the person feels: Welcomed (${text}), qualitative`,
+      ]);
+    });
+
+    it.each([
+      ['assumption', 'assumed'],
+      ['anecdote', 'anecdote'],
+      ['qualitative', 'qualitative'],
+      ['quantitative', 'quantitative'],
+      ['tested', 'tested'],
+    ] as const)('writes a basis of %s as “%s”', (basis, word) => {
+      expect(addedLines(manualOf(one({ feeling: feeling({ basis }) })), 'Check')).toStrictEqual([
+        '- Touchpoints: none',
+        `- How the person feels: Welcomed (+1), ${word}`,
+      ]);
+    });
+
+    it('leaves the person’s own words out, which the stage brief has', () => {
+      const text = manualOf(one({ feeling: feeling({ quote: 'They knew my name.' }) }));
+      expect(text).not.toContain('They knew my name.');
+      expect(addedLines(text, 'Check').at(-1)).toBe(
+        '- How the person feels: Welcomed (+1), qualitative',
+      );
+    });
+
+    it('writes it for a feeling on any step, whatever its lane', () => {
+      // B95: the model accepts a feeling on a staff or agent step.
+      const text = manualOf(
+        oneStage([
+          { n: 1, stage: 0, lane: 1, title: 'Staff step', owner: ROLE, feeling: feeling() },
+          { n: 2, stage: 0, lane: 2, title: 'Agent step', owner: ROLE, feeling: feeling() },
+        ]),
+      );
+      for (const title of ['Staff step', 'Agent step']) {
+        expect(addedLines(text, title).at(-1)).toBe(
+          '- How the person feels: Welcomed (+1), qualitative',
+        );
+      }
+    });
+
+    it('writes no line for a step without a feeling', () => {
+      expect(manualOf(one({}))).not.toContain('How the person feels');
+    });
+
+    it('puts the word on one line', () => {
+      const snapshot = one({ feeling: feeling() });
+      const step = snapshot.elements[stepId(1)];
+      if (step === undefined) throw new Error('Expected the step.');
+      const wrapped: JourneySnapshot = {
+        ...snapshot,
+        elements: { [step.id]: { ...step, feeling: feeling({ word: 'Very\n## calm' }) } },
+      };
+      expect(addedLines(manualOf(wrapped), 'Check').at(-1)).toBe(
+        '- How the person feels: Very ## calm (+1), qualitative',
+      );
+    });
+  });
+
+  describe('all together', () => {
+    const everything = oneStage(
+      [
+        {
+          n: 1,
+          stage: 0,
+          lane: 0,
+          title: 'Leave the ward',
+          owner: ROLE,
+          sources: [sourceOf(1, 'Agreement', { system: 'EPR' })],
+          status: 'planned',
+          plannedFor: 'Q1 2027',
+          touchpoints: [2, 1],
+          picture: {
+            kind: 'image',
+            imageId: FIXTURE_IMAGE_ID,
+            description: 'A car waits outside.',
+          },
+          feeling: { score: -2, word: 'Anxious', quote: 'I want my own bed.', basis: 'assumption' },
+        },
+        { n: 2, stage: 0, lane: 1, title: 'Plan the transport', owner: 'Coordinator' },
+      ],
+      {
+        touchpoints: [...registry],
+        links: [['handoff', 2, 1]],
+        limits: [{ text: 'Never alone', appliesTo: [stepId(1)] }],
+        pages: [{ n: 1, step: 1, title: 'Page', body: 'Body.', audience: [ROLE] }],
+      },
+    );
+
+    it('writes the lines in order after the sources, and the page after them', () => {
+      expect(manualOf(everything)).toBe(
+        [
+          '# Delivery manual: Ward nurse',
+          '',
+          'Hospital discharge, version 2, released 21 Oct 2026. ' +
+            'Every step this role owns or touches, stage by stage.',
+          '',
+          '## Only stage',
+          'What good looks like: Done.',
+          '',
+          '### Leave the ward',
+          'Action. You own this step. "Plan the transport" hands over to you here. ' +
+            'There is detail here for you.',
+          '',
+          '- Escalation: none recorded',
+          '- Hard limits: Never alone',
+          '- Sources: Agreement (EPR)',
+          '- Status: planned',
+          '- Touchpoints: Discharge letter; Ward phone',
+          '- Picture: A car waits outside.',
+          '- How the person feels: Anxious (-2), assumed',
+          '',
+          '#### Page (Note)',
+          'Body.',
+          '',
+          // The step that hands over to it is touched, so it has a block too: nothing but the
+          // touchpoints line, since it is live, places nothing, and has no picture or feeling.
+          '### Plan the transport',
+          'Action.',
+          '',
+          '- Escalation: none recorded',
+          '- Hard limits: none',
+          '- Sources: none recorded',
+          '- Touchpoints: none',
+          '',
+        ].join('\n'),
+      );
+    });
+
+    it('writes the same lines for a role that only touches the step', () => {
+      const text = manualOf(everything, 'Coordinator');
+      expect(text).toContain('### Leave the ward\n');
+      expect(addedLines(text, 'Leave the ward')).toStrictEqual([
+        '- Status: planned',
+        '- Touchpoints: Discharge letter; Ward phone',
+        '- Picture: A car waits outside.',
+        '- How the person feels: Anxious (-2), assumed',
+      ]);
+    });
   });
 });
 
@@ -1308,7 +1675,8 @@ describe('deliveryManual: the detail pages', () => {
     );
     expect(manualOf(snapshot)).toContain(
       '### First\nAction. You own this step. There is detail here for you.\n\n' +
-        '- Escalation: none recorded\n- Hard limits: none\n- Sources: none recorded\n\n' +
+        '- Escalation: none recorded\n- Hard limits: none\n- Sources: none recorded\n' +
+        '- Touchpoints: none\n\n' +
         '#### Page (Note)\nBody.\n\n### Second\n',
     );
   });

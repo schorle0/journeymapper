@@ -500,6 +500,79 @@ describe('BlueprintStore: putPicture and getPicture', () => {
   });
 });
 
+describe('BlueprintStore: hasPicture', () => {
+  it('is false for an id nothing was stored under, and true for one that was', () => {
+    const store = BlueprintStore.open(path);
+    try {
+      const bytes = pngBytes(500);
+      expect(store.hasPicture(sha256(bytes))).toBe(false);
+      const id = store.putPicture('image/png', bytes, NOW);
+      expect(store.hasPicture(id)).toBe(true);
+      expect(store.hasPicture(sha256(pngBytes(500, 1)))).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('answers for each type of image, and the same for bytes added twice', () => {
+    const store = BlueprintStore.open(path);
+    try {
+      const ids = [
+        store.putPicture('image/png', pngBytes(300), NOW),
+        store.putPicture('image/jpeg', jpegBytes(300), NOW),
+        store.putPicture('image/webp', webpBytes(300), NOW),
+        store.putPicture('image/png', pngBytes(300), LATER),
+      ];
+      for (const id of ids) {
+        expect(store.hasPicture(id)).toBe(true);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('is false for text that is not an id, and for the key of a drawing', () => {
+    const store = BlueprintStore.open(path);
+    try {
+      store.putPicture('image/png', pngBytes(), NOW);
+      store.putRender(KEY, pngBytes(), '1', NOW);
+      for (const value of ['', 'not-a-hash', KEY, sha256(pngBytes()).toUpperCase()]) {
+        expect(store.hasPicture(value), value).toBe(false);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('reads the table on every call, so an image another connection stored is found', () => {
+    const store = BlueprintStore.open(path);
+    const other = BlueprintStore.open(path);
+    try {
+      const bytes = pngBytes(700);
+      expect(store.hasPicture(sha256(bytes))).toBe(false);
+      other.putPicture('image/png', bytes, NOW);
+      expect(store.hasPicture(sha256(bytes))).toBe(true);
+    } finally {
+      other.close();
+      store.close();
+    }
+  });
+
+  it('reads no bytes and changes nothing', () => {
+    const store = BlueprintStore.open(path);
+    try {
+      const id = store.putPicture('image/png', pngBytes(900), NOW);
+      const rows = rowsOf('pictures');
+      store.hasPicture(id);
+      store.hasPicture(sha256(pngBytes(901)));
+      expect(rowsOf('pictures')).toStrictEqual(rows);
+      expect(rowsOf('renders')).toStrictEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+});
+
 describe('BlueprintStore: checkPictures', () => {
   it('passes for the images the store wrote, and for none', () => {
     const store = BlueprintStore.open(path);
