@@ -127,8 +127,13 @@ A new lint rule `step-at-risk` warns on every step whose status is `atRisk` (tar
 ### 2.5 For Claude, in the brief and in the manual
 
 - **`get_blueprint_context`:** from depth 2, each element gains `picture?: { kind, description }`, `feeling?: Feeling`, `status` (always, `live` when absent), `plannedFor?` and `touchpoints: string[]` (names). The journey gains `touchpoints: Touchpoint[]` and `cast: { id, name, role }[]` from depth 1.
-- **Stage brief:** each step line gains ` (status: <status>[, <plannedFor>])` when not live and ` via <touchpoint>, <touchpoint>` when it has touchpoints. A ninth section, `## Feelings`, after `## Sources`: one line per step with a feeling, in the brief's step order, `- "<step>": <word> (<score>), <basis>; "<quote>"` (no quote part when there's none). Empty: `No feelings are recorded.` `SKILL.md` follows; the MCP guide's section list and its drift test follow.
-- **Delivery manual:** each step block gains `- Status: <status>` (only when not live), `- Touchpoints: <names>` or `- Touchpoints: none`, `- Picture: <description>` when it has one, and, for steps with a feeling, `- How the person feels: <word> (<score>), <basis>`.
+- **Stage brief:** three new sections after `## Sources`, each one line per step in the brief's step order, so no existing line changes (B100):
+  - `## Status`: `- "<step>": <status>` for every step that isn't live, with `, <plannedFor>` after `planned`; empty: `Every step is live.`
+  - `## Touchpoints`: `- "<step>": <name>; <name>` in the step's own order (unknown ids skipped); empty: `No touchpoints are recorded.`
+  - `## Feelings`: `- "<step>": <word> (<score>), <basis>; "<quote>"` (no quote part when there's none); empty: `No feelings are recorded.`
+  - Status words: proposed, planned, built, at risk, retired. Scores `-2`, `-1`, `0`, `+1`, `+2`. Basis words: `assumed` for `assumption`, the others as stored. Stored text goes through `oneLine`.
+  - `SKILL.md` follows; the MCP guide's section list and its drift test follow.
+- **Delivery manual:** each step block gains `- Status: <status>` (only when not live), `- Touchpoints: <names>` (joined with `; `) or `- Touchpoints: none`, `- Picture: <description>` when it has one, and, for steps with a feeling, `- How the person feels: <word> (<score>), <basis>`.
 
 ## 3. The picture kit: `packages/scenes` (D40)
 

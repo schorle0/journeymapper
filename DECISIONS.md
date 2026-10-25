@@ -448,3 +448,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B99. Most of M8's fields suggest a single loop
 
 25 Oct 2026. As with sources (B86), a change that only touches a step's picture, feeling, planned date or touchpoints, or the touchpoint registry or the cast, documents the service rather than changing how it works, so the decision flow suggests a single loop. A change to a step's status changes what is in use and suggests a double loop. Mixed with other changes, the existing rules decide.
+
+### B100. Status and touchpoints get their own sections in the brief
+
+25 Oct 2026. VISUAL-CONTRACT 2.5 first put a step's status and touchpoints as suffixes on its line, but the stage brief has no line per step: `## Who does what` joins a role's steps with commas, so a touchpoint list and a step list would run together. Raised by the builder of M8-24. Instead the brief gains three sections after `## Sources`, each one line per step: `## Status`, `## Touchpoints` (names joined with `; `, since a name may hold a comma) and `## Feelings`. No existing line changes, and an agent finds each kind of fact under its own heading.
