@@ -323,9 +323,21 @@ describe('valid workflow types', () => {
   });
 
   it('lists every error code, lint rule and entity kind of the contract', () => {
-    expect(ErrorCodeSchema.options).toHaveLength(27);
-    expect(LintRuleSchema.options).toHaveLength(9);
-    expect(EntityKindSchema.options).toHaveLength(13);
+    expect(ErrorCodeSchema.options).toHaveLength(30);
+    expect(LintRuleSchema.options).toHaveLength(10);
+    expect(EntityKindSchema.options).toHaveLength(15);
+  });
+
+  it('knows the M8 error codes, lint rule and entity kinds (VISUAL-CONTRACT 2.2 to 2.4)', () => {
+    for (const code of ['INVALID_VALUE', 'DUPLICATE_NAME', 'IN_USE']) {
+      expect(ErrorCodeSchema.safeParse(code).success).toBe(true);
+    }
+    expect(LintRuleSchema.options.at(-1)).toBe('step-at-risk');
+    for (const entity of ['touchpoint', 'castMember'] as const) {
+      expect(DomainEventSchema.safeParse({ type: 'changed', entity, id: id(130) }).success).toBe(
+        true,
+      );
+    }
   });
 
   it('knows the M3 error codes and the version entity', () => {

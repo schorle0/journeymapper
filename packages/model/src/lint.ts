@@ -1,6 +1,6 @@
 // Lint: the seven warnings of docs/MODEL-CONTRACT.md section 6, plus the readings in DECISIONS.md
-// B10 and B11, and the two that D38 adds (docs/CONTEXT-CONTRACT.md section 3.1). Warnings only,
-// never blocking.
+// B10 and B11, the two that D38 adds (docs/CONTEXT-CONTRACT.md section 3.1), and M8's
+// `step-at-risk` (docs/VISUAL-CONTRACT.md section 2.4). Warnings only, never blocking.
 //
 // `lint` is pure. It reads no clock (the caller passes `now`), does no I/O and never changes its
 // inputs. The same input always gives the same array: rules in the order of `LINT_RULES`, and
@@ -32,6 +32,7 @@ export const LINT_RULES: readonly LintRule[] = Object.freeze([
   'hard-limit-unattached',
   'source-stale',
   'agent-free-under-hard-limit',
+  'step-at-risk',
 ] satisfies LintRule[]);
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -234,6 +235,14 @@ const CHECKS: Record<LintRule, (input: LintInput) => LintIssue[]> = {
       ];
     });
   },
+
+  // M8: one warning per step whose status is at risk, in position order.
+  'step-at-risk': ({ elements }) =>
+    elements
+      .filter((element) => element.status === 'atRisk')
+      .map((element) =>
+        warning('step-at-risk', 'element', element.id, `${quoted(element.title)} is at risk.`),
+      ),
 };
 
 // --- Helpers -----------------------------------------------------------------------------------

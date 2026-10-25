@@ -31,6 +31,8 @@ export const EntityKindSchema = z.enum([
   'service',
   'journey',
   'version',
+  'touchpoint', // M8
+  'castMember',
 ]);
 
 export const DomainEventSchema = z.strictObject({
@@ -67,6 +69,9 @@ export const ErrorCodeSchema = z.enum([
   'NOT_OPEN',
   'CONFLICTS',
   'NOTHING_TO_RELEASE',
+  'INVALID_VALUE', // M8
+  'DUPLICATE_NAME',
+  'IN_USE',
 ]);
 
 export const CommandErrorSchema = z.strictObject({
@@ -84,6 +89,7 @@ export const LintRuleSchema = z.enum([
   'hard-limit-unattached',
   'source-stale',
   'agent-free-under-hard-limit',
+  'step-at-risk', // M8
 ]);
 
 export const LintIssueSchema = z.strictObject({

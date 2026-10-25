@@ -19,8 +19,20 @@ export * from './freshness.js';
 export * from './health.js';
 export * from './ids.js';
 export { derivedId } from './ids-derived.js';
-export { computeImpact, sourceChanges } from './impact.js';
-export type { ImpactInput, ImpactResult, SourceChanges } from './impact.js';
+export {
+  castChanges,
+  computeImpact,
+  feelingChanges,
+  sourceChanges,
+  touchpointChanges,
+} from './impact.js';
+export type {
+  FeelingChange,
+  ImpactInput,
+  ImpactResult,
+  RegistryChanges,
+  SourceChanges,
+} from './impact.js';
 export { checkInvariants, INVARIANT_CODES } from './invariants.js';
 export type { InvariantCode } from './invariants.js';
 export * from './layout/index.js';

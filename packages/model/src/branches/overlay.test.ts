@@ -17,6 +17,10 @@ import {
   mustApplyAll,
   richJourneySnapshot,
   smallJourneySnapshot,
+  fixtureCast,
+  fixtureTouchpoints,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Command, Element, Id, JourneySnapshot } from '../types.js';
 import { branchOverlay } from './overlay.js';
@@ -611,6 +615,50 @@ describe('a removed link', () => {
 });
 
 // --- Changed -----------------------------------------------------------------------------------
+
+describe('touchpoints and the cast (M8)', () => {
+  const V = visualJourneySnapshot;
+  const T = VISUAL_IDS.touchpoints;
+
+  it('brings back a removed touchpoint and cast member with the removed step that names them', () => {
+    // The branch removes "Arrive on the ward", then the ward phone off "Leave the ward" and the
+    // registry, and Grace, whom only that step's picture showed.
+    const { overlay, after } = branch(V, [
+      { type: 'removeElement', elementId: E.arriveOnWard },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: [T.letter] } },
+      { type: 'removeTouchpoint', touchpointId: T.wardPhone },
+      { type: 'removeCastMember', memberId: VISUAL_IDS.cast.grace },
+    ]);
+    expect(overlay.display.touchpoints).toStrictEqual({
+      ...after.touchpoints,
+      [T.wardPhone]: fixtureTouchpoints.wardPhone,
+    });
+    expect(overlay.display.cast).toStrictEqual({
+      ...after.cast,
+      [VISUAL_IDS.cast.grace]: fixtureCast.grace,
+    });
+    expect(overlay.marks.removed).toStrictEqual(
+      new Set([E.arriveOnWard, T.wardPhone, VISUAL_IDS.cast.grace]),
+    );
+  });
+
+  it('leaves out what the branch removed when no removed step needs it', () => {
+    const { overlay, after } = branch(V, [
+      { type: 'removeTouchpoint', touchpointId: T.home },
+      { type: 'removeCastMember', memberId: VISUAL_IDS.cast.amara },
+    ]);
+    expect(overlay.display.touchpoints).toStrictEqual(after.touchpoints);
+    expect(overlay.display.cast).toStrictEqual(after.cast);
+    expect(overlay.marks.removed).toStrictEqual(new Set());
+  });
+
+  it('marks a step whose touchpoints or picture changed as changed', () => {
+    const { overlay } = branch(V, [
+      { type: 'updateElement', elementId: E.admissionCheck, patch: { touchpointIds: [T.home] } },
+    ]);
+    expect(overlay.marks.changed.has(E.admissionCheck)).toBe(true);
+  });
+});
 
 describe('changed', () => {
   it('holds stages, lanes, elements and links with field changes, and the journey', () => {

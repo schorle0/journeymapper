@@ -1,13 +1,21 @@
 import { capitalize, describeEntity } from './errors.js';
 import { isId } from './ids.js';
 import { JourneySnapshotSchema } from './schemas/entities.js';
-import { snapshotIds } from './snapshot.js';
+import {
+  findCastMember,
+  findTouchpoint,
+  foldName,
+  orderedTouchpoints,
+  pictureCastIds,
+  snapshotIds,
+} from './snapshot.js';
 import type { Element, Id, InvariantViolation, JourneySnapshot } from './types.js';
 
-// The snapshot invariants of contract section 4, rules 1 to 11, and the two that sources add
-// (D38, CONTEXT-CONTRACT 2.1). `apply` runs `checkInvariants` after every command as a safety
-// net; the property tests prove it never fires. Each rule has its own stable codes, listed in
-// INVARIANT_CODES.
+// The snapshot invariants of contract section 4, rules 1 to 11, the two that sources add (D38,
+// CONTEXT-CONTRACT 2.1), and those of M8's touchpoints, cast, pictures and status
+// (VISUAL-CONTRACT 2.1). `apply` runs `checkInvariants` after every command as a safety net; the
+// property tests prove it never fires. Each rule has its own stable codes, listed in
+// INVARIANT_CODES, mapped to the contract rule they belong to or extend.
 
 /** Every code `checkInvariants` can report, mapped to the contract rule it belongs to. */
 export const INVARIANT_CODES = {
@@ -30,6 +38,14 @@ export const INVARIANT_CODES = {
   CHILD_JOURNEY_SELF: 10, // an element's child journey is this journey
   DUPLICATE_SOURCE_ID: 2, // D38: two sources share an id, on one element or on two
   SOURCES_EMPTY: 11, // D38: an element's sources is an empty list instead of being left out
+  TOUCHPOINT_MISSING: 4, // M8: a step places a touchpoint that isn't in the registry
+  RECIPE_CAST_MISSING: 4, // M8: a step's picture names someone who isn't in the cast
+  DUPLICATE_TOUCHPOINT_NAME: 2, // M8: two touchpoints share a name, ignoring case
+  TOUCHPOINT_REPEATED: 11, // M8: a step places the same touchpoint twice (id lists act as sets)
+  TOUCHPOINT_IDS_EMPTY: 11, // M8: a step's touchpointIds is an empty list instead of being left out
+  REGISTRY_EMPTY: 11, // M8: touchpoints or cast is an empty record instead of being left out
+  PLANNED_FOR_WITHOUT_PLANNED: 11, // M8: a step has plannedFor but its status isn't 'planned'
+  STATUS_LIVE_STORED: 11, // M8: a step stores status 'live' instead of leaving it out
   SCHEMA: 11, // the snapshot fails JourneySnapshotSchema
   UNDEFINED_VALUE: 11, // an own property holds `undefined` instead of being left out
 } as const;
@@ -58,6 +74,9 @@ export function checkInvariants(snapshot: JourneySnapshot): InvariantViolation[]
     checkDetailPages,
     checkChildJourneys,
     checkSources,
+    checkRegistries,
+    checkPlacements,
+    checkStatus,
   ];
   try {
     for (const rule of rules) {
@@ -74,11 +93,20 @@ export function checkInvariants(snapshot: JourneySnapshot): InvariantViolation[]
 
 // --- Rule 1: record keys -----------------------------------------------------------------------
 
-const RECORDS = ['stages', 'lanes', 'elements', 'links', 'outcomes', 'detailPages'] as const;
+const RECORDS = [
+  'stages',
+  'lanes',
+  'elements',
+  'links',
+  'outcomes',
+  'detailPages',
+  'touchpoints', // M8
+  'cast',
+] as const;
 
 function checkRecordKeys(snapshot: JourneySnapshot, report: Report): void {
   for (const name of RECORDS) {
-    for (const [key, entity] of Object.entries<{ id: Id }>(snapshot[name])) {
+    for (const [key, entity] of Object.entries<{ id: Id }>(snapshot[name] ?? {})) {
       if (entity.id !== key) {
         report(
           'RECORD_KEY_MISMATCH',
@@ -369,6 +397,97 @@ function checkSources(snapshot: JourneySnapshot, report: Report): void {
         'DUPLICATE_SOURCE_ID',
         `The source id ${id} is used ${elementIds.length} times. Source ids must be unique across the whole journey.`,
         [id, ...new Set(elementIds)],
+      );
+    }
+  }
+}
+
+// --- M8: touchpoints, the cast, pictures and status --------------------------------------------
+
+/**
+ * The registry and the cast are absent when empty (rule 11's canonical form), and no two
+ * touchpoints share a name, ignoring case (VISUAL-CONTRACT 2.1).
+ */
+function checkRegistries(snapshot: JourneySnapshot, report: Report): void {
+  for (const name of ['touchpoints', 'cast'] as const) {
+    const record = snapshot[name];
+    if (record !== undefined && Object.keys(record).length === 0) {
+      report('REGISTRY_EMPTY', `${name} is an empty record; leave it out when there are none.`, []);
+    }
+  }
+  const byName = new Map<string, Id[]>();
+  for (const touchpoint of orderedTouchpoints(snapshot)) {
+    const key = foldName(touchpoint.name);
+    byName.set(key, [...(byName.get(key) ?? []), touchpoint.id]);
+  }
+  for (const ids of byName.values()) {
+    if (ids.length > 1) {
+      const names = ids.map((id) => `"${findTouchpoint(snapshot, id)?.name ?? id}"`).join(', ');
+      report(
+        'DUPLICATE_TOUCHPOINT_NAME',
+        `The touchpoints ${names} share a name, ignoring case. Touchpoint names must be unique in the journey.`,
+        ids,
+      );
+    }
+  }
+}
+
+/**
+ * Every touchpoint a step places exists and is placed once, and its list is absent when empty;
+ * everyone a step's picture names is in the cast.
+ */
+function checkPlacements(snapshot: JourneySnapshot, report: Report): void {
+  for (const element of Object.values(snapshot.elements)) {
+    const placed = element.touchpointIds;
+    if (placed !== undefined && placed.length === 0) {
+      report(
+        'TOUCHPOINT_IDS_EMPTY',
+        `${elementName(element)} has an empty touchpointIds; leave it out when it places none.`,
+        [element.id],
+      );
+    }
+    for (const [index, id] of (placed ?? []).entries()) {
+      if (placed?.indexOf(id) !== index) {
+        report(
+          'TOUCHPOINT_REPEATED',
+          `${elementName(element)} places the touchpoint ${id} twice.`,
+          [element.id, id],
+        );
+      } else if (findTouchpoint(snapshot, id) === undefined) {
+        report(
+          'TOUCHPOINT_MISSING',
+          `${elementName(element)} places the touchpoint ${id}, which isn't in the journey's registry.`,
+          [element.id, id],
+        );
+      }
+    }
+    for (const id of new Set(pictureCastIds(element.picture))) {
+      if (findCastMember(snapshot, id) === undefined) {
+        report(
+          'RECIPE_CAST_MISSING',
+          `The picture for ${describeEntity('element', element.id, element.title)} names ${id}, who isn't in the cast.`,
+          [element.id, id],
+        );
+      }
+    }
+  }
+}
+
+/** Only a planned step has `plannedFor`, and a live step leaves its status out. */
+function checkStatus(snapshot: JourneySnapshot, report: Report): void {
+  for (const element of Object.values(snapshot.elements)) {
+    if (element.plannedFor !== undefined && element.status !== 'planned') {
+      report(
+        'PLANNED_FOR_WITHOUT_PLANNED',
+        `${elementName(element)} is planned for "${element.plannedFor}" but its status is ${element.status ?? 'live'}.`,
+        [element.id],
+      );
+    }
+    if (element.status === 'live') {
+      report(
+        'STATUS_LIVE_STORED',
+        `${elementName(element)} stores the status live; leave it out, since a step without one is live.`,
+        [element.id],
       );
     }
   }

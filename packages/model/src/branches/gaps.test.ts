@@ -11,6 +11,10 @@ import {
   IDS,
   mustApplyAll,
   smallJourneySnapshot,
+  fixtureFeelings,
+  fixturePictures,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type {
   Branch,
@@ -378,6 +382,13 @@ describe('computeGaps', () => {
         E.admissionCheck,
         S.arrive,
       ],
+      // B98: a step retired in practice differs from the design.
+      [
+        'status',
+        { type: 'updateElement', elementId: E.admissionCheck, patch: { status: 'retired' } },
+        E.admissionCheck,
+        S.arrive,
+      ],
     ];
 
     it.each(differing)(
@@ -397,6 +408,42 @@ describe('computeGaps', () => {
         ]);
       },
     );
+
+    it('placing a step on another touchpoint makes a differs gap (B98)', () => {
+      // A step run through another channel: the touchpoint is new, and the step places it.
+      const touchpoint = { id: fixtureId(953), name: 'GP phone line', kind: 'channel' } as const;
+      const gaps = computeGaps(OFFICIAL, [
+        input(1, [
+          { type: 'addTouchpoint', touchpoint },
+          {
+            type: 'updateElement',
+            elementId: E.admissionCheck,
+            patch: { touchpointIds: [touchpoint.id] },
+          },
+        ]),
+      ]);
+      expect(gaps).toStrictEqual([
+        {
+          id: gapId(`differs:${E.admissionCheck}`),
+          journeyId: IDS.journey,
+          stageId: S.arrive,
+          elementId: E.admissionCheck,
+          kind: 'differs',
+          branchIds: [branchId(1)],
+        },
+      ]);
+      // Taking a step off its touchpoints differs too.
+      const visual = versionOf(visualJourneySnapshot, 1);
+      expect(
+        labels(
+          computeGaps(visual, [
+            inputFor(visual, 1, [
+              { type: 'updateElement', elementId: E.bookTransport, patch: { touchpointIds: null } },
+            ]),
+          ]),
+        ),
+      ).toStrictEqual(['differs:bookTransport:1']);
+    });
 
     it('adding an element makes an extra gap with no element, on its stage in the branch', () => {
       const gaps = computeGaps(OFFICIAL, [input(1, [add(1, 0, 'Phone the family')])]);
@@ -451,6 +498,56 @@ describe('computeGaps', () => {
         ['detailIds'],
       ]);
       expect(computeGaps(OFFICIAL, [branch])).toStrictEqual([]);
+    });
+
+    describe('M8 changes that only describe the service (B98)', () => {
+      const visual = versionOf(visualJourneySnapshot, 1);
+      const T = VISUAL_IDS.touchpoints;
+
+      it.each<[string, Command[]]>([
+        [
+          'a picture',
+          [
+            {
+              type: 'updateElement',
+              elementId: E.bookTransport,
+              patch: { picture: fixturePictures.leaving },
+            },
+            { type: 'updateElement', elementId: E.arriveOnWard, patch: { picture: null } },
+          ],
+        ],
+        [
+          'a feeling',
+          [
+            {
+              type: 'updateElement',
+              elementId: E.leaveWard,
+              patch: { feeling: fixtureFeelings.welcomed },
+            },
+            { type: 'updateElement', elementId: E.admissionCheck, patch: { feeling: null } },
+          ],
+        ],
+        [
+          'the date a planned step is planned for',
+          [{ type: 'updateElement', elementId: E.leaveWard, patch: { plannedFor: 'Q3 2027' } }],
+        ],
+        [
+          'the touchpoint registry and the cast',
+          [
+            { type: 'updateTouchpoint', touchpointId: T.wardPhone, patch: { name: 'Ward line' } },
+            { type: 'removeTouchpoint', touchpointId: T.home },
+            { type: 'removeCastMember', memberId: VISUAL_IDS.cast.amara },
+            {
+              type: 'addCastMember',
+              member: { id: fixtureId(954), name: 'Sam', role: 'Link worker', look: {} },
+            },
+          ],
+        ],
+      ])('%s, changed alone, makes no gap', (_what, commands) => {
+        const branch = inputFor(visual, 1, commands);
+        expect(diffSnapshots(branch.base, branch.after).elements.moved).toStrictEqual([]);
+        expect(computeGaps(visual, [branch])).toStrictEqual([]);
+      });
     });
 
     it('a source-only change to an element (D38)', () => {

@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type {
   Actor,
   AgentBinding,
+  CastMember,
   DetailPage,
   Element,
   Evidence,
@@ -13,10 +14,14 @@ import type {
   Link,
   Metric,
   Outcome,
+  Picture,
+  SceneRecipe,
   Source,
   Stage,
+  Touchpoint,
 } from '../types.js';
 import {
+  AddCastMemberCommandSchema,
   AddDetailPageCommandSchema,
   AddElementCommandSchema,
   AddEvidenceCommandSchema,
@@ -26,6 +31,7 @@ import {
   AddOutcomeCommandSchema,
   AddSourceCommandSchema,
   AddStageCommandSchema,
+  AddTouchpointCommandSchema,
   AnyCommandSchema,
   AttachChildJourneyCommandSchema,
   AttachMetricCommandSchema,
@@ -44,6 +50,7 @@ import {
   RECORD_COMMAND_TYPES,
   RecordCommandSchema,
   ReleaseVersionCommandSchema,
+  RemoveCastMemberCommandSchema,
   RemoveDetailPageCommandSchema,
   RemoveElementCommandSchema,
   RemoveEvidenceCommandSchema,
@@ -53,15 +60,18 @@ import {
   RemoveOutcomeCommandSchema,
   RemoveSourceCommandSchema,
   RemoveStageCommandSchema,
+  RemoveTouchpointCommandSchema,
   RenameStageCommandSchema,
   SetIntendedOutcomeCommandSchema,
   SetMetricSeriesCommandSchema,
   SetPurposeCommandSchema,
   UnbindAgentCommandSchema,
   UnlinkElementsCommandSchema,
+  UpdateCastMemberCommandSchema,
   UpdateDetailPageCommandSchema,
   UpdateElementCommandSchema,
   UpdateSourceCommandSchema,
+  UpdateTouchpointCommandSchema,
   VerifyElementCommandSchema,
   WORKSPACE_COMMAND_TYPES,
   WorkspaceCommandSchema,
@@ -138,6 +148,35 @@ const source: Source = {
   system: 'SharePoint',
   freshness,
 };
+// M8
+const touchpoint: Touchpoint = {
+  id: id(130),
+  name: 'GP phone line',
+  kind: 'channel',
+  description: 'The surgery line, answered from 8am.',
+  ownerRole: 'Practice manager',
+};
+const member: CastMember = {
+  id: id(140),
+  name: 'Grace',
+  role: 'Older person',
+  look: { skin: 'tone-4', hair: 'grey bun', glasses: true },
+};
+const recipe: SceneRecipe = {
+  v: 1,
+  setting: { kind: 'kitchen', time: '18:40' },
+  framing: 'close',
+  subject: id(140),
+  people: [{ who: id(140), at: 'table', pose: 'sit', holds: 'phone' }],
+  props: [{ kind: 'kettle', on: 'counter' }],
+};
+const scene: Picture = {
+  kind: 'scene',
+  recipe,
+  description: 'Grace sits at her kitchen table with the phone.',
+};
+const IMAGE_ID = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const image: Picture = { kind: 'image', imageId: IMAGE_ID, description: 'A photo of the ward.' };
 const detailPage: DetailPage = {
   id: id(90),
   elementId: id(30),
@@ -216,6 +255,21 @@ const VALID: { [K in AnyCommand['type']]: CommandOf<K> } = {
   removeSource: { type: 'removeSource', sourceId: id(100) },
   attachChildJourney: { type: 'attachChildJourney', elementId: id(30), childJourneyId: id(12) },
   detachChildJourney: { type: 'detachChildJourney', elementId: id(30) },
+  // Touchpoints and the cast (M8)
+  addTouchpoint: { type: 'addTouchpoint', touchpoint },
+  updateTouchpoint: {
+    type: 'updateTouchpoint',
+    touchpointId: id(130),
+    patch: { name: 'GP line', kind: 'system', description: null, ownerRole: 'Receptionist' },
+  },
+  removeTouchpoint: { type: 'removeTouchpoint', touchpointId: id(130) },
+  addCastMember: { type: 'addCastMember', member },
+  updateCastMember: {
+    type: 'updateCastMember',
+    memberId: id(140),
+    patch: { name: 'Grace H.', role: 'Older person', look: {} },
+  },
+  removeCastMember: { type: 'removeCastMember', memberId: id(140) },
   // Records
   addEvidence: { type: 'addEvidence', evidence },
   removeEvidence: { type: 'removeEvidence', evidenceId: id(80) },
@@ -272,6 +326,12 @@ const MEMBER_SCHEMAS: { [K in AnyCommand['type']]: z.ZodType } = {
   removeSource: RemoveSourceCommandSchema,
   attachChildJourney: AttachChildJourneyCommandSchema,
   detachChildJourney: DetachChildJourneyCommandSchema,
+  addTouchpoint: AddTouchpointCommandSchema,
+  updateTouchpoint: UpdateTouchpointCommandSchema,
+  removeTouchpoint: RemoveTouchpointCommandSchema,
+  addCastMember: AddCastMemberCommandSchema,
+  updateCastMember: UpdateCastMemberCommandSchema,
+  removeCastMember: RemoveCastMemberCommandSchema,
   addEvidence: AddEvidenceCommandSchema,
   removeEvidence: RemoveEvidenceCommandSchema,
   addMetric: AddMetricCommandSchema,
@@ -319,7 +379,7 @@ function expectRejected(schema: z.ZodType, value: unknown, path?: string): void 
 // --- The command set ---------------------------------------------------------------------------
 
 describe('the command set', () => {
-  it('has exactly the 33 blueprint commands', () => {
+  it('has exactly the 39 blueprint commands', () => {
     expect([...BLUEPRINT_COMMAND_TYPES]).toEqual([
       'addStage',
       'renameStage',
@@ -354,8 +414,14 @@ describe('the command set', () => {
       'removeSource',
       'attachChildJourney',
       'detachChildJourney',
+      'addTouchpoint',
+      'updateTouchpoint',
+      'removeTouchpoint',
+      'addCastMember',
+      'updateCastMember',
+      'removeCastMember',
     ]);
-    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(33);
+    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(39);
   });
 
   it('has exactly the 5 record commands', () => {
@@ -378,7 +444,7 @@ describe('the command set', () => {
 
   it('lists no command twice', () => {
     expect(new Set(ALL_TYPES).size).toBe(ALL_TYPES.length);
-    expect(ALL_TYPES).toHaveLength(41);
+    expect(ALL_TYPES).toHaveLength(47);
   });
 
   it('has a union member for every listed type, in order', () => {
@@ -1169,5 +1235,328 @@ describe('workspace commands', () => {
       expect(CommandSchema.safeParse(release).success).toBe(false);
       expect(RecordCommandSchema.safeParse(release).success).toBe(false);
     });
+  });
+});
+
+// --- M8: pictures, feelings, status and touchpoints on a step (VISUAL-CONTRACT 2.1, 2.2) -------
+
+/** A recipe of `length` characters as JSON, padded in a key the kit owns. */
+function recipeOfLength(length: number): Record<string, unknown> {
+  const base = { v: 1, setting: { kind: 'kitchen' }, people: [], props: [], note: '' };
+  const padding = length - JSON.stringify(base).length;
+  return { ...base, note: 'x'.repeat(padding) };
+}
+
+describe('addElement with the M8 fields', () => {
+  const visual = {
+    ...element,
+    picture: scene,
+    feeling: { score: -2, word: 'Anxious', basis: 'anecdote' },
+  };
+
+  it('takes a picture, a feeling, a status, plannedFor and touchpoints', () => {
+    const full = {
+      ...visual,
+      status: 'planned',
+      plannedFor: 'Q1 2027',
+      touchpointIds: [id(130), id(131)],
+    };
+    expect(issuesOf(AddElementCommandSchema, { type: 'addElement', element: full })).toBeNull();
+    expect(
+      issuesOf(AddElementCommandSchema, {
+        type: 'addElement',
+        element: { ...element, picture: image },
+      }),
+    ).toBeNull();
+  });
+
+  it('rejects an empty touchpointIds: a step without touchpoints leaves them out', () => {
+    const result = AddElementCommandSchema.safeParse({
+      type: 'addElement',
+      element: { ...element, touchpointIds: [] },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe(
+      'must hold at least one touchpoint id; leave touchpointIds out, or send null to remove them all',
+    );
+  });
+
+  it('lets a repeated touchpoint id through, for apply to refuse as INVALID_VALUE', () => {
+    const twice = { ...element, touchpointIds: [id(130), id(130)] };
+    expect(issuesOf(AddElementCommandSchema, { type: 'addElement', element: twice })).toBeNull();
+  });
+
+  it('checks a status, a plannedFor and a touchpoint id', () => {
+    const add = (fields: Record<string, unknown>): unknown => ({
+      type: 'addElement',
+      element: { ...element, ...fields },
+    });
+    expectRejected(AddElementCommandSchema, add({ status: 'at risk' }), 'element.status');
+    expectRejected(AddElementCommandSchema, add({ plannedFor: '  ' }), 'element.plannedFor');
+    expectRejected(AddElementCommandSchema, add({ plannedFor: 'Q1\n2027' }), 'element.plannedFor');
+    expectRejected(
+      AddElementCommandSchema,
+      add({ plannedFor: 'x'.repeat(41) }),
+      'element.plannedFor',
+    );
+    expect(issuesOf(AddElementCommandSchema, add({ plannedFor: 'x'.repeat(40) }))).toBeNull();
+    expectRejected(
+      AddElementCommandSchema,
+      add({ touchpointIds: ['phone'] }),
+      'element.touchpointIds.0',
+    );
+  });
+});
+
+describe('updateElement with the M8 fields', () => {
+  const update = (patch: Record<string, unknown>): unknown => ({
+    type: 'updateElement',
+    elementId: id(30),
+    patch,
+  });
+
+  it('accepts each field on its own, and null for each', () => {
+    const fields: Record<string, unknown> = {
+      picture: scene,
+      feeling: { score: 2, word: 'Relieved', quote: 'Home at last.', basis: 'tested' },
+      status: 'atRisk',
+      plannedFor: 'Spring 2027',
+      touchpointIds: [id(130)],
+    };
+    for (const [key, value] of Object.entries(fields)) {
+      expect(issuesOf(UpdateElementCommandSchema, update({ [key]: value })), key).toBeNull();
+      expect(issuesOf(UpdateElementCommandSchema, update({ [key]: null })), key).toBeNull();
+    }
+    expect(issuesOf(UpdateElementCommandSchema, update({ status: 'live' }))).toBeNull();
+  });
+
+  it('rejects an empty touchpointIds, which null says better', () => {
+    expectRejected(
+      UpdateElementCommandSchema,
+      update({ touchpointIds: [] }),
+      'patch.touchpointIds',
+    );
+  });
+
+  it('checks the picture and the feeling inside the patch', () => {
+    expectRejected(
+      UpdateElementCommandSchema,
+      update({ picture: { ...scene, description: '' } }),
+      'patch.picture.description',
+    );
+    expectRejected(
+      UpdateElementCommandSchema,
+      update({ feeling: { score: 3, word: 'Elated', basis: 'tested' } }),
+      'patch.feeling.score',
+    );
+  });
+});
+
+describe('the touchpoint commands', () => {
+  it('addTouchpoint takes a whole touchpoint and checks it', () => {
+    const add = (fields: Record<string, unknown>): unknown => ({
+      type: 'addTouchpoint',
+      touchpoint: { ...touchpoint, ...fields },
+    });
+    expect(issuesOf(AddTouchpointCommandSchema, add({}))).toBeNull();
+    expect(
+      issuesOf(AddTouchpointCommandSchema, {
+        type: 'addTouchpoint',
+        touchpoint: { id: id(130), name: '111', kind: 'channel' },
+      }),
+    ).toBeNull();
+    expectRejected(AddTouchpointCommandSchema, add({ name: ' ' }), 'touchpoint.name');
+    expectRejected(AddTouchpointCommandSchema, add({ name: 'a\nb' }), 'touchpoint.name');
+    expectRejected(AddTouchpointCommandSchema, add({ name: 'n'.repeat(81) }), 'touchpoint.name');
+    expect(issuesOf(AddTouchpointCommandSchema, add({ name: 'n'.repeat(80) }))).toBeNull();
+    expectRejected(AddTouchpointCommandSchema, add({ kind: 'phone' }), 'touchpoint.kind');
+    expectRejected(AddTouchpointCommandSchema, add({ description: '' }), 'touchpoint.description');
+    expectRejected(
+      AddTouchpointCommandSchema,
+      add({ description: 'd'.repeat(301) }),
+      'touchpoint.description',
+    );
+    expect(issuesOf(AddTouchpointCommandSchema, add({ description: 'two\nlines' }))).toBeNull();
+    expectRejected(AddTouchpointCommandSchema, add({ ownerRole: 'a\nb' }), 'touchpoint.ownerRole');
+    expectRejected(
+      AddTouchpointCommandSchema,
+      add({ ownerRole: 'o'.repeat(101) }),
+      'touchpoint.ownerRole',
+    );
+    expectRejected(AddTouchpointCommandSchema, add({ placed: true }), 'touchpoint');
+  });
+
+  it('updateTouchpoint needs one field, and takes null only for the description and owner', () => {
+    const update = (patch: Record<string, unknown>): unknown => ({
+      type: 'updateTouchpoint',
+      touchpointId: id(130),
+      patch,
+    });
+    expectRejected(UpdateTouchpointCommandSchema, update({}), 'patch');
+    expectRejected(UpdateTouchpointCommandSchema, update({ name: undefined }), 'patch');
+    for (const patch of [
+      { name: '111' },
+      { kind: 'place' },
+      { description: null },
+      { ownerRole: null },
+    ]) {
+      expect(issuesOf(UpdateTouchpointCommandSchema, update(patch))).toBeNull();
+    }
+    expectRejected(UpdateTouchpointCommandSchema, update({ name: null }), 'patch.name');
+    expectRejected(UpdateTouchpointCommandSchema, update({ kind: null }), 'patch.kind');
+    expectRejected(UpdateTouchpointCommandSchema, update({ id: id(131) }), 'patch');
+  });
+
+  it('removeTouchpoint takes a touchpoint id and nothing else', () => {
+    expect(
+      issuesOf(RemoveTouchpointCommandSchema, { type: 'removeTouchpoint', touchpointId: id(130) }),
+    ).toBeNull();
+    expectRejected(
+      RemoveTouchpointCommandSchema,
+      { type: 'removeTouchpoint', touchpointId: id(130), force: true },
+      '',
+    );
+  });
+});
+
+describe('the cast commands', () => {
+  it('addCastMember takes a whole member and checks it', () => {
+    const add = (fields: Record<string, unknown>): unknown => ({
+      type: 'addCastMember',
+      member: { ...member, ...fields },
+    });
+    expect(issuesOf(AddCastMemberCommandSchema, add({}))).toBeNull();
+    expect(issuesOf(AddCastMemberCommandSchema, add({ look: {} }))).toBeNull();
+    expectRejected(AddCastMemberCommandSchema, add({ name: '' }), 'member.name');
+    expectRejected(AddCastMemberCommandSchema, add({ name: 'n'.repeat(61) }), 'member.name');
+    expect(issuesOf(AddCastMemberCommandSchema, add({ name: 'n'.repeat(60) }))).toBeNull();
+    expectRejected(AddCastMemberCommandSchema, add({ role: 'Older\nperson' }), 'member.role');
+    expectRejected(AddCastMemberCommandSchema, add({ role: 'r'.repeat(101) }), 'member.role');
+    expectRejected(AddCastMemberCommandSchema, add({ look: undefined }), 'member.look');
+    expectRejected(AddCastMemberCommandSchema, add({ look: ['tall'] }), 'member.look');
+  });
+
+  it('keeps a look of up to 2,000 characters as JSON, and no more', () => {
+    const lookOfLength = (length: number): Record<string, unknown> => ({
+      notes: 'x'.repeat(length - '{"notes":""}'.length),
+    });
+    expect(JSON.stringify(lookOfLength(2_000))).toHaveLength(2_000);
+    expect(
+      issuesOf(AddCastMemberCommandSchema, {
+        type: 'addCastMember',
+        member: { ...member, look: lookOfLength(2_000) },
+      }),
+    ).toBeNull();
+    const result = AddCastMemberCommandSchema.safeParse({
+      type: 'addCastMember',
+      member: { ...member, look: lookOfLength(2_001) },
+    });
+    expect(
+      result.error?.issues.map((issue) => [issue.path.join('.'), issue.message]),
+    ).toStrictEqual([
+      ['member.look', 'A look must be at most 2,000 characters as JSON, and this one is 2,001'],
+    ]);
+  });
+
+  it('updateCastMember needs one field and takes no null', () => {
+    const update = (patch: Record<string, unknown>): unknown => ({
+      type: 'updateCastMember',
+      memberId: id(140),
+      patch,
+    });
+    expectRejected(UpdateCastMemberCommandSchema, update({}), 'patch');
+    for (const patch of [{ name: 'Sam' }, { role: 'Link worker' }, { look: { hair: 'red' } }]) {
+      expect(issuesOf(UpdateCastMemberCommandSchema, update(patch))).toBeNull();
+    }
+    expectRejected(UpdateCastMemberCommandSchema, update({ name: null }), 'patch.name');
+    expectRejected(UpdateCastMemberCommandSchema, update({ look: null }), 'patch.look');
+  });
+
+  it('removeCastMember takes a member id and nothing else', () => {
+    expect(
+      issuesOf(RemoveCastMemberCommandSchema, { type: 'removeCastMember', memberId: id(140) }),
+    ).toBeNull();
+    expectRejected(RemoveCastMemberCommandSchema, { type: 'removeCastMember' }, 'memberId');
+  });
+});
+
+describe('a scene recipe, checked for its shape only (B93)', () => {
+  const withRecipe = (value: unknown): unknown => ({
+    type: 'updateElement',
+    elementId: id(30),
+    patch: { picture: { kind: 'scene', recipe: value, description: 'A scene.' } },
+  });
+  const pathsOf = (value: unknown): string[] =>
+    issuesOf(UpdateElementCommandSchema, withRecipe(value))?.map((issue) => issue.path) ?? [];
+
+  it('keeps every key the kit owns, at every level, as given', () => {
+    const parsed = UpdateElementCommandSchema.parse(withRecipe(recipe));
+    expect(parsed.patch.picture).toStrictEqual({ ...scene, description: 'A scene.' });
+  });
+
+  it('needs v: 1, a setting with a string kind, people with ids, and a props list', () => {
+    const bare = { v: 1, setting: { kind: 'hallway' }, people: [], props: [] };
+    expect(pathsOf(bare)).toStrictEqual([]);
+    expect(pathsOf({ ...bare, v: 2 })).toStrictEqual(['patch.picture.recipe.v']);
+    expect(pathsOf(without(bare, 'v'))).toStrictEqual(['patch.picture.recipe.v']);
+    expect(pathsOf({ ...bare, setting: 'hallway' })).toStrictEqual([
+      'patch.picture.recipe.setting',
+    ]);
+    expect(pathsOf({ ...bare, setting: { kind: 3 } })).toStrictEqual([
+      'patch.picture.recipe.setting.kind',
+    ]);
+    expect(pathsOf({ ...bare, setting: {} })).toStrictEqual(['patch.picture.recipe.setting.kind']);
+    expect(pathsOf({ ...bare, people: {} })).toStrictEqual(['patch.picture.recipe.people']);
+    expect(pathsOf({ ...bare, people: [{ at: 'door' }] })).toStrictEqual([
+      'patch.picture.recipe.people.0.who',
+    ]);
+    expect(pathsOf({ ...bare, people: [{ who: 'grace' }] })).toStrictEqual([
+      'patch.picture.recipe.people.0.who',
+    ]);
+    expect(pathsOf({ ...bare, props: undefined })).toStrictEqual(['patch.picture.recipe.props']);
+    expect(pathsOf({ ...bare, props: 'kettle' })).toStrictEqual(['patch.picture.recipe.props']);
+  });
+
+  it('knows nothing of the vocabulary: any setting kind, pose or prop passes', () => {
+    expect(
+      pathsOf({
+        v: 1,
+        setting: { kind: 'spaceship', gravity: 'low' },
+        people: [{ who: id(140), pose: 'float', wears: ['helmet'] }],
+        props: [42, 'anything', { kind: 'moon rock', at: 'airlock' }],
+      }),
+    ).toStrictEqual([]);
+  });
+
+  it('keeps a recipe of up to 8,000 characters as JSON, and no more', () => {
+    expect(JSON.stringify(recipeOfLength(8_000))).toHaveLength(8_000);
+    expect(pathsOf(recipeOfLength(8_000))).toStrictEqual([]);
+    const result = UpdateElementCommandSchema.safeParse(withRecipe(recipeOfLength(8_001)));
+    expect(result.error?.issues.map((issue) => issue.message)).toStrictEqual([
+      'A recipe must be at most 8,000 characters as JSON, and this one is 8,001',
+    ]);
+  });
+
+  it('must be plain JSON throughout', () => {
+    const bare = { v: 1, setting: { kind: 'kitchen' }, people: [], props: [] };
+    const messageOf = (value: unknown): string | undefined =>
+      UpdateElementCommandSchema.safeParse(withRecipe(value)).error?.issues[0]?.message;
+    expect(messageOf({ ...bare, at: new Date(0) })).toBe(
+      "must be plain JSON, but it holds an object that isn't plain JSON",
+    );
+    expect(messageOf({ ...bare, props: [Number.NaN] })).toBe(
+      "must be plain JSON, but it holds a number that JSON can't store",
+    );
+    expect(messageOf({ ...bare, props: [undefined] })).toBe(
+      'must be plain JSON, but it holds undefined in a list',
+    );
+    expect(messageOf({ ...bare, props: [() => 1] })).toBe(
+      "must be plain JSON, but it holds a function, which JSON can't store",
+    );
+    const looped: Record<string, unknown> = { ...bare };
+    looped.self = looped;
+    expect(messageOf(looped)).toBe('must be plain JSON, but it refers to itself');
+    // A key holding undefined counts as absent, as everywhere in the model.
+    expect(messageOf({ ...bare, light: undefined })).toBeUndefined();
   });
 });

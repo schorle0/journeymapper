@@ -13,6 +13,7 @@ import type {
 import { detailHandlers } from './detail.js';
 import { elementHandlers } from './elements.js';
 import { meaningHandlers } from './meaning.js';
+import { registryHandlers } from './registry.js';
 import { sourceHandlers } from './sources.js';
 import { structureHandlers } from './structure.js';
 
@@ -43,6 +44,7 @@ const HANDLERS: CompleteHandlerTable = {
   ...meaningHandlers,
   ...detailHandlers,
   ...sourceHandlers,
+  ...registryHandlers,
 };
 
 function runHandler<T extends Command['type']>(

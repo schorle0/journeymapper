@@ -80,6 +80,13 @@ export interface Element {
   detailIds?: Id[]; // present only when the element has detail pages
   childJourneyId?: Id;
   sources?: Source[]; // D38: present only when the element has sources, in the order shown
+  // M8 (VISUAL-CONTRACT 2.1): what the step looks like, how the person feels, where it stands,
+  // and the touchpoints it uses.
+  picture?: Picture;
+  feeling?: Feeling; // B95: on any step; the app shows it for person lanes only
+  status?: StepStatus; // absent means 'live', which is never stored
+  plannedFor?: string; // only with status 'planned': non-blank, one line, at most 40 characters
+  touchpointIds?: Id[]; // placed touchpoints, in the order shown; present only when non-empty
 }
 // D38 (CONTEXT-CONTRACT 2.1): where what a step relies on is written down, and when someone last
 // checked it. Source ids are unique across the journey snapshot.
@@ -90,6 +97,58 @@ export interface Source {
   system?: string; // non-blank, at most 100 characters, one line: where it lives, e.g. "SharePoint"
   freshness: Freshness;
 }
+
+// --- M8: pictures, feelings, status, touchpoints and the cast (VISUAL-CONTRACT 2.1) -------------
+
+/**
+ * The picture kit's recipe for a scene. The model checks only its shape (B93): `v: 1`, a `setting`
+ * with a string `kind`, `people` whose `who` values are ids in the snapshot's cast, a `props`
+ * array, plain JSON throughout, and at most 8,000 characters as JSON. `packages/scenes` checks the
+ * vocabulary and draws it.
+ */
+export interface SceneRecipe {
+  v: 1;
+  setting: { kind: string; [key: string]: unknown };
+  people: { who: Id; [key: string]: unknown }[];
+  props: unknown[];
+  [key: string]: unknown;
+}
+
+/** A step's picture. `description` is non-blank, at most 300 characters: what the picture shows. */
+export type Picture =
+  | { kind: 'scene'; recipe: SceneRecipe; description: string } // drawn on this computer
+  | { kind: 'image'; imageId: string; description: string }; // the SHA-256 of its bytes, lower-case hex
+
+/** How the person feels at a step. */
+export interface Feeling {
+  score: -2 | -1 | 0 | 1 | 2; // very bad, bad, neutral, good, very good
+  word: string; // non-blank, one line, at most 40 characters: "Anxious"
+  quote?: string; // non-blank, at most 280 characters: the person's own words
+  basis: EvidenceStrength; // 'assumption' shows as assumed
+}
+
+/** Where a step stands. An element without a status is `live`. */
+export type StepStatus = 'proposed' | 'planned' | 'built' | 'live' | 'atRisk' | 'retired';
+
+export type TouchpointKind = 'channel' | 'system' | 'document' | 'place' | 'device';
+
+/** B92: a touchpoint in the journey's own registry, placed on the steps that use it. */
+export interface Touchpoint {
+  id: Id;
+  name: string; // non-blank, one line, at most 80 characters; unique in the journey, ignoring case
+  kind: TouchpointKind;
+  description?: string; // non-blank, at most 300 characters
+  ownerRole?: string; // non-blank, one line, at most 100 characters
+}
+
+/** A person who appears in the journey's pictures. */
+export interface CastMember {
+  id: Id;
+  name: string; // non-blank, one line, at most 60 characters: "Grace"
+  role: string; // non-blank, one line, at most 100 characters: "Older person"
+  look: Record<string, unknown>; // the kit's appearance fields; a JSON object, at most 2,000 characters as JSON
+}
+
 export interface AgentBinding {
   agentName: string;
   authority: 'assistive' | 'collaborative' | 'delegated' | 'autonomous';
@@ -253,6 +312,8 @@ export interface JourneySnapshot {
   outcomes: Record<Id, Outcome>;
   purpose?: Purpose;
   detailPages: Record<Id, DetailPage>;
+  touchpoints?: Record<Id, Touchpoint>; // M8: present only when non-empty
+  cast?: Record<Id, CastMember>; // M8: present only when non-empty
 }
 
 // D22: evidence and metrics are live records beside each journey, never inside a version.
@@ -287,7 +348,9 @@ export type EntityKind =
   | 'metric'
   | 'service'
   | 'journey'
-  | 'version';
+  | 'version'
+  | 'touchpoint' // M8
+  | 'castMember';
 export interface DomainEvent {
   type: 'added' | 'removed' | 'changed' | 'moved';
   entity: EntityKind;
@@ -321,7 +384,10 @@ export type ErrorCode =
   | 'INVALID_PROPOSAL'
   | 'NOT_OPEN'
   | 'CONFLICTS'
-  | 'NOTHING_TO_RELEASE';
+  | 'NOTHING_TO_RELEASE'
+  | 'INVALID_VALUE' // M8: a value the step's other fields rule out
+  | 'DUPLICATE_NAME' // M8: a touchpoint name already used, ignoring case
+  | 'IN_USE'; // M8: a touchpoint or cast member that a step still uses
 export interface CommandError {
   code: ErrorCode;
   message: string;
@@ -336,7 +402,8 @@ export type LintRule =
   | 'agent-without-escalation'
   | 'hard-limit-unattached'
   | 'source-stale' // D38 (CONTEXT-CONTRACT 3.1)
-  | 'agent-free-under-hard-limit';
+  | 'agent-free-under-hard-limit'
+  | 'step-at-risk'; // M8 (VISUAL-CONTRACT 2.4)
 export interface LintIssue {
   rule: LintRule;
   severity: 'warning';

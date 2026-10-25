@@ -25,6 +25,10 @@ import {
   RICH_IDS,
   richJourneySnapshot,
   smallJourneySnapshot,
+  fixtureFeelings,
+  fixturePictures,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type {
   Command,
@@ -711,6 +715,93 @@ describe('suggestLoop', () => {
       { type: 'updateElement', elementId: E.leaveWard, patch: { title: 'Leave the ward safely' } },
     ]);
     expect(suggestLoop(diffSnapshots(before, retitled))).toBe('double');
+  });
+
+  describe('the M8 fields, the touchpoint registry and the cast (B99)', () => {
+    const V = visualJourneySnapshot;
+    const T = VISUAL_IDS.touchpoints;
+    const update = (
+      elementId: Id,
+      patch: Extract<Command, { type: 'updateElement' }>['patch'],
+    ): Command => ({ type: 'updateElement', elementId, patch });
+
+    it.each<[string, Command[]]>([
+      [
+        'a picture',
+        [
+          update(E.bookTransport, { picture: fixturePictures.leaving }),
+          update(E.arriveOnWard, { picture: null }),
+        ],
+      ],
+      ['a feeling', [update(E.leaveWard, { feeling: fixtureFeelings.welcomed })]],
+      ['the date a planned step is planned for', [update(E.leaveWard, { plannedFor: 'Q3 2027' })]],
+      ['the touchpoints a step uses', [update(E.leaveWard, { touchpointIds: [T.home] })]],
+      [
+        'the touchpoint registry',
+        [
+          {
+            type: 'addTouchpoint',
+            touchpoint: { id: fixtureId(410), name: '111', kind: 'channel' },
+          },
+          { type: 'updateTouchpoint', touchpointId: T.wardPhone, patch: { kind: 'device' } },
+          { type: 'removeTouchpoint', touchpointId: T.home },
+        ],
+      ],
+      [
+        'the cast',
+        [
+          { type: 'updateCastMember', memberId: VISUAL_IDS.cast.grace, patch: { role: 'Carer' } },
+          { type: 'removeCastMember', memberId: VISUAL_IDS.cast.amara },
+        ],
+      ],
+      [
+        'all of them together, with sources and freshness',
+        [
+          update(E.leaveWard, { picture: null, feeling: null, touchpointIds: null }),
+          { type: 'removeTouchpoint', touchpointId: T.letter },
+          {
+            type: 'addSource',
+            elementId: E.leaveWard,
+            source: { id: fixtureId(411), label: 'Transport leaflet', freshness: fixedFreshness },
+          },
+          {
+            type: 'verifyElement',
+            elementId: E.leaveWard,
+            freshness: { ...fixedFreshness, verifiedAt: '2026-10-19T09:00:00.000Z' },
+          },
+        ],
+      ],
+    ])('suggests single when only %s changes', (_what, commands) => {
+      expect(loopFor(V, ...commands)).toBe('single');
+    });
+
+    it('suggests double when a step changes status, with or without its date', () => {
+      expect(loopFor(V, update(E.admissionCheck, { status: 'retired' }))).toBe('double');
+      expect(loopFor(V, update(E.admissionCheck, { status: null }))).toBe('double');
+      // Planned to built takes the date with it; the status decides.
+      expect(loopFor(V, update(E.leaveWard, { status: 'built' }))).toBe('double');
+      expect(
+        loopFor(smallJourneySnapshot, update(E.leaveWard, { status: 'planned', plannedFor: 'Q1' })),
+      ).toBe('double');
+    });
+
+    it('lets the existing rules decide when the minor fields come with other changes', () => {
+      expect(
+        loopFor(V, update(E.leaveWard, { picture: null, title: 'Leave the ward safely' })),
+      ).toBe('double');
+      expect(
+        loopFor(V, update(E.leaveWard, { feeling: null }), {
+          type: 'removeElement',
+          elementId: E.draftLetter,
+        }),
+      ).toBe('double');
+      expect(
+        loopFor(V, update(E.leaveWard, { touchpointIds: null }), {
+          type: 'addHardLimit',
+          hardLimit: { id: fixtureId(412), text: 'Nobody goes home alone.', appliesTo: [] },
+        }),
+      ).toBe('triple');
+    });
   });
 
   it('suggests double when an element changes in another field as well as its freshness', () => {

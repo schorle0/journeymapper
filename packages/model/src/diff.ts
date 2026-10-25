@@ -1,4 +1,5 @@
 import type {
+  CastMember,
   DetailPage,
   Element,
   HardLimit,
@@ -10,6 +11,7 @@ import type {
   Outcome,
   Purpose,
   Stage,
+  Touchpoint,
 } from './types.js';
 
 // The diff engine (contract section 7, decision B12). One engine compares two journey snapshots
@@ -78,6 +80,10 @@ export interface SnapshotDiff {
     changed: Changed<HardLimit>[];
     moved: Reordered[];
   };
+  /** M8: the journey's touchpoint registry. A registry has no order to move in. */
+  touchpoints: { added: Touchpoint[]; removed: Touchpoint[]; changed: Changed<Touchpoint>[] };
+  /** M8: the people in the journey's pictures. */
+  cast: { added: CastMember[]; removed: CastMember[]; changed: Changed<CastMember>[] };
 }
 
 // --- Which fields each kind compares -----------------------------------------------------------
@@ -87,12 +93,13 @@ const ORDER_FIELDS: ReadonlySet<string> = new Set(['order']);
 /**
  * Elements: the cell and slot belong to moves. `detailIds`, `childJourneyId` and `sources` (D38)
  * are compared, sources deeply and in order, so any change to them, a new order included, makes
- * the element changed.
+ * the element changed. So are M8's `picture`, `feeling`, `status`, `plannedFor` and
+ * `touchpointIds`, deeply, a picture's recipe included.
  */
 const ELEMENT_POSITION_FIELDS: ReadonlySet<string> = new Set(['stageId', 'laneId', 'slot']);
 /** The journey: stage and lane order are covered by the stage and lane moves. */
 const JOURNEY_ORDER_FIELDS: ReadonlySet<string> = new Set(['stageIds', 'laneIds']);
-/** Links, outcomes and detail pages compare every field. */
+/** Links, outcomes, detail pages, touchpoints and cast members compare every field. */
 const NO_FIELDS: ReadonlySet<string> = new Set();
 /** Purpose compares only these; its hard limits are diffed on their own. */
 const PURPOSE_FIELDS: ReadonlySet<string> = new Set(['id', 'identity', 'intent', 'operations']);
@@ -150,6 +157,12 @@ export function diffSnapshots(before: JourneySnapshot, after: JourneySnapshot): 
       ...diffEntities(itemsOf(beforeHardLimits), itemsOf(afterHardLimits), ORDER_FIELDS),
       moved: rankMoves(indexesOf(beforeHardLimits), indexesOf(afterHardLimits)),
     },
+    touchpoints: diffEntities(
+      recordToMap(before.touchpoints ?? {}),
+      recordToMap(after.touchpoints ?? {}),
+      NO_FIELDS,
+    ),
+    cast: diffEntities(recordToMap(before.cast ?? {}), recordToMap(after.cast ?? {}), NO_FIELDS),
   };
 }
 
@@ -181,6 +194,12 @@ export function isEmptyDiff(diff: SnapshotDiff): boolean {
     diff.hardLimits.removed,
     diff.hardLimits.changed,
     diff.hardLimits.moved,
+    diff.touchpoints.added,
+    diff.touchpoints.removed,
+    diff.touchpoints.changed,
+    diff.cast.added,
+    diff.cast.removed,
+    diff.cast.changed,
   ];
   return (
     diff.journey === null &&

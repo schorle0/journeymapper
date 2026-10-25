@@ -3,8 +3,21 @@ import { diffSnapshots } from './diff.js';
 import type { Changed, SnapshotDiff } from './diff.js';
 import { capitalize, describeEntity } from './errors.js';
 import type { CommandOf } from './schemas/commands.js';
-import { canonical, deepEqual, sortById, sortByPosition } from './snapshot.js';
+import {
+  canonical,
+  deepEqual,
+  findById,
+  findCastMember,
+  findTouchpoint,
+  foldName,
+  orderedCast,
+  orderedTouchpoints,
+  pictureCastIds,
+  sortById,
+  sortByPosition,
+} from './snapshot.js';
 import type {
+  CastMember,
   Command,
   DetailPage,
   Element,
@@ -17,6 +30,7 @@ import type {
   Purpose,
   Source,
   Stage,
+  Touchpoint,
 } from './types.js';
 
 // Diff to commands (contract section 8, decisions B8 and B12): the blueprint commands that turn
@@ -28,7 +42,14 @@ import type {
 //     whole purpose), then elements. Things that must be re-created go here too: a link, outcome
 //     or hard limit whose fields changed (none of them has an update command), and a page or a
 //     source that moves to another element or out of order. Whatever goes with a removed element
-//     (its links, pages and sources) gets no command of its own.
+//     (its links, pages and sources) gets no command of its own. Last, a touchpoint or cast
+//     member that goes and whose id `after` uses for something else (M8): first the steps that
+//     outlive this step and still use it let go of it, then it goes.
+//  1b. The touchpoint registry and the cast (M8): touchpoints renamed and changed, then the new
+//     ones added; cast members changed, then the new ones added. Names are unique ignoring case
+//     at every point: a touchpoint that goes later steps aside under a name nothing else has if
+//     a touchpoint of `after` takes its name, and a rename onto a name another touchpoint is
+//     giving up goes through such a name too.
 //  2. Stages and lanes in their target order, then stage names and intended outcomes.
 //  3. Elements. An agent task that stops being one changes type first, so it may leave its agent
 //     lane. Then every cell is filled in slot order with `addElement` (which brings the element's
@@ -40,12 +61,12 @@ import type {
 //     goes with them (their other elements, those elements' links and pages, a stage's
 //     outcomes) gets no command of its own.
 //  5. The purpose's text, outcomes and their metric ids, detail pages, the sources of the
-//     elements that stayed (D38), hard limits, and last the links, which need both their
-//     elements.
+//     elements that stayed (D38), hard limits, the links, which need both their elements, and
+//     last the touchpoints and cast members that go (M8), once no step uses them.
 //
 // One catch with step 4: until then, the ids it frees are still taken. If `after` uses such an
-// id for a stage, lane or element (all added before step 4), the thing holding it goes in step 1
-// instead. For a removed stage or lane, that's the stage or lane with all it holds, and its
+// id for a stage, lane, element, touchpoint or cast member (all added before step 4), the thing
+// holding it goes in step 1 instead. For a removed stage or lane, that's the stage or lane with all it holds, and its
 // elements that `after` still has are added back in step 3. Otherwise it's just that element,
 // link, page or outcome. The same goes for a source on an element that goes in step 4 whose id
 // an element added in step 3 carries: that source alone goes in step 1. This only happens when
@@ -74,7 +95,9 @@ export function diffToCommands(before: JourneySnapshot, after: JourneySnapshot):
   assertExpressible(diff);
 
   const structure = planRemovedStructure(diff, after);
-  const elements = planElements(before, after, structure);
+  const classified = classifyElements(before, after, structure);
+  const registry = planRegistry(before, after, classified);
+  const elements = planElements(before, after, classified, registry.stripped);
   const links = planLinks(before, after, elements.survivors);
   const pages = planPages(before, after, elements.survivors);
   const sources = planSources(before, after, elements);
@@ -90,6 +113,9 @@ export function diffToCommands(before: JourneySnapshot, after: JourneySnapshot):
     ...purpose.remove,
     ...elements.remove,
     ...structure.early,
+    ...registry.early,
+    // 1b. The touchpoint registry and the cast
+    ...registry.place,
     // 2. Stages and lanes
     ...placeStages(before, after, structure.earlyIds),
     ...placeLanes(before, after, structure.earlyIds),
@@ -107,18 +133,21 @@ export function diffToCommands(before: JourneySnapshot, after: JourneySnapshot):
     ...sources.add,
     ...purpose.add,
     ...links.add,
+    ...registry.late,
   ];
 }
 
 /**
- * Whether `after` uses the id for a stage, lane or element: something added before the late
- * removals of step 4, so the id must be free by then.
+ * Whether `after` uses the id for a stage, lane, element, touchpoint or cast member: something
+ * added before the late removals of step 4, so the id must be free by then.
  */
 function onGrid(after: JourneySnapshot, id: Id): boolean {
   return (
     after.stages[id] !== undefined ||
     after.lanes[id] !== undefined ||
-    after.elements[id] !== undefined
+    after.elements[id] !== undefined ||
+    findTouchpoint(after, id) !== undefined ||
+    findCastMember(after, id) !== undefined
   );
 }
 
@@ -375,7 +404,8 @@ function stageChanges(changed: readonly Changed<Stage>[]): Command[] {
 
 // --- Elements ----------------------------------------------------------------------------------
 
-interface ElementPlan {
+/** Which elements of `before` live through the removals, which go in step 4, and which go now. */
+interface ClassifiedElements {
   /**
    * The elements in both snapshots that live through the removals: moved and updated, never
    * re-added. Every element both have, unless its stage or lane goes in step 1.
@@ -385,6 +415,9 @@ interface ElementPlan {
   goingLate: ReadonlySet<Id>;
   /** `removeElement` for the elements that go, unless their stage or lane takes them. */
   remove: Command[];
+}
+
+interface ElementPlan extends ClassifiedElements {
   /** Agent tasks that stop being one, changed before anything moves. */
   retype: Command[];
   /** `addElement` and `moveElement`, cell by cell, in slot order. */
@@ -393,11 +426,11 @@ interface ElementPlan {
   update: Command[];
 }
 
-function planElements(
+function classifyElements(
   before: JourneySnapshot,
   after: JourneySnapshot,
   structure: RemovedStructure,
-): ElementPlan {
+): ClassifiedElements {
   const survivors = new Set<Id>();
   const goingLate = new Set<Id>();
   const remove: Command[] = [];
@@ -413,11 +446,25 @@ function planElements(
       goingLate.add(element.id);
     }
   }
+  return { survivors, goingLate, remove };
+}
 
+/**
+ * The element commands of step 3. A survivor's changes are worked out from the element as step 1
+ * leaves it (`stripped`), which differs from `before` only when it let go of a touchpoint or cast
+ * member that goes early.
+ */
+function planElements(
+  before: JourneySnapshot,
+  after: JourneySnapshot,
+  classified: ClassifiedElements,
+  stripped: ReadonlyMap<Id, Element>,
+): ElementPlan {
+  const { survivors } = classified;
   const retype: Command[] = [];
   const update: Command[] = [];
   for (const element of sortByPosition(after, Object.values(after.elements))) {
-    const old = before.elements[element.id];
+    const old = stripped.get(element.id) ?? before.elements[element.id];
     if (old !== undefined && survivors.has(element.id)) {
       const changes = elementChanges(old, element);
       retype.push(...changes.retype);
@@ -426,9 +473,7 @@ function planElements(
   }
 
   return {
-    survivors,
-    goingLate,
-    remove,
+    ...classified,
     retype,
     place: placeElements(before, after, survivors),
     update,
@@ -545,6 +590,23 @@ function elementPatch(old: Element, next: Element): ElementPatch | undefined {
   }
   if (old.ownerRole !== next.ownerRole) {
     patch.ownerRole = next.ownerRole ?? null;
+  }
+  // M8: compared deeply, a picture's recipe included. A status that isn't planned and the
+  // removal of plannedFor travel in the same patch, so it always applies.
+  if (!deepEqual(old.picture, next.picture)) {
+    patch.picture = next.picture === undefined ? null : canonical(next.picture);
+  }
+  if (!deepEqual(old.feeling, next.feeling)) {
+    patch.feeling = next.feeling === undefined ? null : canonical(next.feeling);
+  }
+  if (old.status !== next.status) {
+    patch.status = next.status ?? null;
+  }
+  if (old.plannedFor !== next.plannedFor) {
+    patch.plannedFor = next.plannedFor ?? null;
+  }
+  if (!deepEqual(old.touchpointIds, next.touchpointIds)) {
+    patch.touchpointIds = next.touchpointIds === undefined ? null : [...next.touchpointIds];
   }
   return Object.keys(patch).length === 0 ? undefined : patch;
 }
@@ -893,4 +955,228 @@ function purposeText(purpose: Purpose): CommandOf<'setPurpose'>['purpose'] {
 
 function addHardLimit(hardLimit: HardLimit, index: number): Command {
   return { type: 'addHardLimit', hardLimit: canonical(hardLimit), index };
+}
+
+// --- The touchpoint registry and the cast (M8) -------------------------------------------------
+
+interface RegistryPlan {
+  /**
+   * Step 1, last: the steps that outlive it let go of the touchpoints and cast members that go
+   * early, which then go.
+   */
+  early: Command[];
+  /** Step 1b: touchpoints renamed, changed and added; cast members changed and added. */
+  place: Command[];
+  /** Step 5: the other touchpoints and cast members that go. */
+  late: Command[];
+  /** The survivors that let go of something in step 1, as step 1 leaves them. */
+  stripped: ReadonlyMap<Id, Element>;
+}
+
+type TouchpointPatch = CommandOf<'updateTouchpoint'>['patch'];
+type MemberPatch = CommandOf<'updateCastMember'>['patch'];
+
+/**
+ * A touchpoint or cast member that goes waits until step 5, when no step uses it any more. One
+ * whose id `after` uses for something else goes early instead, since that id must be free when
+ * the other thing is added: the elements that are still there in step 1 (the survivors, and those
+ * that go with their stage or lane in step 4) let go of it first, a survivor to be brought to
+ * its `after` state in step 3 from there.
+ */
+function planRegistry(
+  before: JourneySnapshot,
+  after: JourneySnapshot,
+  elements: ClassifiedElements,
+): RegistryPlan {
+  const goneTouchpoints = orderedTouchpoints(before).filter(
+    (touchpoint) => findTouchpoint(after, touchpoint.id) === undefined,
+  );
+  const goneCast = orderedCast(before).filter(
+    (member) => findCastMember(after, member.id) === undefined,
+  );
+  const reused = (id: Id): boolean => findById(after, id) !== undefined;
+  const earlyTouchpoints = new Set(goneTouchpoints.map(({ id }) => id).filter(reused));
+  const earlyCast = new Set(goneCast.map(({ id }) => id).filter(reused));
+
+  const early: Command[] = [];
+  const stripped = new Map<Id, Element>();
+  if (earlyTouchpoints.size > 0 || earlyCast.size > 0) {
+    for (const element of sortByPosition(before, Object.values(before.elements))) {
+      const survives = elements.survivors.has(element.id);
+      if (!survives && !elements.goingLate.has(element.id)) {
+        continue; // gone in step 1 already
+      }
+      const patch: CommandOf<'updateElement'>['patch'] = {};
+      const next: Element = { ...element };
+      const placed = element.touchpointIds ?? [];
+      const kept = placed.filter((id) => !earlyTouchpoints.has(id));
+      if (kept.length < placed.length) {
+        patch.touchpointIds = kept.length === 0 ? null : kept;
+        if (kept.length === 0) {
+          delete next.touchpointIds;
+        } else {
+          next.touchpointIds = kept;
+        }
+      }
+      if (pictureCastIds(element.picture).some((id) => earlyCast.has(id))) {
+        patch.picture = null;
+        delete next.picture;
+      }
+      if (Object.keys(patch).length > 0) {
+        early.push({ type: 'updateElement', elementId: element.id, patch });
+        if (survives) {
+          stripped.set(element.id, next);
+        }
+      }
+    }
+    for (const touchpointId of earlyTouchpoints) {
+      early.push({ type: 'removeTouchpoint', touchpointId });
+    }
+    for (const memberId of earlyCast) {
+      early.push({ type: 'removeCastMember', memberId });
+    }
+  }
+
+  return {
+    early,
+    place: [
+      ...placeTouchpoints(before, after, goneTouchpoints, earlyTouchpoints),
+      ...placeCast(before, after),
+    ],
+    late: [
+      ...goneTouchpoints
+        .filter(({ id }) => !earlyTouchpoints.has(id))
+        .map((touchpoint): Command => ({ type: 'removeTouchpoint', touchpointId: touchpoint.id })),
+      ...goneCast
+        .filter(({ id }) => !earlyCast.has(id))
+        .map((member): Command => ({ type: 'removeCastMember', memberId: member.id })),
+    ],
+    stripped,
+  };
+}
+
+/**
+ * Renames, changes and adds touchpoints so that no two ever share a name, ignoring case. `gone`
+ * are the touchpoints that go, `goneEarly` the ids of those already gone in step 1; the others go
+ * in step 5, so until then their names are taken.
+ *
+ * 1. A touchpoint that goes in step 5 and whose name a touchpoint of `after` takes steps aside
+ *    under a name nothing else has.
+ * 2. Each touchpoint in both is changed, by id. A rename onto a name another touchpoint still
+ *    holds (a swap, or a longer cycle) goes to a name nothing has first, and is finished in a
+ *    second round, once every other rename is done: by then only a touchpoint that ends with
+ *    that name could hold it, and two can't.
+ * 3. The new touchpoints are added, by id: every name they take is free by then.
+ */
+function placeTouchpoints(
+  before: JourneySnapshot,
+  after: JourneySnapshot,
+  gone: readonly Touchpoint[],
+  goneEarly: ReadonlySet<Id>,
+): Command[] {
+  const targets = orderedTouchpoints(after);
+  const targetNames = new Set(targets.map((touchpoint) => foldName(touchpoint.name)));
+  const taken = new Set([
+    ...targetNames,
+    ...orderedTouchpoints(before).map((touchpoint) => foldName(touchpoint.name)),
+  ]);
+  // The registry's names as the commands go, by id.
+  const current = new Map<Id, string>(
+    orderedTouchpoints(before)
+      .filter((touchpoint) => !goneEarly.has(touchpoint.id))
+      .map((touchpoint) => [touchpoint.id, touchpoint.name]),
+  );
+  const heldByAnother = (name: string, id: Id): boolean =>
+    [...current].some(([other, held]) => other !== id && foldName(held) === foldName(name));
+  const asideName = (id: Id): string => {
+    let name = `Renaming ${id}`;
+    while (taken.has(foldName(name))) {
+      name = `${name}~`;
+    }
+    taken.add(foldName(name));
+    return name;
+  };
+
+  const commands: Command[] = [];
+  const update = (touchpointId: Id, patch: TouchpointPatch): void => {
+    commands.push({ type: 'updateTouchpoint', touchpointId, patch });
+    if (patch.name !== undefined) {
+      current.set(touchpointId, patch.name);
+    }
+  };
+  for (const touchpoint of gone) {
+    if (!goneEarly.has(touchpoint.id) && targetNames.has(foldName(touchpoint.name))) {
+      update(touchpoint.id, { name: asideName(touchpoint.id) });
+    }
+  }
+  const secondRound: { id: Id; patch: TouchpointPatch }[] = [];
+  for (const next of targets) {
+    const old = findTouchpoint(before, next.id);
+    const patch = old === undefined ? undefined : touchpointPatch(old, next);
+    if (patch === undefined) {
+      continue;
+    }
+    if (patch.name !== undefined && heldByAnother(patch.name, next.id)) {
+      update(next.id, { name: asideName(next.id) });
+      secondRound.push({ id: next.id, patch });
+    } else {
+      update(next.id, patch);
+    }
+  }
+  for (const { id, patch } of secondRound) {
+    update(id, patch);
+  }
+  for (const next of targets) {
+    if (findTouchpoint(before, next.id) === undefined) {
+      commands.push({ type: 'addTouchpoint', touchpoint: canonical(next) });
+    }
+  }
+  return commands;
+}
+
+/** The `updateTouchpoint` patch from `old` to `next`, or `undefined` when nothing changed. */
+function touchpointPatch(old: Touchpoint, next: Touchpoint): TouchpointPatch | undefined {
+  const patch: TouchpointPatch = {};
+  if (old.name !== next.name) {
+    patch.name = next.name;
+  }
+  if (old.kind !== next.kind) {
+    patch.kind = next.kind;
+  }
+  if (old.description !== next.description) {
+    patch.description = next.description ?? null;
+  }
+  if (old.ownerRole !== next.ownerRole) {
+    patch.ownerRole = next.ownerRole ?? null;
+  }
+  return Object.keys(patch).length === 0 ? undefined : patch;
+}
+
+/** The cast members in both, changed by id, then the new ones, added by id. */
+function placeCast(before: JourneySnapshot, after: JourneySnapshot): Command[] {
+  const members = orderedCast(after);
+  const changes = members.flatMap((next): Command[] => {
+    const old = findCastMember(before, next.id);
+    const patch = old === undefined ? undefined : memberPatch(old, next);
+    return patch === undefined ? [] : [{ type: 'updateCastMember', memberId: next.id, patch }];
+  });
+  const additions = members
+    .filter((next) => findCastMember(before, next.id) === undefined)
+    .map((member): Command => ({ type: 'addCastMember', member: canonical(member) }));
+  return [...changes, ...additions];
+}
+
+/** The `updateCastMember` patch from `old` to `next`, or `undefined` when nothing changed. */
+function memberPatch(old: CastMember, next: CastMember): MemberPatch | undefined {
+  const patch: MemberPatch = {};
+  if (old.name !== next.name) {
+    patch.name = next.name;
+  }
+  if (old.role !== next.role) {
+    patch.role = next.role;
+  }
+  if (!deepEqual(old.look, next.look)) {
+    patch.look = canonical(next.look);
+  }
+  return Object.keys(patch).length === 0 ? undefined : patch;
 }

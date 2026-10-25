@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type {
   Actor,
   AgentBinding,
+  CastMember,
   DetailPage,
   Element,
   Evidence,
@@ -20,13 +21,16 @@ import type {
   Service,
   Source,
   Stage,
+  Touchpoint,
 } from '../types.js';
 import {
   ActorSchema,
   AgentBindingSchema,
+  CastMemberSchema,
   DetailPageSchema,
   ElementSchema,
   EvidenceSchema,
+  FeelingSchema,
   FreshnessSchema,
   HardLimitSchema,
   IdSchema,
@@ -37,17 +41,31 @@ import {
   JourneySnapshotSchema,
   LaneSchema,
   LinkSchema,
+  MAX_CAST_NAME_LENGTH,
+  MAX_CAST_ROLE_LENGTH,
+  MAX_FEELING_QUOTE_LENGTH,
+  MAX_FEELING_WORD_LENGTH,
+  MAX_LOOK_JSON_LENGTH,
+  MAX_PICTURE_DESCRIPTION_LENGTH,
+  MAX_PLANNED_FOR_LENGTH,
+  MAX_RECIPE_JSON_LENGTH,
   MAX_SOURCE_LABEL_LENGTH,
   MAX_SOURCE_SYSTEM_LENGTH,
   MAX_SOURCE_URL_LENGTH,
+  MAX_TOUCHPOINT_DESCRIPTION_LENGTH,
+  MAX_TOUCHPOINT_NAME_LENGTH,
+  MAX_TOUCHPOINT_OWNER_LENGTH,
   MetricSchema,
   NonBlankSchema,
   OneLineSchema,
   OutcomeSchema,
+  PictureSchema,
   PurposeSchema,
   ServiceSchema,
   SourceSchema,
   StageSchema,
+  StepStatusSchema,
+  TouchpointSchema,
   ULID_PATTERN,
 } from './entities.js';
 
@@ -710,5 +728,186 @@ describe('sources', () => {
       elements: { [element.id]: { ...element, detailIds: [detailPage.id], sources: [source] } },
     };
     expect(JourneySnapshotSchema.parse(sourced)).toStrictEqual(sourced);
+  });
+});
+
+// --- M8: pictures, feelings, status, touchpoints and the cast (VISUAL-CONTRACT 2.1) -------------
+
+describe('M8 limits', () => {
+  it("are the contract's", () => {
+    expect([
+      MAX_PICTURE_DESCRIPTION_LENGTH,
+      MAX_RECIPE_JSON_LENGTH,
+      MAX_LOOK_JSON_LENGTH,
+      MAX_FEELING_WORD_LENGTH,
+      MAX_FEELING_QUOTE_LENGTH,
+      MAX_PLANNED_FOR_LENGTH,
+      MAX_TOUCHPOINT_NAME_LENGTH,
+      MAX_TOUCHPOINT_DESCRIPTION_LENGTH,
+      MAX_TOUCHPOINT_OWNER_LENGTH,
+      MAX_CAST_NAME_LENGTH,
+      MAX_CAST_ROLE_LENGTH,
+    ]).toStrictEqual([300, 8_000, 2_000, 40, 280, 40, 80, 300, 100, 60, 100]);
+  });
+});
+
+describe('pictures', () => {
+  const recipe = {
+    v: 1,
+    setting: { kind: 'kitchen', time: '18:40' },
+    people: [{ who: id(140), at: 'table' }],
+    props: [{ kind: 'kettle', on: 'counter' }],
+  };
+  const scene = { kind: 'scene', recipe, description: 'Grace at her kitchen table.' };
+  const image = {
+    kind: 'image',
+    imageId: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    description: 'A photo of the ward.',
+  };
+
+  it('parses a scene and an image, keeping the data as given', () => {
+    expect(PictureSchema.parse(scene)).toStrictEqual(scene);
+    expect(PictureSchema.parse(image)).toStrictEqual(image);
+  });
+
+  it('needs a description of 1 to 300 characters, on as many lines as it likes', () => {
+    expect(PictureSchema.safeParse({ ...image, description: 'd'.repeat(300) }).success).toBe(true);
+    expect(PictureSchema.safeParse({ ...image, description: 'Two\nlines' }).success).toBe(true);
+    expectRejected(PictureSchema, { ...image, description: 'd'.repeat(301) }, 'description');
+    expectRejected(PictureSchema, { ...image, description: '  ' }, 'description');
+    expectRejected(PictureSchema, without(scene, 'description'), 'description');
+  });
+
+  it('takes an image id that is a SHA-256 in lower-case hex, and nothing else', () => {
+    for (const imageId of ['E3B0'.padEnd(64, '0'), 'e3b0', 'g'.repeat(64), 'a'.repeat(65)]) {
+      expectRejected(PictureSchema, { ...image, imageId }, 'imageId');
+    }
+  });
+
+  it('keeps each kind to its own fields', () => {
+    expectRejected(PictureSchema, { ...image, recipe }, '');
+    expectRejected(PictureSchema, { ...scene, imageId: image.imageId }, '');
+    expectRejected(PictureSchema, { ...scene, kind: 'drawing' }, 'kind');
+  });
+});
+
+describe('feelings', () => {
+  const feeling = { score: -1, word: 'Worried', quote: 'Who do I ring?', basis: 'anecdote' };
+
+  it('parses a feeling with and without a quote', () => {
+    expect(FeelingSchema.parse(feeling)).toStrictEqual(feeling);
+    expect(FeelingSchema.safeParse(without(feeling, 'quote')).success).toBe(true);
+  });
+
+  it('takes the five scores and no other', () => {
+    for (const score of [-2, -1, 0, 1, 2]) {
+      expect(FeelingSchema.safeParse({ ...feeling, score }).success, String(score)).toBe(true);
+    }
+    for (const score of [-3, 3, 0.5, '1', null]) {
+      expectRejected(FeelingSchema, { ...feeling, score }, 'score');
+    }
+  });
+
+  it('needs a word on one line of at most 40 characters, and a quote of at most 280', () => {
+    expect(FeelingSchema.safeParse({ ...feeling, word: 'w'.repeat(40) }).success).toBe(true);
+    expectRejected(FeelingSchema, { ...feeling, word: 'w'.repeat(41) }, 'word');
+    expectRejected(FeelingSchema, { ...feeling, word: 'Anxious\nand alone' }, 'word');
+    expectRejected(FeelingSchema, { ...feeling, word: ' ' }, 'word');
+    expect(FeelingSchema.safeParse({ ...feeling, quote: 'q'.repeat(280) }).success).toBe(true);
+    expect(FeelingSchema.safeParse({ ...feeling, quote: 'Line one.\nLine two.' }).success).toBe(
+      true,
+    );
+    expectRejected(FeelingSchema, { ...feeling, quote: 'q'.repeat(281) }, 'quote');
+    expectRejected(FeelingSchema, { ...feeling, quote: '' }, 'quote');
+  });
+
+  it('rests on an evidence strength', () => {
+    expectRejected(FeelingSchema, { ...feeling, basis: 'hunch' }, 'basis');
+    expectRejected(FeelingSchema, without(feeling, 'basis'), 'basis');
+  });
+});
+
+describe('status and plannedFor on an element', () => {
+  it('takes the six statuses', () => {
+    expect(StepStatusSchema.options).toStrictEqual([
+      'proposed',
+      'planned',
+      'built',
+      'live',
+      'atRisk',
+      'retired',
+    ]);
+    for (const status of StepStatusSchema.options) {
+      expect(ElementSchema.safeParse({ ...element, status }).success, status).toBe(true);
+    }
+    expectRejected(ElementSchema, { ...element, status: 'at risk' }, 'status');
+  });
+
+  it('takes a plannedFor on one line of at most 40 characters', () => {
+    const planned = { ...element, status: 'planned' };
+    expect(ElementSchema.safeParse({ ...planned, plannedFor: 'Q1 2027' }).success).toBe(true);
+    expect(ElementSchema.safeParse({ ...planned, plannedFor: 'p'.repeat(40) }).success).toBe(true);
+    expectRejected(ElementSchema, { ...planned, plannedFor: 'p'.repeat(41) }, 'plannedFor');
+    expectRejected(ElementSchema, { ...planned, plannedFor: 'Q1\n2027' }, 'plannedFor');
+    expectRejected(ElementSchema, { ...planned, plannedFor: ' ' }, 'plannedFor');
+  });
+
+  it('leaves the rules across fields to the invariants', () => {
+    // plannedFor without status planned, a stored live, and an empty or repeated touchpointIds
+    // pass the schema: checkInvariants reports them, and apply refuses commands that make them.
+    expect(ElementSchema.safeParse({ ...element, plannedFor: 'Q1 2027' }).success).toBe(true);
+    expect(ElementSchema.safeParse({ ...element, touchpointIds: [] }).success).toBe(true);
+    expect(ElementSchema.safeParse({ ...element, touchpointIds: [id(1), id(1)] }).success).toBe(
+      true,
+    );
+    expectRejected(ElementSchema, { ...element, touchpointIds: ['phone'] }, 'touchpointIds.0');
+  });
+});
+
+describe('touchpoints and the cast', () => {
+  const touchpoint: Touchpoint = {
+    id: id(130),
+    name: 'GP phone line',
+    kind: 'channel',
+    description: 'The surgery line.',
+    ownerRole: 'Practice manager',
+  };
+  const member: CastMember = { id: id(140), name: 'Grace', role: 'Older person', look: {} };
+
+  it('parse as given', () => {
+    expect(TouchpointSchema.parse(touchpoint)).toStrictEqual(touchpoint);
+    expect(CastMemberSchema.parse(member)).toStrictEqual(member);
+  });
+
+  it('take the five touchpoint kinds', () => {
+    for (const kind of ['channel', 'system', 'document', 'place', 'device']) {
+      expect(TouchpointSchema.safeParse({ ...touchpoint, kind }).success, kind).toBe(true);
+    }
+    expectRejected(TouchpointSchema, { ...touchpoint, kind: 'phone' }, 'kind');
+  });
+
+  it('keep a look to a JSON object of at most 2,000 characters', () => {
+    const lookOf = (length: number): Record<string, unknown> => ({
+      notes: 'x'.repeat(length - '{"notes":""}'.length),
+    });
+    expect(CastMemberSchema.safeParse({ ...member, look: lookOf(2_000) }).success).toBe(true);
+    expectRejected(CastMemberSchema, { ...member, look: lookOf(2_001) }, 'look');
+    expectRejected(CastMemberSchema, { ...member, look: 'tall' }, 'look');
+    expectRejected(CastMemberSchema, { ...member, look: { born: new Date(0) } }, 'look');
+  });
+
+  it('keep a snapshot from before M8 valid, and accept one with a registry and a cast', () => {
+    expect(JourneySnapshotSchema.safeParse(snapshot).success).toBe(true);
+    const visual: JourneySnapshot = {
+      ...snapshot,
+      touchpoints: { [touchpoint.id]: touchpoint },
+      cast: { [member.id]: member },
+    };
+    expect(JourneySnapshotSchema.parse(visual)).toStrictEqual(visual);
+    expectRejected(
+      JourneySnapshotSchema,
+      { ...snapshot, touchpoints: { [touchpoint.id]: { ...touchpoint, name: '' } } },
+      `touchpoints.${touchpoint.id}.name`,
+    );
   });
 });

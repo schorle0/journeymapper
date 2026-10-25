@@ -5,7 +5,7 @@ import { apply, applyAll } from './apply/index.js';
 import type { SnapshotDiff } from './diff.js';
 import { diffSnapshots } from './diff.js';
 import { diffToCommands } from './diff-to-commands.js';
-import { findById, findSource, snapshotIds, sourcesIn } from './snapshot.js';
+import { findById, findSource, foldName, snapshotIds, sourcesIn } from './snapshot.js';
 import {
   arbIntent,
   arbIntents,
@@ -17,6 +17,7 @@ import {
   richJourneySnapshot,
   runIntents,
   smallJourneySnapshot,
+  visualJourneySnapshot,
 } from './testing/index.js';
 import type { Intent } from './testing/index.js';
 import type { Command, EntityKind, Id, JourneySnapshot } from './types.js';
@@ -30,7 +31,8 @@ import type { Command, EntityKind, Id, JourneySnapshot } from './types.js';
 // inputs.
 
 const RUNS = 300;
-const REUSE_RUNS = 250;
+/** Reuse runs in all, across the fixtures: the same total as before M8 added a fifth. */
+const REUSE_RUNS = 1_000;
 const SIZE_RUNS = 1000;
 const BASE_INTENTS = 30;
 const BRANCH_INTENTS = 30;
@@ -53,6 +55,7 @@ const FIXTURES: readonly (readonly [string, JourneySnapshot])[] = [
   ['the small journey', smallJourneySnapshot],
   ['the detailed journey', detailedJourneySnapshot],
   ['the rich journey', richJourneySnapshot],
+  ['the visual journey', visualJourneySnapshot],
 ];
 
 /** Applies the intents in order; failed ones change nothing. */
@@ -86,6 +89,10 @@ function createdKind(command: Command): EntityKind | undefined {
       return 'hardLimit';
     case 'setPurpose':
       return 'purpose';
+    case 'addTouchpoint':
+      return 'touchpoint';
+    case 'addCastMember':
+      return 'castMember';
     default:
       return undefined;
   }
@@ -110,6 +117,10 @@ function withNewId(command: Command, id: Id): Command {
       return { ...command, hardLimit: { ...command.hardLimit, id } };
     case 'setPurpose':
       return { ...command, purpose: { ...command.purpose, id } };
+    case 'addTouchpoint':
+      return { ...command, touchpoint: { ...command.touchpoint, id } };
+    case 'addCastMember':
+      return { ...command, member: { ...command.member, id } };
     default:
       return command;
   }
@@ -126,6 +137,8 @@ const REMOVING_TYPES = [
   'removeHardLimit',
   'clearPurpose',
   'removeSource',
+  'removeTouchpoint',
+  'removeCastMember',
 ] as const;
 
 /** The commands that create an entity: the ones that can take a freed id. */
@@ -139,6 +152,8 @@ const CREATING_TYPES = [
   'addHardLimit',
   'setPurpose',
   'addSource',
+  'addTouchpoint',
+  'addCastMember',
 ] as const;
 
 /**
@@ -218,6 +233,9 @@ const reuseSeen = {
   idChangedKind: 0,
   sourceRecreated: 0,
   sourceOnNewElement: 0,
+  // M8
+  registryIdChangedKind: 0,
+  touchpointNameReused: 0,
 };
 
 function countReuse(diff: SnapshotDiff, base: JourneySnapshot, branch: JourneySnapshot): void {
@@ -263,6 +281,28 @@ function countReuse(diff: SnapshotDiff, base: JourneySnapshot, branch: JourneySn
   }
   if (reusedSources.some(({ after }) => base.elements[after.element.id] === undefined)) {
     reuseSeen.sourceOnNewElement += 1;
+  }
+  // M8: a touchpoint's or cast member's id now something else, or the other way round.
+  const registry = new Set(['touchpoint', 'castMember']);
+  if (
+    snapshotIds(base).some((id) => {
+      const [was, now] = [findById(base, id)?.kind, findById(branch, id)?.kind];
+      return now !== undefined && now !== was && (registry.has(was ?? '') || registry.has(now));
+    })
+  ) {
+    reuseSeen.registryIdChangedKind += 1;
+  }
+  // M8: a touchpoint that went, whose name (ignoring case) a new touchpoint took.
+  const gone = Object.values(base.touchpoints ?? {}).filter(
+    ({ id }) => branch.touchpoints?.[id] === undefined,
+  );
+  const newNames = new Set(
+    Object.values(branch.touchpoints ?? {})
+      .filter(({ id }) => base.touchpoints?.[id] === undefined)
+      .map(({ name }) => foldName(name)),
+  );
+  if (gone.some(({ name }) => newNames.has(foldName(name)))) {
+    reuseSeen.touchpointNameReused += 1;
   }
 }
 
@@ -367,7 +407,7 @@ describe('diffToCommands, as a property', () => {
             expectRoundTrip(branch, base);
           },
         ),
-        { numRuns: REUSE_RUNS * FIXTURES.length },
+        { numRuns: REUSE_RUNS },
       );
       report(`Id reuse, branches that re-created under an old id: ${JSON.stringify(reuseSeen)}`);
       // The generator must keep reaching every re-creation path.

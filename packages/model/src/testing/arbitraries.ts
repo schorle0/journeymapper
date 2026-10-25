@@ -2,15 +2,27 @@ import fc from 'fast-check';
 
 import { apply } from '../apply/index.js';
 import { encodeUlid } from '../ids.js';
-import { cellElementIds, snapshotIds, sortById } from '../snapshot.js';
+import {
+  cellElementIds,
+  elementsPicturing,
+  elementsPlacing,
+  orderedCast,
+  orderedTouchpoints,
+  snapshotIds,
+  sortById,
+  touchpointNamed,
+} from '../snapshot.js';
 import type {
   Actor,
   AgentBinding,
   ApplyResult,
+  CastMember,
   Command,
   DetailPage,
   Element,
   ElementType,
+  EvidenceStrength,
+  Feeling,
   Freshness,
   Id,
   JourneySnapshot,
@@ -18,7 +30,11 @@ import type {
   LaneKind,
   Link,
   Outcome,
+  Picture,
   Source,
+  StepStatus,
+  Touchpoint,
+  TouchpointKind,
 } from '../types.js';
 import { deepFreeze, fixedActor, fixedFreshness } from './fixtures.js';
 
@@ -184,6 +200,194 @@ const arbElementSources = fc.oneof(
   { arbitrary: fc.constant<SourceIntent[]>([]), weight: 3 },
   { arbitrary: fc.array(arbSource, { minLength: 1, maxLength: 2 }), weight: 1 },
 );
+
+// --- M8: pictures, feelings, status, touchpoints and the cast ----------------------------------
+
+/** Names drawn from a small pool, so names come back after a removal and clash now and then. */
+const TOUCHPOINT_NAMES = [
+  'Ward phone',
+  'GP phone line',
+  '111',
+  'Care plan',
+  'Home',
+  'Alarm pendant',
+  'Shared care record',
+] as const;
+const CAST_NAMES = ['Grace', 'Amara', 'Sam', 'Tom', 'Femi'] as const;
+const CAST_ROLES = ['Older person', 'Daughter and carer', 'Link worker', 'Frailty nurse'] as const;
+const SETTINGS = ['kitchen', 'ward', 'hallway', 'office'] as const;
+const STATUSES: readonly StepStatus[] = [
+  'proposed',
+  'planned',
+  'built',
+  'live',
+  'atRisk',
+  'retired',
+];
+
+const arbScore = fc.constantFrom<Feeling['score']>(-2, -1, 0, 1, 2);
+const arbBasis = fc.constantFrom<EvidenceStrength>(
+  'assumption',
+  'anecdote',
+  'qualitative',
+  'quantitative',
+  'tested',
+);
+const arbStatus = fc.constantFrom<StepStatus>(...STATUSES);
+const arbTouchpointKind = fc.constantFrom<TouchpointKind>(
+  'channel',
+  'system',
+  'document',
+  'place',
+  'device',
+);
+
+/** How a picture is drawn: a scene of some of the cast, or an image, with a description. */
+export interface PictureIntent {
+  kind: 'scene' | 'image';
+  setting: number;
+  peoplePicks: number[];
+  withSubject: boolean;
+  /** Also send a key the kit owns, which the model keeps as given. */
+  extra: boolean;
+  description: string;
+}
+
+/** How a feeling is drawn: a score, a word, maybe their words, and what it rests on. */
+export interface FeelingIntent {
+  score: Feeling['score'];
+  word: string;
+  quote: Presence;
+  text: string;
+  basis: EvidenceStrength;
+}
+
+const arbPictureIntent: fc.Arbitrary<PictureIntent> = fc.record({
+  kind: fc.constantFrom<PictureIntent['kind']>('scene', 'scene', 'image'),
+  setting: arbPick,
+  peoplePicks: arbPicks,
+  withSubject: fc.boolean(),
+  extra: fc.boolean(),
+  description: arbText,
+});
+const arbFeelingIntent: fc.Arbitrary<FeelingIntent> = fc.record({
+  score: arbScore,
+  word: arbText,
+  quote: arbPresence,
+  text: arbText,
+  basis: arbBasis,
+});
+
+/** Most new elements have none of M8's fields; some have one or more. */
+function sometimes<T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | null> {
+  return fc.oneof({ arbitrary: fc.constant(null), weight: 2 }, { arbitrary, weight: 1 });
+}
+
+/** For a patch: left out, `null` (remove it), or a value. */
+function patchOf<T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | null | undefined> {
+  return fc.oneof(
+    { arbitrary: fc.constant(undefined), weight: 4 },
+    { arbitrary: fc.constant(null), weight: 1 },
+    { arbitrary, weight: 2 },
+  );
+}
+
+/** The snapshot's touchpoints and cast, by id. */
+function touchpointsById(snapshot: JourneySnapshot): Touchpoint[] {
+  return orderedTouchpoints(snapshot);
+}
+function castById(snapshot: JourneySnapshot): CastMember[] {
+  return orderedCast(snapshot);
+}
+
+/** 64 lower-case hex characters made from the seed: an image id. */
+function imageIdOf(seed: number): string {
+  return (seed >>> 0).toString(16).padStart(8, '0').repeat(8);
+}
+
+/** A picture of the snapshot's cast, or an image. `who` names only cast members it has. */
+function pictureOf(snapshot: JourneySnapshot, intent: PictureIntent, seed: number): Picture {
+  const description = nonBlank(intent.description, 'A picture of the step');
+  if (intent.kind === 'image') {
+    return { kind: 'image', imageId: imageIdOf(seed), description };
+  }
+  const people = picksFrom(castById(snapshot), intent.peoplePicks).map((member, n) => ({
+    who: member.id,
+    at: `spot-${n}`,
+    ...(n === 0 ? { pose: 'stand' } : {}),
+  }));
+  const [first] = people;
+  return {
+    kind: 'scene',
+    recipe: {
+      v: 1,
+      setting: { kind: SETTINGS[intent.setting % SETTINGS.length] ?? 'kitchen' },
+      ...(intent.withSubject && first !== undefined ? { subject: first.who } : {}),
+      people,
+      props: [{ kind: 'kettle', on: 'counter' }],
+      ...(intent.extra ? { framing: 'close' } : {}),
+    },
+    description,
+  };
+}
+
+/** A scene naming `who`, whoever that is. */
+function sceneNaming(who: Id): Picture {
+  return {
+    kind: 'scene',
+    recipe: { v: 1, setting: { kind: 'kitchen' }, people: [{ who }], props: [] },
+    description: 'Someone who is not in the cast',
+  };
+}
+
+function feelingOf(intent: FeelingIntent): Feeling {
+  return {
+    score: intent.score,
+    word: oneLine(intent.word, 'Calm'),
+    ...(intent.quote === 'value' ? { quote: nonBlank(intent.text, 'I was fine.') } : {}),
+    basis: intent.basis,
+  };
+}
+
+/** The name in one of three cases, so names that differ only in case come up. */
+function inCase(name: string, pick: number): string {
+  switch (pick % 3) {
+    case 1:
+      return name.toUpperCase();
+    case 2:
+      return name.toLowerCase();
+    default:
+      return name;
+  }
+}
+
+/** A touchpoint name from the pool, made free (ignoring case) with a number when it is taken. */
+function freeTouchpointName(
+  snapshot: JourneySnapshot,
+  pick: number,
+  casePick: number,
+  exceptId?: Id,
+): string {
+  const base = inCase(TOUCHPOINT_NAMES[pick % TOUCHPOINT_NAMES.length] ?? 'Home', casePick);
+  let name = base;
+  for (let n = 2; touchpointNamed(snapshot, name, exceptId) !== undefined; n += 1) {
+    name = `${base} ${n}`;
+  }
+  return name;
+}
+
+/** A look with the kit's appearance fields, of a size set by `n`. */
+function lookOf(n: number): Record<string, unknown> {
+  return {
+    skin: `tone-${n % 8}`,
+    ...(n % 2 === 0 ? { hair: ['grey', 'black', 'red'][n % 3] } : {}),
+    ...(n % 3 === 0 ? { glasses: true } : {}),
+    ...(n % 5 === 0 ? { accessories: ['stick'] } : {}),
+  };
+}
+
+/** A look over the 2,000-character limit. */
+const OVERSIZED_LOOK: Record<string, unknown> = { notes: 'x'.repeat(2_001) };
 
 function binding(authority: AgentBinding['authority']): AgentBinding {
   return {
@@ -366,6 +570,12 @@ export interface AddElementIntent extends IntentBase {
   authority: AgentBinding['authority'];
   withChildJourney: boolean;
   sources: SourceIntent[];
+  // M8
+  picture: PictureIntent | null;
+  feeling: FeelingIntent | null;
+  status: StepStatus | null;
+  plannedFor: string | null;
+  touchpointPicks: number[];
 }
 export interface UpdateElementIntent extends IntentBase {
   type: 'updateElement';
@@ -374,6 +584,12 @@ export interface UpdateElementIntent extends IntentBase {
   newTitle: string | undefined;
   newDescription: string | null | undefined;
   newOwnerRole: string | null | undefined;
+  // M8: undefined leaves the field out of the patch, null removes it.
+  newPicture: PictureIntent | null | undefined;
+  newFeeling: FeelingIntent | null | undefined;
+  newStatus: StepStatus | null | undefined;
+  newPlannedFor: string | null | undefined;
+  newTouchpointPicks: number[] | null | undefined;
 }
 export interface MoveElementIntent extends IntentBase {
   type: 'moveElement';
@@ -531,6 +747,51 @@ export interface RemoveSourceIntent extends IntentBase {
   type: 'removeSource';
   pick: number;
 }
+export interface AddTouchpointIntent extends IntentBase {
+  type: 'addTouchpoint';
+  namePick: number;
+  casePick: number;
+  kind: TouchpointKind;
+  description: Presence;
+  ownerRole: Presence;
+  text: string;
+}
+export interface UpdateTouchpointIntent extends IntentBase {
+  type: 'updateTouchpoint';
+  pick: number;
+  newNamePick: number | undefined;
+  casePick: number;
+  newKind: TouchpointKind | undefined;
+  newDescription: string | null | undefined;
+  newOwnerRole: string | null | undefined;
+  /** Send the touchpoint's own values: a no-op. */
+  same: boolean;
+  /** Also send every other patch key as `undefined`, which must count as absent. */
+  explicitUndefined: boolean;
+}
+export interface RemoveTouchpointIntent extends IntentBase {
+  type: 'removeTouchpoint';
+  pick: number;
+}
+export interface AddCastMemberIntent extends IntentBase {
+  type: 'addCastMember';
+  namePick: number;
+  rolePick: number;
+  look: number;
+}
+export interface UpdateCastMemberIntent extends IntentBase {
+  type: 'updateCastMember';
+  pick: number;
+  newNamePick: number | undefined;
+  newRolePick: number | undefined;
+  newLook: number | undefined;
+  /** Send the member's own values: a no-op. */
+  same: boolean;
+}
+export interface RemoveCastMemberIntent extends IntentBase {
+  type: 'removeCastMember';
+  pick: number;
+}
 
 /** Every intent: one per blueprint command type. */
 export type Intent =
@@ -566,7 +827,13 @@ export type Intent =
   | DetachChildJourneyIntent
   | AddSourceIntent
   | UpdateSourceIntent
-  | RemoveSourceIntent;
+  | RemoveSourceIntent
+  | AddTouchpointIntent
+  | UpdateTouchpointIntent
+  | RemoveTouchpointIntent
+  | AddCastMemberIntent
+  | UpdateCastMemberIntent
+  | RemoveCastMemberIntent;
 
 export type IntentType = Intent['type'];
 export type IntentOf<T extends IntentType> = Extract<Intent, { type: T }>;
@@ -799,12 +1066,20 @@ const addElementSpec: IntentSpec<'addElement'> = {
     authority: arbAuthority,
     withChildJourney: fc.boolean(),
     sources: arbElementSources,
+    picture: sometimes(arbPictureIntent),
+    feeling: sometimes(arbFeelingIntent),
+    status: sometimes(arbStatus),
+    plannedFor: sometimes(arbText),
+    touchpointPicks: fc.oneof(
+      { arbitrary: fc.constant<number[]>([]), weight: 2 },
+      { arbitrary: fc.array(arbPick, { minLength: 1, maxLength: 3 }), weight: 1 },
+    ),
   }),
   toCommand(snapshot, intent) {
     const { stageIds, laneIds } = snapshot.journey;
     const agentLanes = lanesWhere(snapshot, (lane) => lane.kind === 'agent');
     const otherLanes = lanesWhere(snapshot, (lane) => lane.kind !== 'agent');
-    const mode = faultMode(intent, 8);
+    const mode = faultMode(intent, 12);
 
     // An agent task goes in an agent lane; with none to pick, the element becomes an action.
     let type = intent.elementType;
@@ -863,6 +1138,7 @@ const addElementSpec: IntentSpec<'addElement'> = {
       id = generatedId(intent.seed);
       sources = [{ ...first, id: takenSource.id }, ...rest];
     }
+    const visual = visualFieldsOf(snapshot, intent, mode);
 
     return {
       type: 'addElement',
@@ -879,10 +1155,60 @@ const addElementSpec: IntentSpec<'addElement'> = {
         ...(withAgent ? { agent: binding(intent.authority) } : {}),
         ...(childJourneyId === undefined ? {} : { childJourneyId }),
         ...(sources.length === 0 ? {} : { sources }),
+        ...visual,
       },
     };
   },
 };
+
+/**
+ * A new element's M8 fields: valid ones, or with mode 8 an unknown touchpoint (NOT_FOUND), 9 a
+ * touchpoint placed twice (INVALID_VALUE), 10 a `plannedFor` on a step that isn't planned
+ * (INVALID_VALUE), 11 someone in its picture who isn't in the cast (NOT_FOUND). A valid one has a
+ * `plannedFor` only when it is planned; a status of live is sent now and then, and left out.
+ */
+function visualFieldsOf(
+  snapshot: JourneySnapshot,
+  intent: AddElementIntent,
+  mode: number | undefined,
+): Partial<Pick<Element, 'picture' | 'feeling' | 'status' | 'plannedFor' | 'touchpointIds'>> {
+  let touchpointIds = picksFrom(touchpointsById(snapshot), intent.touchpointPicks).map(
+    ({ id }) => id,
+  );
+  let picture =
+    intent.picture === null ? undefined : pictureOf(snapshot, intent.picture, intent.seed);
+  let status = intent.status ?? undefined;
+  let plannedFor =
+    intent.plannedFor !== null && status === 'planned'
+      ? oneLine(intent.plannedFor, 'Q1 2027')
+      : undefined;
+  switch (mode) {
+    case 8:
+      touchpointIds = [...touchpointIds, missingId(intent.seed + 3)]; // NOT_FOUND
+      break;
+    case 9: {
+      const twice = touchpointIds[0] ?? missingId(intent.seed + 3);
+      touchpointIds = [twice, twice]; // INVALID_VALUE
+      break;
+    }
+    case 10:
+      status = status === 'planned' || status === undefined ? 'built' : status;
+      plannedFor = 'Q1 2027'; // INVALID_VALUE
+      break;
+    case 11:
+      picture = sceneNaming(missingId(intent.seed + 4)); // NOT_FOUND
+      break;
+    default:
+      break;
+  }
+  return {
+    ...(picture === undefined ? {} : { picture }),
+    ...(intent.feeling === null ? {} : { feeling: feelingOf(intent.feeling) }),
+    ...(status === undefined ? {} : { status }),
+    ...(plannedFor === undefined ? {} : { plannedFor }),
+    ...(touchpointIds.length === 0 ? {} : { touchpointIds }),
+  };
+}
 
 const updateElementSpec: IntentSpec<'updateElement'> = {
   weight: 3,
@@ -895,9 +1221,14 @@ const updateElementSpec: IntentSpec<'updateElement'> = {
     newTitle: fc.option(arbText, { nil: undefined }),
     newDescription: fc.option(fc.option(arbText, { nil: null }), { nil: undefined }),
     newOwnerRole: fc.option(fc.option(arbText, { nil: null }), { nil: undefined }),
+    newPicture: patchOf(arbPictureIntent),
+    newFeeling: patchOf(arbFeelingIntent),
+    newStatus: patchOf(arbStatus),
+    newPlannedFor: patchOf(arbText),
+    newTouchpointPicks: patchOf(fc.array(arbPick, { minLength: 1, maxLength: 3 })),
   }),
   toCommand(snapshot, intent) {
-    const mode = faultMode(intent, 4);
+    const mode = faultMode(intent, 8);
     const element = pickFrom(elementsById(snapshot), intent.pick);
     if (mode === 0 || element === undefined) {
       return {
@@ -922,6 +1253,7 @@ const updateElementSpec: IntentSpec<'updateElement'> = {
       ...(intent.newTitle === undefined ? {} : { title: nonBlank(intent.newTitle, 'Updated') }),
       ...(intent.newDescription === undefined ? {} : { description: intent.newDescription }),
       ...(intent.newOwnerRole === undefined ? {} : { ownerRole: intent.newOwnerRole }),
+      ...visualPatchOf(snapshot, element, intent, mode),
     };
     if (mode === 2) {
       return { type: 'updateElement', elementId: element.id, patch: { ...patch, title: BLANK } };
@@ -932,6 +1264,64 @@ const updateElementSpec: IntentSpec<'updateElement'> = {
     return { type: 'updateElement', elementId: element.id, patch };
   },
 };
+
+type ElementPatch = Extract<Command, { type: 'updateElement' }>['patch'];
+
+/**
+ * The M8 part of an `updateElement` patch: valid, or with mode 4 an unknown touchpoint
+ * (NOT_FOUND), 5 a touchpoint placed twice (INVALID_VALUE), 6 a `plannedFor` on a step that won't
+ * be planned (INVALID_VALUE), 7 someone in the picture who isn't in the cast (NOT_FOUND). A valid
+ * `plannedFor` comes with the status planned when the step wouldn't be planned otherwise.
+ */
+function visualPatchOf(
+  snapshot: JourneySnapshot,
+  element: Element,
+  intent: UpdateElementIntent,
+  mode: number | undefined,
+): ElementPatch {
+  const patch: ElementPatch = {};
+  const { newPicture, newFeeling, newStatus, newPlannedFor, newTouchpointPicks } = intent;
+  if (newPicture !== undefined) {
+    patch.picture = newPicture === null ? null : pictureOf(snapshot, newPicture, intent.seed);
+  }
+  if (newFeeling !== undefined) {
+    patch.feeling = newFeeling === null ? null : feelingOf(newFeeling);
+  }
+  if (newStatus !== undefined) {
+    patch.status = newStatus;
+  }
+  if (newPlannedFor !== undefined) {
+    patch.plannedFor = newPlannedFor === null ? null : oneLine(newPlannedFor, 'Q2 2027');
+    const status = patch.status === undefined ? element.status : (patch.status ?? undefined);
+    if (newPlannedFor !== null && status !== 'planned') {
+      patch.status = 'planned';
+    }
+  }
+  if (newTouchpointPicks !== undefined) {
+    const ids = picksFrom(touchpointsById(snapshot), newTouchpointPicks ?? []).map(({ id }) => id);
+    patch.touchpointIds = newTouchpointPicks === null || ids.length === 0 ? null : ids;
+  }
+  switch (mode) {
+    case 4:
+      patch.touchpointIds = [missingId(intent.seed + 3)]; // NOT_FOUND
+      break;
+    case 5: {
+      const twice = pickFrom(touchpointsById(snapshot), intent.pick)?.id ?? missingId(intent.seed);
+      patch.touchpointIds = [twice, twice]; // INVALID_VALUE
+      break;
+    }
+    case 6:
+      patch.status = 'retired';
+      patch.plannedFor = 'Q3 2027'; // INVALID_VALUE
+      break;
+    case 7:
+      patch.picture = sceneNaming(missingId(intent.seed + 4)); // NOT_FOUND
+      break;
+    default:
+      break;
+  }
+  return patch;
+}
 
 const moveElementSpec: IntentSpec<'moveElement'> = {
   weight: 4,
@@ -1746,6 +2136,254 @@ const removeSourceSpec: IntentSpec<'removeSource'> = {
   },
 };
 
+// --- Touchpoint and cast specs (M8) ------------------------------------------------------------
+
+const addTouchpointSpec: IntentSpec<'addTouchpoint'> = {
+  weight: 3,
+  arbitrary: fc.record({
+    type: fc.constant('addTouchpoint'),
+    seed: arbSeed,
+    fault: arbFault,
+    namePick: arbPick,
+    casePick: arbPick,
+    kind: arbTouchpointKind,
+    description: arbPresence,
+    ownerRole: arbPresence,
+    text: arbText,
+  }),
+  toCommand(snapshot, intent) {
+    let id = generatedId(intent.seed);
+    let name = freeTouchpointName(snapshot, intent.namePick, intent.casePick);
+    switch (faultMode(intent, 4)) {
+      case 0:
+        id = pickFrom(snapshotIds(snapshot), intent.namePick) ?? id; // DUPLICATE_ID
+        break;
+      case 1: {
+        // DUPLICATE_NAME: a name the registry has, in another case; with none, a schema error.
+        const taken = pickFrom(touchpointsById(snapshot), intent.namePick);
+        name = taken === undefined ? TWO_LINES : inCase(taken.name, intent.casePick + 1);
+        break;
+      }
+      case 2:
+        name = BLANK; // INVALID_COMMAND
+        break;
+      case 3:
+        name = 'n'.repeat(81); // INVALID_COMMAND: at most 80 characters
+        break;
+    }
+    return {
+      type: 'addTouchpoint',
+      touchpoint: {
+        id,
+        name,
+        kind: intent.kind,
+        ...optionalField('description', intent.description, nonBlank(intent.text, 'What it is')),
+        ...optionalField('ownerRole', intent.ownerRole, oneLine(intent.text, 'Ward clerk')),
+      },
+    };
+  },
+};
+
+type TouchpointPatch = Extract<Command, { type: 'updateTouchpoint' }>['patch'];
+
+const updateTouchpointSpec: IntentSpec<'updateTouchpoint'> = {
+  weight: 2,
+  arbitrary: fc.record({
+    type: fc.constant('updateTouchpoint'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+    newNamePick: fc.option(arbPick, { nil: undefined }),
+    casePick: arbPick,
+    newKind: fc.option(arbTouchpointKind, { nil: undefined }),
+    newDescription: fc.option(fc.option(arbText, { nil: null }), { nil: undefined }),
+    newOwnerRole: fc.option(fc.option(arbText, { nil: null }), { nil: undefined }),
+    same: arbSame,
+    explicitUndefined: fc.boolean(),
+  }),
+  toCommand(snapshot, intent) {
+    const mode = faultMode(intent, 3);
+    const touchpoints = touchpointsById(snapshot);
+    const touchpoint = pickFrom(touchpoints, intent.pick);
+    if (mode === 0 || touchpoint === undefined) {
+      return {
+        type: 'updateTouchpoint',
+        touchpointId: missingId(intent.seed), // NOT_FOUND
+        patch: { name: 'Missing' },
+      };
+    }
+    if (mode === 1) {
+      return { type: 'updateTouchpoint', touchpointId: touchpoint.id, patch: {} }; // INVALID_COMMAND
+    }
+    if (mode === 2) {
+      // DUPLICATE_NAME: another touchpoint's name, in another case; with none, a schema error.
+      const other = pickFrom(
+        touchpoints.filter(({ id }) => id !== touchpoint.id),
+        intent.pick,
+      );
+      const name = other === undefined ? TWO_LINES : inCase(other.name, intent.casePick);
+      return { type: 'updateTouchpoint', touchpointId: touchpoint.id, patch: { name } };
+    }
+    if (intent.same) {
+      const { name, kind, description, ownerRole } = touchpoint;
+      return {
+        type: 'updateTouchpoint',
+        touchpointId: touchpoint.id,
+        patch: { name, kind, description: description ?? null, ownerRole: ownerRole ?? null },
+      };
+    }
+    const { newNamePick, newKind, newDescription, newOwnerRole } = intent;
+    const patch: TouchpointPatch = {
+      ...(intent.explicitUndefined
+        ? { name: undefined, kind: undefined, description: undefined, ownerRole: undefined }
+        : {}),
+      ...(newNamePick === undefined
+        ? {}
+        : { name: freeTouchpointName(snapshot, newNamePick, intent.casePick, touchpoint.id) }),
+      ...(newKind === undefined ? {} : { kind: newKind }),
+      ...(newDescription === undefined
+        ? {}
+        : { description: newDescription === null ? null : nonBlank(newDescription, 'Changed') }),
+      ...(newOwnerRole === undefined
+        ? {}
+        : { ownerRole: newOwnerRole === null ? null : oneLine(newOwnerRole, 'Clerk') }),
+    };
+    const sets = [newNamePick, newKind, newDescription, newOwnerRole].some((v) => v !== undefined);
+    return {
+      type: 'updateTouchpoint',
+      touchpointId: touchpoint.id,
+      patch: sets ? patch : { name: inCase(touchpoint.name, intent.casePick + 1) },
+    };
+  },
+};
+
+const removeTouchpointSpec: IntentSpec<'removeTouchpoint'> = {
+  weight: 2,
+  arbitrary: fc.record({
+    type: fc.constant('removeTouchpoint'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+  }),
+  toCommand(snapshot, intent) {
+    const mode = faultMode(intent, 2);
+    const touchpoints = touchpointsById(snapshot);
+    const placed = (touchpoint: Touchpoint): boolean =>
+      elementsPlacing(snapshot, touchpoint.id).length > 0;
+    // Valid: one that no step places, when there is one. 1: one that a step places (IN_USE).
+    const candidates = touchpoints.filter((touchpoint) => placed(touchpoint) === (mode === 1));
+    const touchpoint = pickFrom(candidates, intent.pick) ?? pickFrom(touchpoints, intent.pick);
+    const touchpointId =
+      mode === 0 || touchpoint === undefined ? missingId(intent.seed) : touchpoint.id; // 0: NOT_FOUND
+    return { type: 'removeTouchpoint', touchpointId };
+  },
+};
+
+const addCastMemberSpec: IntentSpec<'addCastMember'> = {
+  weight: 3,
+  arbitrary: fc.record({
+    type: fc.constant('addCastMember'),
+    seed: arbSeed,
+    fault: arbFault,
+    namePick: arbPick,
+    rolePick: arbPick,
+    look: arbPick,
+  }),
+  toCommand(snapshot, intent) {
+    let id = generatedId(intent.seed);
+    let role: string = CAST_ROLES[intent.rolePick % CAST_ROLES.length] ?? 'Older person';
+    let look = lookOf(intent.look);
+    switch (faultMode(intent, 3)) {
+      case 0:
+        id = pickFrom(snapshotIds(snapshot), intent.namePick) ?? id; // DUPLICATE_ID
+        break;
+      case 1:
+        role = BLANK; // INVALID_COMMAND
+        break;
+      case 2:
+        look = OVERSIZED_LOOK; // INVALID_COMMAND
+        break;
+    }
+    return {
+      type: 'addCastMember',
+      member: {
+        id,
+        name: CAST_NAMES[intent.namePick % CAST_NAMES.length] ?? 'Grace',
+        role,
+        look,
+      },
+    };
+  },
+};
+
+const updateCastMemberSpec: IntentSpec<'updateCastMember'> = {
+  weight: 1,
+  arbitrary: fc.record({
+    type: fc.constant('updateCastMember'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+    newNamePick: fc.option(arbPick, { nil: undefined }),
+    newRolePick: fc.option(arbPick, { nil: undefined }),
+    newLook: fc.option(arbPick, { nil: undefined }),
+    same: arbSame,
+  }),
+  toCommand(snapshot, intent) {
+    const mode = faultMode(intent, 2);
+    const member = pickFrom(castById(snapshot), intent.pick);
+    if (mode === 0 || member === undefined) {
+      return {
+        type: 'updateCastMember',
+        memberId: missingId(intent.seed), // NOT_FOUND
+        patch: { name: 'Missing' },
+      };
+    }
+    if (mode === 1) {
+      return { type: 'updateCastMember', memberId: member.id, patch: {} }; // INVALID_COMMAND
+    }
+    if (intent.same) {
+      const { name, role, look } = member;
+      return { type: 'updateCastMember', memberId: member.id, patch: { name, role, look } };
+    }
+    const { newNamePick, newRolePick, newLook } = intent;
+    const patch = {
+      ...(newNamePick === undefined
+        ? {}
+        : { name: CAST_NAMES[newNamePick % CAST_NAMES.length] ?? 'Sam' }),
+      ...(newRolePick === undefined
+        ? {}
+        : { role: CAST_ROLES[newRolePick % CAST_ROLES.length] ?? 'Link worker' }),
+      ...(newLook === undefined ? {} : { look: lookOf(newLook) }),
+    };
+    return {
+      type: 'updateCastMember',
+      memberId: member.id,
+      patch: Object.keys(patch).length === 0 ? { look: lookOf(intent.seed) } : patch,
+    };
+  },
+};
+
+const removeCastMemberSpec: IntentSpec<'removeCastMember'> = {
+  weight: 2,
+  arbitrary: fc.record({
+    type: fc.constant('removeCastMember'),
+    seed: arbSeed,
+    fault: arbFault,
+    pick: arbPick,
+  }),
+  toCommand(snapshot, intent) {
+    const mode = faultMode(intent, 2);
+    const cast = castById(snapshot);
+    const pictured = (member: CastMember): boolean =>
+      elementsPicturing(snapshot, member.id).length > 0;
+    // Valid: someone in no picture, when there is one. 1: someone in a picture (IN_USE).
+    const candidates = cast.filter((member) => pictured(member) === (mode === 1));
+    const member = pickFrom(candidates, intent.pick) ?? pickFrom(cast, intent.pick);
+    const memberId = mode === 0 || member === undefined ? missingId(intent.seed) : member.id; // 0: NOT_FOUND
+    return { type: 'removeCastMember', memberId };
+  },
+};
+
 // --- The registry ------------------------------------------------------------------------------
 
 /** Every intent type's spec. Add an entry here for each new command type. */
@@ -1783,6 +2421,12 @@ export const INTENT_SPECS: { [T in IntentType]: IntentSpec<T> } = {
   addSource: addSourceSpec,
   updateSource: updateSourceSpec,
   removeSource: removeSourceSpec,
+  addTouchpoint: addTouchpointSpec,
+  updateTouchpoint: updateTouchpointSpec,
+  removeTouchpoint: removeTouchpointSpec,
+  addCastMember: addCastMemberSpec,
+  updateCastMember: updateCastMemberSpec,
+  removeCastMember: removeCastMemberSpec,
 };
 
 /** Every intent type: one per blueprint command. */

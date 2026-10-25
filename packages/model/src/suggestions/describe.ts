@@ -1,14 +1,25 @@
 import { apply } from '../apply/index.js';
+import { STATUS_WORDS } from '../apply/visual.js';
 import { plural } from '../errors.js';
 import type { CommandOf } from '../schemas/commands.js';
 import {
   cellElements,
+  findCastMember,
   findSource,
+  findTouchpoint,
   linksTouching,
   orderedLanes,
   orderedStages,
 } from '../snapshot.js';
-import type { Actor, Command, ElementType, Id, JourneySnapshot, Source } from '../types.js';
+import type {
+  Actor,
+  Command,
+  ElementType,
+  Feeling,
+  Id,
+  JourneySnapshot,
+  Source,
+} from '../types.js';
 
 // Summary lines (MCP-CONTRACT 3.4, B37): one line of plain English per blueprint command, written
 // by the model from the command itself, so a line can never say more than the command does. Each
@@ -190,6 +201,67 @@ function elementChanges(patch: CommandOf<'updateElement'>['patch']): string[] {
   return changes;
 }
 
+/** A feeling's score as the lines write it: `-2`, `-1`, `0`, `+1`, `+2`. */
+function scoreText(score: Feeling['score']): string {
+  return score > 0 ? `+${score}` : String(score);
+}
+
+/** The text with its first letter in lower case, for a line that follows another in one line. */
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/**
+ * The lines an `updateElement` patch's M8 fields give (VISUAL-CONTRACT 2.2), one per field, in
+ * the order picture, feeling, status (with `plannedFor`), touchpoints. `step` names the element.
+ */
+function visualChanges(
+  before: JourneySnapshot,
+  step: string,
+  patch: CommandOf<'updateElement'>['patch'],
+): string[] {
+  const lines: string[] = [];
+  const { picture, feeling, status, plannedFor, touchpointIds } = patch;
+  if (picture !== undefined) {
+    if (picture === null) {
+      lines.push(`Remove the picture from ${step}`);
+    } else {
+      const what = picture.kind === 'scene' ? 'Draw a picture for' : 'Add an image to';
+      lines.push(`${what} ${step}: ${clip(picture.description)}`);
+    }
+  }
+  if (feeling !== undefined) {
+    lines.push(
+      feeling === null
+        ? `Remove the feeling from ${step}`
+        : `Record that the person feels ${quote(feeling.word)} (${scoreText(feeling.score)}) at ${step}`,
+    );
+  }
+  if (status !== undefined) {
+    const now = status ?? 'live';
+    const when =
+      now === 'planned' && typeof plannedFor === 'string' ? ` for ${clip(plannedFor)}` : '';
+    lines.push(`Mark ${step} as ${STATUS_WORDS[now]}${when}`);
+  } else if (plannedFor !== undefined) {
+    lines.push(
+      plannedFor === null
+        ? `Remove the planned date from ${step}`
+        : `Mark ${step} as planned for ${clip(plannedFor)}`,
+    );
+  }
+  if (touchpointIds !== undefined) {
+    if (touchpointIds === null) {
+      lines.push(`Remove the touchpoints from ${step}`);
+    } else {
+      const names = touchpointIds.map((id) =>
+        quotedOr(findTouchpoint(before, id)?.name, 'a touchpoint'),
+      );
+      lines.push(`Place ${names.join(', ')} on ${step}`);
+    }
+  }
+  return lines;
+}
+
 /**
  * Whether an `updateSource` patch only marks the source as checked (D38): it sets `freshness`,
  * and every other key it sets is what the source already has. With no source to compare, any
@@ -277,10 +349,21 @@ const DESCRIBERS: DescriberTable = {
     return `Add ${what} in ${cellRef(before, element.stageId, element.laneId)}`;
   },
 
+  // One part per field (M8): the fields of MCP-CONTRACT 3.4 as `Change 'X': …`, then a line for
+  // each M8 field, all joined by `; ` into the command's one line.
   updateElement: ({ before }, cmd) => {
     const target = elementRef(before, cmd.elementId);
     const changes = elementChanges(cmd.patch);
-    return changes.length === 0 ? `Change ${target}` : `Change ${target}: ${changes.join('; ')}`;
+    const visual = visualChanges(before, target, cmd.patch);
+    const head =
+      changes.length > 0
+        ? [`Change ${target}: ${changes.join('; ')}`]
+        : visual.length === 0
+          ? [`Change ${target}`]
+          : [];
+    return [...head, ...visual]
+      .map((line, index) => (index === 0 ? line : lowerFirst(line)))
+      .join('; ');
   },
 
   moveElement: ({ before }, cmd) => {
@@ -427,6 +510,25 @@ const DESCRIBERS: DescriberTable = {
       ? 'Remove a source'
       : `Remove the source ${quote(found.source.label)} from ${elementRef(before, found.element.id)}`;
   },
+
+  // Touchpoints and the cast (M8, VISUAL-CONTRACT 2.2)
+  addTouchpoint: (_context, { touchpoint }) =>
+    `Add the touchpoint ${quote(touchpoint.name)} (${touchpoint.kind})`,
+
+  updateTouchpoint: ({ before }, cmd) =>
+    `Change ${theOr('touchpoint', findTouchpoint(before, cmd.touchpointId)?.name)}`,
+
+  removeTouchpoint: ({ before }, cmd) =>
+    `Remove ${theOr('touchpoint', findTouchpoint(before, cmd.touchpointId)?.name)}`,
+
+  addCastMember: (_context, { member }) =>
+    `Add ${quote(member.name)} (${clip(member.role)}) to the cast`,
+
+  updateCastMember: ({ before }, cmd) =>
+    `Change ${quotedOr(findCastMember(before, cmd.memberId)?.name, 'someone')} in the cast`,
+
+  removeCastMember: ({ before }, cmd) =>
+    `Remove ${quotedOr(findCastMember(before, cmd.memberId)?.name, 'someone')} from the cast`,
 };
 
 function run<T extends Command['type']>(type: T, context: Context, cmd: CommandOf<T>): string {

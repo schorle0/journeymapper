@@ -133,19 +133,31 @@ export function proposalReview(
 }
 
 /**
+ * The element fields whose change alone suggests a `single` loop: they document the service
+ * rather than change how it runs. Freshness and sources (B86), and from M8 a step's picture,
+ * feeling, plannedFor and touchpoints (B99). Its status is not among them: a step that becomes
+ * planned, built, at risk or retired changes how the service runs.
+ */
+const MINOR_ELEMENT_FIELDS: ReadonlySet<string> = new Set([
+  'freshness',
+  'sources',
+  'picture',
+  'feeling',
+  'plannedFor',
+  'touchpointIds',
+]);
+
+/**
  * The loop a decision on this change suggests (B60), from the spec: "Suggest double when
  * elements or agent bindings change and triple when Purpose changes".
  *
  * - `triple` when the purpose is added, removed or changed, or any hard limit is added, removed,
  *   changed or moved;
- * - else `double` when any element is added, removed or moved, or changed in any field but
- *   `freshness` and `sources` (an agent binding is an element field; sources only say where the
- *   step is written down, B86);
- * - else `single`.
+ * - else `double` when any element is added, removed or moved, or changed in any field but the
+ *   minor ones above (an agent binding and a status are element fields);
+ * - else `single`. The touchpoint registry and the cast (M8, B99) never raise the loop: like
+ *   sources, they document the service.
  */
-/** The element fields whose change alone suggests a `single` loop. */
-const MINOR_ELEMENT_FIELDS: ReadonlySet<string> = new Set(['freshness', 'sources']);
-
 export function suggestLoop(diff: SnapshotDiff): Decision['loop'] {
   const { purpose, hardLimits, elements } = diff;
   const purposeChanged =
@@ -159,8 +171,9 @@ export function suggestLoop(diff: SnapshotDiff): Decision['loop'] {
     return 'triple';
   }
 
-  // Verifying an element only renews its freshness, and its sources only say where it is written
-  // down: neither changes how the step works.
+  // Verifying an element only renews its freshness, its sources only say where it is written
+  // down, and its picture, feeling, plannedFor and touchpoints describe it: none of them changes
+  // how the step works.
   const elementsChanged =
     elements.added.length > 0 ||
     elements.removed.length > 0 ||

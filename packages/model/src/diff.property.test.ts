@@ -7,6 +7,7 @@ import { diffSnapshots, isEmptyDiff } from './diff.js';
 import { JourneySnapshotSchema } from './schemas/entities.js';
 import type {
   AgentBinding,
+  CastMember,
   DetailPage,
   Element,
   ElementType,
@@ -20,8 +21,11 @@ import type {
   Link,
   Outcome,
   Purpose,
+  Picture,
   Source,
   Stage,
+  StepStatus,
+  Touchpoint,
 } from './types.js';
 
 // Property tests for the diff engine. Each run builds a random valid snapshot from a list of
@@ -71,6 +75,17 @@ const AUTHORITIES: readonly AgentBinding['authority'][] = [
   'delegated',
   'autonomous',
 ];
+// M8
+const STATUSES: readonly StepStatus[] = ['proposed', 'planned', 'built', 'atRisk', 'retired'];
+const TOUCHPOINT_KINDS: readonly Touchpoint['kind'][] = [
+  'channel',
+  'system',
+  'document',
+  'place',
+  'device',
+];
+const SETTINGS = ['kitchen', 'ward', 'hallway'] as const;
+const IMAGE_ID = 'f'.repeat(64);
 
 // --- Operations --------------------------------------------------------------------------------
 
@@ -85,6 +100,8 @@ const ADD_KINDS = [
   'addPage',
   'addPurpose',
   'addHardLimit',
+  'addTouchpoint',
+  'addCastMember',
 ] as const;
 const REMOVE_KINDS = [
   'removeStage',
@@ -95,6 +112,8 @@ const REMOVE_KINDS = [
   'removePage',
   'clearPurpose',
   'removeHardLimit',
+  'removeTouchpoint',
+  'removeCastMember',
 ] as const;
 const EDIT_KINDS = [
   'editJourney',
@@ -109,6 +128,10 @@ const EDIT_KINDS = [
   'editPurpose',
   'editHardLimit',
   'editSources',
+  'editVisual',
+  'editVisual',
+  'editTouchpoint',
+  'editCastMember',
 ] as const;
 const MOVE_KINDS = [
   'moveStage',
@@ -158,6 +181,8 @@ interface Work {
   pageOrder: Map<Id, Id[]>; // element id to its page ids, in order
   purpose: Omit<Purpose, 'hardLimits'> | undefined;
   hardLimits: HardLimit[];
+  touchpoints: Map<Id, Touchpoint>; // M8
+  cast: Map<Id, CastMember>;
 }
 
 function emptyWork(): Work {
@@ -181,6 +206,8 @@ function emptyWork(): Work {
     pageOrder: new Map(),
     purpose: undefined,
     hardLimits: [],
+    touchpoints: new Map(),
+    cast: new Map(),
   };
 }
 
@@ -642,6 +669,101 @@ function applyOp(work: Work, op: Op): void {
     case 'moveHardLimit':
       moveWithin(work.hardLimits, op.a, op.b);
       return;
+    case 'addTouchpoint': {
+      const touchpointId = newId(work);
+      work.touchpoints.set(touchpointId, {
+        id: touchpointId,
+        // The id in the name keeps names unique, ignoring case, as the invariants want.
+        name: `${op.word} ${touchpointId.slice(-4)}`,
+        kind: TOUCHPOINT_KINDS[op.b % TOUCHPOINT_KINDS.length] ?? 'channel',
+        ...(op.flag ? { description: `How ${op.word} works.` } : {}),
+        ...(op.c % 2 === 0 ? { ownerRole: word(op.c) } : {}),
+      });
+      return;
+    }
+    case 'removeTouchpoint': {
+      const touchpointId = pick([...work.touchpoints.keys()], op.a);
+      if (touchpointId === undefined) {
+        return;
+      }
+      // A removal needs every step to let go of it first, as the commands do.
+      for (const element of [...work.elements.values()]) {
+        const kept = (element.touchpointIds ?? []).filter((other) => other !== touchpointId);
+        if (kept.length !== (element.touchpointIds ?? []).length) {
+          work.elements.set(
+            element.id,
+            kept.length === 0
+              ? omit(element, 'touchpointIds')
+              : { ...element, touchpointIds: kept },
+          );
+        }
+      }
+      work.touchpoints.delete(touchpointId);
+      return;
+    }
+    case 'editTouchpoint': {
+      const touchpoint = work.touchpoints.get(pick([...work.touchpoints.keys()], op.a) ?? '');
+      if (touchpoint === undefined) {
+        return;
+      }
+      const variants: Touchpoint[] = [
+        { ...touchpoint, name: `${op.word} ${touchpoint.id.slice(-4)}` },
+        // Only the case changes: still a change, and still unique ignoring case.
+        { ...touchpoint, name: touchpoint.name.toUpperCase() },
+        { ...touchpoint, kind: TOUCHPOINT_KINDS[op.c % TOUCHPOINT_KINDS.length] ?? 'place' },
+        op.flag
+          ? { ...touchpoint, description: `More on ${op.word}.` }
+          : omit(touchpoint, 'description'),
+        op.flag ? { ...touchpoint, ownerRole: word(op.c) } : omit(touchpoint, 'ownerRole'),
+      ];
+      work.touchpoints.set(touchpoint.id, variants[op.b % variants.length] ?? touchpoint);
+      return;
+    }
+    case 'addCastMember': {
+      const memberId = newId(work);
+      work.cast.set(memberId, {
+        id: memberId,
+        name: op.word,
+        role: word(op.b),
+        look: op.flag ? { skin: `tone-${op.c % 8}`, hair: word(op.d) } : {},
+      });
+      return;
+    }
+    case 'removeCastMember': {
+      const memberId = pick([...work.cast.keys()], op.a);
+      if (memberId === undefined) {
+        return;
+      }
+      // A removal needs every picture to let go of them first.
+      for (const element of [...work.elements.values()]) {
+        const { picture } = element;
+        if (picture?.kind === 'scene' && picture.recipe.people.some((p) => p.who === memberId)) {
+          work.elements.set(element.id, omit(element, 'picture'));
+        }
+      }
+      work.cast.delete(memberId);
+      return;
+    }
+    case 'editCastMember': {
+      const member = work.cast.get(pick([...work.cast.keys()], op.a) ?? '');
+      if (member === undefined) {
+        return;
+      }
+      const variants: CastMember[] = [
+        { ...member, name: op.word },
+        { ...member, role: word(op.c) },
+        { ...member, look: { ...member.look, glasses: op.flag } },
+      ];
+      work.cast.set(member.id, variants[op.b % variants.length] ?? member);
+      return;
+    }
+    case 'editVisual': {
+      const element = work.elements.get(pick(elementIds, op.a) ?? '');
+      if (element !== undefined) {
+        work.elements.set(element.id, editVisual(work, element, op));
+      }
+      return;
+    }
     case 'editJourney': {
       const journey = work.journey;
       switch (op.b % 3) {
@@ -731,6 +853,81 @@ function editSources(work: Work, element: Element, op: Op): Element {
   }
 }
 
+/** M8: a scene of some of the cast, or an image when there is no cast. */
+function pictureFor(work: Work, op: Op): Picture {
+  const members = [...work.cast.keys()];
+  const who = [pick(members, op.c), pick(members, op.d)].filter(
+    (member): member is Id => member !== undefined,
+  );
+  if (who.length === 0 || op.d % 4 === 0) {
+    return { kind: 'image', imageId: IMAGE_ID, description: `A photo of ${op.word}.` };
+  }
+  return {
+    kind: 'scene',
+    recipe: {
+      v: 1,
+      setting: { kind: SETTINGS[op.b % SETTINGS.length] ?? 'kitchen' },
+      people: [...new Set(who)].map((member, n) => ({ who: member, at: `spot-${n}` })),
+      props: op.flag ? [{ kind: 'kettle', on: 'counter' }] : [],
+    },
+    description: `${op.word}, drawn.`,
+  };
+}
+
+/**
+ * M8: one change to an element's picture, feeling, status, plannedFor or touchpoints, or one
+ * nested field of its recipe. Each keeps the rules: touchpoints and people that exist, each
+ * touchpoint once, and plannedFor only on a planned step.
+ */
+function editVisual(work: Work, element: Element, op: Op): Element {
+  switch (op.b % 6) {
+    case 0:
+      return op.flag ? { ...element, picture: pictureFor(work, op) } : omit(element, 'picture');
+    case 1:
+      return op.flag
+        ? {
+            ...element,
+            feeling: {
+              score: ([-2, -1, 0, 1, 2] as const)[op.c % 5] ?? 0,
+              word: op.word,
+              ...(op.d % 2 === 0 ? { quote: `It was ${op.word}.` } : {}),
+              basis: op.d % 3 === 0 ? 'assumption' : 'qualitative',
+            },
+          }
+        : omit(element, 'feeling');
+    case 2: {
+      const status = STATUSES[op.c % STATUSES.length] ?? 'built';
+      const next = op.flag ? { ...element, status } : omit(element, 'status');
+      return next.status === 'planned' ? next : omit(next, 'plannedFor');
+    }
+    case 3:
+      return op.flag
+        ? { ...element, status: 'planned', plannedFor: `Q${(op.c % 4) + 1} 2027` }
+        : omit(element, 'plannedFor');
+    case 4: {
+      const ids = [...work.touchpoints.keys()];
+      const placed = [...new Set([pick(ids, op.c), pick(ids, op.d)])].filter(
+        (touchpointId): touchpointId is Id => touchpointId !== undefined,
+      );
+      return op.flag && placed.length > 0
+        ? { ...element, touchpointIds: placed }
+        : omit(element, 'touchpointIds');
+    }
+    default: {
+      const { picture } = element;
+      return picture?.kind === 'scene'
+        ? {
+            ...element,
+            picture: {
+              ...picture,
+              recipe: { ...picture.recipe, setting: { ...picture.recipe.setting, light: op.word } },
+            },
+          }
+        : { ...element, picture: pictureFor(work, op) };
+    }
+  }
+}
+
 // --- From working state to a canonical snapshot ------------------------------------------------
 
 function toSnapshot(work: Work): JourneySnapshot {
@@ -770,6 +967,8 @@ function toSnapshot(work: Work): JourneySnapshot {
     outcomes: Object.fromEntries(work.outcomes),
     ...(purpose === undefined ? {} : { purpose }),
     detailPages: Object.fromEntries(work.pages),
+    ...(work.touchpoints.size === 0 ? {} : { touchpoints: Object.fromEntries(work.touchpoints) }),
+    ...(work.cast.size === 0 ? {} : { cast: Object.fromEntries(work.cast) }),
   };
 }
 
@@ -890,6 +1089,16 @@ function mirror(diff: SnapshotDiff): SnapshotDiff {
       changed: diff.hardLimits.changed.map(swapChanged),
       moved: diff.hardLimits.moved.map(swapReordered),
     },
+    touchpoints: {
+      added: diff.touchpoints.removed,
+      removed: diff.touchpoints.added,
+      changed: diff.touchpoints.changed.map(swapChanged),
+    },
+    cast: {
+      added: diff.cast.removed,
+      removed: diff.cast.added,
+      changed: diff.cast.changed.map(swapChanged),
+    },
   };
 }
 
@@ -899,7 +1108,16 @@ const sortedIds = (ids: Iterable<Id>): Id[] =>
 const hardLimitRecord = (snapshot: JourneySnapshot): Record<Id, HardLimit> =>
   Object.fromEntries((snapshot.purpose?.hardLimits ?? []).map((item) => [item.id, item]));
 
-type Kind = 'stages' | 'lanes' | 'elements' | 'links' | 'outcomes' | 'detailPages' | 'hardLimits';
+type Kind =
+  | 'stages'
+  | 'lanes'
+  | 'elements'
+  | 'links'
+  | 'outcomes'
+  | 'detailPages'
+  | 'hardLimits'
+  | 'touchpoints'
+  | 'cast';
 const KINDS: readonly Kind[] = [
   'stages',
   'lanes',
@@ -908,10 +1126,12 @@ const KINDS: readonly Kind[] = [
   'outcomes',
   'detailPages',
   'hardLimits',
+  'touchpoints',
+  'cast',
 ];
 
 function recordOf(snapshot: JourneySnapshot, kind: Kind): Record<Id, { id: Id }> {
-  return kind === 'hardLimits' ? hardLimitRecord(snapshot) : snapshot[kind];
+  return kind === 'hardLimits' ? hardLimitRecord(snapshot) : (snapshot[kind] ?? {});
 }
 
 function partOf(
@@ -1138,7 +1358,23 @@ function rebuild(
     outcomes: rebuildRecord(before.outcomes, diff.outcomes, (item) => item),
     ...(purpose === undefined ? {} : { purpose }),
     detailPages: rebuildRecord(before.detailPages, diff.detailPages, (item) => item),
+    ...nonEmpty(
+      'touchpoints',
+      rebuildRecord(before.touchpoints ?? {}, diff.touchpoints, (i) => i),
+    ),
+    ...nonEmpty(
+      'cast',
+      rebuildRecord(before.cast ?? {}, diff.cast, (item) => item),
+    ),
   };
+}
+
+/** `{ [key]: record }` when the record has entries, else nothing: M8's registries go when empty. */
+function nonEmpty<K extends string, T>(
+  key: K,
+  record: Record<Id, T>,
+): Partial<Record<K, Record<Id, T>>> {
+  return Object.keys(record).length === 0 ? {} : ({ [key]: record } as Record<K, Record<Id, T>>);
 }
 
 // --- Validity of the generated snapshots -------------------------------------------------------
@@ -1162,9 +1398,29 @@ function validityProblems(snapshot: JourneySnapshot): string[] {
     ...(snapshot.purpose === undefined
       ? []
       : [snapshot.purpose.id, ...snapshot.purpose.hardLimits.map((item) => item.id)]),
+    ...Object.keys(snapshot.touchpoints ?? {}),
+    ...Object.keys(snapshot.cast ?? {}),
   ];
   if (new Set(allIds).size !== allIds.length) {
     problems.push('ids are not unique across the snapshot');
+  }
+  // M8: placed touchpoints and pictured people exist; plannedFor only on a planned step.
+  for (const element of Object.values(snapshot.elements)) {
+    for (const touchpointId of element.touchpointIds ?? []) {
+      if (!(touchpointId in (snapshot.touchpoints ?? {}))) {
+        problems.push(`element ${element.id} places a missing touchpoint`);
+      }
+    }
+    if (element.picture?.kind === 'scene') {
+      for (const { who } of element.picture.recipe.people) {
+        if (!(who in (snapshot.cast ?? {}))) {
+          problems.push(`element ${element.id} pictures someone not in the cast`);
+        }
+      }
+    }
+    if (element.plannedFor !== undefined && element.status !== 'planned') {
+      problems.push(`element ${element.id} is planned for a date without being planned`);
+    }
   }
 
   const inOrder = (record: Record<Id, { id: Id; order: number }>, ids: Id[]): boolean =>
@@ -1333,7 +1589,8 @@ describe('diffSnapshots properties', () => {
 
   it('exercises every part of the diff across the generated pairs', () => {
     const seen = new Set<string>();
-    for (const { before, after } of fc.sample(pairArb(ALL_KINDS), { numRuns: 500, seed: 42 })) {
+    // M8 doubled the kinds of change, so the sample is larger to reach every part.
+    for (const { before, after } of fc.sample(pairArb(ALL_KINDS), { numRuns: 2_000, seed: 42 })) {
       const diff = diffSnapshots(before, after);
       if (diff.journey !== null) {
         seen.add('journey');
@@ -1355,13 +1612,23 @@ describe('diffSnapshots properties', () => {
           }
         }
       }
-      // D38: sources compared inside their element.
-      if (diff.elements.changed.some(({ fields }) => fields.some((f) => f.field === 'sources'))) {
-        seen.add('element sources');
+      // D38: sources compared inside their element; M8: and the picture, feeling, status,
+      // plannedFor and touchpoints.
+      for (const field of [
+        'sources',
+        'picture',
+        'feeling',
+        'status',
+        'plannedFor',
+        'touchpointIds',
+      ]) {
+        if (diff.elements.changed.some(({ fields }) => fields.some((f) => f.field === field))) {
+          seen.add(`element ${field}`);
+        }
       }
     }
 
-    // 25 lists, the journey, the three purpose keys and the sources on elements.
-    expect(seen.size).toBe(30);
+    // 31 lists, the journey, the three purpose keys and six fields compared inside elements.
+    expect(seen.size).toBe(41);
   });
 });

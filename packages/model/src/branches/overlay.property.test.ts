@@ -13,6 +13,7 @@ import {
   richJourneySnapshot,
   runIntents,
   smallJourneySnapshot,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Intent, IntentType } from '../testing/index.js';
 import type { Element, Id, JourneySnapshot } from '../types.js';
@@ -38,6 +39,7 @@ const STARTS: readonly JourneySnapshot[] = [
   smallJourneySnapshot,
   detailedJourneySnapshot,
   richJourneySnapshot,
+  visualJourneySnapshot,
 ];
 
 /** The commands that move, add and remove things: half the branches use only these. */
@@ -138,8 +140,11 @@ function withoutOverlay({ display, marks }: Overlay): JourneySnapshot {
   const extra = new Set<Id>([...marks.removed, ...marks.ghosts.keys()]);
   const kept = <T extends { id: Id }>(record: Readonly<Record<Id, T>>): T[] =>
     Object.values(record).filter(({ id }) => !extra.has(id));
+  const rest = { ...display };
+  delete rest.touchpoints;
+  delete rest.cast;
   return {
-    ...display,
+    ...rest,
     journey: {
       ...display.journey,
       stageIds: display.journey.stageIds.filter((id) => !extra.has(id)),
@@ -154,7 +159,23 @@ function withoutOverlay({ display, marks }: Overlay): JourneySnapshot {
         .filter((page) => !extra.has(page.elementId))
         .map((page) => [page.id, page]),
     ),
+    // M8: the touchpoints and cast members that went back with a removed element.
+    ...registry('touchpoints', kept(display.touchpoints ?? {})),
+    ...registry('cast', kept(display.cast ?? {})),
   };
+}
+
+/** `{ [key]: items by id }`, or nothing when there are none: M8's registries go when empty. */
+function registry<K extends 'touchpoints' | 'cast', T extends { id: Id }>(
+  key: K,
+  items: readonly T[],
+): Partial<Record<K, Record<Id, T>>> {
+  return items.length === 0
+    ? {}
+    : ({ [key]: Object.fromEntries(items.map((item) => [item.id, item])) } as Record<
+        K,
+        Record<Id, T>
+      >);
 }
 
 /** Each record's keys in reverse order: the same snapshot, built in another order. */
@@ -169,6 +190,8 @@ function reversedKeys(snapshot: JourneySnapshot): JourneySnapshot {
     links: reverse(snapshot.links),
     outcomes: reverse(snapshot.outcomes),
     detailPages: reverse(snapshot.detailPages),
+    ...(snapshot.touchpoints === undefined ? {} : { touchpoints: reverse(snapshot.touchpoints) }),
+    ...(snapshot.cast === undefined ? {} : { cast: reverse(snapshot.cast) }),
   };
 }
 
@@ -201,7 +224,20 @@ describe('branchOverlay, over random bases and branches', () => {
         expect(marks.added).toStrictEqual(idsOnlyIn(after, base));
 
         // A valid base's links all end at elements the display holds, so every removal shows.
-        expect(marks.removed).toStrictEqual(idsOnlyIn(base, after));
+        // M8: so do the touchpoints and cast members that a removed element brings back.
+        const gone = diff.elements.removed;
+        const returning = [
+          ...diff.touchpoints.removed.filter(({ id }) =>
+            gone.some((element) => element.touchpointIds?.includes(id) === true),
+          ),
+          ...diff.cast.removed.filter(({ id }) =>
+            gone.some(
+              ({ picture }) =>
+                picture?.kind === 'scene' && picture.recipe.people.some(({ who }) => who === id),
+            ),
+          ),
+        ].map(({ id }) => id);
+        expect(marks.removed).toStrictEqual(new Set([...idsOnlyIn(base, after), ...returning]));
 
         const movedElements = diff.elements.moved.map(({ id }) => id);
         expect(marks.moved).toStrictEqual(
@@ -246,12 +282,12 @@ describe('branchOverlay, over random bases and branches', () => {
   );
 
   it(
-    '(d) keeps every invariant but DUPLICATE_LINK',
+    '(d) keeps every invariant but DUPLICATE_LINK and DUPLICATE_TOUCHPOINT_NAME',
     () => {
       check(({ overlay: { display } }) => {
-        expect(
-          checkInvariants(display).filter(({ code }) => code !== 'DUPLICATE_LINK'),
-        ).toStrictEqual([]);
+        // A returning link, or touchpoint (M8), may repeat one the branch added.
+        const allowed = new Set(['DUPLICATE_LINK', 'DUPLICATE_TOUCHPOINT_NAME']);
+        expect(checkInvariants(display).filter(({ code }) => !allowed.has(code))).toStrictEqual([]);
       });
     },
     TIMEOUT_MS,

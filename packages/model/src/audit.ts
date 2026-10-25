@@ -33,7 +33,12 @@ const TIERS: readonly Tier[] = [
   {
     tier: 2,
     tierName: 'Ownership and hand-offs',
-    rules: ['element-without-owner', 'handoff-without-link', 'decision-on-weak-evidence'],
+    rules: [
+      'element-without-owner',
+      'handoff-without-link',
+      'decision-on-weak-evidence',
+      'step-at-risk', // M8 (VISUAL-CONTRACT 2.4): after the existing tier-2 rules
+    ],
   },
   {
     tier: 3,
@@ -59,6 +64,7 @@ const FIXES: Record<LintRule, string> = {
   'source-stale': 'Check the source still holds, then mark it as checked.',
   'element-not-verified': 'Ask the owner to confirm the step still holds.',
   'stage-without-intended-outcome': 'Say what the stage should achieve.',
+  'step-at-risk': 'Find out why, and open an investigation if it needs one.',
 };
 
 /**

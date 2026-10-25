@@ -25,6 +25,11 @@ import {
   runIntents,
   smallJourneySnapshot,
   sourcedJourneySnapshot,
+  fixtureFeelings,
+  fixturePictures,
+  fixtureTouchpoints,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Intent } from '../testing/index.js';
 import type {
@@ -1130,6 +1135,213 @@ describe('sources', () => {
 
 // --- Text --------------------------------------------------------------------------------------
 
+// --- M8: pictures, feelings, status, touchpoints and the cast (VISUAL-CONTRACT 2.2) -------------
+
+describe('the M8 fields of updateElement', () => {
+  const S = smallJourneySnapshot;
+  const V = visualJourneySnapshot;
+  const T = VISUAL_IDS.touchpoints;
+  const change = (patch: Extract<Command, { type: 'updateElement' }>['patch']): Command => ({
+    type: 'updateElement',
+    elementId: IDS.elements.leaveWard,
+    patch,
+  });
+
+  it('draws a scene, adds an image, or removes the picture', () => {
+    expect(line(change({ picture: fixturePictures.arrival }), V)).toBe(
+      "Draw a picture for 'Leave the ward': Grace sits on her bed while a nurse greets her.",
+    );
+    expect(line(change({ picture: fixturePictures.leaving }), V)).toBe(
+      "Add an image to 'Leave the ward': A car waits outside the ward entrance.",
+    );
+    expect(line(change({ picture: null }), V)).toBe("Remove the picture from 'Leave the ward'");
+  });
+
+  it('cuts a long description and keeps it on one line, as other text is cut', () => {
+    const long = { ...fixturePictures.leaving, description: `${'Ward '.repeat(20)}\nentrance` };
+    expect(line(change({ picture: long }), V)).toBe(
+      `Add an image to 'Leave the ward': ${'Ward '.repeat(11)}Ward…`,
+    );
+  });
+
+  it('records a feeling with its word in quotes and its score signed, or removes it', () => {
+    expect(line(change({ feeling: fixtureFeelings.anxious }), V)).toBe(
+      "Record that the person feels 'Anxious' (-2) at 'Leave the ward'",
+    );
+    const scores: [-2 | -1 | 0 | 1 | 2, string][] = [
+      [-2, '-2'],
+      [-1, '-1'],
+      [0, '0'],
+      [1, '+1'],
+      [2, '+2'],
+    ];
+    for (const [score, text] of scores) {
+      expect(line(change({ feeling: { score, word: 'Calm', basis: 'tested' } }), V)).toBe(
+        `Record that the person feels 'Calm' (${text}) at 'Leave the ward'`,
+      );
+    }
+    expect(line(change({ feeling: null }), V)).toBe("Remove the feeling from 'Leave the ward'");
+  });
+
+  it('marks each status in plain words, with the date when planned', () => {
+    const words: [Parameters<typeof change>[0]['status'], string][] = [
+      ['proposed', 'proposed'],
+      ['built', 'built'],
+      ['live', 'live'],
+      [null, 'live'],
+      ['atRisk', 'at risk'],
+      ['retired', 'retired'],
+      ['planned', 'planned'],
+    ];
+    for (const [status, word] of words) {
+      expect(line(change({ status }), V)).toBe(`Mark 'Leave the ward' as ${word}`);
+    }
+    expect(line(change({ status: 'planned', plannedFor: 'Q1 2027' }), S)).toBe(
+      "Mark 'Leave the ward' as planned for Q1 2027",
+    );
+    // A date with another status would be refused, and the line says only the status.
+    expect(line(change({ status: 'built', plannedFor: null }), V)).toBe(
+      "Mark 'Leave the ward' as built",
+    );
+  });
+
+  it('says a new date on its own as planned for it, and its removal plainly', () => {
+    expect(line(change({ plannedFor: 'Q2 2027' }), V)).toBe(
+      "Mark 'Leave the ward' as planned for Q2 2027",
+    );
+    expect(line(change({ plannedFor: null }), V)).toBe(
+      "Remove the planned date from 'Leave the ward'",
+    );
+  });
+
+  it('places touchpoints by name, in order, or removes them all', () => {
+    expect(line(change({ touchpointIds: [T.home, T.wardPhone] }), V)).toBe(
+      "Place 'Home', 'Ward phone' on 'Leave the ward'",
+    );
+    expect(line(change({ touchpointIds: [T.record] }), V)).toBe(
+      "Place 'Shared care record' on 'Leave the ward'",
+    );
+    expect(line(change({ touchpointIds: [T.home, newId(99)] }), V)).toBe(
+      "Place 'Home', a touchpoint on 'Leave the ward'",
+    );
+    expect(line(change({ touchpointIds: null }), V)).toBe(
+      "Remove the touchpoints from 'Leave the ward'",
+    );
+  });
+
+  it('gives one part per field in one line, the older fields first', () => {
+    expect(
+      line(
+        change({
+          title: 'Go home',
+          picture: null,
+          feeling: fixtureFeelings.welcomed,
+          status: 'live',
+          touchpointIds: [T.home],
+        }),
+        V,
+      ),
+    ).toBe(
+      "Change 'Leave the ward': rename it 'Go home'; remove the picture from 'Leave the ward'; " +
+        "record that the person feels 'Welcomed' (+1) at 'Leave the ward'; mark 'Leave the ward' " +
+        "as live; place 'Home' on 'Leave the ward'",
+    );
+    expect(line(change({ feeling: null, status: 'atRisk' }), V)).toBe(
+      "Remove the feeling from 'Leave the ward'; mark 'Leave the ward' as at risk",
+    );
+  });
+
+  it('says an element when the element is not there', () => {
+    expect(
+      line({ type: 'updateElement', elementId: newId(99), patch: { status: 'built' } }, V),
+    ).toBe('Mark an element as built');
+  });
+});
+
+describe('the touchpoint and cast commands', () => {
+  const S = smallJourneySnapshot;
+  const V = visualJourneySnapshot;
+  const T = VISUAL_IDS.touchpoints;
+  const CAST = VISUAL_IDS.cast;
+
+  it('adds, changes and removes a touchpoint by name, with its kind when added', () => {
+    expect(
+      line(
+        { type: 'addTouchpoint', touchpoint: { id: newId(1), name: 'GP line', kind: 'channel' } },
+        V,
+      ),
+    ).toBe("Add the touchpoint 'GP line' (channel)");
+    expect(
+      line(
+        { type: 'updateTouchpoint', touchpointId: T.wardPhone, patch: { name: 'Ward line' } },
+        V,
+      ),
+    ).toBe("Change the touchpoint 'Ward phone'");
+    expect(line({ type: 'removeTouchpoint', touchpointId: T.home }, V)).toBe(
+      "Remove the touchpoint 'Home'",
+    );
+    expect(fixtureTouchpoints.home.name).toBe('Home');
+  });
+
+  it('says a touchpoint when it is not there', () => {
+    expect(
+      line({ type: 'updateTouchpoint', touchpointId: newId(99), patch: { kind: 'place' } }, V),
+    ).toBe('Change a touchpoint');
+    expect(line({ type: 'removeTouchpoint', touchpointId: newId(99) }, S)).toBe(
+      'Remove a touchpoint',
+    );
+  });
+
+  it('adds, changes and removes someone in the cast by name, with their role when added', () => {
+    expect(
+      line(
+        {
+          type: 'addCastMember',
+          member: { id: newId(2), name: 'Sam', role: 'Community link worker', look: {} },
+        },
+        V,
+      ),
+    ).toBe("Add 'Sam' (Community link worker) to the cast");
+    expect(
+      line({ type: 'updateCastMember', memberId: CAST.grace, patch: { role: 'Carer' } }, V),
+    ).toBe("Change 'Grace' in the cast");
+    expect(line({ type: 'removeCastMember', memberId: CAST.amara }, V)).toBe(
+      "Remove 'Amara' from the cast",
+    );
+  });
+
+  it('says someone when the cast member is not there', () => {
+    expect(line({ type: 'updateCastMember', memberId: newId(99), patch: { name: 'X' } }, V)).toBe(
+      'Change someone in the cast',
+    );
+    expect(line({ type: 'removeCastMember', memberId: newId(99) }, S)).toBe(
+      'Remove someone from the cast',
+    );
+  });
+
+  it('names a touchpoint and a cast member that earlier commands added', () => {
+    const lines = describeCommands(S, [
+      { type: 'addTouchpoint', touchpoint: { id: newId(1), name: '111', kind: 'channel' } },
+      {
+        type: 'addCastMember',
+        member: { id: newId(2), name: 'Grace', role: 'Older person', look: {} },
+      },
+      {
+        type: 'updateElement',
+        elementId: IDS.elements.leaveWard,
+        patch: { touchpointIds: [newId(1)] },
+      },
+      { type: 'removeCastMember', memberId: newId(2) },
+    ]);
+    expect(lines).toStrictEqual([
+      "Add the touchpoint '111' (channel)",
+      "Add 'Grace' (Older person) to the cast",
+      "Place '111' on 'Leave the ward'",
+      "Remove 'Grace' from the cast",
+    ]);
+  });
+});
+
 describe('long and untidy text', () => {
   const rename = (name: string): string => line(renameStage(IDS.stages.assess, name));
 
@@ -1376,6 +1588,11 @@ describe('ids', () => {
       },
       { type: 'updateSource', sourceId: missing, patch: { freshness: fixedFreshness } },
       { type: 'removeSource', sourceId: missing },
+      { type: 'updateElement', elementId: missing, patch: { touchpointIds: [missing] } },
+      { type: 'updateTouchpoint', touchpointId: missing, patch: { kind: 'place' } },
+      { type: 'removeTouchpoint', touchpointId: missing },
+      { type: 'updateCastMember', memberId: missing, patch: { role: 'R' } },
+      { type: 'removeCastMember', memberId: missing },
     ];
     for (const text of describeCommands(richJourneySnapshot, commands)) {
       expect(text).not.toMatch(ULID_IN_TEXT);
@@ -1433,16 +1650,25 @@ describe('describeCommands, as a property', () => {
     },
   );
 
-  it('does the same from the empty, small and detailed journeys', { timeout: TIMEOUT_MS }, () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom(emptyJourneySnapshot, smallJourneySnapshot, detailedJourneySnapshot),
-        arbIntents({ maxLength: 40 }),
-        (start, intents) => {
-          expectOneLinePerCommand(start, intents);
-        },
-      ),
-      { numRuns: RUNS },
-    );
-  });
+  it(
+    'does the same from the empty, small, detailed and visual journeys',
+    { timeout: TIMEOUT_MS },
+    () => {
+      fc.assert(
+        fc.property(
+          fc.constantFrom(
+            emptyJourneySnapshot,
+            smallJourneySnapshot,
+            detailedJourneySnapshot,
+            visualJourneySnapshot,
+          ),
+          arbIntents({ maxLength: 40 }),
+          (start, intents) => {
+            expectOneLinePerCommand(start, intents);
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    },
+  );
 });

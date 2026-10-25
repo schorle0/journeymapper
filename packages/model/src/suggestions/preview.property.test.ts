@@ -80,6 +80,12 @@ function createdIds(commands: readonly Command[]): Set<Id> {
       case 'setPurpose':
         created.add(command.purpose.id);
         break;
+      case 'addTouchpoint':
+        created.add(command.touchpoint.id);
+        break;
+      case 'addCastMember':
+        created.add(command.member.id);
+        break;
       default:
         break;
     }

@@ -15,6 +15,9 @@ import {
   IDS,
   smallJourneySnapshot,
   sourcedJourneySnapshot,
+  fixtureTouchpoints,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from './testing/index.js';
 import type { Element, JourneySnapshot } from './types.js';
 
@@ -24,6 +27,8 @@ import type { Element, JourneySnapshot } from './types.js';
 const S = smallJourneySnapshot;
 const D = detailedJourneySnapshot;
 const SRC = sourcedJourneySnapshot;
+const V = visualJourneySnapshot;
+const T = VISUAL_IDS.touchpoints;
 const E = IDS.elements;
 const L = IDS.links;
 const missing = fixtureId(999);
@@ -198,6 +203,48 @@ const BROKEN: Record<InvariantCode, { snapshot: JourneySnapshot; expected: Invar
     snapshot: withElement(S, E.leaveWard, { sources: [] }),
     expected: ['SOURCES_EMPTY'],
   },
+  TOUCHPOINT_MISSING: {
+    // M8: "Leave the ward" places a touchpoint the registry doesn't have.
+    snapshot: withElement(V, E.leaveWard, { touchpointIds: [T.letter, missing] }),
+    expected: ['TOUCHPOINT_MISSING'],
+  },
+  RECIPE_CAST_MISSING: {
+    // M8: Femi leaves the cast, though two pictures still show her.
+    snapshot: { ...V, cast: withoutKeys(V.cast ?? {}, [VISUAL_IDS.cast.femi]) },
+    expected: ['RECIPE_CAST_MISSING'],
+  },
+  DUPLICATE_TOUCHPOINT_NAME: {
+    // M8: Home renamed to the ward phone's name in capitals.
+    snapshot: {
+      ...V,
+      touchpoints: {
+        ...V.touchpoints,
+        [T.home]: { ...fixtureTouchpoints.home, name: 'WARD PHONE' },
+      },
+    },
+    expected: ['DUPLICATE_TOUCHPOINT_NAME'],
+  },
+  TOUCHPOINT_REPEATED: {
+    snapshot: withElement(V, E.leaveWard, { touchpointIds: [T.letter, T.wardPhone, T.letter] }),
+    expected: ['TOUCHPOINT_REPEATED'],
+  },
+  TOUCHPOINT_IDS_EMPTY: {
+    snapshot: withElement(V, E.arriveOnWard, { touchpointIds: [] }),
+    expected: ['TOUCHPOINT_IDS_EMPTY'],
+  },
+  REGISTRY_EMPTY: {
+    snapshot: { ...S, touchpoints: {}, cast: {} },
+    expected: ['REGISTRY_EMPTY'],
+  },
+  PLANNED_FOR_WITHOUT_PLANNED: {
+    // "Admission check" is built, so it can't be planned for a date.
+    snapshot: withElement(V, E.admissionCheck, { plannedFor: 'Q2 2027' }),
+    expected: ['PLANNED_FOR_WITHOUT_PLANNED'],
+  },
+  STATUS_LIVE_STORED: {
+    snapshot: withElement(V, E.admissionCheck, { status: 'live' }),
+    expected: ['STATUS_LIVE_STORED'],
+  },
   SCHEMA: {
     snapshot: {
       ...S,
@@ -221,6 +268,7 @@ describe('checkInvariants', () => {
     expect(checkInvariants(S)).toStrictEqual([]);
     expect(checkInvariants(D)).toStrictEqual([]);
     expect(checkInvariants(SRC)).toStrictEqual([]);
+    expect(checkInvariants(V)).toStrictEqual([]);
   });
 
   it('has a broken fixture for every code', () => {
@@ -300,6 +348,67 @@ describe('checkInvariants', () => {
       sources: [{ ...fixtureSources.sharingAgreement, id: E.assessFrailty }],
     });
     expect(checkInvariants(sharing)).toStrictEqual([]);
+  });
+
+  it('names the step and the touchpoint or person in the M8 violations', () => {
+    expect(checkInvariants(BROKEN.TOUCHPOINT_MISSING.snapshot)).toStrictEqual([
+      {
+        code: 'TOUCHPOINT_MISSING',
+        message: `The element "Leave the ward" places the touchpoint ${missing}, which isn't in the journey's registry.`,
+        ids: [E.leaveWard, missing],
+      },
+    ]);
+    expect(checkInvariants(BROKEN.RECIPE_CAST_MISSING.snapshot)).toStrictEqual([
+      {
+        code: 'RECIPE_CAST_MISSING',
+        message: `The picture for the element "Arrive on the ward" names ${VISUAL_IDS.cast.femi}, who isn't in the cast.`,
+        ids: [E.arriveOnWard, VISUAL_IDS.cast.femi],
+      },
+      {
+        code: 'RECIPE_CAST_MISSING',
+        message: `The picture for the element "Ready to go home?" names ${VISUAL_IDS.cast.femi}, who isn't in the cast.`,
+        ids: [E.assessFrailty, VISUAL_IDS.cast.femi],
+      },
+    ]);
+    expect(checkInvariants(BROKEN.DUPLICATE_TOUCHPOINT_NAME.snapshot)).toStrictEqual([
+      {
+        code: 'DUPLICATE_TOUCHPOINT_NAME',
+        message:
+          'The touchpoints "Ward phone", "WARD PHONE" share a name, ignoring case. Touchpoint names must be unique in the journey.',
+        ids: [T.wardPhone, T.home],
+      },
+    ]);
+    expect(checkInvariants(BROKEN.PLANNED_FOR_WITHOUT_PLANNED.snapshot)).toStrictEqual([
+      {
+        code: 'PLANNED_FOR_WITHOUT_PLANNED',
+        message: 'The element "Admission check" is planned for "Q2 2027" but its status is built.',
+        ids: [E.admissionCheck],
+      },
+    ]);
+    // Both registries empty: one violation each.
+    expect(checkInvariants(BROKEN.REGISTRY_EMPTY.snapshot).map((v) => v.message)).toStrictEqual([
+      'touchpoints is an empty record; leave it out when there are none.',
+      'cast is an empty record; leave it out when there are none.',
+    ]);
+  });
+
+  it('keeps touchpoint and cast ids unique across the snapshot, under their own keys', () => {
+    // A touchpoint with a stage's id, and a cast member stored under another id.
+    const clash = {
+      ...V,
+      touchpoints: {
+        ...V.touchpoints,
+        [IDS.stages.arrive]: { ...fixtureTouchpoints.home, id: IDS.stages.arrive, name: 'Door' },
+      },
+    };
+    expect(codes(clash)).toStrictEqual(['DUPLICATE_ID']);
+    const misfiled = {
+      ...V,
+      cast: {
+        [fixtureId(150)]: { id: fixtureId(151), name: 'Sam', role: 'Link worker', look: {} },
+      },
+    };
+    expect(codes(misfiled)).toContain('RECORD_KEY_MISMATCH');
   });
 
   it('reports schema issues instead of throwing on a badly shaped snapshot', () => {

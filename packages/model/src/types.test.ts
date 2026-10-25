@@ -6,6 +6,8 @@ import {
   AgentBindingSchema,
   BoardNarrativeSchema,
   BranchSchema,
+  CastLookSchema,
+  CastMemberSchema,
   CommandErrorSchema,
   ConflictSchema,
   DecisionSchema,
@@ -17,6 +19,7 @@ import {
   ErrorCodeSchema,
   EvidenceSchema,
   EvidenceStrengthSchema,
+  FeelingSchema,
   FreshnessSchema,
   GapLabelSchema,
   GapSchema,
@@ -35,13 +38,18 @@ import {
   LogEntrySchema,
   MetricSchema,
   OutcomeSchema,
+  PictureSchema,
   ProposalSchema,
   PurposeSchema,
   ReleaseVersionCommandSchema,
+  SceneRecipeSchema,
   ServiceSchema,
   SourceSchema,
   StageSchema,
+  StepStatusSchema,
   SuggestionSchema,
+  TouchpointKindSchema,
+  TouchpointSchema,
   VersionSchema,
 } from './schemas/index.js';
 import type { CommandOf } from './schemas/index.js';
@@ -50,6 +58,7 @@ import type {
   AgentBinding,
   BoardNarrative,
   Branch,
+  CastMember,
   CommandError,
   Conflict,
   Decision,
@@ -61,6 +70,7 @@ import type {
   ErrorCode,
   Evidence,
   EvidenceStrength,
+  Feeling,
   Freshness,
   Gap,
   GapLabel,
@@ -81,12 +91,17 @@ import type {
   LogEntry,
   Metric,
   Outcome,
+  Picture,
   Proposal,
   Purpose,
+  SceneRecipe,
   Service,
   Source,
   Stage,
+  StepStatus,
   Suggestion,
+  Touchpoint,
+  TouchpointKind,
   Version,
   WorkspaceState,
 } from './types.js';
@@ -153,6 +168,18 @@ describe('schemas match the hand-written types', () => {
     expectTypeOf<z.infer<typeof LintIssueSchema>>().toEqualTypeOf<LintIssue>();
     expectTypeOf<z.infer<typeof ConflictSchema>>().toEqualTypeOf<Conflict>();
     expectTypeOf<z.infer<typeof InvariantViolationSchema>>().toEqualTypeOf<InvariantViolation>();
+  });
+
+  it('M8: pictures, feelings, status, touchpoints and the cast', () => {
+    expectTypeOf<z.infer<typeof SceneRecipeSchema>>().toEqualTypeOf<SceneRecipe>();
+    expectTypeOf<z.infer<typeof PictureSchema>>().toEqualTypeOf<Picture>();
+    expectTypeOf<z.infer<typeof FeelingSchema>>().toEqualTypeOf<Feeling>();
+    expectTypeOf<z.infer<typeof StepStatusSchema>>().toEqualTypeOf<StepStatus>();
+    expectTypeOf<z.infer<typeof TouchpointKindSchema>>().toEqualTypeOf<TouchpointKind>();
+    expectTypeOf<z.infer<typeof TouchpointSchema>>().toEqualTypeOf<Touchpoint>();
+    expectTypeOf<z.infer<typeof CastMemberSchema>>().toEqualTypeOf<CastMember>();
+    expectTypeOf<z.infer<typeof CastLookSchema>>().toEqualTypeOf<CastMember['look']>();
+    expectTypeOf<Feeling['score']>().toEqualTypeOf<-2 | -1 | 0 | 1 | 2>();
   });
 
   it('log entries', () => {

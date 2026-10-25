@@ -19,6 +19,7 @@ import type {
   LintRule,
   Source,
   Stage,
+  StepStatus,
 } from './types.js';
 
 // --- Fixtures ----------------------------------------------------------------------------------
@@ -81,6 +82,7 @@ interface ElementSpec {
   escalatesTo?: string; // when given, the element has an agent binding with this escalation
   authority?: Authority; // when given, the element has an agent binding (escalating to 'Charge nurse' unless escalatesTo says otherwise)
   sources?: Source[]; // when given, the element lists these sources
+  status?: StepStatus; // M8: when given, the element has this status
 }
 
 function makeElement(n: number, stage: Stage, lane: Lane, spec: ElementSpec = {}): Element {
@@ -93,6 +95,7 @@ function makeElement(n: number, stage: Stage, lane: Lane, spec: ElementSpec = {}
     escalatesTo,
     authority,
     sources,
+    status,
   } = spec;
   const hasAgent = escalatesTo !== undefined || authority !== undefined;
   return {
@@ -106,6 +109,7 @@ function makeElement(n: number, stage: Stage, lane: Lane, spec: ElementSpec = {}
     freshness: { verifiedAt, verifiedBy: person },
     ...(hasAgent ? { agent: makeBinding(escalatesTo ?? 'Charge nurse', authority) } : {}),
     ...(sources === undefined ? {} : { sources }),
+    ...(status === undefined ? {} : { status }),
   };
 }
 
@@ -218,7 +222,7 @@ function deepFreeze(value: unknown): void {
 // --- Constants ---------------------------------------------------------------------------------
 
 describe('LINT_RULES and DEFAULT_NOT_VERIFIED_DAYS', () => {
-  it('lists the nine rules in the order of the contract tables', () => {
+  it('lists the ten rules in the order of the contract tables', () => {
     expect(LINT_RULES).toStrictEqual([
       'stage-without-intended-outcome',
       'element-without-owner',
@@ -229,6 +233,7 @@ describe('LINT_RULES and DEFAULT_NOT_VERIFIED_DAYS', () => {
       'hard-limit-unattached',
       'source-stale',
       'agent-free-under-hard-limit',
+      'step-at-risk',
     ]);
   });
 
@@ -995,6 +1000,51 @@ describe('a clean journey', () => {
   });
 });
 
+// --- Rule 10 (M8) -------------------------------------------------------------------------------
+
+describe('step-at-risk', () => {
+  const stage = makeStage(10, 0);
+  const lane = makeLane(20, 0, 'frontstage');
+
+  /** One step per status, in slot order, titled by its slot. */
+  function journeyWith(statuses: (StepStatus | undefined)[]): JourneySnapshot {
+    return makeSnapshot({
+      stages: [stage],
+      lanes: [lane],
+      elements: statuses.map((status, slot) =>
+        makeElement(30 + slot, stage, lane, {
+          slot,
+          title: `Step ${slot}`,
+          ...(status === undefined ? {} : { status }),
+        }),
+      ),
+    });
+  }
+
+  it('warns on a step at risk, naming it, with the element as its target', () => {
+    expect(run(journeyWith(['atRisk']))).toStrictEqual([
+      warning('step-at-risk', 'element', id(30), '"Step 0" is at risk.'),
+    ]);
+  });
+
+  it('stays quiet for every other status, and for a step without one', () => {
+    const others: (StepStatus | undefined)[] = [
+      undefined,
+      'proposed',
+      'planned',
+      'built',
+      'live',
+      'retired',
+    ];
+    expect(only('step-at-risk', run(journeyWith(others)))).toStrictEqual([]);
+  });
+
+  it('warns once for each step at risk, in position order', () => {
+    const issues = only('step-at-risk', run(journeyWith(['atRisk', 'built', 'atRisk'])));
+    expect(issues.map((issue) => issue.targetId)).toStrictEqual([id(30), id(32)]);
+  });
+});
+
 // --- Order -------------------------------------------------------------------------------------
 
 /**
@@ -1010,7 +1060,8 @@ function orderFixture() {
   const l1 = makeLane(112, 1, 'agent');
   const l2 = makeLane(111, 2, 'backstage');
 
-  // Rules fired: owner(2), decision(3), verified(4), handoff(5), agent(6), source(8), free agent(9).
+  // Rules fired: owner(2), decision(3), verified(4), handoff(5), agent(6), source(8), free agent(9),
+  // at risk(10).
   const a = makeElement(207, s0, l0, { slot: 0, type: 'decision', owner: null }); // 0/0/0: 2, 3
   const b = makeElement(203, s0, l0, {
     slot: 1,
@@ -1021,7 +1072,8 @@ function orderFixture() {
       makeSource(601, 'Fresh source', daysAgo(10)),
       makeSource(602, 'Old source', daysAgo(200)),
     ],
-  }); // 0/0/1: 2, 4, 5, 8
+    status: 'atRisk',
+  }); // 0/0/1: 2, 4, 5, 8, 10
   const c = makeElement(208, s0, l1, {
     type: 'agentTask',
     owner: '  ',
@@ -1044,12 +1096,12 @@ function orderFixture() {
     escalatesTo: '  ',
     authority: 'delegated',
   }); // 1/1/0: 2, 6, 9
-  const f = makeElement(201, s1, l2, { type: 'handoff' }); // 1/2/0: 5
+  const f = makeElement(201, s1, l2, { type: 'handoff', status: 'atRisk' }); // 1/2/0: 5, 10
   const g = makeElement(205, s2, l0, {
     type: 'decision',
     sources: [makeSource(605, 'Old source of g', daysAgo(91))],
   }); // 2/0/0: 3, 8
-  const h = makeElement(204, s2, l2, { verifiedAt: daysAgo(91) }); // 2/2/0: 4
+  const h = makeElement(204, s2, l2, { verifiedAt: daysAgo(91), status: 'retired' }); // 2/2/0: 4
 
   const links = [
     makeLink(401, a, b, 'flow'), // into b: not an outgoing link of b
@@ -1119,6 +1171,8 @@ function orderFixture() {
     ['source-stale', g.id],
     ['agent-free-under-hard-limit', c.id], // through limitOnElement
     ['agent-free-under-hard-limit', e.id], // through limitOnStage
+    ['step-at-risk', b.id],
+    ['step-at-risk', f.id],
   ];
 
   // What each target is called, to check that its message names it.
@@ -1177,6 +1231,7 @@ describe('order', () => {
       'hard-limit-unattached': 'hardLimit',
       'source-stale': 'element',
       'agent-free-under-hard-limit': 'element',
+      'step-at-risk': 'element',
     };
     for (const issue of lint(snapshot, ctx(evidence))) {
       expect(issue.severity).toBe('warning');

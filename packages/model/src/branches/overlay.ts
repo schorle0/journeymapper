@@ -1,7 +1,13 @@
 import { diffSnapshots, isEmptyDiff } from '../diff.js';
 import type { Changed, SnapshotDiff } from '../diff.js';
 import { derivedId } from '../ids-derived.js';
-import { cellElementIds, insertAt, renumberOrder, renumberSlots } from '../snapshot.js';
+import {
+  cellElementIds,
+  insertAt,
+  pictureCastIds,
+  renumberOrder,
+  renumberSlots,
+} from '../snapshot.js';
 import type { DetailPage, Element, Id, JourneySnapshot, Link } from '../types.js';
 
 // The branch overlay (BRANCH-CONTRACT 2.5, decision B51): the view model that draws a branch over
@@ -22,6 +28,10 @@ import type { DetailPage, Element, Id, JourneySnapshot, Link } from '../types.js
 //   base slot, the current count), after the branch's own elements in slot order. Slots are then
 //   renumbered.
 // - Removed links go back when both their ends are in the display.
+// - M8: a removed touchpoint or cast member goes back when a removed element that goes back
+//   places it or pictures them, so every element in the display still names only what exists,
+//   and is marked removed. Like a returning link, a returning touchpoint may share a name with
+//   one the branch added.
 //
 // Pure: no clock, no randomness, no I/O, and the inputs are never mutated. The display shares
 // unchanged objects with `after` and `base`.
@@ -32,7 +42,10 @@ import type { DetailPage, Element, Id, JourneySnapshot, Link } from '../types.js
 export interface OverlayMarks {
   /** Stages, lanes, elements and links the branch adds. */
   added: ReadonlySet<Id>;
-  /** Stages, lanes, elements and links the branch removes, put back in the display. */
+  /**
+   * Stages, lanes, elements and links the branch removes, put back in the display, and the
+   * touchpoints and cast members that go back with them (M8).
+   */
   removed: ReadonlySet<Id>;
   /** Stages, lanes, elements and links with field changes, and the journey when anything changed. */
   changed: ReadonlySet<Id>;
@@ -82,6 +95,13 @@ export function branchOverlay(base: JourneySnapshot, after: JourneySnapshot): Ov
   const removedElementIds = new Set(diff.elements.removed.map((element) => element.id));
   const pages = diff.detailPages.removed.filter((page) => removedElementIds.has(page.elementId));
 
+  const placed = new Set(diff.elements.removed.flatMap((element) => element.touchpointIds ?? []));
+  const pictured = new Set(
+    diff.elements.removed.flatMap((element) => pictureCastIds(element.picture)),
+  );
+  const touchpoints = diff.touchpoints.removed.filter((touchpoint) => placed.has(touchpoint.id));
+  const cast = diff.cast.removed.filter((member) => pictured.has(member.id));
+
   const display: JourneySnapshot = {
     ...after,
     journey: { ...after.journey, stageIds, laneIds },
@@ -90,6 +110,10 @@ export function branchOverlay(base: JourneySnapshot, after: JourneySnapshot): Ov
     elements,
     links: { ...after.links, ...byId<Link>(links) },
     detailPages: { ...after.detailPages, ...byId<DetailPage>(pages) },
+    ...(touchpoints.length === 0
+      ? {}
+      : { touchpoints: { ...after.touchpoints, ...byId(touchpoints) } }),
+    ...(cast.length === 0 ? {} : { cast: { ...after.cast, ...byId(cast) } }),
   };
 
   const marks: OverlayMarks = {
@@ -104,6 +128,8 @@ export function branchOverlay(base: JourneySnapshot, after: JourneySnapshot): Ov
       ...diff.lanes.removed,
       ...diff.elements.removed,
       ...links,
+      ...touchpoints,
+      ...cast,
     ]),
     changed: idSet([
       ...(isEmptyDiff(diff) ? [] : [after.journey]),

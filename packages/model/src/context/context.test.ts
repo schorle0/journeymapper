@@ -21,6 +21,12 @@ import {
   smallJourneyCommands,
   SOURCE_IDS,
   sourcedJourneyCommands,
+  fixtureCast,
+  fixtureFeelings,
+  fixturePictures,
+  fixtureTouchpoints,
+  VISUAL_IDS,
+  visualJourneyCommands,
 } from '../testing/index.js';
 import type {
   AnyCommand,
@@ -457,7 +463,13 @@ const ids = (rows: { id: Id }[]): Id[] => rows.map((row) => row.id);
 
 // --- What the workspace should look like -------------------------------------------------------
 
-const JOURNEY_MAIN = { id: MAIN, serviceId: FRAILTY, name: 'Hospital discharge' };
+const JOURNEY_MAIN = {
+  id: MAIN,
+  serviceId: FRAILTY,
+  name: 'Hospital discharge',
+  touchpoints: [],
+  cast: [],
+};
 
 const STAGES = [
   { id: arrive, name: 'Arrive', order: 0, intendedOutcome: 'Settled on the ward' },
@@ -574,7 +586,13 @@ const PRE_FRESH = {
   days: 111,
 };
 
-/** Depth 2 elements: depth 1 plus owner, agent, freshness, child journey and detail count. */
+/** What every element of MAIN has at depth 2 from M8: it is live and places no touchpoints. */
+const LIVE = { status: 'live', touchpoints: [] } as const;
+
+/**
+ * Depth 2 elements: depth 1 plus owner, agent, freshness, child journey and detail count, and
+ * from M8 the status and touchpoints.
+ */
 const EL2 = {
   pre: {
     ...EL1.pre,
@@ -582,21 +600,30 @@ const EL2 = {
     freshness: PRE_FRESH,
     childJourneyId: CHILD,
     detailCount: 0,
+    ...LIVE,
   },
-  arrive: { ...EL1.arrive, ownerRole: 'Patient', freshness: FRESH, detailCount: 1 },
+  arrive: { ...EL1.arrive, ownerRole: 'Patient', freshness: FRESH, detailCount: 1, ...LIVE },
   check: {
     ...EL1.check,
     ownerRole: 'Ward nurse',
     freshness: FRESH,
     childJourneyId: CHILD,
     detailCount: 2,
+    ...LIVE,
   },
-  frailty: { ...EL1.frailty, ownerRole: 'Geriatrician', freshness: FRESH, detailCount: 2 },
+  frailty: {
+    ...EL1.frailty,
+    ownerRole: 'Geriatrician',
+    freshness: FRESH,
+    detailCount: 2,
+    ...LIVE,
+  },
   transport: {
     ...EL1.transport,
     agent: fixtureTransportBinding,
     freshness: FRESH,
     detailCount: 0,
+    ...LIVE,
   },
   letter: {
     ...EL1.letter,
@@ -604,8 +631,9 @@ const EL2 = {
     agent: fixtureBinding,
     freshness: FRESH,
     detailCount: 0,
+    ...LIVE,
   },
-  leave: { ...EL1.leave, freshness: FRESH, detailCount: 0 },
+  leave: { ...EL1.leave, freshness: FRESH, detailCount: 0, ...LIVE },
 };
 
 /** Depth 3 elements: depth 2 plus the description, the evidence attached and the sources (none here). */
@@ -999,7 +1027,7 @@ describe('blueprintContext at depth 1', () => {
     expect(ctx(1, { journeyId: BLANK })).toStrictEqual({
       depth: 1,
       version: 'draft',
-      journey: { id: BLANK, serviceId: CARE, name: 'Blank journey' },
+      journey: { id: BLANK, serviceId: CARE, name: 'Blank journey', touchpoints: [], cast: [] },
       stages: [],
       lanes: [],
       elements: [],
@@ -1065,7 +1093,7 @@ describe('blueprintContext at depth 2', () => {
     expect(ctx(2, { journeyId: HOME })).toStrictEqual({
       depth: 2,
       version: 'draft',
-      journey: { id: HOME, serviceId: CARE, name: 'Home visit' },
+      journey: { id: HOME, serviceId: CARE, name: 'Home visit', touchpoints: [], cast: [] },
       stages: [{ id: H.visit, name: 'Visit', order: 0, intendedOutcome: '' }],
       lanes: [{ id: H.nurse, name: 'Nurse', kind: 'frontstage', order: 0 }],
       elements: [
@@ -1079,6 +1107,9 @@ describe('blueprintContext at depth 2', () => {
           freshness: FRESH,
           childJourneyId: CHILD,
           detailCount: 0,
+          // M8: no picture, feeling or plannedFor; always a status and a list of touchpoints.
+          status: 'live',
+          touchpoints: [],
         },
       ],
       links: [],
@@ -1545,6 +1576,181 @@ describe('blueprintContext at depth 3: sources', () => {
     source.freshness.verifiedBy = { kind: 'person', userId: fixtureId(7) };
     context.elements.find((element) => element.id === E.assessFrailty)?.sources.pop();
     expect(JSON.stringify(SOURCED)).toBe(before);
+  });
+});
+
+// --- blueprintContext: pictures, feelings, status, touchpoints and the cast (M8) ---------------
+
+// The workspace with the visual fixture's changes (`visualJourneyCommands`) on MAIN: a cast of
+// three, four touchpoints (Home placed nowhere), two scene pictures and an image, three feelings,
+// four statuses and touchpoints on three steps.
+const VISUAL = deepFreeze(must(WORKSPACE, MAIN, [...visualJourneyCommands]));
+
+/** The registry as the context shows it: whole touchpoints, by id. */
+const TOUCHPOINT_VIEW = [
+  fixtureTouchpoints.wardPhone,
+  fixtureTouchpoints.letter,
+  fixtureTouchpoints.home,
+  fixtureTouchpoints.record,
+];
+
+/** The cast as the context shows it: id, name and role, by id, and no look. */
+const CAST_VIEW = [
+  { id: VISUAL_IDS.cast.grace, name: 'Grace', role: 'Older person' },
+  { id: VISUAL_IDS.cast.femi, name: 'Femi', role: 'Ward nurse' },
+  { id: VISUAL_IDS.cast.amara, name: 'Amara', role: 'Daughter and carer' },
+];
+
+/** What depth 2 adds to each visual step, from the fixture's values. */
+const VISUAL_VIEW = {
+  arrive: {
+    picture: { kind: 'scene', description: 'Grace sits on her bed while a nurse greets her.' },
+    feeling: fixtureFeelings.welcomed,
+    status: 'live',
+    touchpoints: ['Ward phone'],
+  },
+  check: { feeling: fixtureFeelings.unsure, status: 'built', touchpoints: [] },
+  frailty: {
+    picture: { kind: 'scene', description: 'A nurse reviews the frailty score at a desk.' },
+    status: 'proposed',
+    touchpoints: [],
+  },
+  transport: { status: 'atRisk', touchpoints: ['Shared care record'] },
+  leave: {
+    picture: { kind: 'image', description: 'A car waits outside the ward entrance.' },
+    feeling: fixtureFeelings.anxious,
+    status: 'planned',
+    plannedFor: 'Q1 2027',
+    touchpoints: ['Discharge letter', 'Ward phone'],
+  },
+} as const;
+
+describe('blueprintContext: pictures, feelings, status, touchpoints and the cast (M8)', () => {
+  it('gives the journey its touchpoints whole and its cast by name and role, from depth 1', () => {
+    for (const depth of [1, 2, 3, 4] as const) {
+      expect(ctx(depth, { journeyId: MAIN }, VISUAL).journey).toStrictEqual({
+        id: MAIN,
+        serviceId: FRAILTY,
+        name: 'Hospital discharge',
+        touchpoints: TOUCHPOINT_VIEW,
+        cast: CAST_VIEW,
+      });
+    }
+    // The registry and the cast are the journey's, whatever the focus narrows.
+    expect(ctx(1, { focus: { kind: 'element', id: E.draftLetter } }, VISUAL).journey).toStrictEqual(
+      ctx(1, { journeyId: MAIN }, VISUAL).journey,
+    );
+  });
+
+  it('gives each element its picture, feeling, status, plannedFor and touchpoints at depth 2', () => {
+    const elements = ctx(2, { journeyId: MAIN }, VISUAL).elements;
+    expect(elements).toStrictEqual([
+      EL2.pre,
+      { ...EL2.arrive, ...VISUAL_VIEW.arrive },
+      { ...EL2.check, ...VISUAL_VIEW.check },
+      { ...EL2.frailty, ...VISUAL_VIEW.frailty },
+      { ...EL2.transport, ...VISUAL_VIEW.transport },
+      EL2.letter,
+      { ...EL2.leave, ...VISUAL_VIEW.leave },
+    ]);
+  });
+
+  it('keeps them at depths 3 and 4', () => {
+    const three = ctx(3, { focus: { kind: 'element', id: E.leaveWard } }, VISUAL).elements;
+    expect(three).toStrictEqual([{ ...EL3.leave, ...VISUAL_VIEW.leave }]);
+    expect(ctx(4, { journeyId: MAIN }, VISUAL).elements).toStrictEqual(
+      ctx(3, { journeyId: MAIN }, VISUAL).elements,
+    );
+  });
+
+  it('shows a picture by its kind and description only: no recipe, no image id', () => {
+    for (const element of ctx(2, { journeyId: MAIN }, VISUAL).elements) {
+      if (element.picture !== undefined) {
+        expect(Object.keys(element.picture).toSorted()).toStrictEqual(['description', 'kind']);
+      }
+    }
+    expect(fixturePictures.leaving.kind).toBe('image');
+  });
+
+  it('says live for a step without a status, and gives `touchpoints: []` to one without any', () => {
+    for (const element of ctx(2, { journeyId: MAIN }).elements) {
+      expect(element.status).toBe('live');
+      expect(element.touchpoints).toStrictEqual([]);
+      for (const key of ['picture', 'feeling', 'plannedFor']) {
+        expect(Object.hasOwn(element, key), `${element.title} ${key}`).toBe(false);
+      }
+    }
+  });
+
+  it('names the touchpoints in the order the step places them, not by name or id', () => {
+    const leave = ctx(2, { focus: { kind: 'element', id: E.leaveWard } }, VISUAL).elements[0];
+    // The letter (id 196) is placed before the phone (id 195).
+    expect(leave?.touchpoints).toStrictEqual(['Discharge letter', 'Ward phone']);
+  });
+
+  it('follows a renamed touchpoint, and skips one the registry no longer has', () => {
+    const renamed = deepFreeze(
+      must(VISUAL, MAIN, [
+        {
+          type: 'updateTouchpoint',
+          touchpointId: VISUAL_IDS.touchpoints.wardPhone,
+          patch: { name: 'Ward line' },
+        },
+      ]),
+    );
+    const leave = (state: WorkspaceState) =>
+      ctx(2, { focus: { kind: 'element', id: E.leaveWard } }, state).elements[0]?.touchpoints;
+    expect(leave(renamed)).toStrictEqual(['Discharge letter', 'Ward line']);
+
+    // A snapshot whose step names a touchpoint the registry lacks breaks an invariant, but the
+    // context reads it all the same, as it skips other stale references.
+    const main = VISUAL.journeys[MAIN];
+    if (main === undefined) throw new Error('Expected MAIN.');
+    const rest = Object.fromEntries(
+      Object.entries(main.draft.touchpoints ?? {}).filter(
+        ([id]) => id !== VISUAL_IDS.touchpoints.letter,
+      ),
+    );
+    const stale = deepFreeze({
+      ...VISUAL,
+      journeys: {
+        ...VISUAL.journeys,
+        [MAIN]: { ...main, draft: { ...main.draft, touchpoints: rest } },
+      },
+    });
+    expect(leave(stale)).toStrictEqual(['Ward phone']);
+  });
+
+  it('gives a journey without touchpoints or a cast empty lists, and leaves depth 0 as it was', () => {
+    expect(ctx(1, { journeyId: CHILD }, VISUAL).journey).toStrictEqual({
+      id: CHILD,
+      serviceId: FRAILTY,
+      name: 'Medicines review',
+      touchpoints: [],
+      cast: [],
+    });
+    expect(overview({}, VISUAL)).toStrictEqual(overview());
+  });
+
+  it('is plain JSON that shares nothing with the workspace', () => {
+    const before = JSON.stringify(VISUAL);
+    const context = ctx(3, { journeyId: MAIN }, VISUAL);
+    expect(JSON.parse(JSON.stringify(context))).toStrictEqual(context);
+    expectPlainJson(context);
+    const [touchpoint] = context.journey.touchpoints;
+    if (touchpoint === undefined) throw new Error('Expected a touchpoint.');
+    touchpoint.name = 'Changed';
+    context.elements.find((element) => element.id === E.leaveWard)?.touchpoints.pop();
+    const feeling = context.elements.find((element) => element.id === E.leaveWard)?.feeling;
+    if (feeling === undefined) throw new Error('Expected a feeling.');
+    feeling.word = 'Changed';
+    expect(JSON.stringify(VISUAL)).toBe(before);
+    expect(fixtureCast.grace.look).toStrictEqual({
+      skin: 'tone-4',
+      hair: 'grey bun',
+      glasses: true,
+      build: 'slight',
+    });
   });
 });
 

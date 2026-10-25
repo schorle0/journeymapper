@@ -14,6 +14,8 @@ import {
   IDS,
   smallJourneyCommands,
   smallJourneySnapshot,
+  VISUAL_IDS,
+  visualJourneyCommands,
 } from './testing/index.js';
 import type { Actor, AnyCommand, Command, Id, LogEntry, Version, WorkspaceState } from './types.js';
 import {
@@ -1438,6 +1440,76 @@ describe('sources through the log (D38)', () => {
     log.undo(J1);
     log.undo(J1); // the three addSource commands
     expect(draftOf(log)).toStrictEqual(smallJourneySnapshot);
+    expect(replayLog(log.entries)).toStrictEqual(log.state);
+    for (const entry of log.entries) {
+      expect(LogEntrySchema.safeParse(entry).success).toBe(true);
+    }
+  });
+});
+
+describe('touchpoints, the cast and the M8 fields through the log', () => {
+  const T = VISUAL_IDS.touchpoints;
+
+  function visualLog(): TestLog {
+    const log = new TestLog();
+    log.do(null, [createService, createJourney(J1, 'Hospital discharge')]);
+    log.do(J1, [...smallJourneyCommands]);
+    log.do(J1, [...visualJourneyCommands]);
+    return log;
+  }
+
+  const draftOf = (log: TestLog) => log.state.journeys[J1]?.draft;
+
+  it('undoes and redoes the visual changes as one entry, back to the journey without them', () => {
+    const log = visualLog();
+    const visual = draftOf(log);
+    expect(visual?.elements[IDS.elements.leaveWard]?.status).toBe('planned');
+    log.undo(J1);
+    expect(draftOf(log)).toStrictEqual(smallJourneySnapshot);
+    log.redo(J1);
+    expect(draftOf(log)).toStrictEqual(visual);
+    expect(replayLog(log.entries)).toStrictEqual(log.state);
+  });
+
+  it('undoes removeElement and a cascade with the step and its fields, and the registry left alone', () => {
+    const log = visualLog();
+    const visual = draftOf(log);
+    for (const removal of [
+      { type: 'removeElement', elementId: IDS.elements.leaveWard },
+      { type: 'removeStage', stageId: IDS.stages.goHome, cascade: true },
+      { type: 'removeLane', laneId: IDS.lanes.patient, cascade: true },
+    ] satisfies Command[]) {
+      log.do(J1, [removal]);
+      expect(draftOf(log)?.elements[IDS.elements.leaveWard]).toBeUndefined();
+      expect(draftOf(log)?.touchpoints).toStrictEqual(visual?.touchpoints);
+      log.undo(J1);
+      expect(draftOf(log)).toStrictEqual(visual);
+    }
+    expect(replayLog(log.entries)).toStrictEqual(log.state);
+  });
+
+  it('undoes and redoes a touchpoint taken off its steps and removed, and a cast member removed', () => {
+    const log = visualLog();
+    const visual = draftOf(log);
+    log.do(J1, [
+      {
+        type: 'updateElement',
+        elementId: IDS.elements.bookTransport,
+        patch: { touchpointIds: null },
+      },
+      { type: 'removeTouchpoint', touchpointId: T.record },
+      { type: 'removeCastMember', memberId: VISUAL_IDS.cast.amara },
+      { type: 'updateElement', elementId: IDS.elements.leaveWard, patch: { status: 'live' } },
+    ]);
+    const changed = draftOf(log);
+    expect(Object.hasOwn(changed?.touchpoints ?? {}, T.record)).toBe(false);
+    expect(Object.hasOwn(changed?.elements[IDS.elements.leaveWard] ?? {}, 'plannedFor')).toBe(
+      false,
+    );
+    log.undo(J1);
+    expect(draftOf(log)).toStrictEqual(visual);
+    log.redo(J1);
+    expect(draftOf(log)).toStrictEqual(changed);
     expect(replayLog(log.entries)).toStrictEqual(log.state);
     for (const entry of log.entries) {
       expect(LogEntrySchema.safeParse(entry).success).toBe(true);

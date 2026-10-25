@@ -4,6 +4,7 @@ import { apply } from '../apply/index.js';
 import { capitalize, commandScope, commandTypeOf, kindWord, plural } from '../errors.js';
 import { ULID_REGEX } from '../ids.js';
 import {
+  AddCastMemberCommandSchema,
   AddDetailPageCommandSchema,
   AddElementCommandSchema,
   AddHardLimitCommandSchema,
@@ -11,6 +12,7 @@ import {
   AddOutcomeCommandSchema,
   AddSourceCommandSchema,
   AddStageCommandSchema,
+  AddTouchpointCommandSchema,
   AttachChildJourneyCommandSchema,
   AttachMetricCommandSchema,
   BindAgentCommandSchema,
@@ -23,6 +25,8 @@ import {
   MoveLaneCommandSchema,
   MoveStageCommandSchema,
   NO_EMPTY_SOURCES,
+  NO_EMPTY_TOUCHPOINTS,
+  RemoveCastMemberCommandSchema,
   RemoveDetailPageCommandSchema,
   RemoveElementCommandSchema,
   RemoveHardLimitCommandSchema,
@@ -30,31 +34,54 @@ import {
   RemoveOutcomeCommandSchema,
   RemoveSourceCommandSchema,
   RemoveStageCommandSchema,
+  RemoveTouchpointCommandSchema,
   RenameStageCommandSchema,
   SetIntendedOutcomeCommandSchema,
   SetPurposeCommandSchema,
   UnbindAgentCommandSchema,
   UnlinkElementsCommandSchema,
+  UpdateCastMemberCommandSchema,
   UpdateDetailPageCommandSchema,
   UpdateElementCommandSchema,
   UpdateSourceCommandSchema,
+  UpdateTouchpointCommandSchema,
   VerifyElementCommandSchema,
 } from '../schemas/commands.js';
 import {
+  CastLookSchema,
+  CastMemberSchema,
   DetailPageSchema,
   ElementSchema,
+  ElementTypeSchema,
+  FeelingSchema,
   FreshnessSchema,
   HardLimitSchema,
+  ImageIdSchema,
   LaneSchema,
   LinkSchema,
+  MAX_PICTURE_DESCRIPTION_LENGTH,
+  MAX_RECIPE_JSON_LENGTH,
+  NonBlankSchema,
   NonNegativeIntSchema,
   OutcomeSchema,
+  plainJsonAtMost,
+  PlannedForSchema,
   SourceSchema,
   StageSchema,
+  StepStatusSchema,
+  TouchpointSchema,
 } from '../schemas/entities.js';
 import { ErrorCodeSchema } from '../schemas/workflow.js';
 import { canonical, cellElementIds } from '../snapshot.js';
-import type { Actor, Command, ErrorCode, Freshness, Id, JourneySnapshot } from '../types.js';
+import type {
+  Actor,
+  Command,
+  ErrorCode,
+  Freshness,
+  Id,
+  JourneySnapshot,
+  Picture,
+} from '../types.js';
 
 // Draft commands and `resolveDraft` (docs/MCP-CONTRACT.md sections 3.1 to 3.3).
 //
@@ -111,7 +138,9 @@ type PlaceholderKind =
   | 'detailPage'
   | 'hardLimit'
   | 'purpose'
-  | 'source'; // D38
+  | 'source' // D38
+  | 'touchpoint' // M8
+  | 'castMember';
 
 /** The plain word for a placeholder's kind. A source isn't an entity kind of its own (D38). */
 function placeholderWord(kind: PlaceholderKind): string {
@@ -143,6 +172,8 @@ const OutcomeRefSchema = referenceSchema('outcome');
 const PageRefSchema = referenceSchema('detail page');
 const HardLimitRefSchema = referenceSchema('hard limit');
 const SourceRefSchema = referenceSchema('source');
+const TouchpointRefSchema = referenceSchema('touchpoint');
+const CastRefSchema = referenceSchema('cast member');
 
 const MetricRefSchema = IdOrPlaceholderSchema.describe(
   "The id of an existing metric. Placeholders don't work here: no command creates metrics.",
@@ -186,6 +217,77 @@ const DraftSourceSchema = SourceSchema.extend({
   ),
   freshness: OptionalFreshnessSchema,
 });
+
+/**
+ * A scene recipe as a draft carries it (M8): checked for its shape only, as the model checks it
+ * (B93), and each person's `who` may be the placeholder of a cast member an earlier command adds.
+ * The picture kit's vocabulary comes from `get_picture_kit`.
+ */
+const DraftSceneRecipeSchema = z
+  .looseObject({
+    v: z.literal(1).describe('The recipe version: always 1.'),
+    setting: z
+      .looseObject({ kind: z.string() })
+      .describe("Where the scene happens: a `kind` from the kit's settings, and its options."),
+    people: z
+      .array(
+        z.looseObject({
+          who: CastRefSchema.describe(
+            'The id of a cast member, or the placeholder an earlier addCastMember in this call defined.',
+          ),
+        }),
+      )
+      .describe(
+        'The people in the scene, each a member of the cast, with where they are and what they do.',
+      ),
+    props: z.array(z.unknown()).describe("The props in the scene, from the kit's props."),
+  })
+  .superRefine(plainJsonAtMost(MAX_RECIPE_JSON_LENGTH, 'A recipe'));
+
+const PictureDescriptionDraftSchema = NonBlankSchema.max(MAX_PICTURE_DESCRIPTION_LENGTH).describe(
+  'What the picture shows, in a sentence, for screen readers and agents. At most 300 characters.',
+);
+
+/** A step's picture as a draft carries it (M8): a scene from a recipe, or an image already held. */
+const DraftPictureSchema = z
+  .discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('scene'),
+      recipe: DraftSceneRecipeSchema,
+      description: PictureDescriptionDraftSchema,
+    }),
+    z.strictObject({
+      kind: z.literal('image'),
+      imageId: ImageIdSchema,
+      description: PictureDescriptionDraftSchema,
+    }),
+  ])
+  .describe(
+    'A picture of the step: a scene the app draws from a recipe (kind "scene"), or an image ' +
+      'someone added (kind "image", by its id).',
+  );
+
+/** A step's touchpoints as a draft carries them (M8): ids or placeholders, at least one. */
+const DraftTouchpointIdsSchema = z
+  .array(TouchpointRefSchema)
+  .min(1, NO_EMPTY_TOUCHPOINTS)
+  .describe(
+    'The touchpoints the step uses, in the order shown: existing ids, or placeholders an ' +
+      'earlier addTouchpoint defined. Each once.',
+  );
+
+const FeelingDraftSchema = FeelingSchema.describe(
+  'How the person feels at this step: a score from -2 (very bad) to +2 (very good), a word on ' +
+    'one line, their own words if you have them, and what it rests on (an evidence strength).',
+);
+
+const StatusDraftSchema = StepStatusSchema.describe(
+  'Where the step stands: proposed, planned, built, live, atRisk or retired. A step without one is live.',
+);
+
+const PlannedForDraftSchema = PlannedForSchema.describe(
+  'When a planned step is planned for, on one line, for example "Q1 2027". Only with status planned.',
+);
 
 // --- Draft command schemas (R1 to R5) ----------------------------------------------------------
 
@@ -243,16 +345,41 @@ export const AddElementDraftSchema = AddElementCommandSchema.extend({
       .min(1, NO_EMPTY_SOURCES)
       .optional()
       .describe('Where what the step relies on is written down. Leave it out for none.'),
+    picture: DraftPictureSchema.optional(),
+    feeling: FeelingDraftSchema.optional(),
+    status: StatusDraftSchema.optional(),
+    plannedFor: PlannedForDraftSchema.optional(),
+    touchpointIds: DraftTouchpointIdsSchema.optional(),
   }),
 }).describe(
   'Add an element in the cell where a stage meets a lane. An agentTask must sit in an agent lane ' +
     'and have an agent binding.',
 );
 
+/** A patch must change something: at least one of its keys holds a value, as the commands say. */
+function setsAField(patch: Record<string, unknown>): boolean {
+  return Object.values(patch).some((value) => value !== undefined);
+}
+
 export const UpdateElementDraftSchema = UpdateElementCommandSchema.extend({
   elementId: ElementRefSchema,
+  patch: z
+    .strictObject({
+      type: ElementTypeSchema.optional(),
+      title: NonBlankSchema.optional(),
+      description: z.string().nullable().optional(),
+      ownerRole: z.string().nullable().optional(),
+      picture: DraftPictureSchema.nullable().optional(),
+      feeling: FeelingDraftSchema.nullable().optional(),
+      status: StatusDraftSchema.nullable().optional(),
+      plannedFor: PlannedForDraftSchema.nullable().optional(),
+      touchpointIds: DraftTouchpointIdsSchema.nullable().optional(),
+    })
+    .refine(setsAField, 'a patch must set at least one field'),
 }).describe(
-  "Change an element's type, title, description or owner role. null removes the description or the owner role.",
+  "Change an element's type, title, description, owner role, picture, feeling, status, " +
+    'plannedFor or touchpoints. null removes any of them but the type and title; a status of ' +
+    'null means live, and a status other than planned also removes plannedFor.',
 );
 
 export const MoveElementDraftSchema = MoveElementCommandSchema.extend({
@@ -391,6 +518,52 @@ export const RemoveSourceDraftSchema = RemoveSourceCommandSchema.extend({
   sourceId: SourceRefSchema,
 }).describe('Remove a source from its element.');
 
+export const AddTouchpointDraftSchema = AddTouchpointCommandSchema.extend({
+  touchpoint: TouchpointSchema.extend({
+    id: createdIdSchema('touchpoint', '$gp-line'),
+    name: TouchpointSchema.shape.name.describe(
+      'Its name on one line, for example "GP phone line". Unique in the journey, ignoring case.',
+    ),
+  }),
+}).describe(
+  "Add a touchpoint to the journey's registry: a channel, system, document, place or device " +
+    "that the person or staff use. Place it on steps with updateElement's touchpointIds.",
+);
+
+export const UpdateTouchpointDraftSchema = UpdateTouchpointCommandSchema.extend({
+  touchpointId: TouchpointRefSchema,
+}).describe(
+  "Change a touchpoint's name, kind, description or owner role. null removes the description or the owner role.",
+);
+
+export const RemoveTouchpointDraftSchema = RemoveTouchpointCommandSchema.extend({
+  touchpointId: TouchpointRefSchema,
+}).describe('Remove a touchpoint from the registry. Take it off every step that places it first.');
+
+export const AddCastMemberDraftSchema = AddCastMemberCommandSchema.extend({
+  member: CastMemberSchema.extend({
+    id: createdIdSchema('castMember', '$grace'),
+    name: CastMemberSchema.shape.name.describe('Their name on one line, for example "Grace".'),
+    role: CastMemberSchema.shape.role.describe(
+      'Who they are in the journey, on one line, for example "Older person".',
+    ),
+    look: CastLookSchema.optional().describe(
+      "How they look: the kit's appearance fields (get_picture_kit). Leave it out for none yet.",
+    ),
+  }),
+}).describe(
+  "Add someone to the journey's cast: a person who appears in its pictures. A recipe's people " +
+    'name them by id, or by this placeholder later in the same call.',
+);
+
+export const UpdateCastMemberDraftSchema = UpdateCastMemberCommandSchema.extend({
+  memberId: CastRefSchema,
+}).describe("Change a cast member's name, role or look.");
+
+export const RemoveCastMemberDraftSchema = RemoveCastMemberCommandSchema.extend({
+  memberId: CastRefSchema,
+}).describe('Remove someone from the cast. Take them out of every picture that shows them first.');
+
 export const AttachChildJourneyDraftSchema = AttachChildJourneyCommandSchema.extend({
   elementId: ElementRefSchema,
   childJourneyId: JourneyRefSchema,
@@ -401,8 +574,8 @@ export const DetachChildJourneyDraftSchema = DetachChildJourneyCommandSchema.ext
 }).describe("Remove an element's child journey.");
 
 /**
- * A draft command (contract 3.2): one of the 33 blueprint commands (the source commands of D38
- * included) with the relaxations R1 to R5.
+ * A draft command (contract 3.2): one of the 39 blueprint commands (the source commands of D38
+ * and the touchpoint and cast commands of M8 included) with the relaxations R1 to R5.
  */
 export const DraftCommandSchema = z
   .discriminatedUnion('type', [
@@ -439,13 +612,19 @@ export const DraftCommandSchema = z
     RemoveSourceDraftSchema,
     AttachChildJourneyDraftSchema,
     DetachChildJourneyDraftSchema,
+    AddTouchpointDraftSchema,
+    UpdateTouchpointDraftSchema,
+    RemoveTouchpointDraftSchema,
+    AddCastMemberDraftSchema,
+    UpdateCastMemberDraftSchema,
+    RemoveCastMemberDraftSchema,
   ])
   .describe(
     "One draft command: a change to the journey's blueprint. Refer to things by the id of an " +
       'existing entity, or by a placeholder such as "$assess". A placeholder is defined where it ' +
       'stands as the id of the entity a command creates (stage.id, lane.id, element.id, link.id, ' +
-      'outcome.id, page.id, hardLimit.id, source.id), and later commands use it to refer to that ' +
-      'entity. ' +
+      'outcome.id, page.id, hardLimit.id, source.id, touchpoint.id, member.id), and later ' +
+      'commands use it to refer to that entity. ' +
       'Created ids, positions, freshness and empty lists may be left out.',
   );
 
@@ -521,6 +700,8 @@ const OUTCOME: Expects = ['outcome'];
 const DETAIL_PAGE: Expects = ['detailPage'];
 const HARD_LIMIT: Expects = ['hardLimit'];
 const SOURCE: Expects = ['source'];
+const TOUCHPOINT: Expects = ['touchpoint'];
+const CAST: Expects = ['castMember'];
 const ELEMENT_OR_STAGE: Expects = ['element', 'stage'];
 
 /**
@@ -530,6 +711,39 @@ const ELEMENT_OR_STAGE: Expects = ['element', 'stage'];
 interface IdHandler {
   created(kind: PlaceholderKind, path: Path, value: string | undefined): Id;
   ref(expects: Expects, path: Path, value: string): Id;
+}
+
+type DraftPicture = z.infer<typeof DraftPictureSchema>;
+
+/**
+ * A draft's picture with its ids decided (M8): each person's `who`, and the recipe's `subject`
+ * when it is a placeholder, through `ids` as cast references. Every other recipe key is the
+ * kit's and stays as given.
+ */
+function buildPicture(picture: DraftPicture, ids: IdHandler, path: Path): Picture {
+  if (picture.kind === 'image') {
+    return picture;
+  }
+  const { recipe } = picture;
+  const { subject } = recipe;
+  return {
+    ...picture,
+    recipe: {
+      ...recipe,
+      people: recipe.people.map((person, index) => ({
+        ...person,
+        who: ids.ref(CAST, [...path, 'recipe', 'people', index, 'who'], person.who),
+      })),
+      ...(typeof subject === 'string' && isPlaceholder(subject)
+        ? { subject: ids.ref(CAST, [...path, 'recipe', 'subject'], subject) }
+        : {}),
+    },
+  };
+}
+
+/** A draft's touchpoint ids with each decided through `ids` (M8). */
+function buildTouchpointIds(touchpointIds: readonly string[], ids: IdHandler, path: Path): Id[] {
+  return touchpointIds.map((id, index) => ids.ref(TOUCHPOINT, [...path, index], id));
 }
 
 /**
@@ -581,7 +795,7 @@ function buildCommand(
       const id = ids.created('element', ['element', 'id'], element.id);
       const stageId = ids.ref(STAGE, ['element', 'stageId'], element.stageId);
       const laneId = ids.ref(LANE, ['element', 'laneId'], element.laneId);
-      const { childJourneyId, sources: drafted, ...fields } = element;
+      const { childJourneyId, sources: drafted, picture, touchpointIds, ...fields } = element;
       const sources = drafted?.map((source, index) => ({
         ...source,
         id: ids.created('source', ['element', 'sources', index, 'id'], source.id),
@@ -602,10 +816,41 @@ function buildCommand(
                 childJourneyId: ids.ref('journey', ['element', 'childJourneyId'], childJourneyId),
               }),
           ...(sources === undefined ? {} : { sources }),
+          ...(picture === undefined
+            ? {}
+            : { picture: buildPicture(picture, ids, ['element', 'picture']) }),
+          ...(touchpointIds === undefined
+            ? {}
+            : {
+                touchpointIds: buildTouchpointIds(touchpointIds, ids, ['element', 'touchpointIds']),
+              }),
         },
       };
     }
-    case 'updateElement':
+    case 'updateElement': {
+      const elementId = ids.ref(ELEMENT, ['elementId'], draft.elementId);
+      const { picture, touchpointIds, ...fields } = draft.patch;
+      return {
+        type: 'updateElement',
+        elementId,
+        patch: {
+          ...fields,
+          ...(picture === undefined
+            ? {}
+            : {
+                picture: picture === null ? null : buildPicture(picture, ids, ['patch', 'picture']),
+              }),
+          ...(touchpointIds === undefined
+            ? {}
+            : {
+                touchpointIds:
+                  touchpointIds === null
+                    ? null
+                    : buildTouchpointIds(touchpointIds, ids, ['patch', 'touchpointIds']),
+              }),
+        },
+      };
+    }
     case 'removeElement':
     case 'verifyElement':
     case 'bindAgent':
@@ -731,6 +976,36 @@ function buildCommand(
     case 'updateSource':
     case 'removeSource':
       return { ...draft, sourceId: ids.ref(SOURCE, ['sourceId'], draft.sourceId) };
+    case 'addTouchpoint': {
+      const { touchpoint } = draft;
+      return {
+        type: 'addTouchpoint',
+        touchpoint: {
+          ...touchpoint,
+          id: ids.created('touchpoint', ['touchpoint', 'id'], touchpoint.id),
+        },
+      };
+    }
+    case 'updateTouchpoint':
+    case 'removeTouchpoint':
+      return {
+        ...draft,
+        touchpointId: ids.ref(TOUCHPOINT, ['touchpointId'], draft.touchpointId),
+      };
+    case 'addCastMember': {
+      const { member } = draft;
+      return {
+        type: 'addCastMember',
+        member: {
+          ...member,
+          id: ids.created('castMember', ['member', 'id'], member.id),
+          look: member.look ?? {},
+        },
+      };
+    }
+    case 'updateCastMember':
+    case 'removeCastMember':
+      return { ...draft, memberId: ids.ref(CAST, ['memberId'], draft.memberId) };
   }
 }
 
@@ -775,6 +1050,8 @@ const LABELS = new Map<string, { path: Path; keep?: number }>([
   ['addOutcome', { path: ['outcome', 'statement'], keep: 40 }],
   ['addHardLimit', { path: ['hardLimit', 'text'], keep: 40 }],
   ['addSource', { path: ['source', 'label'] }],
+  ['addTouchpoint', { path: ['touchpoint', 'name'] }],
+  ['addCastMember', { path: ['member', 'name'] }],
 ]);
 
 /** Where each kind of placeholder is defined, for the UNKNOWN_PLACEHOLDER hint. */
@@ -788,6 +1065,8 @@ const DEFINED_IN: Record<PlaceholderKind, { type: string; field: string }> = {
   hardLimit: { type: 'addHardLimit', field: 'hardLimit.id' },
   purpose: { type: 'setPurpose', field: 'purpose.id' },
   source: { type: 'addSource', field: 'source.id' },
+  touchpoint: { type: 'addTouchpoint', field: 'touchpoint.id' },
+  castMember: { type: 'addCastMember', field: 'member.id' },
 };
 
 /** The value at `path` inside a value that may be anything, or `undefined`. */

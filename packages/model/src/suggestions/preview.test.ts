@@ -1143,6 +1143,42 @@ describe('lineDependencies', () => {
     ]);
     expect(deps).toStrictEqual([[], [], [0], [1], [1], []]);
   });
+
+  it('makes a line need the lines that added the touchpoints and cast members it names (M8)', () => {
+    const deps = lineDependencies(S, [
+      deepFreeze<Command>({
+        type: 'addTouchpoint',
+        touchpoint: { id: N(70), name: '111', kind: 'channel' },
+      }), // 0
+      deepFreeze<Command>({
+        type: 'addCastMember',
+        member: { id: N(71), name: 'Grace', role: 'Older person', look: {} },
+      }), // 1
+      deepFreeze<Command>({
+        type: 'updateElement',
+        elementId: E.leaveWard,
+        patch: {
+          touchpointIds: [N(70)],
+          picture: {
+            kind: 'scene',
+            recipe: { v: 1, setting: { kind: 'kitchen' }, people: [{ who: N(71) }], props: [] },
+            description: 'Grace rings 111.',
+          },
+        },
+      }), // 2
+      deepFreeze<Command>({
+        type: 'updateTouchpoint',
+        touchpointId: N(70),
+        patch: { ownerRole: 'NHS 111' },
+      }), // 3
+      deepFreeze<Command>({ type: 'removeCastMember', memberId: N(71) }), // 4
+      deepFreeze<Command>({
+        type: 'addTouchpoint',
+        touchpoint: { id: N(72), name: 'Home', kind: 'place' },
+      }), // 5
+    ]);
+    expect(deps).toStrictEqual([[], [], [0, 1], [0], [1], []]);
+  });
 });
 
 // --- dependencyClosure -------------------------------------------------------------------------

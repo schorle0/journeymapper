@@ -4,6 +4,7 @@ import type { Changed, SnapshotDiff } from './diff.js';
 import { diffSnapshots, isEmptyDiff } from './diff.js';
 import type {
   AgentBinding,
+  CastMember,
   DetailPage,
   Element,
   Freshness,
@@ -16,8 +17,10 @@ import type {
   Link,
   Outcome,
   Purpose,
+  Picture,
   Source,
   Stage,
+  Touchpoint,
 } from './types.js';
 
 // --- Fixtures ----------------------------------------------------------------------------------
@@ -259,6 +262,8 @@ const EMPTY: SnapshotDiff = {
   detailPages: { added: [], removed: [], changed: [] },
   purpose: {},
   hardLimits: { added: [], removed: [], changed: [], moved: [] },
+  touchpoints: { added: [], removed: [], changed: [] },
+  cast: { added: [], removed: [], changed: [] },
 };
 
 // --- diffSnapshots -----------------------------------------------------------------------------
@@ -901,6 +906,124 @@ describe('diffSnapshots', () => {
     });
   });
 
+  describe('pictures, feelings, status and touchpoints on a step (M8)', () => {
+    const scene: Picture = {
+      kind: 'scene',
+      recipe: {
+        v: 1,
+        setting: { kind: 'ward', light: 'morning' },
+        people: [{ who: id(140), at: 'bed' }],
+        props: [],
+      },
+      description: 'Grace on the ward.',
+    };
+    const withStep = (patch: Partial<Element>): JourneySnapshot =>
+      withParts({ elements: edit(baseElements(), E4, patch) });
+    const fieldsOf = (before: JourneySnapshot, after: JourneySnapshot): unknown =>
+      diffSnapshots(before, after).elements.changed[0]?.fields;
+
+    it('reports each new field going from absent to present, by name', () => {
+      const values: Partial<Element> = {
+        picture: scene,
+        feeling: { score: -1, word: 'Worried', basis: 'anecdote' },
+        status: 'planned',
+        plannedFor: 'Q1 2027',
+        touchpointIds: [id(130), id(131)],
+      };
+      expect(fieldsOf(base(), withStep(values))).toStrictEqual([
+        { field: 'feeling', before: undefined, after: values.feeling },
+        { field: 'picture', before: undefined, after: scene },
+        { field: 'plannedFor', before: undefined, after: 'Q1 2027' },
+        { field: 'status', before: undefined, after: 'planned' },
+        { field: 'touchpointIds', before: undefined, after: [id(130), id(131)] },
+      ]);
+      expect(fieldsOf(withStep(values), base())).toHaveLength(5);
+    });
+
+    it('compares a picture deeply, down to one key of its recipe', () => {
+      const lit = {
+        ...scene,
+        recipe: { ...scene.recipe, setting: { kind: 'ward', light: 'dusk' } },
+      };
+      expect(fieldsOf(withStep({ picture: scene }), withStep({ picture: lit }))).toStrictEqual([
+        { field: 'picture', before: scene, after: lit },
+      ]);
+      const copy = JSON.parse(JSON.stringify(withStep({ picture: scene }))) as JourneySnapshot;
+      expect(isEmptyDiff(diffSnapshots(withStep({ picture: scene }), copy))).toBe(true);
+    });
+
+    it('reports a new order of the same touchpoints as a change', () => {
+      expect(
+        fieldsOf(
+          withStep({ touchpointIds: [id(130), id(131)] }),
+          withStep({ touchpointIds: [id(131), id(130)] }),
+        ),
+      ).toStrictEqual([
+        { field: 'touchpointIds', before: [id(130), id(131)], after: [id(131), id(130)] },
+      ]);
+    });
+
+    it('reports a feeling whose score alone changed', () => {
+      const feeling = { score: 1, word: 'Content', basis: 'qualitative' } as const;
+      expect(
+        fieldsOf(withStep({ feeling }), withStep({ feeling: { ...feeling, score: 2 } })),
+      ).toStrictEqual([{ field: 'feeling', before: feeling, after: { ...feeling, score: 2 } }]);
+    });
+  });
+
+  describe('touchpoints and the cast (M8)', () => {
+    const phone: Touchpoint = { id: id(130), name: 'GP phone line', kind: 'channel' };
+    const letter: Touchpoint = { id: id(131), name: 'Discharge letter', kind: 'document' };
+    const grace: CastMember = { id: id(140), name: 'Grace', role: 'Older person', look: {} };
+    const amara: CastMember = { id: id(141), name: 'Amara', role: 'Carer', look: {} };
+    const withRegistry = (touchpoints: Touchpoint[], cast: CastMember[]): JourneySnapshot => ({
+      ...base(),
+      ...(touchpoints.length === 0 ? {} : { touchpoints: keyed(touchpoints) }),
+      ...(cast.length === 0 ? {} : { cast: keyed(cast) }),
+    });
+
+    it('reports touchpoints and cast members added and removed, by id', () => {
+      const diff = diffSnapshots(withRegistry([letter], [amara]), withRegistry([phone], [grace]));
+      expect(diff.touchpoints).toStrictEqual({ added: [phone], removed: [letter], changed: [] });
+      expect(diff.cast).toStrictEqual({ added: [grace], removed: [amara], changed: [] });
+      expect(
+        diffSnapshots(base(), withRegistry([letter, phone], [])).touchpoints.added,
+      ).toStrictEqual([phone, letter]);
+    });
+
+    it('reports every field of a changed touchpoint or cast member', () => {
+      const renamed = { ...phone, name: 'GP line', description: 'The surgery.' };
+      const looked = { ...grace, look: { hair: 'grey' } };
+      const diff = diffSnapshots(withRegistry([phone], [grace]), withRegistry([renamed], [looked]));
+      expect(diff.touchpoints.changed).toStrictEqual([
+        {
+          id: phone.id,
+          before: phone,
+          after: renamed,
+          fields: [
+            { field: 'description', before: undefined, after: 'The surgery.' },
+            { field: 'name', before: 'GP phone line', after: 'GP line' },
+          ],
+        },
+      ]);
+      expect(diff.cast.changed).toStrictEqual([
+        {
+          id: grace.id,
+          before: grace,
+          after: looked,
+          fields: [{ field: 'look', before: {}, after: { hair: 'grey' } }],
+        },
+      ]);
+    });
+
+    it('finds nothing between a registry and a copy of it, and treats none as empty', () => {
+      const full = withRegistry([phone, letter], [grace]);
+      const copy = JSON.parse(JSON.stringify(full)) as JourneySnapshot;
+      expect(diffSnapshots(full, copy)).toStrictEqual(EMPTY);
+      expect(diffSnapshots(base(), withRegistry([], []))).toStrictEqual(EMPTY);
+    });
+  });
+
   describe('links', () => {
     it('reports an added link', () => {
       const added = link(K2, E2, E3, 'handoff');
@@ -1361,6 +1484,8 @@ describe('isEmptyDiff', () => {
   const samplePage = page(P2, E1, 'Checklist');
   const samplePurpose = purpose([]);
   const sampleHardLimit = hardLimit(H4, 'Check medicines');
+  const sampleTouchpoint: Touchpoint = { id: id(130), name: '111', kind: 'channel' };
+  const sampleMember: CastMember = { id: id(140), name: 'Grace', role: 'Older person', look: {} };
   const changed = <T extends { id: Id }>(item: T): Changed<T> => ({
     id: item.id,
     before: item,
@@ -1403,6 +1528,12 @@ describe('isEmptyDiff', () => {
     ['hardLimits.removed', (d) => d.hardLimits.removed.push(sampleHardLimit)],
     ['hardLimits.changed', (d) => d.hardLimits.changed.push(changed(sampleHardLimit))],
     ['hardLimits.moved', (d) => d.hardLimits.moved.push(reordered)],
+    ['touchpoints.added', (d) => d.touchpoints.added.push(sampleTouchpoint)],
+    ['touchpoints.removed', (d) => d.touchpoints.removed.push(sampleTouchpoint)],
+    ['touchpoints.changed', (d) => d.touchpoints.changed.push(changed(sampleTouchpoint))],
+    ['cast.added', (d) => d.cast.added.push(sampleMember)],
+    ['cast.removed', (d) => d.cast.removed.push(sampleMember)],
+    ['cast.changed', (d) => d.cast.changed.push(changed(sampleMember))],
   ];
 
   it.each(parts)('is false when only %s is set', (_part, setPart) => {
@@ -1413,8 +1544,8 @@ describe('isEmptyDiff', () => {
   });
 
   it('covers every list in the diff', () => {
-    // 25 lists, the journey and the three purpose keys.
-    expect(parts).toHaveLength(29);
+    // 31 lists, the journey and the three purpose keys.
+    expect(parts).toHaveLength(35);
   });
 
   it('is false for a diff of real snapshots that differ', () => {

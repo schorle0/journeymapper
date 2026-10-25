@@ -23,6 +23,9 @@ import {
   richJourneySnapshot,
   smallJourneyCommands,
   smallJourneySnapshot,
+  VISUAL_IDS,
+  visualJourneyCommands,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Actor, Command, Id, JourneySnapshot } from '../types.js';
 import {
@@ -171,7 +174,7 @@ describe('placeholders', () => {
 // --- Draft command schema ----------------------------------------------------------------------
 
 describe('DraftCommandSchema', () => {
-  it('is a union over exactly the 33 blueprint commands', () => {
+  it('is a union over exactly the 39 blueprint commands', () => {
     expect(DraftCommandSchema.options.map((option) => option.shape.type.value)).toEqual([
       ...BLUEPRINT_COMMAND_TYPES,
     ]);
@@ -390,7 +393,7 @@ describe('DraftCommandSchema', () => {
 
     const members =
       (json as { oneOf?: { description?: string }[]; description?: string }).oneOf ?? [];
-    expect(members).toHaveLength(33);
+    expect(members).toHaveLength(39);
     expect(json.description).toMatch(/placeholder/);
     for (const member of members) {
       expect(member.description).toBeTypeOf('string');
@@ -1761,5 +1764,198 @@ describe('draft commands for sources', () => {
         message: `Command 4 (updateSource): There is no source with the id ${fixtureId(171)}. Check the id and send the command again.`,
       },
     ]);
+  });
+});
+
+// --- M8: touchpoints, the cast, and the new fields on a step ------------------------------------
+
+describe('draft commands for touchpoints, the cast and pictures (M8)', () => {
+  const V = visualJourneySnapshot;
+  const sceneOf = (who: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    kind: 'scene',
+    recipe: {
+      v: 1,
+      setting: { kind: 'kitchen' },
+      people: [{ who, at: 'table' }],
+      props: [],
+      ...extra,
+    },
+    description: 'At the kitchen table.',
+  });
+
+  it('accepts every command of the visual fixture as it is', () => {
+    for (const command of visualJourneyCommands) {
+      expect(DraftCommandSchema.safeParse(command).success, command.type).toBe(true);
+    }
+  });
+
+  it('R1: accepts a placeholder for a touchpoint, a cast member, and the people in a recipe', () => {
+    for (const draft of [
+      { type: 'updateTouchpoint', touchpointId: '$line', patch: { name: 'GP line' } },
+      { type: 'removeTouchpoint', touchpointId: '$line' },
+      { type: 'updateCastMember', memberId: '$grace', patch: { role: 'Older person' } },
+      { type: 'removeCastMember', memberId: '$grace' },
+      { type: 'updateElement', elementId: '$e', patch: { touchpointIds: ['$line', E.leaveWard] } },
+      { type: 'updateElement', elementId: '$e', patch: { picture: sceneOf('$grace') } },
+      elementDraft('Call', { touchpointIds: ['$line'], picture: sceneOf('$grace') }),
+    ]) {
+      const result = DraftCommandSchema.safeParse(draft);
+      expect(result.error?.issues ?? [], JSON.stringify(draft)).toEqual([]);
+    }
+  });
+
+  it('R2: a touchpoint or cast member may give a placeholder or no id, and a look may be left out', () => {
+    for (const draft of [
+      { type: 'addTouchpoint', touchpoint: { id: '$line', name: 'GP line', kind: 'channel' } },
+      { type: 'addTouchpoint', touchpoint: { name: 'GP line', kind: 'channel' } },
+      { type: 'addCastMember', member: { id: '$grace', name: 'Grace', role: 'Older person' } },
+      { type: 'addCastMember', member: { name: 'Grace', role: 'Older person', look: {} } },
+    ]) {
+      expect(DraftCommandSchema.safeParse(draft).error?.issues ?? []).toEqual([]);
+    }
+  });
+
+  it('keeps the rest as strict as the command schemas', () => {
+    const bad: unknown[] = [
+      { type: 'addTouchpoint', touchpoint: { name: 'GP line', kind: 'phone' } },
+      { type: 'addTouchpoint', touchpoint: { name: ' ', kind: 'channel' } },
+      { type: 'updateTouchpoint', touchpointId: '$line', patch: {} },
+      { type: 'addCastMember', member: { name: 'Grace' } },
+      { type: 'updateElement', elementId: E.leaveWard, patch: {} },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: [] } },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { status: 'atrisk' } },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { picture: sceneOf('grace') } },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { colour: 'red' } },
+      elementDraft('Call', { picture: { ...sceneOf('$grace'), description: '' } }),
+    ];
+    for (const draft of bad) {
+      expect(DraftCommandSchema.safeParse(draft).success, JSON.stringify(draft)).toBe(false);
+    }
+  });
+
+  it('resolves a new cast member and touchpoint in the same suggestion as the step that uses them', () => {
+    const result = resolved(S, [
+      { type: 'addCastMember', member: { id: '$grace', name: 'Grace', role: 'Older person' } },
+      { type: 'addTouchpoint', touchpoint: { id: '$line', name: 'GP line', kind: 'channel' } },
+      elementDraft('Ring the GP', {
+        id: '$ring',
+        laneId: patient,
+        picture: sceneOf('$grace', { subject: '$grace', setting: { kind: 'hallway' } }),
+        feeling: { score: -1, word: 'Worried', basis: 'anecdote' },
+        touchpointIds: ['$line'],
+      }),
+      {
+        type: 'updateElement',
+        elementId: E.leaveWard,
+        patch: { touchpointIds: ['$line'], status: 'planned', plannedFor: 'Q1 2027' },
+      },
+      { type: 'updateTouchpoint', touchpointId: '$line', patch: { ownerRole: 'Receptionist' } },
+    ]);
+    const [grace, line, ring] = result.drawn;
+    expect(result.ids).toEqual({ $grace: grace, $line: line, $ring: ring });
+    expect(commandAt(result.commands, 0, 'addCastMember').member).toEqual({
+      id: grace,
+      name: 'Grace',
+      role: 'Older person',
+      look: {},
+    });
+    const added = commandAt(result.commands, 2, 'addElement').element;
+    expect(added.touchpointIds).toEqual([line]);
+    expect(added.picture).toEqual({
+      kind: 'scene',
+      recipe: {
+        v: 1,
+        setting: { kind: 'hallway' },
+        subject: grace,
+        people: [{ who: grace, at: 'table' }],
+        props: [],
+      },
+      description: 'At the kitchen table.',
+    });
+    expect(commandAt(result.commands, 3, 'updateElement').patch.touchpointIds).toEqual([line]);
+    expect(commandAt(result.commands, 4, 'updateTouchpoint').touchpointId).toBe(line);
+    const replay = applyAll(S, result.commands, CLAUDE);
+    expect(replay.ok && replay.snapshot).toStrictEqual(result.after);
+  });
+
+  it('leaves a subject that is not a placeholder as it is: the kit checks it', () => {
+    const result = resolved(V, [
+      {
+        type: 'updateElement',
+        elementId: E.bookTransport,
+        patch: { picture: sceneOf(VISUAL_IDS.cast.femi, { subject: 'whoever' }) },
+      },
+    ]);
+    const patch = commandAt(result.commands, 0, 'updateElement').patch;
+    expect(patch.picture?.kind === 'scene' && patch.picture.recipe.subject).toBe('whoever');
+  });
+
+  it('labels addTouchpoint and addCastMember by their names, and names their placeholders', () => {
+    const { issues } = problems(S, [
+      { type: 'addTouchpoint', touchpoint: { id: '$line', name: 'GP line', kind: 'channel' } },
+      { type: 'addCastMember', member: { id: '$grace', name: 'Grace', role: 'Older person' } },
+      { type: 'removeTouchpoint', touchpointId: '$grace' },
+      { type: 'removeCastMember', memberId: '$nobody' },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { picture: sceneOf('$line') } },
+    ]);
+    expect(issues).toEqual([
+      {
+        index: 2,
+        path: 'touchpointId',
+        code: 'WRONG_PLACEHOLDER_KIND',
+        message:
+          'Command 3 (removeTouchpoint), touchpointId: "$grace" is a cast member, but touchpointId needs a touchpoint.',
+      },
+      {
+        index: 3,
+        path: 'memberId',
+        code: 'UNKNOWN_PLACEHOLDER',
+        message:
+          'Command 4 (removeCastMember), memberId: "$nobody" isn\'t defined by an earlier command. ' +
+          'Define it first, for example in addCastMember as member.id "$nobody", or use the id of an existing cast member from get_blueprint_context.',
+      },
+      {
+        index: 4,
+        path: 'patch.picture.recipe.people.0.who',
+        code: 'WRONG_PLACEHOLDER_KIND',
+        message:
+          'Command 5 (updateElement), patch.picture.recipe.people.0.who: "$line" is a touchpoint, but patch.picture.recipe.people.who needs a cast member.',
+      },
+    ]);
+  });
+
+  it("gives the model's code and message when applying fails, with ids written back", () => {
+    const { issues } = problems(V, [
+      { type: 'addTouchpoint', touchpoint: { id: '$phone', name: 'ward PHONE', kind: 'channel' } },
+      { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: ['$phone'] } },
+      { type: 'removeCastMember', memberId: VISUAL_IDS.cast.femi },
+      { type: 'updateElement', elementId: E.admissionCheck, patch: { plannedFor: 'Q2 2027' } },
+    ]);
+    expect(issues.map(({ index, code }) => [index, code])).toEqual([
+      [0, 'DUPLICATE_NAME'],
+      [1, 'NOT_FOUND'],
+      [2, 'IN_USE'],
+      [3, 'INVALID_VALUE'],
+    ]);
+    // The id minted for $phone is written back as the placeholder, and the note names the cause.
+    expect(issues[1]?.message).toBe(
+      'Command 2 (updateElement): There is no touchpoint with the id $phone. Check the id, or add ' +
+        'the touchpoint with addTouchpoint before placing it on the element "Leave the ward". ' +
+        'This is because command 1 failed.',
+    );
+  });
+
+  it('describes the M8 fields and commands in the JSON Schema Claude reads', () => {
+    const text = JSON.stringify(z.toJSONSchema(DraftCommandSchema));
+    for (const phrase of [
+      'touchpoint.id, member.id',
+      'A picture of the step',
+      'How the person feels at this step',
+      'Only with status planned.',
+      "Add a touchpoint to the journey's registry",
+      "Add someone to the journey's cast",
+    ]) {
+      expect(text).toContain(phrase);
+    }
   });
 });

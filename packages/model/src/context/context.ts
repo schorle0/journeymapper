@@ -3,14 +3,24 @@ import type { Failure } from '../errors.js';
 import { daysSinceVerified, isStale } from '../freshness.js';
 import { journeyHealth, metricHealth } from '../health.js';
 import type { HealthStatus } from '../health.js';
-import { canonical, comparePositions, linksTouching, sortById } from '../snapshot.js';
+import {
+  canonical,
+  comparePositions,
+  findTouchpoint,
+  linksTouching,
+  orderedCast,
+  orderedTouchpoints,
+  sortById,
+} from '../snapshot.js';
 import type {
   AgentBinding,
+  CastMember,
   CommandError,
   DetailPage,
   Element,
   ElementType,
   Evidence,
+  Feeling,
   Freshness,
   Id,
   JourneyRecords,
@@ -20,9 +30,12 @@ import type {
   Link,
   Metric,
   Outcome,
+  Picture,
   Service,
   Source,
   Stage,
+  StepStatus,
+  Touchpoint,
   WorkspaceState,
 } from '../types.js';
 
@@ -115,12 +128,20 @@ export interface ServicesContextService {
 
 // --- Types: a journey at depths 1 to 4 ---------------------------------------------------------
 
-/** The journey a context describes. */
+/**
+ * The journey a context describes, with its touchpoint registry and its cast (M8, VISUAL-CONTRACT
+ * 2.5), each by id, `[]` when it has none. A cast member's look is the kit's (`get_picture_kit`).
+ */
 export interface ContextJourney {
   id: Id;
   serviceId: Id;
   name: string;
+  touchpoints: Touchpoint[];
+  cast: ContextCastMember[];
 }
+
+/** A person in the journey's pictures, by name and role. */
+export type ContextCastMember = Pick<CastMember, 'id' | 'name' | 'role'>;
 
 export interface ContextStage {
   id: Id;
@@ -162,13 +183,23 @@ export interface ContextFreshness {
   days: number;
 }
 
-/** An element at depth 2: depth 1 and who owns it, its agent, freshness and what it opens. */
+/**
+ * An element at depth 2: depth 1 and who owns it, its agent, freshness and what it opens; and
+ * from M8 its picture (what kind and what it shows), the person's feeling, its status (`live`
+ * when it has none), when it is planned for, and the names of the touchpoints it places, in
+ * order (`[]` when none).
+ */
 export interface ContextElement2 extends ContextElement1 {
   ownerRole?: string;
   agent?: AgentBinding;
   freshness: ContextFreshness;
   childJourneyId?: Id;
   detailCount: number;
+  picture?: Pick<Picture, 'kind' | 'description'>;
+  feeling?: Feeling;
+  status: StepStatus;
+  plannedFor?: string;
+  touchpoints: string[];
 }
 
 export interface ContextEvidence {
@@ -410,6 +441,8 @@ export function blueprintContext(
       id: draft.journey.id,
       serviceId: draft.journey.serviceId,
       name: draft.journey.name,
+      touchpoints: orderedTouchpoints(draft),
+      cast: orderedCast(draft).map(({ id, name, role }) => ({ id, name, role })),
     },
     stages: orderedStages(draft).map((stage) => ({
       id: stage.id,
@@ -434,14 +467,14 @@ export function blueprintContext(
     return done({
       ...frame,
       depth: 2,
-      elements: elements.map((element) => element2(element, now, pageCounts)),
+      elements: elements.map((element) => element2(draft, element, now, pageCounts)),
       ...meaning,
     });
   }
 
   const evidence = evidenceByElement(records);
   const elements3 = elements.map((element): ContextElement3 => ({
-    ...element2(element, now, pageCounts),
+    ...element2(draft, element, now, pageCounts),
     description: element.description,
     evidence: (evidence.get(element.id) ?? []).map(evidenceView),
     sources: (element.sources ?? []).map((source) => sourceView(source, now)),
@@ -674,10 +707,12 @@ function element1(element: Element): ContextElement1 {
 }
 
 function element2(
+  draft: JourneySnapshot,
   element: Element,
   now: string,
   pageCounts: ReadonlyMap<Id, number>,
 ): ContextElement2 {
+  const { picture } = element;
   return {
     ...element1(element),
     ownerRole: element.ownerRole,
@@ -685,6 +720,16 @@ function element2(
     freshness: freshnessView(element.freshness, now),
     childJourneyId: element.childJourneyId,
     detailCount: pageCounts.get(element.id) ?? 0,
+    picture:
+      picture === undefined ? undefined : { kind: picture.kind, description: picture.description },
+    feeling: element.feeling,
+    status: element.status ?? 'live',
+    plannedFor: element.plannedFor,
+    // A touchpoint that isn't in the registry is skipped, as stale references are.
+    touchpoints: (element.touchpointIds ?? []).flatMap((id) => {
+      const touchpoint = findTouchpoint(draft, id);
+      return touchpoint === undefined ? [] : [touchpoint.name];
+    }),
   };
 }
 

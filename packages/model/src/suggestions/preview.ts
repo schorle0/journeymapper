@@ -227,9 +227,10 @@ export function previewSuggestion(
 // --- Dependencies ------------------------------------------------------------------------------
 
 /**
- * The ids the command creates: the R2 fields of contract 3.2, and the sources an `addSource` or
- * an `addElement` brings (D38). A `setPurpose` creates the purpose only when `createsPurpose` says
- * there is none yet; otherwise its purpose id is a reference to the one that exists.
+ * The ids the command creates: the R2 fields of contract 3.2, the sources an `addSource` or an
+ * `addElement` brings (D38), and M8's touchpoints and cast members. A `setPurpose` creates the
+ * purpose only when `createsPurpose` says there is none yet; otherwise its purpose id is a
+ * reference to the one that exists.
  */
 function createdIdsOf(command: Command, createsPurpose: boolean): Id[] {
   switch (command.type) {
@@ -251,6 +252,10 @@ function createdIdsOf(command: Command, createsPurpose: boolean): Id[] {
       return createsPurpose ? [command.purpose.id] : [];
     case 'addSource':
       return [command.source.id];
+    case 'addTouchpoint':
+      return [command.touchpoint.id];
+    case 'addCastMember':
+      return [command.member.id];
     default:
       return [];
   }

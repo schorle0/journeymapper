@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 
 import { apply } from './apply/index.js';
 import { diffSnapshots, isEmptyDiff } from './diff.js';
-import { computeImpact, sourceChanges } from './impact.js';
+import {
+  castChanges,
+  computeImpact,
+  feelingChanges,
+  sourceChanges,
+  touchpointChanges,
+} from './impact.js';
 import type { ImpactResult } from './impact.js';
 import { lint } from './lint.js';
 import { cellElementIds } from './snapshot.js';
@@ -23,9 +29,22 @@ import {
   runIntents,
   smallJourneySnapshot,
   sourcedJourneySnapshot,
+  fixtureCast,
+  fixtureFeelings,
+  fixtureTouchpoints,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from './testing/index.js';
 import type { Intent, IntentStep } from './testing/index.js';
-import type { Command, Conflict, Evidence, Id, ImpactSummary, JourneySnapshot } from './types.js';
+import type {
+  Command,
+  Conflict,
+  Evidence,
+  Id,
+  ImpactSummary,
+  JourneySnapshot,
+  Picture,
+} from './types.js';
 
 // Tests for `computeImpact` (contract section 9, decisions B10 and B12). The fixtures are the
 // model's named journeys: the small one (3 stages, 3 lanes, 6 elements, 3 links) and the detailed
@@ -992,6 +1011,209 @@ describe('sources', () => {
         changes([{ type: 'verifyElement', elementId: E.leaveWard, freshness: checked }]),
       ).toStrictEqual([]);
       expect(sourceChanges(diffSnapshots(SRC, SRC))).toStrictEqual([]);
+    });
+  });
+});
+
+// --- Feelings, touchpoints and the cast (M8, VISUAL-CONTRACT 2.3) -------------------------------
+
+describe('pictures, feelings, status, touchpoints and the cast', () => {
+  const V = visualJourneySnapshot;
+  const T = VISUAL_IDS.touchpoints;
+  const CAST = VISUAL_IDS.cast;
+  const diffOf = (commands: Command[]) => diffSnapshots(V, mustApplyAll(V, commands));
+
+  it('a step whose M8 fields change is touched, with its stage and roles', () => {
+    const result = impact(V, [
+      { type: 'updateElement', elementId: E.admissionCheck, patch: { status: 'atRisk' } },
+    ]);
+    expect(touched(result.summary)).toStrictEqual({
+      stagesTouched: [S.arrive],
+      elementsTouched: [E.admissionCheck],
+      rolesTouched: ['Ward nurse'],
+      agentsTouched: [],
+      outcomesTouched: [],
+    });
+    // The new status shows in lint after.
+    expect(result.summary.lintAfter.filter(({ rule }) => rule === 'step-at-risk')).toHaveLength(2);
+  });
+
+  it('a change to the registry or the cast alone touches no step', () => {
+    const result = impact(V, [
+      { type: 'updateTouchpoint', touchpointId: T.wardPhone, patch: { name: 'Ward line' } },
+      { type: 'removeCastMember', memberId: CAST.amara },
+    ]);
+    expect(touched(result.summary)).toStrictEqual(NOTHING_TOUCHED);
+    expect(isEmptyDiff(result.diff)).toBe(false);
+  });
+
+  it('flags a command on a touchpoint, a cast member, or a step naming one, that the draft lost', () => {
+    const draft = deepFreeze(
+      mustApplyAll(V, [
+        { type: 'removeTouchpoint', touchpointId: T.home },
+        { type: 'removeCastMember', memberId: CAST.amara },
+      ]),
+    );
+    const scene: Picture = {
+      kind: 'scene',
+      recipe: { v: 1, setting: { kind: 'kitchen' }, people: [{ who: CAST.amara }], props: [] },
+      description: 'Amara at home.',
+    };
+    const table: [Command, Id][] = [
+      [{ type: 'updateTouchpoint', touchpointId: T.home, patch: { kind: 'device' } }, T.home],
+      [{ type: 'removeTouchpoint', touchpointId: T.home }, T.home],
+      [{ type: 'updateCastMember', memberId: CAST.amara, patch: { role: 'Carer' } }, CAST.amara],
+      [{ type: 'removeCastMember', memberId: CAST.amara }, CAST.amara],
+      [
+        {
+          type: 'updateElement',
+          elementId: E.leaveWard,
+          patch: { touchpointIds: [T.letter, T.home] },
+        },
+        T.home,
+      ],
+      [{ type: 'updateElement', elementId: E.leaveWard, patch: { picture: scene } }, CAST.amara],
+      [
+        {
+          type: 'addElement',
+          element: {
+            id: fixtureId(170),
+            stageId: S.goHome,
+            laneId: L.ward,
+            slot: 0,
+            type: 'action',
+            title: 'Phone home',
+            freshness: fixedFreshness,
+            touchpointIds: [T.home],
+          },
+        },
+        T.home,
+      ],
+    ];
+    for (const [command, targetId] of table) {
+      const result = impact(draft, [command], V);
+      expect(
+        conflictsOf(result).map((conflict) => [conflict.kind, conflict.targetId]),
+        command.type,
+      ).toStrictEqual([['missing-target', targetId]]);
+    }
+    // With the base, the message names them as the version had them.
+    const [conflict] = conflictsOf(impact(draft, [table[0]?.[0] as Command], V));
+    expect(conflict?.message).toContain(
+      'Couldn\'t change a touchpoint: the touchpoint "Home" can\'t be found in the current draft.',
+    );
+    const [member] = conflictsOf(impact(draft, [table[3]?.[0] as Command], V));
+    expect(member?.message).toContain(
+      'Couldn\'t remove someone from the cast: the cast member "Amara" can\'t be found',
+    );
+  });
+
+  it('flags a touchpoint name the draft has taken since as rejected', () => {
+    const draft = deepFreeze(
+      mustApply(V, {
+        type: 'addTouchpoint',
+        touchpoint: { id: fixtureId(171), name: '111', kind: 'channel' },
+      }).snapshot,
+    );
+    const result = impact(
+      draft,
+      [{ type: 'addTouchpoint', touchpoint: { id: fixtureId(172), name: '111', kind: 'channel' } }],
+      V,
+    );
+    expect(conflictsOf(result).map((conflict) => conflict.kind)).toStrictEqual(['rejected']);
+    expect(conflictsOf(result)[0]?.message).toContain(
+      "Couldn't add a touchpoint. The journey already has",
+    );
+  });
+
+  describe('feelingChanges', () => {
+    it('gives a line for each step whose feeling is set, changed or removed, by element id', () => {
+      const lines = feelingChanges(
+        diffOf([
+          { type: 'updateElement', elementId: E.leaveWard, patch: { feeling: null } },
+          {
+            type: 'updateElement',
+            elementId: E.arriveOnWard,
+            patch: { feeling: { ...fixtureFeelings.welcomed, score: 2 } },
+          },
+          {
+            type: 'updateElement',
+            elementId: E.draftLetter,
+            patch: { feeling: fixtureFeelings.unsure },
+          },
+          { type: 'updateElement', elementId: E.bookTransport, patch: { status: 'built' } },
+        ]),
+      );
+      expect(lines).toStrictEqual(
+        [
+          { elementId: E.arriveOnWard, line: 'Feelings changed at "Arrive on the ward"' },
+          { elementId: E.draftLetter, line: 'Feelings changed at "Draft the discharge letter"' },
+          { elementId: E.leaveWard, line: 'Feelings changed at "Leave the ward"' },
+        ].sort((a, b) => (a.elementId < b.elementId ? -1 : 1)),
+      );
+    });
+
+    it('names the step as it is after, on one line, and gives none for steps added or removed', () => {
+      expect(
+        feelingChanges(
+          diffOf([
+            {
+              type: 'updateElement',
+              elementId: E.leaveWard,
+              patch: { title: 'Go\n home ', feeling: fixtureFeelings.welcomed },
+            },
+          ]),
+        ),
+      ).toStrictEqual([{ elementId: E.leaveWard, line: 'Feelings changed at "Go home"' }]);
+      expect(
+        feelingChanges(diffOf([{ type: 'removeElement', elementId: E.leaveWard }])),
+      ).toStrictEqual([]);
+      expect(feelingChanges(diffSnapshots(V, V))).toStrictEqual([]);
+    });
+  });
+
+  describe('touchpointChanges and castChanges', () => {
+    it('count what a change does to the registry and the cast, leaving out the parts at 0', () => {
+      const diff = diffOf([
+        { type: 'addTouchpoint', touchpoint: { id: fixtureId(171), name: '111', kind: 'channel' } },
+        { type: 'updateTouchpoint', touchpointId: T.letter, patch: { kind: 'system' } },
+        {
+          type: 'addCastMember',
+          member: { ...fixtureCast.amara, id: fixtureId(172), name: 'Sam' },
+        },
+      ]);
+      expect(touchpointChanges(diff)).toStrictEqual({
+        added: 1,
+        removed: 0,
+        changed: 1,
+        line: 'Touchpoints: 1 added, 1 changed',
+      });
+      expect(castChanges(diff)).toStrictEqual({
+        added: 1,
+        removed: 0,
+        changed: 0,
+        line: 'Cast: 1 added',
+      });
+    });
+
+    it('count removals, and give nothing when the registry or the cast is as it was', () => {
+      const diff = diffOf([
+        { type: 'removeTouchpoint', touchpointId: T.home },
+        { type: 'removeCastMember', memberId: CAST.amara },
+        { type: 'updateCastMember', memberId: CAST.grace, patch: { name: 'Grace H.' } },
+      ]);
+      expect(touchpointChanges(diff)?.line).toBe('Touchpoints: 1 removed');
+      expect(castChanges(diff)?.line).toBe('Cast: 1 removed, 1 changed');
+      expect(touchpointChanges(diffSnapshots(V, V))).toBeUndefined();
+      expect(castChanges(diffSnapshots(V, V))).toBeUndefined();
+      expect(
+        touchpointChanges(
+          diffOf([
+            { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: null } },
+          ]),
+        ),
+      ).toBeUndefined();
+      expect(fixtureTouchpoints.home.name).toBe('Home');
     });
   });
 });

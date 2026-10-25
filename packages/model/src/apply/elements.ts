@@ -23,6 +23,7 @@ import type {
 } from '../types.js';
 import type { HandlerTable } from './index.js';
 import { sourceIdsFailure } from './sources.js';
+import { visualFieldsFailure, withCanonicalStatus } from './visual.js';
 
 // Element commands (contract section 3.2): add, update, move, remove, link and unlink.
 
@@ -152,7 +153,7 @@ function slotFailure(
 // --- Handlers ----------------------------------------------------------------------------------
 
 function addElement(snapshot: JourneySnapshot, cmd: CommandOf<'addElement'>): ApplyResult {
-  const element: Element = canonical(cmd.element);
+  const element: Element = withCanonicalStatus(canonical(cmd.element));
   const duplicate =
     duplicateIdFailure(snapshot, 'element', element.id, element.title) ??
     sourceIdsFailure(snapshot, element, element.sources ?? []); // D38: as addSource checks them
@@ -194,6 +195,11 @@ function addElement(snapshot: JourneySnapshot, cmd: CommandOf<'addElement'>): Ap
       `${capitalize(describeEntity('element', element.id, element.title))} can't open its own journey ` +
         `as a child journey. Choose another journey, or leave childJourneyId out.`,
     );
+  }
+  // M8: checked as updateElement checks them.
+  const visual = visualFieldsFailure(snapshot, element);
+  if (visual !== undefined) {
+    return visual;
   }
 
   const ids = insertAt(cellIds, element.slot, element.id);
@@ -242,6 +248,11 @@ function updateElement(snapshot: JourneySnapshot, cmd: CommandOf<'updateElement'
       next.ownerRole = patch.ownerRole;
     }
   }
+  setVisualFields(old, next, canonical(patch), undo);
+  const visual = visualFieldsFailure(snapshot, next);
+  if (visual !== undefined) {
+    return visual;
+  }
   if (next.type === 'agentTask') {
     const lane = snapshot.lanes[next.laneId];
     const laneFailure =
@@ -263,6 +274,67 @@ function updateElement(snapshot: JourneySnapshot, cmd: CommandOf<'updateElement'
     events: changed ? [{ type: 'changed', entity: 'element', id: next.id }] : [],
     inverse: [{ type: 'updateElement', elementId: next.id, patch: undo }],
   };
+}
+
+/**
+ * Sets the M8 fields the patch holds on `next`, and their old values on `undo` (`null` where the
+ * field was absent). `null` removes a field; a status of `null` or `live` leaves the status out,
+ * since a step without one is live. A status other than `planned` takes `plannedFor` with it
+ * unless the patch sets `plannedFor` itself, and the inverse puts it back.
+ */
+function setVisualFields(
+  old: Element,
+  next: Element,
+  patch: ElementPatch,
+  undo: ElementPatch,
+): void {
+  if (patch.picture !== undefined) {
+    undo.picture = old.picture ?? null;
+    if (patch.picture === null) {
+      delete next.picture;
+    } else {
+      next.picture = patch.picture;
+    }
+  }
+  if (patch.feeling !== undefined) {
+    undo.feeling = old.feeling ?? null;
+    if (patch.feeling === null) {
+      delete next.feeling;
+    } else {
+      next.feeling = patch.feeling;
+    }
+  }
+  if (patch.status !== undefined) {
+    undo.status = old.status ?? null;
+    if (patch.status === null || patch.status === 'live') {
+      delete next.status;
+    } else {
+      next.status = patch.status;
+    }
+  }
+  if (patch.plannedFor !== undefined) {
+    undo.plannedFor = old.plannedFor ?? null;
+    if (patch.plannedFor === null) {
+      delete next.plannedFor;
+    } else {
+      next.plannedFor = patch.plannedFor;
+    }
+  } else if (
+    patch.status !== undefined &&
+    next.status !== 'planned' &&
+    old.plannedFor !== undefined
+  ) {
+    undo.plannedFor = old.plannedFor;
+    delete next.plannedFor;
+  }
+  if (patch.touchpointIds !== undefined) {
+    undo.touchpointIds = old.touchpointIds ?? null;
+    if (patch.touchpointIds === null) {
+      delete next.touchpointIds;
+    } else {
+      next.touchpointIds = patch.touchpointIds;
+    }
+  }
 }
 
 function moveElement(snapshot: JourneySnapshot, cmd: CommandOf<'moveElement'>): ApplyResult {

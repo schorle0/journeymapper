@@ -5,15 +5,19 @@ import type {
   Actor,
   AgentBinding,
   ApplyResult,
+  CastMember,
   Command,
   DetailPage,
+  Feeling,
   Freshness,
   HardLimit,
   Id,
   Journey,
   JourneySnapshot,
   Outcome,
+  Picture,
   Source,
+  Touchpoint,
 } from '../types.js';
 
 // Named fixtures for tests, built by applying commands so they always satisfy the invariants.
@@ -529,6 +533,170 @@ export const sourcedJourneyCommands: readonly Command[] = deepFreeze([
 export const sourcedJourneySnapshot: JourneySnapshot = build(
   richJourneySnapshot,
   sourcedJourneyCommands,
+);
+
+// --- A journey with pictures, feelings, statuses, touchpoints and a cast (M8) -------------------
+
+/** The ids the visual journey adds to the sourced one. */
+export const VISUAL_IDS = {
+  cast: { grace: fixtureId(190), femi: fixtureId(191), amara: fixtureId(192) },
+  touchpoints: {
+    wardPhone: fixtureId(195),
+    letter: fixtureId(196),
+    home: fixtureId(197),
+    record: fixtureId(198),
+  },
+} as const;
+
+/** Three people: two in the pictures, and Amara, who is in none. */
+export const fixtureCast: { grace: CastMember; femi: CastMember; amara: CastMember } = deepFreeze({
+  grace: {
+    id: VISUAL_IDS.cast.grace,
+    name: 'Grace',
+    role: 'Older person',
+    look: { skin: 'tone-4', hair: 'grey bun', glasses: true, build: 'slight' },
+  },
+  femi: {
+    id: VISUAL_IDS.cast.femi,
+    name: 'Femi',
+    role: 'Ward nurse',
+    look: { skin: 'tone-6', clothes: 'scrubs' },
+  },
+  amara: { id: VISUAL_IDS.cast.amara, name: 'Amara', role: 'Daughter and carer', look: {} },
+});
+
+/** Four touchpoints: three placed on steps, and Home, which no step places. */
+export const fixtureTouchpoints: {
+  wardPhone: Touchpoint;
+  letter: Touchpoint;
+  home: Touchpoint;
+  record: Touchpoint;
+} = deepFreeze({
+  wardPhone: {
+    id: VISUAL_IDS.touchpoints.wardPhone,
+    name: 'Ward phone',
+    kind: 'channel',
+    description: "The ward's direct line, answered by the ward clerk.",
+    ownerRole: 'Ward clerk',
+  },
+  letter: { id: VISUAL_IDS.touchpoints.letter, name: 'Discharge letter', kind: 'document' },
+  home: { id: VISUAL_IDS.touchpoints.home, name: 'Home', kind: 'place' },
+  record: {
+    id: VISUAL_IDS.touchpoints.record,
+    name: 'Shared care record',
+    kind: 'system',
+    ownerRole: 'Records team',
+  },
+});
+
+/** The SHA-256 of an image the fixtures pretend someone added. */
+export const FIXTURE_IMAGE_ID = 'a3f1c2e4b5d6978812345678901234567890abcdefabcdefabcdefabcdef0123';
+
+/** The pictures on the visual journey's steps: two scenes and an image. */
+export const fixturePictures: { arrival: Picture; review: Picture; leaving: Picture } = deepFreeze({
+  arrival: {
+    kind: 'scene',
+    recipe: {
+      v: 1,
+      setting: { kind: 'ward', light: 'morning' },
+      framing: 'close',
+      subject: VISUAL_IDS.cast.grace,
+      people: [
+        { who: VISUAL_IDS.cast.grace, at: 'bed', pose: 'sit' },
+        {
+          who: VISUAL_IDS.cast.femi,
+          at: 'bedside',
+          action: 'greet',
+          toward: VISUAL_IDS.cast.grace,
+        },
+      ],
+      props: [{ kind: 'bag', on: 'floor' }],
+    },
+    description: 'Grace sits on her bed while a nurse greets her.',
+  },
+  review: {
+    kind: 'scene',
+    recipe: {
+      v: 1,
+      setting: { kind: 'office' },
+      people: [{ who: VISUAL_IDS.cast.femi, at: 'desk', pose: 'sit' }],
+      props: [],
+    },
+    description: 'A nurse reviews the frailty score at a desk.',
+  },
+  leaving: {
+    kind: 'image',
+    imageId: FIXTURE_IMAGE_ID,
+    description: 'A car waits outside the ward entrance.',
+  },
+});
+
+/** How the person feels at three steps (B95: one is a staff step). */
+export const fixtureFeelings: { welcomed: Feeling; anxious: Feeling; unsure: Feeling } = deepFreeze(
+  {
+    welcomed: { score: 1, word: 'Welcomed', quote: 'They knew my name.', basis: 'qualitative' },
+    anxious: { score: -2, word: 'Anxious', basis: 'assumption' },
+    unsure: { score: 0, word: 'Unsure', basis: 'anecdote' },
+  },
+);
+
+/**
+ * The commands that turn the sourced journey into the visual one: three cast members, four
+ * touchpoints, and pictures, feelings, statuses and touchpoints on five steps.
+ */
+export const visualJourneyCommands: readonly Command[] = deepFreeze([
+  { type: 'addCastMember', member: fixtureCast.grace },
+  { type: 'addCastMember', member: fixtureCast.femi },
+  { type: 'addCastMember', member: fixtureCast.amara },
+  { type: 'addTouchpoint', touchpoint: fixtureTouchpoints.wardPhone },
+  { type: 'addTouchpoint', touchpoint: fixtureTouchpoints.letter },
+  { type: 'addTouchpoint', touchpoint: fixtureTouchpoints.home },
+  { type: 'addTouchpoint', touchpoint: fixtureTouchpoints.record },
+  {
+    type: 'updateElement',
+    elementId: IDS.elements.arriveOnWard,
+    patch: {
+      picture: fixturePictures.arrival,
+      feeling: fixtureFeelings.welcomed,
+      touchpointIds: [VISUAL_IDS.touchpoints.wardPhone],
+    },
+  },
+  {
+    type: 'updateElement',
+    elementId: IDS.elements.leaveWard,
+    patch: {
+      picture: fixturePictures.leaving,
+      feeling: fixtureFeelings.anxious,
+      status: 'planned',
+      plannedFor: 'Q1 2027',
+      touchpointIds: [VISUAL_IDS.touchpoints.letter, VISUAL_IDS.touchpoints.wardPhone],
+    },
+  },
+  {
+    type: 'updateElement',
+    elementId: IDS.elements.admissionCheck,
+    patch: { status: 'built', feeling: fixtureFeelings.unsure },
+  },
+  {
+    type: 'updateElement',
+    elementId: IDS.elements.assessFrailty,
+    patch: { picture: fixturePictures.review, status: 'proposed' },
+  },
+  {
+    type: 'updateElement',
+    elementId: IDS.elements.bookTransport,
+    patch: { status: 'atRisk', touchpointIds: [VISUAL_IDS.touchpoints.record] },
+  },
+]);
+
+/**
+ * The sourced journey plus a cast of three, a registry of four touchpoints (Home unplaced), two
+ * scene pictures and an image, three feelings, four statuses (one planned for Q1 2027, one at
+ * risk) and touchpoints on three steps (M8).
+ */
+export const visualJourneySnapshot: JourneySnapshot = build(
+  sourcedJourneySnapshot,
+  visualJourneyCommands,
 );
 
 /** The entity stored under `id`, or a thrown error naming the missing id. */

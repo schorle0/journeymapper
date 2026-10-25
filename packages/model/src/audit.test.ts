@@ -44,12 +44,12 @@ const UNATTACHED_LIMITS = {
 const ASSESS_LIMIT = fixtureId(702);
 
 /**
- * The sourced fixture journey, changed so every one of the nine rules fires, most of them more
+ * The sourced fixture journey, changed so every one of the ten rules fires, most of them more
  * than once:
  *
- *   Arrive   (blank outcome)  Arrive on the ward (stale), Admission check (stale)
+ *   Arrive   (blank outcome)  Arrive on the ward (stale), Admission check (stale, at risk)
  *   Assess                    Ready to go home? (decision, stale source), Book transport
- *                             (handoff, delegated agent, no owner, no link),
+ *                             (handoff, delegated agent, no owner, no link, at risk),
  *                             Draft the discharge letter (autonomous agent, no escalation)
  *   Go home  (blank outcome)  Leave the ward (no owner, stale source)
  *
@@ -111,6 +111,9 @@ const everyRuleCommands: Command[] = [
     sourceId: SOURCE_IDS.dischargePolicy,
     patch: { freshness: staleFreshness },
   },
+  // M8: two steps at risk, given in the opposite order to the one lint reports them in.
+  { type: 'updateElement', elementId: IDS.elements.bookTransport, patch: { status: 'atRisk' } },
+  { type: 'updateElement', elementId: IDS.elements.admissionCheck, patch: { status: 'atRisk' } },
 ];
 
 const everyRuleSnapshot: JourneySnapshot = deepFreeze(
@@ -141,6 +144,8 @@ const EXPECTED: [
   [2, T2, 'element-without-owner', element(IDS.elements.leaveWard)],
   [2, T2, 'handoff-without-link', element(IDS.elements.bookTransport)],
   [2, T2, 'decision-on-weak-evidence', element(IDS.elements.assessFrailty)],
+  [2, T2, 'step-at-risk', element(IDS.elements.admissionCheck)],
+  [2, T2, 'step-at-risk', element(IDS.elements.bookTransport)],
   [3, T3, 'source-stale', element(IDS.elements.assessFrailty)],
   [3, T3, 'source-stale', element(IDS.elements.leaveWard)],
   [3, T3, 'element-not-verified', element(IDS.elements.arriveOnWard)],
@@ -161,7 +166,7 @@ const everyRuleFindings = (): AuditFinding[] => audit(everyRuleSnapshot, emptyRe
 /** The tiers of contract 3.2: which rules are in each, in the order they are listed. */
 const TIER_RULES: Record<AuditFinding['tier'], LintRule[]> = {
   1: ['agent-without-escalation', 'agent-free-under-hard-limit', 'hard-limit-unattached'],
-  2: ['element-without-owner', 'handoff-without-link', 'decision-on-weak-evidence'],
+  2: ['element-without-owner', 'handoff-without-link', 'decision-on-weak-evidence', 'step-at-risk'],
   3: ['source-stale', 'element-not-verified'],
   4: ['stage-without-intended-outcome'],
 };
@@ -169,7 +174,7 @@ const RULE_ORDER: LintRule[] = Object.values(TIER_RULES).flat();
 const tierOf = (rule: LintRule): number =>
   Number(Object.entries(TIER_RULES).find(([, rules]) => rules.includes(rule))?.[0]);
 
-// The nine sentences, word for word. A change to one is a change to what the app and Claude say.
+// The ten sentences, word for word. A change to one is a change to what the app and Claude say.
 const FIXES: Record<LintRule, string> = {
   'agent-without-escalation': 'Name the role the agent escalates to.',
   'agent-free-under-hard-limit':
@@ -181,10 +186,11 @@ const FIXES: Record<LintRule, string> = {
   'source-stale': 'Check the source still holds, then mark it as checked.',
   'element-not-verified': 'Ask the owner to confirm the step still holds.',
   'stage-without-intended-outcome': 'Say what the stage should achieve.',
+  'step-at-risk': 'Find out why, and open an investigation if it needs one.',
 };
 
 describe('the journey that triggers every rule', () => {
-  it('is a valid snapshot that triggers all nine rules', () => {
+  it('is a valid snapshot that triggers all ten rules', () => {
     expect(JourneySnapshotSchema.safeParse(everyRuleSnapshot).success).toBe(true);
     const fired = new Set(lint(everyRuleSnapshot, { evidence: {}, now: NOW }).map((i) => i.rule));
     expect([...fired].toSorted()).toStrictEqual([...LINT_RULES].toSorted());
@@ -271,7 +277,7 @@ describe('audit', () => {
   });
 
   describe('the fix sentences', () => {
-    it('has one for each of the nine rules, and none is empty', () => {
+    it('has one for each of the ten rules, and none is empty', () => {
       expect(Object.keys(FIXES).toSorted()).toStrictEqual([...LINT_RULES].toSorted());
       const findings = everyRuleFindings();
       expect(new Set(findings.map((f) => f.rule))).toStrictEqual(new Set(LINT_RULES));

@@ -46,6 +46,8 @@ const KIND_WORDS: Record<EntityKind, string> = {
   service: 'service',
   journey: 'journey',
   version: 'version',
+  touchpoint: 'touchpoint',
+  castMember: 'cast member',
 };
 
 /** The plain word for an entity kind, for example `detail page` for `detailPage`. */

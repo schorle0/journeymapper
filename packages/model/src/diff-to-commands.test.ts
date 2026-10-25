@@ -23,6 +23,10 @@ import {
   richJourneySnapshot,
   smallJourneySnapshot,
   sourcedJourneySnapshot,
+  fixtureCast,
+  fixtureTouchpoints,
+  VISUAL_IDS,
+  visualJourneySnapshot,
 } from './testing/index.js';
 import type { Command, Element, Id, JourneySnapshot, Source } from './types.js';
 
@@ -104,6 +108,7 @@ const FIXTURES: readonly (readonly [string, JourneySnapshot])[] = [
   ['the small journey', smallJourneySnapshot],
   ['the detailed journey', detailedJourneySnapshot],
   ['the rich journey', richJourneySnapshot],
+  ['the visual journey', visualJourneySnapshot],
 ];
 
 describe('diffToCommands', () => {
@@ -813,6 +818,229 @@ describe('diffToCommands', () => {
       expect(forward).toStrictEqual([
         { type: 'removeOutcome', outcomeId: fixtureOutcome.id },
         { type: 'addOutcome', outcome: changed },
+      ]);
+    });
+  });
+
+  describe('pictures, feelings, status and touchpoints on a step (M8)', () => {
+    const V = visualJourneySnapshot;
+    const T = VISUAL_IDS.touchpoints;
+
+    it('changes every M8 field of a step in one updateElement', () => {
+      const branch = branchOf(V, [
+        {
+          type: 'updateElement',
+          elementId: E.leaveWard,
+          patch: {
+            picture: null,
+            feeling: { score: 1, word: 'Relieved', basis: 'qualitative' },
+            status: 'built',
+            touchpointIds: [T.home],
+          },
+        },
+      ]);
+      const { forward, backward } = expectBothWays(V, branch);
+      expect(forward).toStrictEqual([
+        {
+          type: 'updateElement',
+          elementId: E.leaveWard,
+          patch: {
+            picture: null,
+            feeling: { score: 1, word: 'Relieved', basis: 'qualitative' },
+            status: 'built',
+            plannedFor: null,
+            touchpointIds: [T.home],
+          },
+        },
+      ]);
+      expect(typesOf(backward)).toStrictEqual(['updateElement']);
+    });
+
+    it('adds a step that uses a new touchpoint and a new cast member after adding them', () => {
+      const branch = branchOf(V, [
+        { type: 'addTouchpoint', touchpoint: { id: X, name: '111', kind: 'channel' } },
+        { type: 'addCastMember', member: { id: Y, name: 'Sam', role: 'Link worker', look: {} } },
+        addElement(Z, S.goHome, L.ward, 0, 'Ring 111', {
+          touchpointIds: [X, T.home],
+          picture: {
+            kind: 'scene',
+            recipe: { v: 1, setting: { kind: 'hallway' }, people: [{ who: Y }], props: [] },
+            description: 'Sam rings 111.',
+          },
+        }),
+      ]);
+      const { forward, backward } = expectBothWays(V, branch);
+      expect(typesOf(forward)).toStrictEqual(['addTouchpoint', 'addCastMember', 'addElement']);
+      expect(typesOf(backward)).toStrictEqual([
+        'removeElement',
+        'removeTouchpoint',
+        'removeCastMember',
+      ]);
+    });
+
+    it('removes a touchpoint and a cast member only after the steps let go of them', () => {
+      const branch = branchOf(V, [
+        { type: 'updateElement', elementId: E.arriveOnWard, patch: { picture: null } },
+        { type: 'removeElement', elementId: E.assessFrailty },
+        { type: 'removeCastMember', memberId: VISUAL_IDS.cast.femi },
+        { type: 'removeElement', elementId: E.bookTransport },
+        { type: 'removeTouchpoint', touchpointId: T.record },
+      ]);
+      const { forward } = expectBothWays(V, branch);
+      expect(typesOf(forward)).toStrictEqual([
+        'removeElement',
+        'removeElement',
+        'updateElement',
+        'removeTouchpoint',
+        'removeCastMember',
+      ]);
+    });
+
+    it('swaps two touchpoint names through a name nothing else has', () => {
+      const branch = branchOf(V, [
+        { type: 'updateTouchpoint', touchpointId: T.home, patch: { name: 'Swap' } },
+        { type: 'updateTouchpoint', touchpointId: T.letter, patch: { name: 'Home' } },
+        { type: 'updateTouchpoint', touchpointId: T.home, patch: { name: 'Discharge letter' } },
+      ]);
+      const { forward, backward } = expectBothWays(V, branch);
+      expect(forward).toStrictEqual([
+        {
+          type: 'updateTouchpoint',
+          touchpointId: T.letter,
+          patch: { name: `Renaming ${T.letter}` },
+        },
+        { type: 'updateTouchpoint', touchpointId: T.home, patch: { name: 'Discharge letter' } },
+        { type: 'updateTouchpoint', touchpointId: T.letter, patch: { name: 'Home' } },
+      ]);
+      expect(backward).toHaveLength(3);
+    });
+
+    it('turns a cycle of three names, case changes included, without a clash', () => {
+      const names = (snapshot: JourneySnapshot): string[] =>
+        [T.wardPhone, T.letter, T.home].map((id) => entityAt(snapshot.touchpoints ?? {}, id).name);
+      const branch = branchOf(V, [
+        { type: 'updateTouchpoint', touchpointId: T.wardPhone, patch: { name: 'Spare' } },
+        { type: 'updateTouchpoint', touchpointId: T.home, patch: { name: 'ward phone' } },
+        { type: 'updateTouchpoint', touchpointId: T.letter, patch: { name: 'HOME' } },
+        {
+          type: 'updateTouchpoint',
+          touchpointId: T.wardPhone,
+          patch: { name: 'Discharge Letter' },
+        },
+      ]);
+      expect(names(branch)).toStrictEqual(['Discharge Letter', 'HOME', 'ward phone']);
+      expectBothWays(V, branch);
+    });
+
+    it('lets a touchpoint that goes step aside for a new one with its name', () => {
+      // "Home" goes, and a new touchpoint, placed on a step, takes its name in lower case.
+      const branch = branchOf(V, [
+        { type: 'removeTouchpoint', touchpointId: T.home },
+        { type: 'addTouchpoint', touchpoint: { id: X, name: 'home', kind: 'place' } },
+        { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: [X] } },
+      ]);
+      const { forward } = expectBothWays(V, branch);
+      expect(forward).toStrictEqual([
+        { type: 'updateTouchpoint', touchpointId: T.home, patch: { name: `Renaming ${T.home}` } },
+        { type: 'addTouchpoint', touchpoint: { id: X, name: 'home', kind: 'place' } },
+        { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: [X] } },
+        { type: 'removeTouchpoint', touchpointId: T.home },
+      ]);
+    });
+
+    it('frees early the id of a touchpoint or cast member that something else takes', () => {
+      // The ward phone and Femi go, and their ids come back as a stage and a lane. The steps
+      // that outlive step 1 let go of them first.
+      const branch = branchOf(V, [
+        {
+          type: 'updateElement',
+          elementId: E.arriveOnWard,
+          patch: { picture: null, touchpointIds: null },
+        },
+        { type: 'updateElement', elementId: E.leaveWard, patch: { touchpointIds: [T.letter] } },
+        { type: 'removeTouchpoint', touchpointId: T.wardPhone },
+        { type: 'updateElement', elementId: E.assessFrailty, patch: { picture: null } },
+        { type: 'removeCastMember', memberId: VISUAL_IDS.cast.femi },
+        {
+          type: 'addStage',
+          stage: { id: T.wardPhone, name: 'Follow up', intendedOutcome: '', order: 3 },
+        },
+        {
+          type: 'addLane',
+          lane: { id: VISUAL_IDS.cast.femi, kind: 'support', name: 'Pharmacy', order: 3 },
+        },
+      ]);
+      const { forward } = expectBothWays(V, branch);
+      expect(typesOf(forward).slice(0, 5)).toStrictEqual([
+        'updateElement',
+        'updateElement',
+        'updateElement',
+        'removeTouchpoint',
+        'removeCastMember',
+      ]);
+    });
+
+    it('takes early an element whose id a new touchpoint takes, though its stage goes late', () => {
+      const branch = branchOf(V, [
+        { type: 'removeStage', stageId: S.goHome, cascade: true },
+        {
+          type: 'addTouchpoint',
+          touchpoint: { id: E.leaveWard, name: 'Front door', kind: 'place' },
+        },
+      ]);
+      expectBothWays(V, branch);
+    });
+
+    it('changes and adds cast members, and changes a touchpoint without a rename', () => {
+      const branch = branchOf(V, [
+        {
+          type: 'updateCastMember',
+          memberId: VISUAL_IDS.cast.grace,
+          patch: { look: { ...fixtureCast.grace.look, hair: 'white' } },
+        },
+        { type: 'addCastMember', member: { id: X, name: 'Tom', role: 'Frailty nurse', look: {} } },
+        {
+          type: 'updateTouchpoint',
+          touchpointId: T.wardPhone,
+          patch: { kind: 'device', description: null },
+        },
+      ]);
+      const { forward } = expectBothWays(V, branch);
+      expect(forward).toStrictEqual([
+        {
+          type: 'updateTouchpoint',
+          touchpointId: T.wardPhone,
+          patch: { kind: 'device', description: null },
+        },
+        {
+          type: 'updateCastMember',
+          memberId: VISUAL_IDS.cast.grace,
+          patch: { look: { ...fixtureCast.grace.look, hair: 'white' } },
+        },
+        { type: 'addCastMember', member: { id: X, name: 'Tom', role: 'Frailty nurse', look: {} } },
+      ]);
+      expect(fixtureTouchpoints.wardPhone.kind).toBe('channel');
+    });
+
+    it('rebuilds the visual journey from the sourced one, and back', () => {
+      const { forward, backward } = expectBothWays(sourcedJourneySnapshot, visualJourneySnapshot);
+      expect(typesOf(forward).filter((type) => type !== 'updateElement')).toStrictEqual([
+        'addTouchpoint',
+        'addTouchpoint',
+        'addTouchpoint',
+        'addTouchpoint',
+        'addCastMember',
+        'addCastMember',
+        'addCastMember',
+      ]);
+      expect(typesOf(backward).slice(-7)).toStrictEqual([
+        'removeTouchpoint',
+        'removeTouchpoint',
+        'removeTouchpoint',
+        'removeTouchpoint',
+        'removeCastMember',
+        'removeCastMember',
+        'removeCastMember',
       ]);
     });
   });

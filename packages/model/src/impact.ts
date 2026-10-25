@@ -10,7 +10,10 @@ import {
   describeIn,
   describeSource,
   findById,
+  findCastMember,
   findSource,
+  findTouchpoint,
+  pictureCastIds,
 } from './snapshot.js';
 import type {
   Command,
@@ -22,6 +25,7 @@ import type {
   Id,
   ImpactSummary,
   JourneySnapshot,
+  Picture,
   Source,
 } from './types.js';
 
@@ -129,7 +133,16 @@ function replay(
 
 /** The kinds of entity a command can point at (the ones that can be missing). */
 type TargetKind =
-  'stage' | 'lane' | 'element' | 'link' | 'outcome' | 'detailPage' | 'hardLimit' | 'source';
+  | 'stage'
+  | 'lane'
+  | 'element'
+  | 'link'
+  | 'outcome'
+  | 'detailPage'
+  | 'hardLimit'
+  | 'source'
+  | 'touchpoint' // M8
+  | 'castMember';
 interface Target {
   kind: TargetKind;
   id: Id;
@@ -138,6 +151,19 @@ interface Target {
 const stageTarget = (id: Id): Target => ({ kind: 'stage', id });
 const laneTarget = (id: Id): Target => ({ kind: 'lane', id });
 const elementTarget = (id: Id): Target => ({ kind: 'element', id });
+const touchpointTarget = (id: Id): Target => ({ kind: 'touchpoint', id });
+const castTarget = (id: Id): Target => ({ kind: 'castMember', id });
+
+/** M8: the touchpoints a step places and the people its picture names, as the command sets them. */
+function visualTargets(fields: {
+  touchpointIds?: Id[] | null;
+  picture?: Picture | null;
+}): Target[] {
+  return [
+    ...(fields.touchpointIds ?? []).map(touchpointTarget),
+    ...pictureCastIds(fields.picture ?? undefined).map(castTarget),
+  ];
+}
 
 /**
  * The existing entities a command points at, in the order the command's handler looks them up.
@@ -151,6 +177,8 @@ function targetsOf(command: Command): Target[] {
     case 'setPurpose':
     case 'clearPurpose':
     case 'addHardLimit':
+    case 'addTouchpoint':
+    case 'addCastMember':
       return [];
     case 'renameStage':
     case 'moveStage':
@@ -161,14 +189,19 @@ function targetsOf(command: Command): Target[] {
     case 'removeLane':
       return [laneTarget(command.laneId)];
     case 'addElement':
-      return [stageTarget(command.element.stageId), laneTarget(command.element.laneId)];
+      return [
+        stageTarget(command.element.stageId),
+        laneTarget(command.element.laneId),
+        ...visualTargets(command.element),
+      ];
+    case 'updateElement':
+      return [elementTarget(command.elementId), ...visualTargets(command.patch)];
     case 'moveElement':
       return [
         elementTarget(command.elementId),
         stageTarget(command.stageId),
         laneTarget(command.laneId),
       ];
-    case 'updateElement':
     case 'removeElement':
     case 'verifyElement':
     case 'bindAgent':
@@ -198,6 +231,12 @@ function targetsOf(command: Command): Target[] {
     case 'updateSource':
     case 'removeSource':
       return [{ kind: 'source', id: command.sourceId }];
+    case 'updateTouchpoint':
+    case 'removeTouchpoint':
+      return [touchpointTarget(command.touchpointId)];
+    case 'updateCastMember':
+    case 'removeCastMember':
+      return [castTarget(command.memberId)];
   }
 }
 
@@ -219,6 +258,10 @@ function exists(snapshot: JourneySnapshot, target: Target): boolean {
       return snapshot.purpose?.hardLimits.some((limit) => limit.id === target.id) === true;
     case 'source':
       return findSource(snapshot, target.id) !== undefined;
+    case 'touchpoint':
+      return findTouchpoint(snapshot, target.id) !== undefined;
+    case 'castMember':
+      return findCastMember(snapshot, target.id) !== undefined;
   }
 }
 
@@ -376,6 +419,12 @@ const COMMAND_PHRASES: Record<Command['type'], string> = {
   addSource: 'add a source',
   updateSource: 'change a source',
   removeSource: 'remove a source',
+  addTouchpoint: 'add a touchpoint',
+  updateTouchpoint: 'change a touchpoint',
+  removeTouchpoint: 'remove a touchpoint',
+  addCastMember: 'add someone to the cast',
+  updateCastMember: 'change someone in the cast',
+  removeCastMember: 'remove someone from the cast',
 };
 
 function phrase(command: Command): string {
@@ -614,4 +663,65 @@ function longestInOrder(kept: readonly Source[], old: readonly Source[]): number
     longest.push(best);
   });
   return Math.max(0, ...longest);
+}
+
+// --- Feelings, touchpoints and the cast (M8, VISUAL-CONTRACT 2.3) -------------------------------
+
+/** A step whose feeling a change sets, changes or removes. */
+export interface FeelingChange {
+  elementId: Id;
+  /** `Feelings changed at "Call 111"`, naming the step as it is after. */
+  line: string;
+}
+
+/**
+ * For each element in both snapshots whose feeling differs, the line that names it, in the diff's
+ * order, by element id. An element that is added or removed brings or takes its feeling with it,
+ * so it gets no line of its own.
+ */
+export function feelingChanges(diff: SnapshotDiff): FeelingChange[] {
+  return diff.elements.changed.flatMap(({ id, after, fields }): FeelingChange[] =>
+    fields.some(({ field }) => field === 'feeling')
+      ? [{ elementId: id, line: `Feelings changed at "${stepTitle(after.title)}"` }]
+      : [],
+  );
+}
+
+/** What a change does to the touchpoint registry or to the cast. */
+export interface RegistryChanges {
+  added: number;
+  removed: number;
+  changed: number;
+  /** `Touchpoints: 1 added, 1 changed` or `Cast: 1 added`; the parts that are 0 are left out. */
+  line: string;
+}
+
+/** What the diff does to the touchpoint registry, or `undefined` when it leaves it as it was. */
+export function touchpointChanges(diff: SnapshotDiff): RegistryChanges | undefined {
+  return registryChanges('Touchpoints', diff.touchpoints);
+}
+
+/** What the diff does to the cast, or `undefined` when it leaves it as it was. */
+export function castChanges(diff: SnapshotDiff): RegistryChanges | undefined {
+  return registryChanges('Cast', diff.cast);
+}
+
+function registryChanges(
+  label: string,
+  part: { added: readonly unknown[]; removed: readonly unknown[]; changed: readonly unknown[] },
+): RegistryChanges | undefined {
+  const counts = {
+    added: part.added.length,
+    removed: part.removed.length,
+    changed: part.changed.length,
+  };
+  const parts = (['added', 'removed', 'changed'] as const)
+    .filter((name) => counts[name] > 0)
+    .map((name) => `${counts[name]} ${name}`);
+  return parts.length === 0 ? undefined : { ...counts, line: `${label}: ${parts.join(', ')}` };
+}
+
+/** A step's title on one line, as the summary lines name it. */
+function stepTitle(title: string): string {
+  return title.replace(/\s+/gu, ' ').trim();
 }

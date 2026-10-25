@@ -2,10 +2,12 @@ import { z } from 'zod';
 
 import {
   AgentBindingSchema,
+  CastMemberSchema,
   DetailPageSchema,
   ElementSchema,
   ElementTypeSchema,
   EvidenceSchema,
+  FeelingSchema,
   FreshnessSchema,
   HardLimitSchema,
   IdSchema,
@@ -17,9 +19,13 @@ import {
   NonBlankSchema,
   NonNegativeIntSchema,
   OutcomeSchema,
+  PictureSchema,
+  PlannedForSchema,
   PositiveIntSchema,
   SourceSchema,
   StageSchema,
+  StepStatusSchema,
+  TouchpointSchema,
 } from './entities.js';
 
 // Every command is `{ type: '<name>', ...payload }`: one member of a discriminated union on
@@ -81,12 +87,23 @@ export const RemoveLaneCommandSchema = z.strictObject({
 export const NO_EMPTY_SOURCES =
   'must hold at least one source; leave sources out when there are none';
 
+/** Why an empty `touchpointIds` is refused (M8): the canonical form leaves it out. */
+export const NO_EMPTY_TOUCHPOINTS =
+  'must hold at least one touchpoint id; leave touchpointIds out, or send null to remove them all';
+
+/**
+ * A step's touchpoint ids in a command (M8): at least one. Repeats pass the schema, so `apply` can
+ * refuse them as INVALID_VALUE (VISUAL-CONTRACT 2.2).
+ */
+const TouchpointIdsSchema = z.array(IdSchema).min(1, NO_EMPTY_TOUCHPOINTS);
+
 export const AddElementCommandSchema = z.strictObject({
   type: z.literal('addElement'),
   // Detail pages are added with `addDetailPage`, so a new element never carries `detailIds`.
-  // D38: it may carry its sources, but never an empty list.
+  // D38: it may carry its sources, but never an empty list. M8: nor an empty touchpointIds.
   element: ElementSchema.omit({ detailIds: true }).extend({
     sources: z.array(SourceSchema).min(1, NO_EMPTY_SOURCES).optional(),
+    touchpointIds: TouchpointIdsSchema.optional(),
   }),
 });
 
@@ -99,6 +116,12 @@ export const UpdateElementCommandSchema = z.strictObject({
       title: NonBlankSchema.optional(),
       description: z.string().nullable().optional(), // null removes it
       ownerRole: z.string().nullable().optional(), // null removes it
+      // M8 (VISUAL-CONTRACT 2.2): null removes each. A status of null, or 'live', means live.
+      picture: PictureSchema.nullable().optional(),
+      feeling: FeelingSchema.nullable().optional(),
+      status: StepStatusSchema.nullable().optional(),
+      plannedFor: PlannedForSchema.nullable().optional(),
+      touchpointIds: TouchpointIdsSchema.nullable().optional(),
     })
     .refine(hasDefinedValue, AT_LEAST_ONE_FIELD),
 });
@@ -256,6 +279,53 @@ export const RemoveSourceCommandSchema = z.strictObject({
   sourceId: IdSchema,
 });
 
+// M8 (VISUAL-CONTRACT 2.2): the journey's touchpoint registry and its cast.
+
+export const AddTouchpointCommandSchema = z.strictObject({
+  type: z.literal('addTouchpoint'),
+  touchpoint: TouchpointSchema,
+});
+
+export const UpdateTouchpointCommandSchema = z.strictObject({
+  type: z.literal('updateTouchpoint'),
+  touchpointId: IdSchema,
+  patch: z
+    .strictObject({
+      name: TouchpointSchema.shape.name.optional(),
+      kind: TouchpointSchema.shape.kind.optional(),
+      description: TouchpointSchema.shape.description.unwrap().nullable().optional(), // null removes it
+      ownerRole: TouchpointSchema.shape.ownerRole.unwrap().nullable().optional(), // null removes it
+    })
+    .refine(hasDefinedValue, AT_LEAST_ONE_FIELD),
+});
+
+export const RemoveTouchpointCommandSchema = z.strictObject({
+  type: z.literal('removeTouchpoint'),
+  touchpointId: IdSchema,
+});
+
+export const AddCastMemberCommandSchema = z.strictObject({
+  type: z.literal('addCastMember'),
+  member: CastMemberSchema,
+});
+
+export const UpdateCastMemberCommandSchema = z.strictObject({
+  type: z.literal('updateCastMember'),
+  memberId: IdSchema,
+  patch: z
+    .strictObject({
+      name: CastMemberSchema.shape.name.optional(),
+      role: CastMemberSchema.shape.role.optional(),
+      look: CastMemberSchema.shape.look.optional(),
+    })
+    .refine(hasDefinedValue, AT_LEAST_ONE_FIELD),
+});
+
+export const RemoveCastMemberCommandSchema = z.strictObject({
+  type: z.literal('removeCastMember'),
+  memberId: IdSchema,
+});
+
 export const AttachChildJourneyCommandSchema = z.strictObject({
   type: z.literal('attachChildJourney'),
   elementId: IdSchema,
@@ -334,8 +404,8 @@ export const ReleaseVersionCommandSchema = z.strictObject({
 // --- The unions --------------------------------------------------------------------------------
 
 /**
- * The blueprint commands (3.1 to 3.4, and the source commands of D38): what `apply` takes and what
- * snapshots, branches and proposals carry.
+ * The blueprint commands (3.1 to 3.4, the source commands of D38, and the touchpoint and cast
+ * commands of M8): what `apply` takes and what snapshots, branches and proposals carry.
  */
 export const CommandSchema = z.discriminatedUnion('type', [
   AddStageCommandSchema,
@@ -371,6 +441,12 @@ export const CommandSchema = z.discriminatedUnion('type', [
   RemoveSourceCommandSchema,
   AttachChildJourneyCommandSchema,
   DetachChildJourneyCommandSchema,
+  AddTouchpointCommandSchema,
+  UpdateTouchpointCommandSchema,
+  RemoveTouchpointCommandSchema,
+  AddCastMemberCommandSchema,
+  UpdateCastMemberCommandSchema,
+  RemoveCastMemberCommandSchema,
 ]);
 
 /** The record commands (3.5): applied to a journey's records, never part of a snapshot. */
@@ -439,6 +515,12 @@ export const BLUEPRINT_COMMAND_TYPES = [
   'removeSource',
   'attachChildJourney',
   'detachChildJourney',
+  'addTouchpoint',
+  'updateTouchpoint',
+  'removeTouchpoint',
+  'addCastMember',
+  'updateCastMember',
+  'removeCastMember',
 ] as const satisfies readonly Command['type'][];
 
 export const RECORD_COMMAND_TYPES = [

@@ -11,15 +11,17 @@ import {
   richJourneySnapshot,
   runIntents,
   smallJourneySnapshot,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Intent, IntentStep } from '../testing/index.js';
 import type { ApplyResult, Command, DomainEvent, JourneySnapshot } from '../types.js';
 import { apply, applyAll } from './index.js';
 
-// Property tests over all 33 blueprint commands (contract sections 3.1 to 3.4 and the source
-// commands of D38, CONTEXT-CONTRACT 2.2): no sequence of
-// commands breaks an invariant, every inverse is exact, and `apply` is pure. Each of the three
-// starts (empty, small, rich) runs RUNS sequences of up to MAX_INTENTS intents.
+// Property tests over all 39 blueprint commands (contract sections 3.1 to 3.4, the source
+// commands of D38, CONTEXT-CONTRACT 2.2, and the touchpoint and cast commands of M8,
+// VISUAL-CONTRACT 2.2): no sequence of commands breaks an invariant, every inverse is exact, and
+// `apply` is pure. Each of the four starts (empty, small, rich, visual) runs RUNS sequences of up
+// to MAX_INTENTS intents.
 
 const RUNS = 300;
 const MAX_INTENTS = 60;
@@ -133,7 +135,7 @@ function runProperty(start: JourneySnapshot): void {
   );
 }
 
-describe('apply, as a property over all 33 blueprint commands', () => {
+describe('apply, as a property over all 39 blueprint commands', () => {
   it(
     'keeps every invariant, inverts exactly and stays pure, from an empty journey',
     { timeout: TIMEOUT_MS },
@@ -158,12 +160,21 @@ describe('apply, as a property over all 33 blueprint commands', () => {
     },
   );
 
+  it(
+    'keeps every invariant, inverts exactly and stays pure, from the visual journey (M8)',
+    { timeout: TIMEOUT_MS },
+    () => {
+      runProperty(visualJourneySnapshot);
+    },
+  );
+
   it('exercises every command type, both succeeding and failing', { timeout: TIMEOUT_MS }, () => {
     if (tallies.size === 0) {
       // Run on its own (for example with -t): gather the counts first.
       runProperty(emptyJourneySnapshot);
       runProperty(smallJourneySnapshot);
       runProperty(richJourneySnapshot);
+      runProperty(visualJourneySnapshot);
     }
     const rows = INTENT_TYPES.map((type) => ({
       type,
@@ -183,7 +194,7 @@ describe('apply, as a property over all 33 blueprint commands', () => {
     );
 
     // One intent type per blueprint command, no more and no fewer.
-    expect(INTENT_TYPES).toHaveLength(33);
+    expect(INTENT_TYPES).toHaveLength(39);
     expect([...INTENT_TYPES].sort()).toStrictEqual([...BLUEPRINT_COMMAND_TYPES].sort());
     for (const row of rows) {
       expect(row.ok, `${row.type} never succeeded`).toBeGreaterThan(0);

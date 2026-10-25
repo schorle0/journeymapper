@@ -121,6 +121,9 @@ export function similarTitles(a: string, b: string): boolean {
 /**
  * The element fields whose change makes a `differs` gap. Freshness, detail pages and sources
  * (D38) don't: they say where a step is written down and when it was checked, not how it runs.
+ * B98: a step's status and its touchpoints do, since a step retired in practice or run through
+ * another channel differs from the design; its picture, feeling and plannedFor don't, as a
+ * picture illustrates and a feeling belongs to the people served (M9).
  */
 const DIFFERS_FIELDS: ReadonlySet<string> = new Set([
   'type',
@@ -129,6 +132,8 @@ const DIFFERS_FIELDS: ReadonlySet<string> = new Set([
   'ownerRole',
   'agent',
   'childJourneyId',
+  'status',
+  'touchpointIds',
 ]);
 
 /** A gap in the making: its key, what it is about, and the branches behind it so far. */

@@ -1,6 +1,7 @@
 import { describeEntity, fail, kindWord } from './errors.js';
 import type { Failure } from './errors.js';
 import type {
+  CastMember,
   Element,
   EntityKind,
   Id,
@@ -9,8 +10,10 @@ import type {
   JourneySnapshot,
   Lane,
   Link,
+  Picture,
   Source,
   Stage,
+  Touchpoint,
 } from './types.js';
 
 // Snapshot construction and the shared helpers that command handlers, invariants and later
@@ -222,7 +225,8 @@ export interface IdOwner {
 
 /**
  * Every id that ids must be unique across (contract section 3): the journey, stages, lanes,
- * elements, links, outcomes, detail pages, purpose and hard limits, with repeats kept.
+ * elements, links, outcomes, detail pages, purpose and hard limits, and the touchpoints and cast
+ * members of M8, with repeats kept.
  */
 export function snapshotIds(snapshot: JourneySnapshot): Id[] {
   return [
@@ -236,6 +240,8 @@ export function snapshotIds(snapshot: JourneySnapshot): Id[] {
     ...(snapshot.purpose === undefined
       ? []
       : [snapshot.purpose.id, ...snapshot.purpose.hardLimits.map((limit) => limit.id)]),
+    ...Object.values(snapshot.touchpoints ?? {}).map((touchpoint) => touchpoint.id),
+    ...Object.values(snapshot.cast ?? {}).map((member) => member.id),
   ];
 }
 
@@ -272,7 +278,20 @@ export function findById(snapshot: JourneySnapshot, id: Id): IdOwner | undefined
   if (snapshot.purpose?.hardLimits.some((limit) => limit.id === id) === true) {
     return { kind: 'hardLimit', id };
   }
+  const touchpoint = ownEntry(snapshot.touchpoints, id);
+  if (touchpoint !== undefined) {
+    return { kind: 'touchpoint', id, label: touchpoint.name };
+  }
+  const member = ownEntry(snapshot.cast, id);
+  if (member !== undefined) {
+    return { kind: 'castMember', id, label: member.name };
+  }
   return undefined;
+}
+
+/** `record[id]` for a key the record owns, so an id like `constructor` finds nothing. */
+function ownEntry<T>(record: Readonly<Record<Id, T>> | undefined, id: Id): T | undefined {
+  return record !== undefined && Object.hasOwn(record, id) ? record[id] : undefined;
 }
 
 /** Whether any entity in the snapshot already uses the id. */
@@ -339,6 +358,73 @@ export function findSource(snapshot: JourneySnapshot, sourceId: Id): SourceAt | 
 /** Names a source for a message: `the source "Discharge policy"`. Its label is never blank. */
 export function describeSource(source: Source): string {
   return `the source "${source.label}"`;
+}
+
+// --- Touchpoints and the cast (M8) -------------------------------------------------------------
+
+/** A name as touchpoint names are compared: ignoring case (VISUAL-CONTRACT 2.1). */
+export function foldName(name: string): string {
+  return name.toLowerCase();
+}
+
+/** The touchpoint with this id, or `undefined`. */
+export function findTouchpoint(snapshot: JourneySnapshot, id: Id): Touchpoint | undefined {
+  return ownEntry(snapshot.touchpoints, id);
+}
+
+/** The cast member with this id, or `undefined`. */
+export function findCastMember(snapshot: JourneySnapshot, id: Id): CastMember | undefined {
+  return ownEntry(snapshot.cast, id);
+}
+
+/** The registry's touchpoints in registry order: by id, which is the order they were made in. */
+export function orderedTouchpoints(snapshot: JourneySnapshot): Touchpoint[] {
+  return sortById(Object.values(snapshot.touchpoints ?? {}));
+}
+
+/** The cast in order: by id, which is the order they were added in. */
+export function orderedCast(snapshot: JourneySnapshot): CastMember[] {
+  return sortById(Object.values(snapshot.cast ?? {}));
+}
+
+/**
+ * The touchpoint whose name is `name` ignoring case, other than the one with `exceptId`, or
+ * `undefined` when the name is free.
+ */
+export function touchpointNamed(
+  snapshot: JourneySnapshot,
+  name: string,
+  exceptId?: Id,
+): Touchpoint | undefined {
+  const folded = foldName(name);
+  return orderedTouchpoints(snapshot).find(
+    (touchpoint) => touchpoint.id !== exceptId && foldName(touchpoint.name) === folded,
+  );
+}
+
+/** The cast ids a picture names: each `who` of a scene's people, in order, repeats kept. */
+export function pictureCastIds(picture: Picture | undefined): Id[] {
+  return picture?.kind === 'scene' ? picture.recipe.people.map((person) => person.who) : [];
+}
+
+/** The steps that place the touchpoint, in position order. */
+export function elementsPlacing(snapshot: JourneySnapshot, touchpointId: Id): Element[] {
+  return sortByPosition(
+    snapshot,
+    Object.values(snapshot.elements).filter(
+      (element) => element.touchpointIds?.includes(touchpointId) === true,
+    ),
+  );
+}
+
+/** The steps whose picture names the cast member, in position order. */
+export function elementsPicturing(snapshot: JourneySnapshot, memberId: Id): Element[] {
+  return sortByPosition(
+    snapshot,
+    Object.values(snapshot.elements).filter((element) =>
+      pictureCastIds(element.picture).includes(memberId),
+    ),
+  );
 }
 
 /** Names an entity that exists in the snapshot by its name or title, or by its id otherwise. */
