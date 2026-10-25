@@ -412,6 +412,135 @@ describe('PictureFrame: a recipe the kit refuses', () => {
   });
 });
 
+/**
+ * A stand-in for the browser's IntersectionObserver: it remembers what each observer watches,
+ * and `report` tells every observer about each node it watches, as the browser does after a
+ * layout: a node in the page is on screen, and one taken out of it is not.
+ */
+class FakeObserver {
+  static made: FakeObserver[] = [];
+  readonly #callback: IntersectionObserverCallback;
+  readonly watched = new Set<HTMLElement>();
+
+  constructor(callback: IntersectionObserverCallback) {
+    this.#callback = callback;
+    FakeObserver.made.push(this);
+  }
+
+  observe(node: HTMLElement): void {
+    this.watched.add(node);
+  }
+
+  unobserve(node: HTMLElement): void {
+    this.watched.delete(node);
+  }
+
+  disconnect(): void {
+    this.watched.clear();
+  }
+
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+
+  static report(): void {
+    for (const observer of FakeObserver.made) {
+      for (const node of observer.watched) {
+        const inPage: boolean = node.isConnected;
+        const entry = {
+          target: node,
+          isIntersecting: inPage,
+        } as unknown as IntersectionObserverEntry;
+        observer.#callback([entry], observer as unknown as IntersectionObserver);
+      }
+    }
+  }
+}
+
+describe('PictureFrame: on screen first', () => {
+  afterEach(() => {
+    FakeObserver.made = [];
+    vi.unstubAllGlobals();
+  });
+
+  it('follows its box from view to view, so a redraw after an edit is asked for on screen', async () => {
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
+    const fake = fakePictures();
+    const asked: { key: string; onScreen: boolean | undefined }[] = [];
+    const request = fake.services.queue.request.bind(fake.services.queue);
+    fake.services.queue.request = (key, input, onScreen) => {
+      asked.push({ key, onScreen });
+      return request(key, input, onScreen);
+    };
+    const frame = (state: WorkspaceState) => {
+      const snapshot = draftOf(state);
+      return (
+        <PictureServicesProvider services={fake.services}>
+          <PictureFrame
+            element={elementOf(snapshot, ROUTINES)}
+            snapshot={snapshot}
+            framing="frame"
+          />
+        </PictureServicesProvider>
+      );
+    };
+    const view = render(frame(pictured()));
+    const box = () => view.container.querySelector('.jm-picture');
+
+    // 1. The scene, on screen, is drawn and reaches ready.
+    act(() => {
+      FakeObserver.report();
+    });
+    await flush();
+    expect(box()).toHaveAttribute('data-state', 'ready');
+    expect(asked.map((each) => each.onScreen)).toStrictEqual([true]);
+    // The ready box is a new element; the browser reports again after the layout.
+    act(() => {
+      FakeObserver.report();
+    });
+
+    // 2. Its recipe changes, so it is drawn again, in a muted box that is a new element again.
+    const evening = pictured([
+      {
+        type: 'updateElement',
+        elementId: ROUTINES,
+        patch: {
+          picture: {
+            kind: 'scene',
+            recipe: { ...routinesRecipe(), setting: { kind: 'kitchen', light: 'evening' } },
+            description: ROUTINES_DESCRIPTION,
+          },
+        },
+      },
+    ]);
+    view.rerender(frame(evening));
+    expect(box()).toHaveAttribute('data-state', 'drawing');
+    act(() => {
+      FakeObserver.report();
+    });
+    await flush();
+
+    // 3. The new drawing is asked for on screen, because the box on screen is the one observed.
+    expect(asked).toHaveLength(2);
+    expect(asked[1]?.key).not.toBe(asked[0]?.key);
+    expect(asked[1]?.onScreen).toBe(true);
+    expect(box()).toHaveAttribute('data-state', 'ready');
+    // Only the box in the page is watched.
+    const watched = FakeObserver.made.flatMap((observer) => [...observer.watched]);
+    expect(watched).toStrictEqual([box()]);
+  });
+
+  it('stops watching when it goes', async () => {
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
+    const view = show();
+    await flush();
+    expect(FakeObserver.made.some((observer) => observer.watched.size > 0)).toBe(true);
+
+    view.unmount();
+    expect(FakeObserver.made.every((observer) => observer.watched.size === 0)).toBe(true);
+  });
+});
+
 describe('PictureFrame: alt text and object URLs', () => {
   it('inside a card, gives the drawing an empty alt and hides it', async () => {
     const { box } = show({ decorative: true });

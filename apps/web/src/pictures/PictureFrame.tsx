@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { Element as BlueprintElement, JourneySnapshot } from '@journeymapper/model';
 import { expressionFor, renderKey, validateRecipe } from '@journeymapper/scenes/recipe';
@@ -218,14 +218,15 @@ function SceneFrame({
           ...(expression === undefined ? {} : { expression }),
         } satisfies SceneInput);
   const [shown, setShown] = useState<{ identity: string; view: SceneView } | null>(null);
-  const root = useRef<HTMLDivElement>(null);
   // Without an observer to say otherwise, a frame counts as on screen.
   const onScreen = useRef(typeof IntersectionObserver === 'undefined');
   const ticket = useRef<DrawTicket | null>(null);
 
-  // On-screen frames are drawn first (VISUAL-CONTRACT 5.4).
-  useEffect(() => {
-    const node = root.current;
+  // On-screen frames are drawn first (VISUAL-CONTRACT 5.4). Each view of the box (drawing, ready,
+  // refused, and so on) is its own element, so the observer follows whichever one is mounted: a
+  // callback ref observes each element as it arrives, and lets it go as it leaves, before it can
+  // be reported as off screen.
+  const observe = useCallback((node: HTMLDivElement | null) => {
     if (node === null || typeof IntersectionObserver === 'undefined') {
       return undefined;
     }
@@ -304,7 +305,7 @@ function SceneFrame({
   if (firstIssue !== undefined) {
     return (
       <Box
-        boxRef={root}
+        boxRef={observe}
         framing={framing}
         state="refused"
         decorative={decorative}
@@ -320,7 +321,7 @@ function SceneFrame({
     case 'ready':
       return (
         <div
-          ref={root}
+          ref={observe}
           className="jm-picture"
           data-framing={framing}
           data-state="ready"
@@ -332,7 +333,7 @@ function SceneFrame({
     case 'drawing':
       return (
         <Box
-          boxRef={root}
+          boxRef={observe}
           framing={framing}
           state="drawing"
           decorative={decorative}
@@ -342,7 +343,7 @@ function SceneFrame({
     case 'refused':
       return (
         <Box
-          boxRef={root}
+          boxRef={observe}
           framing={framing}
           state="refused"
           decorative={decorative}
@@ -354,7 +355,7 @@ function SceneFrame({
     case 'unsupported':
       return (
         <Box
-          boxRef={root}
+          boxRef={observe}
           framing={framing}
           state="unsupported"
           decorative={decorative}
@@ -365,7 +366,7 @@ function SceneFrame({
     case 'failed':
       return (
         <Box
-          boxRef={root}
+          boxRef={observe}
           framing={framing}
           state="failed"
           decorative={decorative}
