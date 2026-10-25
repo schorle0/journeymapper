@@ -51,13 +51,31 @@ function parseRules(css: string): Rule[] {
 // --- The bundled files -------------------------------------------------------------------------
 
 describe('FONT_FILES', () => {
-  it('lists IBM Plex Sans and Mono in weights 400 and 600, in the order of fonts.css', () => {
-    expect(FONT_FILES.map(({ family, weight }) => `${family} ${weight}`)).toStrictEqual([
-      'IBM Plex Sans 400',
-      'IBM Plex Sans 600',
-      'IBM Plex Mono 400',
-      'IBM Plex Mono 600',
+  it('lists Libre Franklin, Lora and Geist Mono in the weights of fonts.css, in its order (B91)', () => {
+    expect(
+      FONT_FILES.map(({ family, weight, style }) => `${family} ${weight} ${style}`),
+    ).toStrictEqual([
+      'Libre Franklin 400 normal',
+      'Libre Franklin 500 normal',
+      'Libre Franklin 600 normal',
+      'Libre Franklin 700 normal',
+      'Lora 400 normal',
+      'Lora 400 italic',
+      'Geist Mono 400 normal',
+      'Geist Mono 500 normal',
     ]);
+  });
+
+  it('declares each face as styles/fonts.css does: its family, weight and style', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../styles/fonts.css'), 'utf8');
+    const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(([, body = '']) => {
+      const read = (property: string): string =>
+        new RegExp(`${property}:\\s*([^;]*);`).exec(body)?.[1]?.trim() ?? '';
+      return `${read('font-family').replaceAll("'", '')} ${read('font-weight')} ${read('font-style')}`;
+    });
+    expect(faces).toStrictEqual(
+      FONT_FILES.map(({ family, weight, style }) => `${family} ${weight} ${style}`),
+    );
   });
 
   it('points at the same woff2 files that styles/fonts.css does', () => {
@@ -65,7 +83,7 @@ describe('FONT_FILES', () => {
     const named = [...css.matchAll(/url\('@fontsource\/[^']*\/files\/([^']+\.woff2)'\)/g)].map(
       (match) => match[1],
     );
-    expect(named).toHaveLength(4);
+    expect(named).toHaveLength(8);
     FONT_FILES.forEach((file, index) => {
       expect(file.url.endsWith(`/${named[index]}`)).toBe(true);
     });
@@ -75,34 +93,38 @@ describe('FONT_FILES', () => {
 // --- loadFontCss -------------------------------------------------------------------------------
 
 describe('loadFontCss', () => {
-  it('gives four @font-face rules with the right families, weights and base64 data URLs', async () => {
+  it('gives eight @font-face rules with the right families, weights, styles and data URLs', async () => {
     const css = await loadFontCss(fakeFetch());
     const rules = parseRules(css);
-    expect(rules).toHaveLength(4);
-    expect(css.match(/@font-face/g)).toHaveLength(4);
+    expect(rules).toHaveLength(8);
+    expect(css.match(/@font-face/g)).toHaveLength(8);
 
     const expected = [
-      ['IBM Plex Sans', '400'],
-      ['IBM Plex Sans', '600'],
-      ['IBM Plex Mono', '400'],
-      ['IBM Plex Mono', '600'],
+      ['Libre Franklin', '400', 'normal'],
+      ['Libre Franklin', '500', 'normal'],
+      ['Libre Franklin', '600', 'normal'],
+      ['Libre Franklin', '700', 'normal'],
+      ['Lora', '400', 'normal'],
+      ['Lora', '400', 'italic'],
+      ['Geist Mono', '400', 'normal'],
+      ['Geist Mono', '500', 'normal'],
     ];
     rules.forEach((rule, index) => {
-      const [family, weight] = expected[index] ?? [];
+      const [family, weight, style] = expected[index] ?? [];
       const url = FONT_FILES[index]?.url ?? '';
       expect(rule.family).toBe(`'${family}'`);
       expect(rule.weight).toBe(weight);
-      expect(rule.style).toBe('normal');
+      expect(rule.style).toBe(style);
       expect(rule.src).toBe(
         `url(data:font/woff2;base64,${base64Of(bytesFor(url))}) format('woff2')`,
       );
     });
   });
 
-  it('requests each of the four files once, and only from the same origin', async () => {
+  it('requests each of the eight files once, and only from the same origin', async () => {
     const fetchFont = fakeFetch();
     await loadFontCss(fetchFont);
-    expect(fetchFont).toHaveBeenCalledTimes(4);
+    expect(fetchFont).toHaveBeenCalledTimes(8);
     const requested = fetchFont.mock.calls.map(([url]) => url);
     expect(requested).toStrictEqual(FONT_FILES.map((file) => file.url));
     for (const url of requested) {
@@ -131,13 +153,13 @@ describe('loadFontCss', () => {
   it('rejects with the file and status when a file cannot be loaded', async () => {
     const missing = vi.fn<FontFetch>((url) =>
       Promise.resolve(
-        url.includes('600-normal')
+        url.includes('libre-franklin-latin-600-normal')
           ? { ok: false, status: 404, arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)) }
           : okResponse(bytesFor(url)),
       ),
     );
     await expect(loadFontCss(missing)).rejects.toThrow(
-      /ibm-plex-sans-latin-600-normal\.woff2 could not be loaded \(status 404\)/,
+      /libre-franklin-latin-600-normal\.woff2 could not be loaded \(status 404\)/,
     );
   });
 
@@ -147,12 +169,17 @@ describe('loadFontCss', () => {
   });
 
   describe('same-origin guard', () => {
-    const file = (url: string): FontFile => ({ family: 'IBM Plex Sans', weight: 400, url });
+    const file = (url: string): FontFile => ({
+      family: 'Libre Franklin',
+      weight: 400,
+      style: 'normal',
+      url,
+    });
 
     it.each([
-      'https://fonts.example.com/plex.woff2',
-      '//cdn.example.com/plex.woff2',
-      'http://localhost:3001/plex.woff2',
+      'https://fonts.example.com/franklin.woff2',
+      '//cdn.example.com/franklin.woff2',
+      'http://localhost:3001/franklin.woff2',
       'data:font/woff2;base64,AAAA',
     ])('refuses %s without fetching it', async (url) => {
       const fetchFont = fakeFetch();
@@ -163,9 +190,9 @@ describe('loadFontCss', () => {
     });
 
     it.each([
-      '/assets/ibm-plex-sans-latin-400-normal-abc123.woff2',
-      'assets/plex.woff2',
-      `${globalThis.location.origin}/assets/plex.woff2`,
+      '/assets/libre-franklin-latin-400-normal-abc123.woff2',
+      'assets/franklin.woff2',
+      `${globalThis.location.origin}/assets/franklin.woff2`,
     ])('allows %s', async (url) => {
       const fetchFont = fakeFetch();
       await expect(loadFontCss(fetchFont, [file(url)])).resolves.toContain('@font-face');

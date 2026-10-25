@@ -1,10 +1,9 @@
-/* The marker on a card under investigation (DECISION-CONTRACT 6.6). Placed absolutely in the card's
-   top right corner, like a review tag, so it takes no room in the card's flow and no box moves;
-   the card's title leaves room for it (Card.css says how much). Calm: the muted surface inside a
-   thin grey edge, the text colour and an accent ring. The text on the muted surface is 14.1:1 and
-   the ring 5.3:1 (the test reads both from the tokens). Positioned after the card's text, it
-   paints over it, never under. At level 1 the word is left out: the marker is the ring alone, a
-   16px chip. */
+/* The marker on the expanded card under investigation (DECISION-CONTRACT 6.6, VISUAL-CONTRACT
+   5.2). Placed absolutely in the card's top right corner, like a review tag, so it takes no room
+   in the flow and no box moves; the header leaves room for it (Card.css says how much). Quiet, as
+   round 4 draws a chip: the canvas grey inside a hairline, the word in the text colour and a ring
+   in it too. The word and the ring are 18.2:1 on the chip (the test reads both from the tokens).
+   Positioned after the card's text, it paints over it, never under. */
 .jm-investigation-tag {
   position: absolute;
   top: 0;
@@ -13,26 +12,26 @@
   align-items: center;
   gap: var(--jm-space-1);
   max-width: 100%;
-  min-height: 16px;
-  padding: 0 var(--jm-space-1);
+  min-height: 18px;
+  padding: 0 var(--jm-space-2);
   overflow: hidden;
   background: var(--jm-color-surface-muted);
-  box-shadow: inset 0 0 0 1px var(--jm-color-border-strong);
+  box-shadow: inset 0 0 0 1px var(--jm-color-border);
   border-bottom-left-radius: var(--jm-radius-1);
   color: var(--jm-color-text);
   font-size: var(--jm-text-xs);
   font-weight: 600;
-  line-height: 16px;
+  line-height: 18px;
   white-space: nowrap;
   pointer-events: none;
 }
 
-/* A hollow ring, not a dot, so it reads apart from the "Changed" tag's dot. */
+/* A hollow ring, not a dot, so it reads apart from the findings' red dot and a "Changed" tag's. */
 .jm-investigation-tag__ring {
   flex: none;
   width: 8px;
   height: 8px;
-  border: 2px solid var(--jm-color-accent);
+  border: 2px solid var(--jm-color-text);
   border-radius: 50%;
 }
 

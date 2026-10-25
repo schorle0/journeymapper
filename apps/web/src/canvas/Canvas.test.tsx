@@ -48,6 +48,7 @@ import { entityDomId } from './dom-ids';
 import { entityRect } from './geometry';
 import { centreOf } from './input';
 import * as canvas from './index';
+import { dressed, RECORD, STEPS, stepTitled } from './levels/visual-fixture';
 
 // The interactive canvas on the frailty demo (contract 7, 8 and 11). jsdom does no layout, so
 // the viewport's box is mocked and every point is worked out from the computed layout; jsdom
@@ -176,6 +177,11 @@ interface Preview {
   marksContext?: MarksContext;
   investigations?: ReadonlySet<Id>;
   counts?: ReadonlyMap<Id, { gaps: number; waiting: number }>;
+  /** The chosen touchpoint, and what choosing one does (VISUAL-CONTRACT 5.2). */
+  touchpointId?: Id | null;
+  onChooseTouchpoint?: (touchpointId: Id | null) => void;
+  /** The toolbar's `Add › Step`: each new count opens the new step's input. */
+  addRequest?: number;
 }
 
 function Harness({
@@ -455,6 +461,10 @@ describe('the public API', () => {
       // DECISION-CONTRACT 6.6: the investigation markers, and level 0's counts.
       investigations?: ReadonlySet<Id>;
       counts?: ReadonlyMap<Id, { gaps: number; waiting: number }>;
+      // VISUAL-CONTRACT 5.2 and 5.3: the chosen touchpoint, and the toolbar's Add › Step.
+      touchpointId?: Id | null;
+      onChooseTouchpoint?: (touchpointId: Id | null) => void;
+      addRequest?: number;
     }>();
     expectTypeOf<CanvasMarks>().toEqualTypeOf<{
       added: ReadonlySet<Id>;
@@ -1696,8 +1706,10 @@ describe('investigations, counts and the proposal and version words', () => {
       (line) => line.textContent,
     );
   }
+  // The cards marked as under investigation. A collapsed card carries no tag for it, only its
+  // class and its name (VISUAL-CONTRACT 5.2); the expanded card at level 3 carries the tag.
   const markersIn = (root: ParentNode): number =>
-    root.querySelectorAll('.jm-investigation-tag').length;
+    root.querySelectorAll('.jm-card--investigating').length;
 
   it('says "none" at level 0 when the canvas has no counts', () => {
     setup(viewAt(0));
@@ -1731,22 +1743,27 @@ describe('investigations, counts and the proposal and version words', () => {
     expect(byEntity(urgent)).toHaveClass('jm-card--investigating');
     expect(byEntity(transport)).toHaveClass('jm-card--investigating');
     expect(byEntity(firstCall)).not.toHaveClass('jm-card--investigating');
-    expect(byEntity(urgent).querySelector('.jm-investigation-tag__ring')).not.toBeNull();
-    // Level 1 draws the ring alone; levels 2 and 3 add the word.
-    const word = byEntity(urgent).querySelector('.jm-investigation-tag__word');
-    if (level === 1) {
-      expect(word).toBeNull();
+    // Only level 3's expanded card, the urgent decision, draws the tag: its ring and its word.
+    const tags = container.querySelectorAll('.jm-investigation-tag');
+    if (level === 3) {
+      expect(tags).toHaveLength(1);
+      expect(byEntity(urgent).querySelector('.jm-investigation-tag__ring')).not.toBeNull();
+      expect(byEntity(urgent).querySelector('.jm-investigation-tag__word')).toHaveAttribute(
+        'data-word',
+        'Investigating',
+      );
     } else {
-      expect(word).toHaveAttribute('data-word', 'Investigating');
+      expect(tags).toHaveLength(0);
     }
     expect(byEntity(urgent)).toHaveAccessibleName(/, under investigation$/);
+    expect(byEntity(transport)).toHaveAccessibleName(/, under investigation$/);
     expect(byEntity(firstCall)).not.toHaveAccessibleName(/under investigation/);
   });
 
   it('draws no marker by default', () => {
     const { container } = setup(viewAt(1));
     expect(markersIn(container)).toBe(0);
-    expect(byEntity(urgent)).toHaveAccessibleName('Decision: Decide how urgent it is');
+    expect(byEntity(urgent)).toHaveAccessibleName('Decision: Decide how urgent it is, Duty nurse');
   });
 
   it.each([0, 1, 2, 3] as const)(
@@ -1834,8 +1851,12 @@ describe('investigations, counts and the proposal and version words', () => {
     (marksContext, added, changed) => {
       setup(viewAt(1), { preview: { readOnly: true, marks, marksContext } });
 
-      expect(byEntity(firstCall)).toHaveAccessibleName(`Touchpoint: Take the first call${added}`);
-      expect(byEntity(urgent)).toHaveAccessibleName(`Decision: Decide how urgent it is${changed}`);
+      expect(byEntity(firstCall)).toHaveAccessibleName(
+        `Touchpoint: Take the first call, Care navigator${added}`,
+      );
+      expect(byEntity(urgent)).toHaveAccessibleName(
+        `Decision: Decide how urgent it is, Duty nurse${changed}`,
+      );
     },
   );
 
@@ -2495,10 +2516,14 @@ describe('level 4: a step’s detail', () => {
       ['3, on the expanded card', () => stepView(3, record), [record]],
     ];
 
-    it.each(views)('marks exactly the steps with detail at level %s', (_name, view, marked) => {
+    it.each(views)('marks exactly the steps with detail at level %s', (name, view, marked) => {
       const { container } = setup(view());
 
-      expect(container.querySelectorAll('.jm-detail-tag')).toHaveLength(marked.length);
+      expect(container.querySelectorAll('.jm-card--has-detail')).toHaveLength(marked.length);
+      // The tag is the expanded card's alone: a collapsed card says it in its name (5.2).
+      expect(container.querySelectorAll('.jm-detail-tag')).toHaveLength(
+        name === '3, on the expanded card' ? 1 : 0,
+      );
       for (const step of marked) {
         expect(byEntity(step)).toHaveClass('jm-card--has-detail');
         expect(byEntity(step)).toHaveAccessibleName(/, has detail$/);
@@ -2509,13 +2534,13 @@ describe('level 4: a step’s detail', () => {
 
     it.each(views)('moves no box at level %s, with detail or without', (_name, view) => {
       const plain = setup(view(), { state: withoutDetail(workspace) });
-      expect(plain.container.querySelector('.jm-detail-tag')).toBeNull();
+      expect(plain.container.querySelector('.jm-card--has-detail')).toBeNull();
       const before = boxes(plain.container);
       plain.unmount();
 
       const marked = setup(view());
 
-      expect(marked.container.querySelector('.jm-detail-tag')).not.toBeNull();
+      expect(marked.container.querySelector('.jm-card--has-detail')).not.toBeNull();
       expect(before.length).toBeGreaterThan(5);
       expect(boxes(marked.container)).toStrictEqual(before);
     });
@@ -2524,8 +2549,136 @@ describe('level 4: a step’s detail', () => {
       setup(viewAt(1), { preview: { investigations: new Set([idOf(record)]) } });
 
       expect(byEntity(record)).toHaveAccessibleName(
-        'System: Open the shared care record, under investigation, has detail',
+        'System: Open the shared care record, Digital lead, under investigation, has detail',
       );
     });
+  });
+});
+
+// The feeling row, the touchpoint row, the status filter and the toolbar's requests on the canvas
+// (VISUAL-CONTRACT 5.2, 5.3), on the frailty journey dressed with M8's fields.
+describe('the redesigned grid’s rows, filter and requests', () => {
+  const dressedState = dressed(workspace, FRAILTY);
+  const stepOf = (title: string): LayoutEntity => ({
+    kind: 'element',
+    elementId: stepTitled(dressedState, FRAILTY, title).id,
+  });
+  const currentLayer = (container: HTMLElement): HTMLElement => {
+    const layer = container.querySelector<HTMLElement>('.jm-canvas__layer--current');
+    if (layer === null) throw new Error('Expected the current layer.');
+    return layer;
+  };
+
+  it('selects a face’s step and focuses its card', () => {
+    const h = setup(viewAt(1), { state: dressedState });
+    const row = within(currentLayer(h.container)).getByRole('toolbar', { name: 'Feeling' });
+
+    fireEvent.click(within(row).getByRole('button', { name: `Anxious, at ${STEPS.ask}` }));
+
+    expect(h.view().selection).toStrictEqual(stepOf(STEPS.ask));
+    expect(document.activeElement).toBe(byEntity(stepOf(STEPS.ask)));
+  });
+
+  it('passes a chip’s choice on, and outlines the steps of the chosen touchpoint', () => {
+    const onChooseTouchpoint = vi.fn();
+    const h = setup(viewAt(1), { state: dressedState, preview: { onChooseTouchpoint } });
+    const row = within(currentLayer(h.container)).getByRole('toolbar', { name: 'Touchpoints' });
+
+    fireEvent.click(within(row).getAllByRole('button', { name: RECORD.name })[0] as HTMLElement);
+    expect(onChooseTouchpoint).toHaveBeenCalledExactlyOnceWith(RECORD.id);
+
+    h.setPreview({ onChooseTouchpoint, touchpointId: RECORD.id });
+    expect(byEntity(stepOf(STEPS.firstCall))).toHaveClass('jm-card--uses-touchpoint');
+    expect(byEntity(stepOf(STEPS.routines))).not.toHaveClass('jm-card--uses-touchpoint');
+  });
+
+  it('draws the chips without a way to choose them when no one listens', () => {
+    const h = setup(viewAt(1), { state: dressedState });
+    expect(within(h.container).queryByRole('toolbar', { name: 'Touchpoints' })).toBeNull();
+    expect(h.container.querySelector('.jm-touchpoint-row')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('lets a chosen touchpoint go on Esc before it zooms out', () => {
+    const onChooseTouchpoint = vi.fn();
+    const h = setup(viewAt(2, stepOf(STEPS.firstCall)), {
+      state: dressedState,
+      preview: { onChooseTouchpoint, touchpointId: RECORD.id },
+    });
+    focusOn(byEntity(stepOf(STEPS.firstCall)));
+
+    expect(press('Escape')).toBe(false);
+    expect(onChooseTouchpoint).toHaveBeenCalledExactlyOnceWith(null);
+    expect(h.view().level).toBe(2);
+    expect(zoomOut).not.toHaveBeenCalled();
+
+    h.setPreview({ onChooseTouchpoint, touchpointId: null });
+    press('Escape');
+    expect(h.view().level).toBe(1);
+  });
+
+  it('keeps the rows’ arrows in the rows, away from the grid', () => {
+    const h = setup(viewAt(1, stepOf(STEPS.routines)), {
+      state: dressedState,
+      preview: { onChooseTouchpoint: vi.fn() },
+    });
+    const layer = currentLayer(h.container);
+    const before = h.view();
+    for (const name of ['Feeling', 'Touchpoints']) {
+      const [first] = within(within(layer).getByRole('toolbar', { name })).getAllByRole('button');
+      if (first === undefined) throw new Error(`Expected a button in the ${name} row.`);
+      focusOn(first);
+      press('ArrowDown');
+      press('ArrowUp');
+      press('ArrowRight');
+      expect(h.view()).toBe(before);
+    }
+  });
+
+  it('moves with the arrows over the steps the filter shows, and keeps the filter', () => {
+    const hidden = [STEPS.medicines, STEPS.rank, STEPS.transport].map(
+      (title) => (stepOf(title) as { elementId: Id }).elementId,
+    );
+    const h = setup({ ...viewAt(1), filter: 'today' }, { state: dressedState });
+    const stages = dressedState.journeys[FRAILTY]?.draft.journey.stageIds ?? [];
+    let visited = 0;
+    for (const stageId of stages) {
+      act(() => {
+        h.live().setView((v) => ({ ...v, selection: { kind: 'stage', stageId } }));
+      });
+      focusOn(byEntity({ kind: 'stage', stageId }));
+      for (let step = 0; step < 14; step += 1) {
+        press('ArrowDown');
+        const selection = h.view().selection;
+        if (selection?.kind === 'element') {
+          visited += 1;
+          expect(hidden).not.toContain(selection.elementId);
+        }
+        expect(h.view().filter).toBe('today');
+      }
+    }
+    expect(visited).toBeGreaterThan(10);
+  });
+
+  it('opens the new step’s input for each new Add › Step request, as N does', () => {
+    const h = setup(viewAt(1, firstCall));
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+
+    h.setPreview({ addRequest: 1 });
+    const input = screen.getByLabelText('New element title');
+    expect(input).toHaveFocus();
+    expect(input.closest('.jm-canvas__layer--current')).not.toBeNull();
+
+    // The same request again opens nothing; a new one does.
+    press('Escape');
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+    h.setPreview({ addRequest: 1 });
+    expect(screen.queryByLabelText('New element title')).toBeNull();
+    h.setPreview({ addRequest: 2 });
+    expect(screen.getByLabelText('New element title')).toHaveFocus();
+  });
+
+  it('opens nothing for the first request it is drawn with', () => {
+    setup(viewAt(1, firstCall), { preview: { addRequest: 3 } });
+    expect(screen.queryByLabelText('New element title')).toBeNull();
   });
 });

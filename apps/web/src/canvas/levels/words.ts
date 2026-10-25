@@ -91,6 +91,14 @@ export const DETAIL_TAG_WORD = 'Detail';
  */
 export const DETAIL_NAME_TEXT = ', has detail';
 
+/**
+ * What a card's name adds while a touchpoint is chosen and its step places it (VISUAL-CONTRACT
+ * 5.2): ", uses Shared care record". It comes before ", has detail", which is always last.
+ */
+export function touchpointNameText(name: string): string {
+  return `, uses ${name}`;
+}
+
 /** Items as a sentence lists them: "A", "A and B", "A, B and C". */
 export function andList(items: readonly string[]): string {
   const last = items.at(-1);

@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  ADD_LABEL,
+  ADD_LANE_LABEL,
+  ADD_STAGE_LABEL,
+  ADD_STEP_LABEL,
+  BLUEPRINT_TAG,
+  filterButtonName,
+  LINK_LABEL,
+  REDO_LABEL,
+  TOOLBAR_LABEL,
+  TOOLBAR_LEVEL_NAMES,
+  UNDO_LABEL,
+  ZOOM_AMOUNT_PREFIX,
+  ZOOM_IN_LABEL,
+  ZOOM_OUT_LABEL,
+  zoomLevelName,
+  zoomText,
   acceptedText,
   ALREADY_HANDLED_TEXT,
   BACKUP_LABEL,
@@ -219,5 +235,51 @@ describe('the words for decisions', () => {
     ]) {
       expect(label).not.toMatch(/[.!]$/);
     }
+  });
+});
+
+describe('the words for the top bar and the canvas toolbar (VISUAL-CONTRACT 5.3)', () => {
+  it('tag the view and name the icon buttons', () => {
+    expect(BLUEPRINT_TAG).toBe('Blueprint');
+    expect(UNDO_LABEL).toBe('Undo');
+    expect(REDO_LABEL).toBe('Redo');
+  });
+
+  it('name the toolbar, its Add menu and its link button', () => {
+    expect(TOOLBAR_LABEL).toBe('Canvas tools');
+    expect([ADD_LABEL, ADD_STEP_LABEL, ADD_STAGE_LABEL, ADD_LANE_LABEL]).toStrictEqual([
+      'Add',
+      'Step',
+      'Stage',
+      'Lane',
+    ]);
+    expect(LINK_LABEL).toBe('Link to another step');
+  });
+
+  it('name the five levels as the round 4 kit does, and the level menu by the one shown', () => {
+    expect(Object.values(TOOLBAR_LEVEL_NAMES)).toStrictEqual([
+      'Service',
+      'Journey',
+      'Stage',
+      'Step',
+      'Detail',
+    ]);
+    expect(zoomLevelName(0)).toBe('Zoom level: Service');
+    expect(zoomLevelName(4)).toBe('Zoom level: Detail');
+  });
+
+  it('write the zoom amount as a whole percentage, read after its word', () => {
+    expect([ZOOM_OUT_LABEL, ZOOM_IN_LABEL]).toStrictEqual(['Zoom out', 'Zoom in']);
+    expect(ZOOM_AMOUNT_PREFIX).toBe('Zoom: ');
+    expect(zoomText(1)).toBe('100%');
+    expect(zoomText(0.724)).toBe('72%');
+    expect(zoomText(0.725)).toBe('73%');
+    expect(zoomText(2.5)).toBe('250%');
+  });
+
+  it('name the filter menu by the filter shown', () => {
+    expect(filterButtonName('everything')).toBe('Show: Everything');
+    expect(filterButtonName('todayAndPlanned')).toBe('Show: Today and planned');
+    expect(filterButtonName('today')).toBe('Show: Today');
   });
 });

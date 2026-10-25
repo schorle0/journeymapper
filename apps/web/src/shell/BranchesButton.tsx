@@ -25,6 +25,7 @@ export function BranchesButton({ shared, open, panelId, onToggle, ref }: Branche
   return (
     <ToolButton
       ref={ref}
+      variant="ghost"
       className="jm-suggestions-button"
       aria-label={branchesButtonName(shared)}
       aria-expanded={open}

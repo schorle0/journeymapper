@@ -25,6 +25,7 @@ export function DecisionsButton({ waiting, open, panelId, onToggle, ref }: Decis
   return (
     <ToolButton
       ref={ref}
+      variant="ghost"
       className="jm-suggestions-button"
       aria-label={decisionsButtonName(waiting)}
       aria-expanded={open}

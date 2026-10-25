@@ -13,6 +13,7 @@ import {
 import type {
   DetailLayout,
   GridLayout,
+  GridLayoutOptions,
   Id,
   JourneySnapshot,
   LayoutEntity,
@@ -21,6 +22,9 @@ import type {
   ServiceLayout,
   WorkspaceState,
 } from '@journeymapper/model';
+
+import { hiddenStatuses } from './filter';
+import type { StatusFilter } from './filter';
 
 // The zoom levels and their layouts (docs/APP-CONTRACT.md section 7.1): level 0 is the service,
 // level 1 the whole journey, level 2 the focus stage, level 3 the focus stage with the focus
@@ -123,9 +127,17 @@ export function focusSnapshot(state: WorkspaceState, focus: Focus): JourneySnaps
  * journey's draft when it has one that exists. `null` when the focus doesn't name what the level
  * needs in `state`: a service, a journey, a stage of that journey, or an element of that stage;
  * and at level 4 when the element has neither detail pages nor a child journey. Cached by the
- * snapshots' identity, the level and the focus.
+ * snapshots' identity, the level, the focus and the filter.
+ *
+ * `filter` (VISUAL-CONTRACT 5.3) leaves the steps it hides out of the grid at levels 1 to 3; the
+ * service at level 0 and a step's detail at level 4 show everything. No filter is `everything`.
  */
-export function levelLayout(state: WorkspaceState, level: Level, focus: Focus): LevelLayout | null {
+export function levelLayout(
+  state: WorkspaceState,
+  level: Level,
+  focus: Focus,
+  filter?: StatusFilter,
+): LevelLayout | null {
   if (level === 0) {
     const serviceId = focus.serviceId;
     const service = serviceId === null ? undefined : state.services[serviceId];
@@ -151,11 +163,15 @@ export function levelLayout(state: WorkspaceState, level: Level, focus: Focus): 
   if (journeyId === null || snapshot === undefined) {
     return null;
   }
+  // The filter's statuses, for the grid levels' options and their cache keys.
+  const hide = hiddenStatuses(filter);
+  const hidden: Pick<GridLayoutOptions, 'hide'> = hide === undefined ? {} : { hide: [...hide] };
+  const hideKey = hide === undefined ? '' : `|${hide.join(',')}`;
   if (level === 1) {
-    return cached(`1|${journeyId}`, [snapshot], () => ({
+    return cached(`1|${journeyId}${hideKey}`, [snapshot], () => ({
       level: 1,
       journeyId,
-      layout: layoutGrid(snapshot, { metrics: LEVEL_METRICS[1] }),
+      layout: layoutGrid(snapshot, { metrics: LEVEL_METRICS[1], ...hidden }),
     }));
   }
 
@@ -164,10 +180,10 @@ export function levelLayout(state: WorkspaceState, level: Level, focus: Focus): 
     return null;
   }
   if (level === 2) {
-    return cached(`2|${journeyId}|${stageId}`, [snapshot], () => ({
+    return cached(`2|${journeyId}|${stageId}${hideKey}`, [snapshot], () => ({
       level: 2,
       journeyId,
-      layout: layoutGrid(snapshot, { metrics: LEVEL_METRICS[2], stageIds: [stageId] }),
+      layout: layoutGrid(snapshot, { metrics: LEVEL_METRICS[2], stageIds: [stageId], ...hidden }),
     }));
   }
 
@@ -177,13 +193,14 @@ export function levelLayout(state: WorkspaceState, level: Level, focus: Focus): 
     return null;
   }
   if (level === 3) {
-    return cached(`3|${journeyId}|${stageId}|${elementId}`, [snapshot], () => ({
+    return cached(`3|${journeyId}|${stageId}|${elementId}${hideKey}`, [snapshot], () => ({
       level: 3,
       journeyId,
       layout: layoutGrid(snapshot, {
         metrics: LEVEL_METRICS[3],
         stageIds: [stageId],
         expandedElementId: elementId,
+        ...hidden,
       }),
     }));
   }

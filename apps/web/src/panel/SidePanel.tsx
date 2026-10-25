@@ -22,6 +22,7 @@ import type { SelectInvestigation, SetInvestigationStatus } from './ElementInves
 import { JourneyPanel } from './JourneyPanel';
 import { LanePanel } from './LanePanel';
 import { StagePanel } from './StagePanel';
+import { TouchpointPanel } from './TouchpointPanel';
 import type { PanelActions, PanelSendResult } from './types';
 import './SidePanel.css';
 
@@ -60,6 +61,12 @@ export interface SidePanelProps {
   investigations?: readonly Investigation[];
   onSetInvestigationStatus?: SetInvestigationStatus;
   onSelectInvestigation?: SelectInvestigation;
+  /**
+   * The touchpoint chosen from its chip in the grid's touchpoint row (VISUAL-CONTRACT 5.2, 5.5):
+   * while there is one, the panel shows it in place of the selection, with every step that places
+   * it, each leading to its step through `onSelect`. None by default.
+   */
+  touchpointId?: Id | null;
 }
 
 /**
@@ -203,8 +210,9 @@ function Shown({
 
 /**
  * The side panel (contract 9.6): shows and edits whatever is selected, an element, a stage, a
- * lane, a cell or the journey, by building commands and handing them to `send`. It fetches
- * nothing; everything arrives through its props.
+ * lane, a cell or the journey, by building commands and handing them to `send`; or, while a
+ * touchpoint is chosen in the grid, that touchpoint (VISUAL-CONTRACT 5.5). It fetches nothing;
+ * everything arrives through its props.
  */
 export function SidePanel({
   state,
@@ -222,11 +230,18 @@ export function SidePanel({
   investigations,
   onSetInvestigationStatus,
   onSelectInvestigation,
+  touchpointId = null,
 }: SidePanelProps) {
   const shownId = panelJourneyId(selection, journeyId);
   const journey = shownId === null ? undefined : state.journeys[shownId];
   const resolved = journey === undefined ? null : resolve(journey.draft, selection);
-  const shownKey = resolved === null || shownId === null ? null : resolvedKey(resolved, shownId);
+  const touchpoint = journey === undefined ? null : touchpointId;
+  const shownKey =
+    resolved === null || shownId === null
+      ? null
+      : touchpoint === null
+        ? resolvedKey(resolved, shownId)
+        : `touchpoint-${touchpoint}`;
 
   // The panel scrolls by itself, so showing something else starts at its top rather than
   // wherever the last thing was scrolled to.
@@ -244,6 +259,13 @@ export function SidePanel({
           <PanelTitle>Details</PanelTitle>
           <p className="jm-panel__note">Choose a journey to see its details.</p>
         </>
+      ) : touchpoint !== null ? (
+        <TouchpointPanel
+          key={shownKey}
+          touchpointId={touchpoint}
+          snapshot={journey.draft}
+          onSelect={onSelect}
+        />
       ) : (
         <Shown
           state={state}

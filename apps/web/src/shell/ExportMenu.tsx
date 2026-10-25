@@ -140,6 +140,7 @@ export function ExportMenu({
             JOURNEY_ITEMS.map(({ format, label }) => (
               <ToolButton
                 key={format}
+                variant="ghost"
                 className="jm-export__item"
                 unavailable={exporting}
                 onClick={choose(() => {
@@ -150,6 +151,7 @@ export function ExportMenu({
               </ToolButton>
             ))}
           <ToolButton
+            variant="ghost"
             className="jm-export__item"
             unavailable={backingUp}
             onClick={choose(onBackup)}

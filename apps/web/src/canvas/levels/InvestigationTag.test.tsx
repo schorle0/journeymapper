@@ -100,101 +100,19 @@ describe('InvestigationTag', () => {
   });
 });
 
-describe('InvestigationTag at level 1', () => {
-  it('is the ring alone, with no word to draw', () => {
-    const { container } = render(<InvestigationTag ringOnly />);
-
-    const tag = container.firstElementChild;
-    expect(tag).toHaveClass('jm-investigation-tag');
-    expect(tag).toHaveAttribute('aria-hidden', 'true');
-    expect([...(tag?.children ?? [])].map((part) => part.className)).toStrictEqual([
-      'jm-investigation-tag__ring',
-    ]);
-    expect(container.querySelector('[data-word]')).toBeNull();
-    expect(container).toHaveTextContent(/^$/);
-  });
-
-  it('draws the word unless told otherwise', () => {
-    const { container } = render(<InvestigationTag ringOnly={false} />);
-    expect(container.querySelector('.jm-investigation-tag__word')).not.toBeNull();
-  });
-});
-
-describe('the title’s room beside the marker, from the stylesheets', () => {
-  /** A spacing token such as `var(--jm-space-3)`, or a bare 0, in pixels. */
-  function px(value: string | undefined): number {
-    const word = (value ?? '').trim();
-    if (word === '0') return 0;
-    const name = /^var\(--jm-space-(\d)\)$/.exec(word)?.[1];
-    const size = new RegExp(`--jm-space-${name ?? '\\?'}:\\s*(\\d+)px;`).exec(tokens)?.[1];
-    if (size === undefined) throw new Error(`Expected a spacing token, not "${word}".`);
-    return Number(size);
-  }
+describe('the header’s room beside the marker, from the stylesheets', () => {
   /** The value of one declaration in a rule body. */
   function valueOf(rule: string, property: string): string | undefined {
     return new RegExp(`(?:^|[\\s;])${property}:\\s*([^;]*);`).exec(rule)?.[1];
   }
-  const card = '.jm-card--level-1';
-  const title = '.jm-card--investigating';
-  const kinds = {
-    plain: { marks: '', padding: card },
-    decision: { marks: '.jm-card--decision', padding: `${card}.jm-card--decision` },
-    stale: { marks: '.jm-card--stale', padding: `${card}.jm-card--stale` },
-    both: {
-      marks: '.jm-card--decision.jm-card--stale',
-      padding: `${card}.jm-card--decision.jm-card--stale`,
-    },
-  } as const;
 
-  /** How far the compact card's title ends from the card's right edge, by padding and margin. */
-  function titleInset(kind: keyof typeof kinds): number {
-    const { marks, padding } = kinds[kind];
-    // The plain card's padding is the shorthand "top right bottom left"; the others set the right.
-    const rule = ruleIn(cardCss, padding);
-    const right =
-      kind === 'plain'
-        ? valueOf(rule, 'padding')?.split(/\s+(?=var)/)[1]
-        : valueOf(rule, 'padding-right');
-    const margin = valueOf(
-      ruleIn(cardCss, `${card}${title}${marks} .jm-card__title`),
-      'margin-right',
-    );
-    return px(right) + px(margin);
-  }
-  /** The ring alone: its width and the chip's padding on both sides. */
-  const chipWidth =
-    Number(/(\d+)px/.exec(valueOf(ruleOf('.jm-investigation-tag__ring'), 'width') ?? '')?.[1]) +
-    2 * px(valueOf(ruleOf('.jm-investigation-tag'), 'padding')?.split(/\s+(?=var)/)[1]);
-
-  it('is a 16px chip at level 1, the ring alone', () => {
-    expect(chipWidth).toBe(16);
+  it('is on the expanded card only: the collapsed card carries one marker (VISUAL-CONTRACT 5.2)', () => {
+    expect(cardCss).not.toMatch(/\.jm-card--level-[123]\.jm-card--investigating/);
   });
 
-  it.each(['plain', 'decision', 'stale', 'both'] as const)(
-    'leaves the ring its room at level 1 on a %s card, and no more than a few pixels beyond',
-    (kind) => {
-      // Never under the ring, and never a word's 88px: the plain card gives 20px in all.
-      expect(titleInset(kind)).toBeGreaterThanOrEqual(chipWidth);
-      expect(titleInset(kind)).toBeLessThanOrEqual(Math.max(chipWidth + 4, 32));
-    },
-  );
-
-  it('ends the title 20px from the edge on a plain, a decision and a stale card, and 32px on both', () => {
-    // A decision and a stale card pad 16px already, and both pad 32px; the ring needs 16px.
-    expect(titleInset('plain')).toBe(20);
-    expect(titleInset('decision')).toBe(20);
-    expect(titleInset('stale')).toBe(20);
-    expect(titleInset('both')).toBe(32);
-  });
-
-  it('keeps the word’s room, 88px, for levels 2 and 3', () => {
-    for (const level of [2, 3]) {
-      const rule = ruleIn(
-        cardCss,
-        `.jm-card--level-${level}.jm-card--investigating .jm-card__title`,
-      );
-      expect(valueOf(rule, 'margin-right')).toBe('calc(3 * var(--jm-space-6) - var(--jm-space-2))');
-    }
+  it('keeps the word’s room, 84px, beside the expanded card’s title', () => {
+    const rule = ruleIn(cardCss, '.jm-card--expanded.jm-card--investigating .jm-card__head');
+    expect(valueOf(rule, 'margin-right')).toBe('calc(3 * var(--jm-space-6) - var(--jm-space-3))');
   });
 });
 
@@ -209,23 +127,23 @@ describe('InvestigationName', () => {
 describe('the marker’s contrast, from the tokens', () => {
   const background = colourOf('.jm-investigation-tag', 'background');
 
-  it('is greys and the accent: the muted surface, the text colour and an accent ring', () => {
+  it('is greys only: the muted surface, the text colour and a ring in it', () => {
     expect(background).toBe(token('surface-muted'));
     expect(colourOf('.jm-investigation-tag', 'color')).toBe(token('text'));
-    expect(colourOf('.jm-investigation-tag__ring', 'border')).toBe(token('accent'));
+    expect(colourOf('.jm-investigation-tag__ring', 'border')).toBe(token('text'));
   });
 
   it('gives its word at least 4.5:1 on its background (WCAG 2.2 AA)', () => {
     const ratio = contrast(colourOf('.jm-investigation-tag', 'color'), background);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
     // The ratio the stylesheet's comment states.
-    expect(ratio).toBeCloseTo(14.1, 1);
+    expect(ratio).toBeCloseTo(18.2, 1);
   });
 
   it('gives its ring at least 3:1 on its background (a UI part)', () => {
     const ratio = contrast(colourOf('.jm-investigation-tag__ring', 'border'), background);
     expect(ratio).toBeGreaterThanOrEqual(3);
-    expect(ratio).toBeCloseTo(5.3, 1);
+    expect(ratio).toBeCloseTo(18.2, 1);
   });
 
   it('is worked out by the WCAG formula: 21:1 for black on white, 1:1 for a colour on itself', () => {

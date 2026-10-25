@@ -1,23 +1,54 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { LEVEL_METRICS, layoutGrid, rectContains, routeConnectors } from '@journeymapper/model';
-import type { Connector, GridLayout, JourneySnapshot, Link, Rect } from '@journeymapper/model';
+import { LEVEL_METRICS, layoutGrid, routeConnectors } from '@journeymapper/model';
+import type {
+  Connector,
+  GridLayout,
+  Id,
+  JourneyRecords,
+  JourneySnapshot,
+  Rect,
+} from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
+import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { TYPE_ICON_PATHS } from '../canvas/levels/TypeIcon';
+import { feelingCurve, feelingFaces, lineMarks } from '../canvas/levels/visual';
+import { dressed, RECORD, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
+import { TouchpointIcon } from '../details';
 import { LANE_KIND_LABELS } from '../labels';
 import { seedWorkspace } from '../test/seed-state';
-import { SVG_COLORS, buildJourneySvg, charsPerLine, escapeXml, wrapText } from './svg';
+import {
+  SVG_COLORS,
+  TOUCHPOINT_ICON_SHAPES,
+  buildJourneySvg,
+  charsPerLine,
+  escapeXml,
+  wrapText,
+} from './svg';
 
 // --- Fixtures ----------------------------------------------------------------------------------
 
+const FRAILTY = seedId('journey.frailty');
+const NOW = '2026-10-17T12:00:00.000Z';
+
 function frailtyDraft(): JourneySnapshot {
-  const journey = seedWorkspace().journeys[seedId('journey.frailty')];
+  const journey = seedWorkspace().journeys[FRAILTY];
   if (journey === undefined) {
     throw new Error('Expected the seed workspace to hold the frailty journey.');
   }
   return journey.draft;
+}
+
+/** The frailty journey with M8's fields: pictures, feelings, touchpoints and every status. */
+function dressedJourney(): { draft: JourneySnapshot; records: JourneyRecords } {
+  const journey = dressed(seedWorkspace(), FRAILTY).journeys[FRAILTY];
+  if (journey === undefined) {
+    throw new Error('Expected the dressed workspace to hold the frailty journey.');
+  }
+  return { draft: journey.draft, records: journey.records };
 }
 
 interface Drawing {
@@ -28,10 +59,20 @@ interface Drawing {
 }
 
 /** Lays out and draws a snapshot at level 1, the way the app exports it. */
-function draw(snapshot: JourneySnapshot, fontCss?: string): Drawing {
+function draw(
+  snapshot: JourneySnapshot,
+  extra: { fontCss?: string; records?: JourneyRecords; pictures?: Map<Id, string> } = {},
+): Drawing {
   const layout = layoutGrid(snapshot, { metrics: LEVEL_METRICS[1] });
   const connectors = routeConnectors(layout, Object.values(snapshot.links));
-  const svg = buildJourneySvg({ snapshot, layout, connectors, ...(fontCss && { fontCss }) });
+  const svg = buildJourneySvg({
+    snapshot,
+    layout,
+    connectors,
+    ...(extra.fontCss === undefined ? {} : { fontCss: extra.fontCss }),
+    ...(extra.records === undefined ? {} : { records: extra.records, now: NOW }),
+    ...(extra.pictures === undefined ? {} : { pictures: extra.pictures }),
+  });
   return { snapshot, layout, connectors, svg };
 }
 
@@ -40,7 +81,7 @@ function parse(svg: string): Document {
 }
 
 /** Every element with this class, in document order (class selectors in XML need the attribute). */
-function byClass(doc: Document, className: string): Element[] {
+function byClass(doc: Document | Element, className: string): Element[] {
   return [...doc.querySelectorAll(`[class~="${className}"]`)];
 }
 
@@ -59,6 +100,15 @@ function titleOf(element: Element): string {
     throw new Error('Expected the element to have a <title> child.');
   }
   return title.textContent;
+}
+
+/** The card group of the step with this title. */
+function cardTitled(doc: Document, title: string): Element {
+  const card = byClass(doc, 'jm-card').find((group) => titleOf(group) === title);
+  if (card === undefined) {
+    throw new Error(`Expected a card titled "${title}".`);
+  }
+  return card;
 }
 
 // --- Escaping ----------------------------------------------------------------------------------
@@ -236,10 +286,10 @@ describe('buildJourneySvg on the frailty journey', () => {
     expect(first?.textContent).toBe(draft.journey.name);
   });
 
-  it('fills the page with the background colour', () => {
+  it('fills the page with the canvas grey, as the grid sits on it', () => {
     const [background] = byClass(doc, 'jm-background');
     expect(background && rectOf(background)).toStrictEqual(layout.bounds);
-    expect(svg).toContain(`.jm-background{fill:${SVG_COLORS.background}}`);
+    expect(svg).toContain(`.jm-background{fill:${SVG_COLORS.canvas}}`);
   });
 
   it('draws a card for every element, each with its full title in a <title>', () => {
@@ -249,10 +299,6 @@ describe('buildJourneySvg on the frailty journey', () => {
     layout.cards.forEach((card, index) => {
       expect(titleOf(cardGroups[index] as Element)).toBe(draft.elements[card.elementId]?.title);
     });
-    const titles = new Set(cardGroups.map(titleOf));
-    for (const element of Object.values(draft.elements)) {
-      expect(titles).toContain(element.title);
-    }
   });
 
   it('draws every stage name and every lane name with its kind', () => {
@@ -264,57 +310,53 @@ describe('buildJourneySvg on the frailty journey', () => {
     expect(laneGroups.map(titleOf)).toStrictEqual(
       layout.lanes.map(({ laneId }) => draft.lanes[laneId]?.name),
     );
-    layout.lanes.forEach(({ laneId }, index) => {
+    // The kind shows only where it adds something: "AI agents" says "Agent", while a lane named
+    // after its kind ("Person", "Frontstage") doesn't say it twice (VISUAL-CONTRACT 5.2).
+    const kinds = layout.lanes.map(({ laneId }, index) => {
       const lane = draft.lanes[laneId];
       const kind = laneGroups[index]?.querySelector('[class~="jm-lane-kind"]');
-      expect(kind?.textContent).toBe(lane && LANE_KIND_LABELS[lane.kind]);
-    });
-  });
-
-  it('shows the short names whole on the page, not only in the tooltip', () => {
-    for (const { stageId } of layout.stages) {
-      const name = draft.stages[stageId]?.name ?? '';
-      expect(stageText(name)).toContain(name);
-    }
-
-    function stageText(name: string): string {
-      const group = byClass(doc, 'jm-stage').find((g) => titleOf(g) === name);
-      return group?.querySelector('[class~="jm-stage-name"]')?.textContent ?? '';
-    }
-  });
-
-  it('puts every card rectangle inside the rectangle of its own cell', () => {
-    const cellRects = byClass(doc, 'jm-cell').map(rectOf);
-    const cardRects = byClass(doc, 'jm-card-box').map(rectOf);
-    expect(cellRects).toStrictEqual(layout.cells.map((cell) => cell.rect));
-    expect(cardRects).toStrictEqual(layout.cards.map((card) => card.rect));
-    layout.cards.forEach((card, index) => {
-      const cellIndex = layout.cells.findIndex(
-        (cell) => cell.stageId === card.stageId && cell.laneId === card.laneId,
+      expect(kind?.textContent ?? null).toBe(
+        lane === undefined || lane.name.toLowerCase() === LANE_KIND_LABELS[lane.kind].toLowerCase()
+          ? null
+          : LANE_KIND_LABELS[lane.kind],
       );
-      expect(cellIndex).toBeGreaterThanOrEqual(0);
-      expect(rectContains(cellRects[cellIndex] as Rect, cardRects[index] as Rect)).toBe(true);
+      return [lane?.name, kind?.textContent ?? null];
     });
+    expect(kinds).toContainEqual(['AI agents', 'Agent']);
+    expect(kinds).toContainEqual(['Person', null]);
+    expect(kinds).toContainEqual(['Frontstage', null]);
   });
 
-  it('draws a cell for every stage and lane, empty or not', () => {
-    expect(layout.cells).toHaveLength(5 * 6);
-    expect(byClass(doc, 'jm-cell')).toHaveLength(30);
-  });
-
-  it('gives each decision an accent bar down its left edge, and nothing else one', () => {
-    const decisionCount = Object.values(draft.elements).filter((e) => e.type === 'decision').length;
-    expect(decisionCount).toBeGreaterThan(0);
-    const bars = byClass(doc, 'jm-card-accent');
-    expect(bars).toHaveLength(decisionCount);
-    const accentedTitles = bars.map((bar) => titleOf(bar.parentElement as Element));
-    expect(accentedTitles.sort()).toStrictEqual(
-      Object.values(draft.elements)
-        .filter((e) => e.type === 'decision')
-        .map((e) => e.title)
-        .sort(),
+  it('shows the short stage names whole, with the health word and the outcome under them', () => {
+    const group = byClass(doc, 'jm-stage').find((g) => titleOf(g) === 'Stay well');
+    expect(group?.querySelector('[class~="jm-stage-name"]')?.textContent).toBe('Stay well');
+    // No records: no data, and a grey dot.
+    expect(group?.querySelector('[class~="jm-stage-health"]')?.textContent).toBe('No data');
+    expect(group?.querySelector('circle')?.getAttribute('class')).toBe(
+      'jm-stage-dot jm-stage-dot--unknown',
     );
-    expect(svg).toContain(`.jm-card-accent{fill:${SVG_COLORS.accent}}`);
+    const outcome = group?.querySelector('[class~="jm-stage-outcome"]')?.textContent ?? '';
+    expect(outcome.length).toBeGreaterThan(0);
+    expect(svg).toContain(".jm-stage-outcome{font-family:'Lora'");
+  });
+
+  it('puts every card rectangle where the layout does, and draws no box for a cell', () => {
+    const cardRects = byClass(doc, 'jm-card-box').map(rectOf);
+    expect(cardRects).toStrictEqual(layout.cards.map((card) => card.rect));
+    // Cells have no box of their own (VISUAL-CONTRACT 5.2), so nothing else is drawn as one.
+    expect(byClass(doc, 'jm-cell')).toHaveLength(0);
+  });
+
+  it('draws each card’s type as the grid’s icon, and nothing for decisions besides', () => {
+    for (const card of layout.cards) {
+      const element = draft.elements[card.elementId];
+      if (element === undefined) throw new Error('Expected the card’s element.');
+      const icon = cardTitled(doc, element.title).querySelector('[class~="jm-card-icon"]');
+      expect([...(icon?.querySelectorAll('path') ?? [])].map((p) => p.getAttribute('d'))).toEqual(
+        TYPE_ICON_PATHS[element.type],
+      );
+    }
+    expect(byClass(doc, 'jm-card-accent')).toHaveLength(0);
   });
 
   it('draws one path per connector, in order, through its points', () => {
@@ -331,28 +373,79 @@ describe('buildJourneySvg on the frailty journey', () => {
     });
   });
 
-  it('draws flow solid, handoff dashed and escalation dotted, each with its own arrowhead', () => {
+  it('draws escalations dashed and the rest solid, in grey at 1.25 px, each with the small arrowhead', () => {
     const paths = byClass(doc, 'jm-connector');
-    const kinds = new Set<Link['kind']>();
+    const kinds = new Set<string>();
     connectors.forEach((connector, index) => {
       const path = paths[index] as Element;
       kinds.add(connector.kind);
-      expect(path.getAttribute('marker-end')).toBe(`url(#jm-arrow-${connector.kind})`);
+      expect(path.getAttribute('marker-end')).toBe('url(#jm-arrow)');
       expect(path.getAttribute('stroke-dasharray')).toBe(
-        { flow: null, handoff: '6 4', escalation: '2 3' }[connector.kind],
+        connector.kind === 'escalation' ? '4 4' : null,
       );
     });
     // The demo uses all three, so each style is checked against real connectors.
     expect([...kinds].sort()).toStrictEqual(['escalation', 'flow', 'handoff']);
+    expect(svg).toContain(
+      `.jm-connector{fill:none;stroke:${SVG_COLORS.greyLine};stroke-width:1.25`,
+    );
+    const markers = [...doc.querySelectorAll('defs > marker')];
+    expect(markers.map((m) => m.getAttribute('id'))).toStrictEqual(['jm-arrow']);
+    expect(markers[0]?.getAttribute('markerWidth')).toBe('6');
   });
 
-  it('defines an arrowhead marker for each kind in <defs>', () => {
-    const ids = [...doc.querySelectorAll('defs > marker')].map((m) => m.getAttribute('id'));
-    expect(ids).toStrictEqual(['jm-arrow-flow', 'jm-arrow-handoff', 'jm-arrow-escalation']);
-    for (const path of byClass(doc, 'jm-connector')) {
-      const target = /url\(#([^)]+)\)/.exec(path.getAttribute('marker-end') ?? '')?.[1] ?? '';
-      expect(ids).toContain(target);
-    }
+  it('draws the four lines the layout gives, each as the grid draws it, with its label', () => {
+    const marks = lineMarks(layout);
+    expect(marks.map((mark) => mark.kind)).toStrictEqual([
+      'interaction',
+      'visibility',
+      'internal',
+      'automation',
+    ]);
+    const lines = byClass(doc, 'jm-line');
+    expect(lines.map((line) => line.getAttribute('data-kind'))).toStrictEqual(
+      marks.map((mark) => mark.kind),
+    );
+    const style = Object.fromEntries(
+      lines.map((line) => [
+        line.getAttribute('data-kind') ?? '',
+        {
+          dash: line.getAttribute('stroke-dasharray'),
+          strong: line.classList.contains('jm-line--strong'),
+        },
+      ]),
+    );
+    expect(style).toStrictEqual({
+      interaction: { dash: '4 4', strong: false },
+      visibility: { dash: null, strong: true },
+      internal: { dash: '1 3', strong: false },
+      automation: { dash: '4 4', strong: false },
+    });
+    lines.forEach((line, index) => {
+      expect(Number(line.getAttribute('y1'))).toBe(marks[index]?.y);
+      expect(Number(line.getAttribute('x2'))).toBe(layout.bounds.width);
+    });
+    expect(byClass(doc, 'jm-line-label').map((label) => label.textContent)).toStrictEqual([
+      'LINE OF INTERACTION',
+      'LINE OF VISIBILITY',
+      'LINE OF INTERNAL INTERACTION',
+      'LINE OF AUTOMATION',
+    ]);
+    expect(byClass(doc, 'jm-line-label--strong').map((label) => label.textContent)).toStrictEqual([
+      'LINE OF VISIBILITY',
+    ]);
+  });
+
+  it('draws a divider where two rows meet without a line, and under the stage headers', () => {
+    const dividers = byClass(doc, 'jm-divider').map((line) => Number(line.getAttribute('y1')));
+    // Under the headers, and between support and data, the only lanes with no line between them.
+    expect(dividers).toHaveLength(2);
+    expect(dividers[0]).toBe((64 + (layout.lanes[0]?.header.y ?? 0)) / 2);
+  });
+
+  it('has no feeling or touchpoint row in a journey without feelings or touchpoints', () => {
+    expect(byClass(doc, 'jm-feeling-row')).toHaveLength(0);
+    expect(byClass(doc, 'jm-touchpoint-row')).toHaveLength(0);
   });
 
   it('has no CSS variables, links or scripts, so it is self-contained', () => {
@@ -371,8 +464,10 @@ describe('buildJourneySvg on the frailty journey', () => {
     }
   });
 
-  it('sets text in IBM Plex Sans with sans-serif behind it', () => {
-    expect(svg).toContain("text{font-family:'IBM Plex Sans', sans-serif;");
+  it('sets text in Libre Franklin, with the design system’s fallbacks behind it (B91)', () => {
+    expect(svg).toContain(
+      "text{font-family:'Libre Franklin', 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;",
+    );
   });
 
   it('gives exactly the same string for the same input', () => {
@@ -380,6 +475,194 @@ describe('buildJourneySvg on the frailty journey', () => {
     expect(draw(structuredClone(draft)).svg).toBe(svg);
     const again = buildJourneySvg({ snapshot: draft, layout, connectors });
     expect(again).toBe(svg);
+  });
+});
+
+describe('buildJourneySvg with M8’s fields (VISUAL-CONTRACT 5.6)', () => {
+  const { draft, records } = dressedJourney();
+  const { layout, svg } = draw(draft, { records });
+  const doc = parse(svg);
+  const title = (key: keyof typeof STEPS) => STEPS[key];
+
+  it('is well formed', () => {
+    expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
+  });
+
+  it('draws the feeling row: a label, a face per feeling at the grid’s place, and its word', () => {
+    const faces = feelingFaces(layout, draft);
+    expect(faces.map((face) => face.feeling.word)).toStrictEqual([
+      'Content',
+      'Anxious',
+      'Listened to',
+      'Worried',
+    ]);
+    const row = byClass(doc, 'jm-feeling-row')[0];
+    if (row === undefined) throw new Error('Expected the feeling row.');
+    expect(byClass(row, 'jm-row-title').map((t) => t.textContent)).toStrictEqual(['Feeling']);
+    expect(byClass(row, 'jm-row-caption').map((t) => t.textContent)).toStrictEqual([
+      'How Person feels',
+    ]);
+    const marks = byClass(row, 'jm-face-mark');
+    expect(marks.map(titleOf)).toStrictEqual([
+      `Content, at ${title('routines')}`,
+      `Anxious, at ${title('ask')}`,
+      `Listened to, at ${title('matters')}`,
+      `Worried, at ${title('harder')}`,
+    ]);
+    marks.forEach((mark, index) => {
+      const face = faces[index];
+      if (face === undefined) throw new Error('Expected a face.');
+      expect(mark.querySelector('g')?.getAttribute('transform')).toBe(
+        `translate(${round2(face.x)} ${round2(face.y)}) scale(0.6)`,
+      );
+      expect(mark.querySelector('[class~="jm-face-word"]')?.textContent).toBe(face.feeling.word);
+    });
+  });
+
+  it('fills a face unless it rests on an assumption, and draws it red at -1 and below', () => {
+    const row = byClass(doc, 'jm-feeling-row')[0];
+    if (row === undefined) throw new Error('Expected the feeling row.');
+    const heads = byClass(row, 'jm-face').map((head) => ({
+      fill: head.getAttribute('fill'),
+      stroke: head.getAttribute('stroke'),
+    }));
+    expect(heads).toStrictEqual([
+      { fill: SVG_COLORS.text, stroke: SVG_COLORS.text }, // content, qualitative
+      { fill: SVG_COLORS.fix, stroke: SVG_COLORS.fix }, // anxious, -2
+      { fill: SVG_COLORS.surface, stroke: SVG_COLORS.text }, // listened to, assumed: hollow
+      { fill: SVG_COLORS.fix, stroke: SVG_COLORS.fix }, // worried, -1
+    ]);
+    expect(byClass(row, 'jm-low').map((word) => word.textContent)).toStrictEqual([
+      'Anxious',
+      'Worried',
+    ]);
+  });
+
+  it('joins the faces with the grid’s curve, in reading order', () => {
+    const curve = byClass(doc, 'jm-feeling-curve')[0];
+    expect(curve?.getAttribute('d')).toBe(feelingCurve(feelingFaces(layout, draft)));
+    expect(curve?.getAttribute('d')).toMatch(/^M[\d.]+ [\d.]+( C[\d. ]+){3}$/);
+  });
+
+  it('draws the touchpoint row: a chip for each placed touchpoint in each stage', () => {
+    const row = byClass(doc, 'jm-touchpoint-row')[0];
+    if (row === undefined) throw new Error('Expected the touchpoint row.');
+    expect(byClass(row, 'jm-row-caption').map((t) => t.textContent)).toStrictEqual(['Touchpoints']);
+    // In registry order within each stage: Stay well's home, Access care's record and phone line,
+    // and Return home's record and plan.
+    expect(byClass(row, 'jm-touchpoint').map(titleOf)).toStrictEqual([
+      'Home',
+      'Shared care record',
+      'GP phone line',
+      'Shared care record',
+      'Care plan',
+    ]);
+    const record = byClass(row, 'jm-touchpoint').find((chip) => titleOf(chip) === RECORD.name);
+    const icon = record?.querySelector('[class~="jm-chip-icon"]');
+    expect([...(icon?.children ?? [])].map((shape) => shape.localName)).toStrictEqual([
+      'rect',
+      'path',
+    ]);
+    expect(TOUCHPOINT_ICON_SHAPES.system).toContain('<rect');
+  });
+
+  it('marks proposed and planned steps with a dashed outline and their words', () => {
+    for (const [key, word] of [
+      ['medicines', 'Planned · Q1 2027'],
+      ['rank', 'Proposed'],
+    ] as const) {
+      const card = cardTitled(doc, title(key));
+      expect(card.querySelector('[class~="jm-card-box"]')?.getAttribute('class')).toBe(
+        'jm-card-box jm-card-box--dashed',
+      );
+      expect(card.querySelector('[class~="jm-card-status"]')?.textContent).toBe(word);
+    }
+    expect(svg).toContain(
+      `.jm-card-box--dashed{stroke:${SVG_COLORS.greyLine};stroke-width:1.5;stroke-dasharray:4 3}`,
+    );
+  });
+
+  it('says built in grey and at risk in red, and draws nothing for a live step', () => {
+    const built = cardTitled(doc, title('equipment')).querySelector('[class~="jm-card-status"]');
+    expect(built?.textContent).toBe('Built');
+    expect(built?.getAttribute('class')).toBe('jm-card-status');
+    const risk = cardTitled(doc, title('sameDay')).querySelector('[class~="jm-card-status"]');
+    expect(risk?.textContent).toBe('At risk');
+    expect(risk?.getAttribute('class')).toBe('jm-card-status jm-card-status--fix');
+    const live = cardTitled(doc, title('firstCall'));
+    expect(live.querySelector('[class~="jm-card-status"]')).toBeNull();
+    expect(live.querySelector('[class~="jm-card-box"]')?.getAttribute('class')).toBe('jm-card-box');
+  });
+
+  it('fades a retired step and strikes its title through', () => {
+    const card = cardTitled(doc, title('transport'));
+    expect(card.getAttribute('class')).toBe('jm-card jm-card--retired');
+    expect(card.querySelector('[class~="jm-card-box"]')?.getAttribute('class')).toBe(
+      'jm-card-box jm-card-box--retired',
+    );
+    expect(card.querySelector('[class~="jm-card-title"]')?.getAttribute('class')).toBe(
+      'jm-card-title jm-card-title--retired',
+    );
+    expect(svg).toContain('.jm-card-box--retired{fill-opacity:0.55;stroke-opacity:0.55}');
+    expect(svg).toContain(
+      `.jm-card-title--retired{fill:${SVG_COLORS.textMuted};text-decoration:line-through}`,
+    );
+  });
+
+  it('marks a card’s findings with a red dot and the count, with the records', () => {
+    const card = cardTitled(doc, 'Decide if they are ready to go home');
+    expect(card.querySelector('[class~="jm-card-findings"]')?.textContent).toBe('2');
+    expect(card.querySelector('[class~="jm-findings-dot"]')).not.toBeNull();
+    // Without the records, no findings.
+    const bare = parse(draw(draft).svg);
+    expect(byClass(bare, 'jm-card-findings')).toHaveLength(0);
+  });
+
+  it('draws the stages’ health from the records, the dot red only when off target', () => {
+    const access = byClass(doc, 'jm-stage').find((g) => titleOf(g) === 'Access care');
+    expect(access?.querySelector('[class~="jm-stage-health"]')?.textContent).toBe('Off target');
+    expect(access?.querySelector('circle')?.getAttribute('class')).toBe(
+      'jm-stage-dot jm-stage-dot--off-target',
+    );
+  });
+
+  it('leaves a muted box where a picture has no drawing or image yet', () => {
+    const boxes = byClass(doc, 'jm-picture-box').map(rectOf);
+    const pictured = layout.cards.filter((card) => card.picture !== undefined);
+    expect(pictured).toHaveLength(3);
+    expect(boxes).toStrictEqual(pictured.map((card) => card.picture?.rect));
+    expect(doc.getElementsByTagName('image')).toHaveLength(0);
+  });
+
+  it('embeds a drawing as a data URL, cut to the frame or the thumbnail', () => {
+    const routines = stepTitled(dressed(seedWorkspace(), FRAILTY), FRAILTY, title('routines'));
+    const checkIn = stepTitled(dressed(seedWorkspace(), FRAILTY), FRAILTY, title('checkIn'));
+    const pictures = new Map([
+      [routines.id, 'data:image/png;base64,QUJD'],
+      [checkIn.id, 'data:image/png;base64,REVG'],
+    ]);
+    const drawing = draw(draft, { records, pictures });
+    const embedded = parse(drawing.svg);
+    expect(embedded.getElementsByTagName('parsererror')).toHaveLength(0);
+    const images = [...embedded.getElementsByTagName('image')];
+    expect(images.map((image) => image.getAttribute('href'))).toStrictEqual([
+      'data:image/png;base64,QUJD',
+      'data:image/png;base64,REVG',
+    ]);
+    const frame = drawing.layout.cards.find((card) => card.elementId === routines.id)?.picture;
+    const thumb = drawing.layout.cards.find((card) => card.elementId === checkIn.id)?.picture;
+    expect(frame?.kind).toBe('frame');
+    expect(thumb?.kind).toBe('thumb');
+    expect(images.map(rectOf)).toStrictEqual([frame?.rect, thumb?.rect]);
+    for (const image of images) {
+      expect(image.getAttribute('preserveAspectRatio')).toBe('xMidYMid slice');
+      const clip = /url\(#([^)]+)\)/.exec(image.getAttribute('clip-path') ?? '')?.[1];
+      expect(embedded.getElementById(clip ?? '')?.localName).toBe('clipPath');
+    }
+    // The image on asking for help isn't there: its muted box stays.
+    expect(byClass(embedded, 'jm-picture-box')).toHaveLength(1);
+    // Data is the only address in the file besides the namespace.
+    expect(drawing.svg.replace('http://www.w3.org/2000/svg', '')).not.toMatch(/https?:|\/\/\w/);
   });
 });
 
@@ -391,17 +674,42 @@ describe('SVG_COLORS', () => {
 
   it('matches the values in tokens.css', () => {
     expect(SVG_COLORS).toStrictEqual({
-      background: token('bg'),
+      canvas: token('canvas'),
       surface: token('surface'),
-      surfaceMuted: token('surface-muted'),
       border: token('border'),
-      borderStrong: token('border-strong'),
+      greyLine: token('grey-line'),
       text: token('text'),
       textMuted: token('text-muted'),
-      accent: token('accent'),
-      connector: token('connector'),
+      fix: token('fix'),
     });
   });
+});
+
+describe('TOUCHPOINT_ICON_SHAPES', () => {
+  /** Each child shape's tag and attributes, in order. */
+  function shapes(parent: Element): string[] {
+    return [...parent.children].map(
+      (child) =>
+        `${child.localName} ${[...child.attributes]
+          .filter((attribute) => attribute.name !== 'xmlns')
+          .map((attribute) => `${attribute.name}=${attribute.value}`)
+          .sort()
+          .join(' ')}`,
+    );
+  }
+
+  it.each(['channel', 'system', 'document', 'place', 'device'] as const)(
+    'draws a %s as the chips in the app do',
+    (kind) => {
+      const { container } = render(<TouchpointIcon kind={kind} />);
+      const icon = container.querySelector('svg');
+      if (icon === null) throw new Error('Expected the icon.');
+      const drawn = parse(
+        `<svg xmlns="http://www.w3.org/2000/svg">${TOUCHPOINT_ICON_SHAPES[kind]}</svg>`,
+      ).documentElement;
+      expect(shapes(drawn)).toStrictEqual(shapes(icon));
+    },
+  );
 });
 
 describe('buildJourneySvg text', () => {
@@ -453,41 +761,41 @@ describe('buildJourneySvg text', () => {
     expect(parse(svg).getElementsByTagName('parsererror')).toHaveLength(0);
   });
 
-  function linesOf(doc: Document, title: string): string[] {
-    const group = byClass(doc, 'jm-card').find((g) => titleOf(g) === title);
-    return [...(group?.querySelectorAll('tspan') ?? [])].map((t) => t.textContent);
+  function titleText(doc: Document, title: string): string[] {
+    return [...cardTitled(doc, title).querySelectorAll('[class~="jm-card-title"]')].map(
+      (t) => t.textContent,
+    );
   }
 
-  it('keeps a short title on one line, in the middle of the card', () => {
+  it('keeps a short title on one line, after the type’s icon', () => {
     const { svg, layout } = withTitle('Book a visit');
     const doc = parse(svg);
-    expect(linesOf(doc, 'Book a visit')).toStrictEqual(['Book a visit']);
+    expect(titleText(doc, 'Book a visit')).toStrictEqual(['Book a visit']);
     const card = layout.cards[0] as (typeof layout.cards)[number];
-    const tspan = doc.querySelector('[class~="jm-card-title"] > tspan');
-    expect(Number(tspan?.getAttribute('x'))).toBe(card.rect.x + 8);
-    // A 48 px card with one 16 px line: the line starts 16 px down, and the baseline is 12 below.
-    expect(Number(tspan?.getAttribute('y'))).toBe(card.rect.y + 16 + 12);
+    const line = cardTitled(doc, 'Book a visit').querySelector('[class~="jm-card-title"]');
+    // A level 1 card: 8 px in, then the 14 px icon and 6 px of air; the baseline 18 px down.
+    expect(Number(line?.getAttribute('x'))).toBe(card.rect.x + 8 + 20);
+    expect(Number(line?.getAttribute('y'))).toBe(card.rect.y + 18);
   });
 
-  it('wraps a longer title onto two lines inside the card width', () => {
-    const title = 'Check whether the person can manage';
-    const doc = parse(withTitle(title).svg);
-    expect(linesOf(doc, title)).toStrictEqual(['Check whether the', 'person can manage']);
-  });
-
-  it('ends an over-long title with an ellipsis on the second line, and keeps it whole in the <title>', () => {
+  it('ends a title too long for the compact card’s one line with an ellipsis, and keeps it whole in the <title>', () => {
     const title = 'Send the written plan to the person and their family doctor today';
     const doc = parse(withTitle(title).svg);
-    expect(linesOf(doc, title)).toStrictEqual(['Send the written plan', 'to the person and thei…']);
+    const [line, ...more] = titleText(doc, title);
+    expect(more).toHaveLength(0);
+    expect(line?.endsWith('…')).toBe(true);
+    expect(title.startsWith(line?.slice(0, -1).trimEnd() ?? 'x')).toBe(true);
   });
 
   it('breaks a single very long word', () => {
     const title = 'x'.repeat(80);
     const doc = parse(withTitle(title).svg);
-    expect(linesOf(doc, title)).toStrictEqual(['x'.repeat(23), `${'x'.repeat(22)}…`]);
+    const [line] = titleText(doc, title);
+    expect(line).toMatch(/^x+…$/);
+    expect(Array.from(line ?? '').length).toBe(charsPerLine(200 - 16 - 8 - 8 - 20, 13));
   });
 
-  it('wraps a long stage name by the header width, and keeps it whole in the <title>', () => {
+  it('cuts a long stage name to its header, and keeps it whole in the <title>', () => {
     const snapshot = structuredClone(frailtyDraft());
     const [stage] = Object.values(snapshot.stages);
     if (stage === undefined) {
@@ -496,11 +804,30 @@ describe('buildJourneySvg text', () => {
     stage.name = 'Identify who is at risk of frailty and offer a review';
     const doc = parse(draw(snapshot).svg);
     const group = byClass(doc, 'jm-stage').find((g) => titleOf(g) === stage.name);
-    const lines = [...(group?.querySelectorAll('tspan') ?? [])].map((t) => t.textContent);
-    expect(lines).toStrictEqual(['Identify who is at risk', 'of frailty and offer a…']);
+    const name = group?.querySelector('[class~="jm-stage-name"]')?.textContent ?? '';
+    expect(name.endsWith('…')).toBe(true);
+    expect(stage.name.startsWith(name.slice(0, -1).trimEnd())).toBe(true);
   });
 
-  it('wraps a long lane name and still shows its kind beneath', () => {
+  it('leaves out the kind of a lane named after it, whatever the case and spaces', () => {
+    const snapshot = structuredClone(frailtyDraft());
+    const lanes = Object.values(snapshot.lanes);
+    const [first, second] = lanes;
+    if (first === undefined || second === undefined) {
+      throw new Error('Expected the frailty journey to have two lanes.');
+    }
+    first.name = `  ${LANE_KIND_LABELS[first.kind].toUpperCase()} `;
+    second.name = `${LANE_KIND_LABELS[second.kind]} team`;
+    const doc = parse(draw(snapshot).svg);
+    const kindOf = (name: string) =>
+      byClass(doc, 'jm-lane')
+        .find((g) => titleOf(g) === name)
+        ?.querySelector('[class~="jm-lane-kind"]') ?? null;
+    expect(kindOf(first.name)).toBeNull();
+    expect(kindOf(second.name)?.textContent).toBe(LANE_KIND_LABELS[second.kind]);
+  });
+
+  it('cuts a long lane name and still shows its kind beneath', () => {
     const snapshot = structuredClone(frailtyDraft());
     const [lane] = Object.values(snapshot.lanes);
     if (lane === undefined) {
@@ -509,11 +836,8 @@ describe('buildJourneySvg text', () => {
     lane.name = 'Community health and care team';
     const doc = parse(draw(snapshot).svg);
     const group = byClass(doc, 'jm-lane').find((g) => titleOf(g) === lane.name);
-    const nameLines = [...(group?.querySelectorAll('[class~="jm-lane-name"] > tspan') ?? [])];
-    expect(nameLines.map((t) => t.textContent)).toStrictEqual([
-      'Community health',
-      'and care team',
-    ]);
+    const name = group?.querySelector('[class~="jm-lane-name"]')?.textContent ?? '';
+    expect(name.endsWith('…')).toBe(true);
     expect(group?.querySelector('[class~="jm-lane-kind"]')?.textContent).toBe(
       LANE_KIND_LABELS[lane.kind],
     );
@@ -522,7 +846,7 @@ describe('buildJourneySvg text', () => {
 
 describe('buildJourneySvg fonts and layouts', () => {
   const { snapshot, layout, connectors } = draw(frailtyDraft());
-  const fontCss = "@font-face{font-family:'IBM Plex Sans';src:url(data:font/woff2;base64,AAAA)}";
+  const fontCss = "@font-face{font-family:'Libre Franklin';src:url(data:font/woff2;base64,AAAA)}";
 
   it('puts the given font CSS in the <style>, ahead of the drawing classes', () => {
     const svg = buildJourneySvg({ snapshot, layout, connectors, fontCss });

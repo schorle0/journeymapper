@@ -1,22 +1,16 @@
-/* The Export menu (PACKAGING-CONTRACT 3.5, B82): one button in the top bar that opens a small
-   panel just below it. The panel sits over the canvas area, above it, and is as wide as its
-   longest item. While it is open the button looks pressed, which aria-expanded says in words.
-   The items are the top bar's own buttons, stacked and left-aligned. */
+/* The Export menu (PACKAGING-CONTRACT 3.5, B82, VISUAL-CONTRACT 5.3): one default button in the
+   top bar that opens a small panel just below it, white with a hairline and a soft shadow as the
+   design system's menus are, its right edge under the button's, so it never runs past the
+   window. While it is open the button looks pressed, which aria-expanded says in words. */
 .jm-export {
   position: relative;
   flex: none;
 }
 
-.jm-export__button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--jm-space-2);
-}
-
 .jm-export__button[aria-expanded='true'],
 .jm-export__button[aria-expanded='true']:hover {
-  border-color: var(--jm-color-accent);
-  background: var(--jm-color-accent-soft);
+  border-color: var(--jm-color-grey-line);
+  background: var(--jm-color-surface-muted);
 }
 
 .jm-export__chevron {
@@ -30,19 +24,26 @@
 .jm-export__panel {
   position: absolute;
   top: 100%;
-  left: 0;
+  right: 0;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: var(--jm-space-1);
+  gap: 2px;
   min-width: 100%;
+  max-width: calc(100vw - 3rem);
   margin-top: var(--jm-space-1);
-  padding: var(--jm-space-2);
-  border: 1px solid var(--jm-color-border-strong);
+  padding: var(--jm-space-1);
+  border: 1px solid var(--jm-color-border);
   border-radius: var(--jm-radius-2);
   background: var(--jm-color-surface);
+  box-shadow: 0 4px 12px rgb(10 10 10 / 6%);
 }
 
 .jm-export__panel .jm-export__item {
+  justify-content: flex-start;
   text-align: left;
+}
+
+.jm-export__panel .jm-export__item:hover:not([aria-disabled='true']) {
+  background: var(--jm-color-surface-muted);
 }

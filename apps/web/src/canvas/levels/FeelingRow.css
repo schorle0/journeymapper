@@ -1,0 +1,99 @@
+/* The feeling row (VISUAL-CONTRACT 5.2), as the round 4 mock-up draws it: a label at the left, a
+   dashed baseline, a curve through the faces, and each face with its word beside it. */
+.jm-feeling-row {
+  position: absolute;
+}
+
+.jm-feeling-row__label {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform: translateY(-50%);
+}
+
+.jm-feeling-row__title {
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+.jm-feeling-row__caption {
+  overflow: hidden;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jm-feeling-row__curve {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.jm-feeling-row__baseline {
+  stroke: var(--jm-color-border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.jm-feeling-row__path {
+  fill: none;
+  stroke: var(--jm-color-text);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+/* A face and its word: a button that selects the step, no box of its own. The word sits on the
+   canvas colour, so the curve passes behind it. */
+.jm-face-mark {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--jm-radius-1);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+span.jm-face-mark {
+  cursor: default;
+}
+
+/* At the grid's right edge the word goes before the face. */
+.jm-face-mark[data-word-side='left'] {
+  flex-direction: row-reverse;
+}
+
+.jm-face-mark__word {
+  padding: 1px 3px;
+  background: var(--jm-color-canvas);
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.jm-level--2 .jm-face-mark__word,
+.jm-level--3 .jm-face-mark__word {
+  font-size: var(--jm-text-md);
+}
+
+/* Red at -1 and below, with the face (5.26:1 on the canvas). */
+.jm-face-mark__word--low {
+  color: var(--jm-color-fix);
+}
+
+.jm-face-mark:hover .jm-face-mark__word {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

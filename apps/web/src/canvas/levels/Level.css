@@ -29,8 +29,9 @@
   -webkit-line-clamp: 3;
 }
 
-/* The selected item: the same 2px accent ring as the focus ring (contract 8.1). */
+/* The selected item: a 1.5px near-black outline with a 2px gap (VISUAL-CONTRACT 5.2). The focus
+   ring, 2px in the same place, covers it while the item has focus. */
 .jm-selected {
-  outline: 2px solid var(--jm-color-accent);
+  outline: 1.5px solid var(--jm-color-text);
   outline-offset: 2px;
 }

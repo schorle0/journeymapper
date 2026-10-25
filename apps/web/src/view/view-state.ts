@@ -11,6 +11,8 @@ import { anchoredCamera, resolveAnchor } from './anchor';
 import { clampScale, rectCentre, sameCamera, screenToWorld, worldRectToScreen } from './camera';
 import type { Camera } from './camera';
 import { entityExists, entityStageId, sameEntity, sameFocus } from './entities';
+import { isHiddenBy, isHiddenElement } from './filter';
+import type { StatusFilter } from './filter';
 import { focusSnapshot, levelEntityRect, levelHitTest, levelLayout, SCALE_RANGE } from './levels';
 import type { Focus, Level, LevelLayout } from './levels';
 import type { UrlView } from './url';
@@ -29,10 +31,29 @@ export interface ViewState {
   camera: Camera;
   viewport: { width: number; height: number };
   transition: { id: number; from: { level: Level; focus: Focus; camera: Camera } } | null;
+  /**
+   * The status filter (VISUAL-CONTRACT 5.3): the steps the grid leaves out at levels 1 to 3.
+   * Absent means `everything`, so a view without it is the view the contract describes.
+   */
+  filter?: StatusFilter;
 }
 
 /** The space `goTo` leaves around fitted content, in screen pixels. */
 export const FIT_MARGIN = 32;
+
+/**
+ * The room the canvas toolbar takes at the foot of the canvas (VISUAL-CONTRACT 5.3), in screen
+ * pixels: its 54 px (a 44 px target, 4 px of padding and a hairline above and below) and the 16 px
+ * under it. `shell/Toolbar.css` draws it so, and a test keeps the two together.
+ */
+export const TOOLBAR_ROOM = 70;
+
+/**
+ * The space a fit leaves under the content: the toolbar's room and half a margin above it, so the
+ * toolbar never sits over the grid's last row right after a fit. Panning and zooming afterwards
+ * may still pass content under it.
+ */
+export const FIT_MARGIN_BOTTOM = TOOLBAR_ROOM + FIT_MARGIN / 2;
 
 const NO_FOCUS: Focus = Object.freeze({
   serviceId: null,
@@ -105,16 +126,21 @@ function change(view: ViewState, next: ViewChange, focusTransition = false): Vie
 /**
  * The camera that fits a level into the viewport (7.4, `goTo`): levels 0 and 1 fit the whole
  * layout; level 3 centres the expanded card at scale 1; levels 2 and 4 show the layout at scale 1
- * from the top, centred across when it fits.
+ * from the top, centred across when it fits. The room it fits into is the viewport less
+ * FIT_MARGIN at the top, the left and the right, and FIT_MARGIN_BOTTOM at the foot, where the
+ * canvas toolbar floats (VISUAL-CONTRACT 5.3).
  */
 function fitCamera(layout: LevelLayout, viewport: { width: number; height: number }): Camera {
   const range = SCALE_RANGE[layout.level];
   const bounds = layout.layout.bounds;
   const availableWidth = viewport.width - 2 * FIT_MARGIN;
-  const availableHeight = viewport.height - 2 * FIT_MARGIN;
-  // Centred where the content fits on an axis, else FIT_MARGIN from the top or the left.
-  const place = (start: number, size: number, scale: number, view: number, room: number) =>
-    size * scale <= room ? (view - size * scale) / 2 - start * scale : FIT_MARGIN - start * scale;
+  const availableHeight = viewport.height - FIT_MARGIN - FIT_MARGIN_BOTTOM;
+  // Centred in the room where the content fits on an axis, else FIT_MARGIN from the top or the
+  // left.
+  const place = (start: number, size: number, scale: number, room: number) =>
+    size * scale <= room
+      ? FIT_MARGIN + (room - size * scale) / 2 - start * scale
+      : FIT_MARGIN - start * scale;
 
   if (layout.level === 0 || layout.level === 1) {
     const scale = clampScale(
@@ -123,8 +149,8 @@ function fitCamera(layout: LevelLayout, viewport: { width: number; height: numbe
     );
     return {
       scale,
-      x: place(bounds.x, bounds.width, scale, viewport.width, availableWidth),
-      y: place(bounds.y, bounds.height, scale, viewport.height, availableHeight),
+      x: place(bounds.x, bounds.width, scale, availableWidth),
+      y: place(bounds.y, bounds.height, scale, availableHeight),
     };
   }
 
@@ -133,15 +159,16 @@ function fitCamera(layout: LevelLayout, viewport: { width: number; height: numbe
     layout.level === 3 ? layout.layout.cards.find((card) => card.expanded) : undefined;
   if (expanded !== undefined) {
     const centre = rectCentre(expanded.rect);
+    // Centred across the viewport, and down the room above the toolbar.
     return {
       scale,
       x: viewport.width / 2 - centre.x * scale,
-      y: viewport.height / 2 - centre.y * scale,
+      y: FIT_MARGIN + availableHeight / 2 - centre.y * scale,
     };
   }
   return {
     scale,
-    x: place(bounds.x, bounds.width, scale, viewport.width, availableWidth),
+    x: place(bounds.x, bounds.width, scale, availableWidth),
     y: FIT_MARGIN - bounds.y * scale,
   };
 }
@@ -202,7 +229,7 @@ function hasDetail(state: WorkspaceState, focus: Focus): boolean {
  * between levels 3 and 4 (B75). `null` when the new level has no layout.
  */
 function fitStep(view: ViewState, state: WorkspaceState, step: Step): ViewState | null {
-  const layout = levelLayout(state, step.level, step.focus);
+  const layout = levelLayout(state, step.level, step.focus, view.filter);
   return layout === null ? null : moveTo(view, layout, step.level, step.focus, step.selection);
 }
 
@@ -348,7 +375,7 @@ function takeStep(
   scale: number | 'fit',
   pointFor: (oldScreenRect: Rect) => Point,
 ): ViewState | null {
-  const to = levelLayout(state, step.level, step.focus);
+  const to = levelLayout(state, step.level, step.focus, view.filter);
   const anchor = to === null ? null : resolveAnchor(state, from, to, step.anchor);
   if (to === null || anchor === null) {
     return null;
@@ -470,7 +497,7 @@ export function zoomAt(
   if (scale >= range.min && scale <= range.max) {
     return zoomCamera(view, scale, point);
   }
-  const from = levelLayout(state, view.level, view.focus);
+  const from = levelLayout(state, view.level, view.focus, view.filter);
   if (from !== null) {
     const hit = levelHitTest(from, screenToWorld(view.camera, point));
     let step: Step | null;
@@ -503,7 +530,7 @@ export function zoomInto(
   entity?: LayoutEntity | null,
 ): ViewState {
   const target = entity === undefined ? view.selection : entity;
-  const from = levelLayout(state, view.level, view.focus);
+  const from = levelLayout(state, view.level, view.focus, view.filter);
   if (target === null || from === null || levelEntityRect(from, target) === null) {
     return view;
   }
@@ -537,7 +564,7 @@ export function zoomOut(view: ViewState, state: WorkspaceState): ViewState {
   if (view.level === 0) {
     return view;
   }
-  const from = levelLayout(state, view.level, view.focus);
+  const from = levelLayout(state, view.level, view.focus, view.filter);
   const step = from === null ? null : stepOut(view, null);
   let next: ViewState | null = null;
   if (from !== null && step !== null) {
@@ -571,8 +598,48 @@ export function goTo(
     elementId: focus.elementId === undefined ? view.focus.elementId : focus.elementId,
   };
   const target = resolveFocus(state, level, merged);
-  const layout = levelLayout(state, target.level, target.focus);
-  return moveTo(view, layout, target.level, target.focus, carrySelection(view, target, layout));
+  // A step the filter hides can't be the focus: going to one shows everything again.
+  const shown = revealing(
+    view,
+    state,
+    target.focus,
+    target.level >= 3 ? target.focus.elementId : null,
+  );
+  const layout = levelLayout(state, target.level, target.focus, shown.filter);
+  return moveTo(shown, layout, target.level, target.focus, carrySelection(shown, target, layout));
+}
+
+/**
+ * The view with no filter when `elementId` names a step of the focus's journey that the view's
+ * filter hides: going to it, or selecting it, shows everything again rather than a step that has
+ * no card. The same view otherwise.
+ */
+function revealing(
+  view: ViewState,
+  state: WorkspaceState,
+  focus: Focus,
+  elementId: Id | null,
+): ViewState {
+  const snapshot = focusSnapshot(state, focus);
+  if (
+    view.filter === undefined ||
+    elementId === null ||
+    snapshot === undefined ||
+    !isHiddenElement(snapshot, elementId, view.filter)
+  ) {
+    return view;
+  }
+  return withFilter(view, 'everything');
+}
+
+/** The view with this filter; `everything` is no filter at all, so the key goes. */
+function withFilter(view: ViewState, filter: StatusFilter): ViewState {
+  if (filter === 'everything') {
+    const next = { ...view };
+    delete next.filter;
+    return next;
+  }
+  return { ...view, filter };
 }
 
 /** The selection after `goTo` (see there). */
@@ -656,6 +723,13 @@ export function select(
   if (snapshot === undefined || !entityExists(snapshot, entity)) {
     return view;
   }
+  if (entity.kind === 'element' && view.filter !== undefined) {
+    // A step the filter hides has no card to select: selecting it shows everything again.
+    const shown = revealing(view, state, focus, entity.elementId);
+    if (shown !== view) {
+      return select(shown, state, entity);
+    }
+  }
   // Below level 0 a segment is its stage.
   const target: LayoutEntity =
     entity.kind === 'segment' ? { kind: 'stage', stageId: entity.stageId } : entity;
@@ -715,15 +789,19 @@ function reconcileSelection(
   if (snapshot === undefined) {
     return null;
   }
-  if (selection.kind !== 'segment' && entityExists(snapshot, selection)) {
+  const hidden =
+    selection.kind === 'element' && isHiddenElement(snapshot, selection.elementId, view.filter);
+  if (selection.kind !== 'segment' && entityExists(snapshot, selection) && !hidden) {
     return selection;
   }
   let cell: { stageId: Id; laneId: Id } | null = null;
   if (selection.kind === 'element') {
+    // A step the filter hides is still in the journey: its cell is where it is now.
     const old =
-      previous === null || focus.journeyId === null
+      snapshot.elements[selection.elementId] ??
+      (previous === null || focus.journeyId === null
         ? undefined
-        : previous.journeys[focus.journeyId]?.draft.elements[selection.elementId];
+        : previous.journeys[focus.journeyId]?.draft.elements[selection.elementId]);
     cell = old === undefined ? null : { stageId: old.stageId, laneId: old.laneId };
   } else if (selection.kind === 'cell') {
     cell = selection;
@@ -782,7 +860,8 @@ function settleSelection(
  * (DEPTH-CONTRACT 6.1). These level changes are fitted as `goTo` fits. A focus element that moved
  * to another stage takes the focus stage with it, through `select` at level 3, and quietly at
  * level 4, whose frame doesn't change. A selection that's gone becomes its old cell, else its
- * stage, else nothing.
+ * stage, else nothing. A step the status filter hides counts as gone, but its cell is where it is
+ * now: at levels 3 and 4 a hidden focus element gives level 2 with its cell selected.
  */
 export function reconcile(
   view: ViewState,
@@ -814,7 +893,7 @@ export function reconcile(
   const atJourney = focusAt(1, focus);
   if (focus.stageId === null || snapshot.stages[focus.stageId] === undefined) {
     const selection = reconcileSelection({ ...view, level: 1, focus: atJourney }, state, previous);
-    return moveTo(view, levelLayout(state, 1, atJourney), 1, atJourney, selection);
+    return moveTo(view, levelLayout(state, 1, atJourney, view.filter), 1, atJourney, selection);
   }
   if (view.level === 2) {
     return settleSelection(view, state, previous);
@@ -832,13 +911,20 @@ export function reconcile(
       old?.stageId === focus.stageId
         ? cellOrStage(snapshot, { stageId: old.stageId, laneId: old.laneId })
         : { kind: 'stage' as const, stageId: focus.stageId };
-    return moveTo(view, levelLayout(state, 2, atStage), 2, atStage, selection);
+    return moveTo(view, levelLayout(state, 2, atStage, view.filter), 2, atStage, selection);
+  }
+  if (isHiddenBy(view.filter, element)) {
+    // The filter now hides the focus element (its status changed, or the filter did): there is
+    // no card to expand, so its stage shows with its cell selected, as for one that's gone.
+    const atItsStage: Focus = { ...atStage, stageId: element.stageId };
+    const selection = cellOrStage(snapshot, { stageId: element.stageId, laneId: element.laneId });
+    return moveTo(view, levelLayout(state, 2, atItsStage, view.filter), 2, atItsStage, selection);
   }
   if (view.level === 4) {
     const atElement: Focus = { ...focus, stageId: element.stageId };
     const selected: LayoutEntity = { kind: 'element', elementId: element.id };
     if (!hasDetail(state, atElement)) {
-      return moveTo(view, levelLayout(state, 3, atElement), 3, atElement, selected);
+      return moveTo(view, levelLayout(state, 3, atElement, view.filter), 3, atElement, selected);
     }
     // Nothing but the focus element is selectable here.
     return change(view, { focus: atElement, selection: view.selection === null ? null : selected });
@@ -851,4 +937,22 @@ export function reconcile(
     );
   }
   return settleSelection(view, state, previous);
+}
+
+// --- The status filter (VISUAL-CONTRACT 5.3) ----------------------------------------------------
+
+/**
+ * The view with a new status filter. The camera stays; whatever the filter now hides gives way as
+ * after a change of state (`reconcile`): a selected step to its cell, and a focus step at levels 3
+ * and 4 to level 2 with its cell selected. The same view when the filter is already this one.
+ */
+export function setStatusFilter(
+  view: ViewState,
+  state: WorkspaceState,
+  filter: StatusFilter,
+): ViewState {
+  if ((view.filter ?? 'everything') === filter) {
+    return view;
+  }
+  return reconcile(withFilter(view, filter), state, state);
 }

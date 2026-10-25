@@ -1,0 +1,96 @@
+/* The touchpoint row (VISUAL-CONTRACT 5.2, round 7): a label at the left, and in each stage's
+   column its chips in a line. A chip gives way to its neighbours, its name ending in an ellipsis,
+   down to its icon. */
+.jm-touchpoint-row {
+  position: absolute;
+}
+
+.jm-touchpoint-row__label {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  overflow: hidden;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+.jm-touchpoint-row__cell {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-1);
+  min-width: 0;
+}
+
+/* A chip as a toggle: the button has no look of its own; the chip inside is the round 7 pill. */
+.jm-touchpoint-button {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+span.jm-touchpoint-button {
+  cursor: default;
+}
+
+.jm-touchpoint-button .jm-touchpoint-chip {
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 var(--jm-space-2);
+  gap: 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.jm-level--2 .jm-touchpoint-button .jm-touchpoint-chip,
+.jm-level--3 .jm-touchpoint-button .jm-touchpoint-chip {
+  min-height: 32px;
+  padding: 0 var(--jm-space-3);
+  font-size: var(--jm-text-sm);
+}
+
+.jm-touchpoint-button .jm-touchpoint-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jm-touchpoint-button:hover .jm-touchpoint-chip {
+  border-color: var(--jm-color-grey-line);
+}
+
+/* The chosen touchpoint: a near-black edge and a faint fill, as round 7 draws it. */
+.jm-touchpoint-button[aria-pressed='true'] .jm-touchpoint-chip {
+  border-color: var(--jm-color-text);
+  box-shadow: inset 0 0 0 0.5px var(--jm-color-text);
+  background: color-mix(in srgb, var(--jm-color-text) 5%, var(--jm-color-surface));
+}
+
+/* Too many to name in one line: the icons alone, each a round chip. */
+.jm-touchpoint-row__cell--compact .jm-touchpoint-chip {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+
+.jm-touchpoint-row__cell--compact .jm-touchpoint-chip__name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

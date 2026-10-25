@@ -1,3 +1,4 @@
+import { stageHealth } from '@journeymapper/model';
 import type {
   CardBox,
   CellBox,
@@ -8,19 +9,25 @@ import type {
   JourneySnapshot,
   LayoutEntity,
 } from '@journeymapper/model';
+import { useMemo } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { stageOutcomes } from '../../details';
 import { NO_DETAIL } from '../detail';
+import { prefixedDomId } from '../dom-ids';
 import { NO_INVESTIGATIONS } from '../flow';
 import { hasMarks, isGhost, NO_MARKS, reviewMarkOf } from '../marks';
 import type { CanvasMarks, MarksContext } from '../marks';
 import { Card } from './Card';
 import { Connectors } from './Connectors';
+import { FeelingRow } from './FeelingRow';
+import { GridLines } from './GridLines';
 import { LaneHeader } from './LaneHeader';
 import { classNames, focusableMarks, gridTabStop, staticMarks } from './roving';
 import type { ItemMarks } from './roving';
 import { StageHeader } from './StageHeader';
+import { TouchpointRow } from './TouchpointRow';
+import { findingsByElement, gridBands } from './visual';
 import './Level.css';
 import './GridLevel.css';
 
@@ -28,7 +35,10 @@ export interface GridLevelProps {
   level: 1 | 2 | 3;
   layout: GridLayout;
   snapshot: JourneySnapshot;
-  /** The journey's records. Nothing drawn here reads them yet: health and metrics reach the card through `expandedBody`. */
+  /**
+   * The journey's records: the stage headers' health and the cards' findings come from them, with
+   * `now` (VISUAL-CONTRACT 5.2).
+   */
   records: JourneyRecords;
   connectors: Connector[];
   selection: LayoutEntity | null;
@@ -69,6 +79,15 @@ export interface GridLevelProps {
    * all, and none is selected, whatever `selection` says.
    */
   focusable?: boolean;
+  /**
+   * The chosen touchpoint (VISUAL-CONTRACT 5.2): its chips show pressed and every card whose step
+   * places it is outlined. None by default.
+   */
+  touchpointId?: Id | null;
+  /** Chooses a touchpoint from its chip, or lets it go with `null`; without it chips are static. */
+  onChooseTouchpoint?: (touchpointId: Id | null) => void;
+  /** Selects a step from its face in the feeling row; without it faces are static. */
+  onSelectStep?: (elementId: Id) => void;
 }
 
 /** A key for a cell; the separator can't appear in an id. */
@@ -131,15 +150,23 @@ function linksToOtherStages(snapshot: JourneySnapshot): Map<Id, number> {
  * selected: the tab stop goes where it would with nothing selected, so the ghost is out of the
  * tab order while a pointer can still select it.
  *
- * `investigations` adds a marker to the cards of the elements under investigation, without moving
- * any box (DECISION-CONTRACT 6.6). The marker belongs to the plain grid: with marks of any kind the
- * cards carry those instead. `details` adds the "Detail" marker to the cards of the elements with
- * detail, in a place of its own, with marks or without (DEPTH-CONTRACT 6.3).
+ * `investigations` and `details` say on each card's name that its step is under investigation or
+ * has detail (DECISION-CONTRACT 6.6, DEPTH-CONTRACT 6.3); the expanded card carries their markers,
+ * and the collapsed card carries one marker only, its findings (VISUAL-CONTRACT 5.2). The
+ * investigation belongs to the plain grid: with marks of any kind the cards carry those instead.
+ *
+ * Since M8 (VISUAL-CONTRACT 5.2) the grid is drawn as the round 4 mock-up: no boxes or tints on
+ * cells, lanes or headers; the four lines between kinds of lane, and a divider at every other
+ * boundary; the feeling row under the person lanes and the touchpoint row under the frontstage,
+ * each a band of its own outside the ARIA grid, whose faces and chips are toolbars with one tab
+ * stop each, after the grid's. While a touchpoint is chosen, every card whose step places it is
+ * outlined.
  */
 export function GridLevel({
   level,
   layout,
   snapshot,
+  records,
   connectors,
   selection,
   now,
@@ -154,8 +181,16 @@ export function GridLevel({
   details = NO_DETAIL,
   readOnly = false,
   focusable = true,
+  touchpointId = null,
+  onChooseTouchpoint,
+  onSelectStep,
 }: GridLevelProps) {
   const { metrics, bounds } = layout;
+  const findings = useMemo(
+    () => findingsByElement(snapshot, records, now),
+    [snapshot, records, now],
+  );
+  const chosen = touchpointId === null ? undefined : snapshot.touchpoints?.[touchpointId];
   const showInvestigations = !hasMarks(preview);
   const ghostSelected = selection?.kind === 'element' && isGhost(preview, selection.elementId);
   const tabStop = gridTabStop(layout, ghostSelected ? null : selection);
@@ -174,10 +209,15 @@ export function GridLevel({
   if (layout.stages.length > 0) {
     columns.push(`repeat(${layout.stages.length}, ${metrics.columnWidth}px)`);
   }
-  const rows = [
-    `${metrics.stageHeaderHeight}px`,
-    ...layout.lanes.map((lane) => `${lane.header.height}px`),
-  ];
+  // A track for each band, top to bottom: the lanes' rows, and the feeling and touchpoint rows,
+  // which hold nothing of the grid's own but keep its rows where the layout puts them.
+  const bands = gridBands(layout);
+  const rows = [`${metrics.stageHeaderHeight}px`, ...bands.map((band) => `${band.height}px`)];
+  const laneTrack = new Map(
+    bands.flatMap((band, index) =>
+      band.laneId === undefined ? [] : [[band.laneId, index + 2] as const],
+    ),
+  );
   const gridStyle: CSSProperties = {
     width: bounds.width,
     height: bounds.height,
@@ -220,6 +260,10 @@ export function GridLevel({
                 level={level}
                 stage={stage}
                 outcomes={stageOutcomes(snapshot, stage.id)}
+                health={stageHealth(snapshot, records, stage.id).status}
+                partId={(part) =>
+                  `${prefixedDomId(idPrefix, `jm-stage-${stage.id}-${part}`)}${idSuffix}`
+                }
                 gridRow={1}
                 gridColumn={column.index + 2}
                 marks={marksOf({ kind: 'stage', stageId: stage.id })}
@@ -235,7 +279,7 @@ export function GridLevel({
           if (lane === undefined) {
             return null;
           }
-          const gridRow = laneRow.index + 2;
+          const gridRow = laneTrack.get(lane.id) ?? laneRow.index + 2;
           return (
             <div key={lane.id} className="jm-grid__row" role="row">
               <LaneHeader
@@ -273,6 +317,7 @@ export function GridLevel({
                           key={element.id}
                           level={level}
                           element={element}
+                          snapshot={snapshot}
                           box={box}
                           cellOrigin={cell.rect}
                           now={now}
@@ -285,6 +330,13 @@ export function GridLevel({
                           marksContext={marksContext}
                           investigating={showInvestigations && investigations.has(element.id)}
                           hasDetail={details.has(element.id)}
+                          findings={findings.get(element.id) ?? 0}
+                          touchpoint={
+                            chosen !== undefined &&
+                            element.touchpointIds?.includes(chosen.id) === true
+                              ? chosen.name
+                              : null
+                          }
                         />
                       );
                     })}
@@ -295,6 +347,20 @@ export function GridLevel({
           );
         })}
       </div>
+
+      <GridLines layout={layout} />
+
+      <FeelingRow
+        layout={layout}
+        snapshot={snapshot}
+        onSelectStep={focusable ? onSelectStep : undefined}
+      />
+      <TouchpointRow
+        layout={layout}
+        snapshot={snapshot}
+        chosen={touchpointId}
+        onChoose={focusable ? onChooseTouchpoint : undefined}
+      />
 
       <Connectors
         connectors={connectors}

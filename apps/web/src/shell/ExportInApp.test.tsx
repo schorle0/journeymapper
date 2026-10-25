@@ -287,15 +287,22 @@ afterEach(() => {
 
 describe('The Export menu in the app: what it offers', () => {
   it.each([0, 1, 2, 3] as const)(
-    'is one button in the top bar at level %i, closed to begin with, just before Suggestions',
+    'is one button in the top bar at level %i, closed to begin with, just after Audit',
     async (level) => {
       await renderApp({ url: urlAt(level) });
 
       expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
       expect(menuButton()).not.toHaveAttribute('aria-controls');
-      expect(menuButton().parentElement?.nextElementSibling).toBe(
-        within(screen.getByRole('banner')).getByRole('button', { name: /^Suggestions/ }),
-      );
+      // Round 4's order (VISUAL-CONTRACT 5.3): undo and redo, the four panels, then Export.
+      const names = within(screen.getByRole('banner'))
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+      const at = names.indexOf('Export');
+      expect(names[at - 1]).toMatch(/^Audit/);
+      // The breadcrumb's buttons come first, then undo and redo.
+      const undo = names.indexOf('Undo');
+      expect(names.slice(undo, undo + 3)).toStrictEqual(['Undo', 'Redo', names[undo + 2]]);
+      expect(names[undo + 2]).toMatch(/^Suggestions/);
       // Nothing of the menu but its button is in the bar until it is opened.
       for (const name of ALL_ITEMS) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
@@ -676,17 +683,20 @@ describe('The Export menu in the app: the keyboard', () => {
     await user.tab();
     await user.tab();
 
-    // Past the last item: the panel has closed, and focus is on the next control in the bar.
+    // Past the last item: the panel has closed, and focus is on the next control in the bar, the
+    // main action or, when the draft matches the official version, the second row's first link.
     expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: BACKUP_ITEM })).not.toBeInTheDocument();
-    expect(
-      within(screen.getByRole('banner')).getByRole('button', { name: /^Suggestions/ }),
-    ).toHaveFocus();
+    const next = document.activeElement;
+    expect(screen.getByRole('banner')).toContainElement(next as HTMLElement);
+    expect(menuButton().compareDocumentPosition(next as Node)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 
-  it('reaches the Export button by Tab with no journey open, after Undo and Redo', async () => {
+  it('reaches the Export button by Tab with no journey open, after the four panels', async () => {
     const { user } = await renderApp({ url: urlAt(0) });
-    focusOn(screen.getByRole('button', { name: 'Redo' }));
+    focusOn(screen.getByRole('button', { name: /^Audit/ }));
 
     await user.tab();
 

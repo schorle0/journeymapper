@@ -21,19 +21,33 @@
   min-width: 0;
 }
 
-/* The current level keeps its name whole while the levels above have room to give. */
+/* The levels above give way first, each down to an ellipsis: its padding and room for the
+   ellipsis, and the separator before it. The current level keeps its name whole, up to its cap,
+   while they have room to give, and only then ends in an ellipsis too. Their weight is that large
+   so the current level's share of the shrinking stays under a layout unit until then: any share
+   at all would end its name in an ellipsis. Each name's title keeps it whole. */
+.jm-breadcrumb__item:not(:last-child) {
+  flex-shrink: 100000;
+  min-width: calc(2 * var(--jm-space-2) + 1em);
+}
+
+.jm-breadcrumb__item:not(:first-child, :last-child) {
+  min-width: calc(2 * var(--jm-space-1) + 0.5em + 2 * var(--jm-space-2) + 1em);
+}
+
 .jm-breadcrumb__item:last-child {
-  flex-shrink: 0;
+  flex-shrink: 1;
   max-width: 100%;
 }
 
-/* The separator is drawn, not read: its text alternative is empty where that is supported. */
+/* The separator is drawn, not read: its text alternative is empty where that is supported. A
+   slash in the grey line colour, as round 4 draws it (VISUAL-CONTRACT 5.3). */
 .jm-breadcrumb__item + .jm-breadcrumb__item::before {
-  content: '›';
-  content: '›' / '';
+  content: '/';
+  content: '/' / '';
   flex: none;
   padding: 0 var(--jm-space-1);
-  color: var(--jm-color-text-muted);
+  color: var(--jm-color-grey-line);
 }
 
 .jm-breadcrumb__button,
@@ -52,16 +66,15 @@
 .jm-breadcrumb__button {
   border: 0;
   background: none;
-  color: var(--jm-color-text);
-  text-decoration: underline;
-  text-decoration-color: var(--jm-color-border-strong);
+  color: var(--jm-color-text-muted);
+  text-decoration: none;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .jm-breadcrumb__button:hover {
-  background: var(--jm-color-surface-muted);
-  text-decoration-color: currentColor;
+  color: var(--jm-color-text);
+  text-decoration: underline;
 }
 
 .jm-breadcrumb__button {

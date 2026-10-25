@@ -1,6 +1,7 @@
 import { formatDate } from '../format';
 import { RELEASE_LABEL, releasedText, releaseQuestion, RELEASING_LABEL } from '../mystep/words';
-import type { Level } from '../view';
+import { STATUS_FILTER_LABELS } from '../view';
+import type { Level, StatusFilter } from '../view';
 
 // The shell's words (docs/APP-CONTRACT.md 9.1 and 6.2): plain English, UK spelling, sentence
 // case, no exclamation marks. Messages from the server are shown as they are, never reworded.
@@ -28,6 +29,13 @@ export const NO_SERVICES_TEXT = {
 /** The live status: the event stream is open, or it isn't. */
 export const LIVE_TEXT = 'Live';
 export const RECONNECTING_TEXT = 'Reconnecting…';
+
+/** The top bar's tag beside the breadcrumb: the view the grid is (VISUAL-CONTRACT 5.3). */
+export const BLUEPRINT_TAG = 'Blueprint';
+
+/** The top bar's icon buttons' names. */
+export const UNDO_LABEL = 'Undo';
+export const REDO_LABEL = 'Redo';
 
 /** The breadcrumb's name. */
 export const BREADCRUMB_LABEL = 'Zoom levels';
@@ -202,3 +210,60 @@ export const RELEASE_FIRST_LABEL = RELEASE_LABEL;
 export const RELEASING_FIRST_LABEL = RELEASING_LABEL;
 export const releaseFirstQuestion = releaseQuestion;
 export const releasedFirstText = releasedText;
+
+// --- The canvas toolbar (VISUAL-CONTRACT 5.3) -----------------------------------------------------
+
+/** The toolbar's name. */
+export const TOOLBAR_LABEL = 'Canvas tools';
+
+/** The Add menu and its items. */
+export const ADD_LABEL = 'Add';
+export const ADD_STEP_LABEL = 'Step';
+export const ADD_STAGE_LABEL = 'Stage';
+export const ADD_LANE_LABEL = 'Lane';
+
+/** The button that takes the selected step to the side panel's form for a link. */
+export const LINK_LABEL = 'Link to another step';
+
+/** The zoom levels as the toolbar's menu names them, as the round 4 kit does. */
+export const TOOLBAR_LEVEL_NAMES: Readonly<Record<Level, string>> = {
+  0: 'Service',
+  1: 'Journey',
+  2: 'Stage',
+  3: 'Step',
+  4: 'Detail',
+};
+
+/** "Zoom level: Journey": the level menu's button, which shows the level's name. */
+export function zoomLevelName(level: Level): string {
+  return `Zoom level: ${TOOLBAR_LEVEL_NAMES[level]}`;
+}
+
+export const ZOOM_OUT_LABEL = 'Zoom out';
+export const ZOOM_IN_LABEL = 'Zoom in';
+
+/** Read before the zoom amount. */
+export const ZOOM_AMOUNT_PREFIX = 'Zoom: ';
+
+/** The camera's scale as the zoom amount: "72%". */
+export function zoomText(scale: number): string {
+  return `${Math.round(scale * 100)}%`;
+}
+
+/** "Show: Today": the status filter's button, which shows the filter's name. */
+export function filterButtonName(filter: StatusFilter): string {
+  return `Show: ${STATUS_FILTER_LABELS[filter]}`;
+}
+
+/**
+ * The side panel's own buttons that the toolbar's `Add › Stage` and `Add › Lane` press: after the
+ * selected stage or below the selected lane, else at the journey's end. They are the panel's words
+ * (StagePanel, LanePanel, JourneyPanel), and a test keeps them so.
+ */
+export const ADD_STAGE_AFTER_LABEL = 'Add stage after';
+export const ADD_STAGE_END_LABEL = 'Add stage';
+export const ADD_LANE_BELOW_LABEL = 'Add lane below';
+export const ADD_LANE_END_LABEL = 'Add lane';
+
+/** The side panel's form for a link, whose first field the toolbar's `Link` button focuses. */
+export const ADD_LINK_FORM_LABEL = 'Add link';

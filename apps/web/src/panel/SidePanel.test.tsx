@@ -1,8 +1,9 @@
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { seedId } from '@journeymapper/seed';
 import type { LayoutEntity } from '@journeymapper/model';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { dressed, RECORD, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
 import { seedWorkspace } from '../test/seed-state';
 import { panelJourneyId } from './SidePanel';
 import {
@@ -133,5 +134,49 @@ describe('panelJourneyId', () => {
     expect(panelJourneyId({ kind: 'stage', stageId: seedId('s') }, frailtyId)).toBe(frailtyId);
     expect(panelJourneyId(null, frailtyId)).toBe(frailtyId);
     expect(panelJourneyId(null, null)).toBeNull();
+  });
+});
+
+describe('SidePanel: a chosen touchpoint (VISUAL-CONTRACT 5.5)', () => {
+  const dressedState = dressed(state, frailtyId);
+  const heading = () => screen.getByRole('heading', { level: 2 });
+
+  it('shows the touchpoint in place of the selection, and the selection again without it', () => {
+    const selection = elementEntity(stepTitled(dressedState, frailtyId, STEPS.routines));
+    const view = renderPanel(dressedState, frailtyId, { selection, touchpointId: RECORD.id });
+
+    expect(heading()).toHaveTextContent(`Touchpoint: ${RECORD.name}`);
+    expect(screen.getByRole('complementary', { name: 'Details' })).toBeInTheDocument();
+
+    view.update({ touchpointId: null });
+    expect(heading()).toHaveTextContent(`Element: ${STEPS.routines}`);
+  });
+
+  it('leads from each step that places it to the step', () => {
+    const onSelect = vi.fn();
+    renderPanel(dressedState, frailtyId, { touchpointId: RECORD.id, onSelect });
+    const aside = screen.getByRole('complementary', { name: 'Details' });
+
+    fireEvent.click(within(aside).getByRole('button', { name: new RegExp(STEPS.family) }));
+
+    expect(onSelect).toHaveBeenCalledWith(
+      elementEntity(stepTitled(dressedState, frailtyId, STEPS.family)),
+    );
+  });
+
+  it('scrolls back to the top when it shows the touchpoint', () => {
+    const view = renderPanel(dressedState, frailtyId);
+    const aside = screen.getByRole('complementary', { name: 'Details' });
+    aside.scrollTop = 80;
+
+    view.update({ touchpointId: RECORD.id });
+
+    expect(aside.scrollTop).toBe(0);
+  });
+
+  it('asks for a journey, and shows no touchpoint, without one', () => {
+    renderPanel(dressedState, null, { selection: null, touchpointId: RECORD.id });
+
+    expect(screen.getByText('Choose a journey to see its details.')).toBeInTheDocument();
   });
 });

@@ -1,0 +1,55 @@
+/* The lines between kinds of lane and the dividers between rows (VISUAL-CONTRACT 5.2). The layer
+   covers the level and takes no pointer events. */
+.jm-grid-lines {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+
+.jm-grid-lines__rules {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+
+.jm-grid-divider {
+  stroke: var(--jm-color-border);
+  stroke-width: 1;
+}
+
+.jm-grid-line {
+  stroke: var(--jm-color-grey-line);
+  stroke-width: 1;
+}
+
+/* The line of visibility: what the person sees stops here, so it is the one drawn in full black. */
+.jm-grid-line--strong {
+  stroke: var(--jm-color-text);
+}
+
+/* The labels of one gutter, side by side at the left, centred on the gutter. Each sits on the
+   canvas colour, so the line starts after it, as the mock-up draws it. */
+.jm-grid-lines__labels {
+  position: absolute;
+  left: 0;
+  display: flex;
+  gap: var(--jm-space-4);
+  transform: translateY(-50%);
+}
+
+.jm-grid-lines__label {
+  padding-right: var(--jm-space-2);
+  background: var(--jm-color-canvas);
+  color: var(--jm-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 14px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.jm-grid-lines__label--strong {
+  color: var(--jm-color-text);
+}

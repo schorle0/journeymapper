@@ -28,6 +28,7 @@ export function AuditButton({ first, open, panelId, onToggle, ref }: AuditButton
   return (
     <ToolButton
       ref={ref}
+      variant="ghost"
       className="jm-suggestions-button"
       aria-label={auditButtonName(first)}
       aria-expanded={open}
@@ -39,7 +40,10 @@ export function AuditButton({ first, open, panelId, onToggle, ref }: AuditButton
       {first > 0 && (
         <>
           {' '}
-          <span className="jm-suggestions-button__badge" aria-hidden="true">
+          <span
+            className="jm-suggestions-button__badge jm-suggestions-button__badge--fix"
+            aria-hidden="true"
+          >
             {first}
           </span>
         </>

@@ -45,6 +45,7 @@ import {
   screenToWorld,
   select,
   setViewport,
+  shownSnapshot,
   zoomAt,
   zoomInto,
   zoomOut,
@@ -147,6 +148,21 @@ export interface CanvasProps {
    * each get their own, so no two regions on the page share a name (BRANCH-CONTRACT 6.5).
    */
   label?: string;
+  /**
+   * The chosen touchpoint (VISUAL-CONTRACT 5.2): its chips in the touchpoint row show pressed, and
+   * every card whose step places it is outlined. None by default.
+   */
+  touchpointId?: Id | null;
+  /**
+   * Chooses a touchpoint from its chip, or lets it go with `null`: a chip pressed again, or Esc
+   * while one is chosen, which then does nothing else. Without it the chips can't be chosen.
+   */
+  onChooseTouchpoint?: (touchpointId: Id | null) => void;
+  /**
+   * Opens the new-element input at the insertion point, as N does (8.4), each time it goes up: the
+   * toolbar's `Add › Step`. 0 by default.
+   */
+  addRequest?: number;
 }
 
 /** The canvas region's name when the parent gives none. */
@@ -341,6 +357,11 @@ interface LevelContentProps {
   investigations: ReadonlySet<Id>;
   counts: ReadonlyMap<Id, JourneyCounts>;
   readOnly: boolean;
+  touchpointId: Id | null;
+  /** Chooses a touchpoint from its chip; `undefined` for a layer whose chips are only seen. */
+  onChooseTouchpoint: ((touchpointId: Id | null) => void) | undefined;
+  /** Selects a step from its face; `undefined` for a layer whose faces are only seen. */
+  onSelectStep: ((elementId: Id) => void) | undefined;
   /** Zooms into an element's detail: the expanded card's Open detail button. Stable. */
   onOpenDetail: (elementId: Id) => void;
   /** Goes to a child journey's level 1: level 4's Open this journey button. Stable. */
@@ -369,6 +390,9 @@ const LevelContent = memo(function LevelContent({
   investigations,
   counts,
   readOnly,
+  touchpointId,
+  onChooseTouchpoint,
+  onSelectStep,
   onOpenDetail,
   onOpenJourney,
 }: LevelContentProps) {
@@ -469,6 +493,9 @@ const LevelContent = memo(function LevelContent({
       investigations={investigations}
       details={details}
       readOnly={readOnly}
+      touchpointId={touchpointId}
+      onChooseTouchpoint={onChooseTouchpoint}
+      onSelectStep={onSelectStep}
     />
   );
 });
@@ -518,12 +545,15 @@ export function Canvas({
   counts = NO_COUNTS,
   idPrefix = '',
   label = CANVAS_LABEL,
+  touchpointId = null,
+  onChooseTouchpoint,
+  addRequest = 0,
 }: CanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const helpId = prefixedDomId(idPrefix, useId());
   const reducedMotion = usePrefersReducedMotion();
 
-  const layout = levelLayout(state, view.level, view.focus);
+  const layout = levelLayout(state, view.level, view.focus, view.filter);
   const grid = layout === null || layout.level === 0 || layout.level === 4 ? null : layout.layout;
   const journeyId = view.level === 0 ? null : view.focus.journeyId;
   const snapshot = journeyId === null ? undefined : state.journeys[journeyId]?.draft;
@@ -543,9 +573,9 @@ export function Canvas({
   }
 
   // The latest props and state, for listeners added once and for work that finishes later.
-  const latest = useRef({ state, view, setView, adding });
+  const latest = useRef({ state, view, setView, adding, onChooseTouchpoint });
   useLayoutEffect(() => {
-    latest.current = { state, view, setView, adding };
+    latest.current = { state, view, setView, adding, onChooseTouchpoint };
   });
 
   // The detail's two buttons, stable so the memoised levels don't draw again on every render.
@@ -573,6 +603,18 @@ export function Canvas({
   const pending = useRef<Pending | null>(null);
   const addTokens = useRef(0);
   const seenView = useRef<ViewState | null>(null);
+
+  // The feeling row's faces select their steps; focus follows the selection, as after a click.
+  const selectStep = useCallback((elementId: Id) => {
+    const { state: current, setView: update } = latest.current;
+    focusOnChange.current = true;
+    update((v) => select(v, current, { kind: 'element', elementId }));
+  }, []);
+  // The touchpoint row's chips; stable, so the memoised levels don't draw again on every render.
+  const choosing = onChooseTouchpoint !== undefined;
+  const chooseTouchpoint = useCallback((id: Id | null) => {
+    latest.current.onChooseTouchpoint?.(id);
+  }, []);
 
   // A drag or an input from another level, journey or stage, or for a card that went away in a
   // live update, is over.
@@ -869,6 +911,16 @@ export function Canvas({
     });
   };
 
+  // The toolbar's `Add › Step` asks as N does, each time the request goes up.
+  const seenAddRequest = useRef(addRequest);
+  useEffect(() => {
+    if (addRequest === seenAddRequest.current) {
+      return;
+    }
+    seenAddRequest.current = addRequest;
+    openAdd();
+  });
+
   const submitAdd = (title: string) => {
     const current = addOpen;
     if (current === null || current.busy) {
@@ -917,7 +969,7 @@ export function Canvas({
 
   /** The view with what is under a screen point selected, or nothing over empty space. */
   const selectAt = (current: ViewState, point: Point): ViewState => {
-    const here = levelLayout(state, current.level, current.focus);
+    const here = levelLayout(state, current.level, current.focus, current.filter);
     return select(current, state, here === null ? null : hitAt(here, current.camera, point));
   };
 
@@ -1167,7 +1219,8 @@ export function Canvas({
               ? null
               : moveJourneySelection(service.journeyIds, selection, action.direction);
         } else if (snapshot !== undefined) {
-          next = moveSelection(snapshot, selection, action.direction);
+          // The arrows go between what the grid shows: past the steps the filter hides.
+          next = moveSelection(shownSnapshot(snapshot, view.filter), selection, action.direction);
         }
         if (next !== null) {
           const entity = next;
@@ -1222,6 +1275,9 @@ export function Canvas({
           cancelDrag();
         } else if (addOpen !== null) {
           closeAdd(true);
+        } else if (touchpointId !== null && onChooseTouchpoint !== undefined) {
+          // A chosen touchpoint goes first; the next Esc zooms out.
+          onChooseTouchpoint(null);
         } else {
           setView((v) => zoomOut(v, state));
         }
@@ -1275,7 +1331,7 @@ export function Canvas({
   const fromLayout =
     transition === null || !fading
       ? null
-      : levelLayout(state, transition.from.level, transition.from.focus);
+      : levelLayout(state, transition.from.level, transition.from.focus, view.filter);
   const fromElementId = transition?.from.focus.elementId ?? null;
   const ghost =
     dragging === null
@@ -1347,6 +1403,9 @@ export function Canvas({
                 investigations={investigations}
                 counts={counts}
                 readOnly={readOnly}
+                touchpointId={touchpointId}
+                onChooseTouchpoint={undefined}
+                onSelectStep={undefined}
                 onOpenDetail={openDetail}
                 onOpenJourney={openJourney}
               />
@@ -1379,6 +1438,9 @@ export function Canvas({
               investigations={investigations}
               counts={counts}
               readOnly={readOnly}
+              touchpointId={touchpointId}
+              onChooseTouchpoint={choosing ? chooseTouchpoint : undefined}
+              onSelectStep={selectStep}
               onOpenDetail={openDetail}
               onOpenJourney={openJourney}
             />

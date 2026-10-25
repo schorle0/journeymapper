@@ -2,10 +2,8 @@
    (B28). Latin only, in the weights the design uses: Libre Franklin for the interface and
    headings (it stands in for Tablet Gothic), Lora for prose and Geist Mono for ids. These rules
    point at woff2 alone rather than importing the packages' CSS, which adds a woff fallback no
-   supported browser needs. All three are under the SIL Open Font License 1.1.
-
-   The IBM Plex packages stay installed for the PNG export, which embeds them until it moves to
-   these fonts (M8-20); the app itself no longer loads them. */
+   supported browser needs. All three are under the SIL Open Font License 1.1. The SVG and PNG
+   exports embed the same files (export/fonts.ts). */
 
 @font-face {
   font-family: 'Libre Franklin';

@@ -21,6 +21,7 @@ import { seedWorkspace } from '../test/seed-state';
 import {
   endTransition,
   FIT_MARGIN,
+  FIT_MARGIN_BOTTOM,
   goTo,
   initialView,
   levelLayout,
@@ -113,6 +114,12 @@ const segment = (journeyId: Id, stageId: Id): LayoutEntity => ({
 // --- Views and geometry ------------------------------------------------------------------------
 
 const VIEWPORT = { width: 1280, height: 800 };
+/**
+ * The room a fit fills (VISUAL-CONTRACT 5.3): FIT_MARGIN at the top, FIT_MARGIN_BOTTOM at the
+ * foot, where the canvas toolbar floats; and the middle of that room, down the viewport.
+ */
+const ROOM_HEIGHT = VIEWPORT.height - FIT_MARGIN - FIT_MARGIN_BOTTOM;
+const ROOM_MIDDLE = FIT_MARGIN + ROOM_HEIGHT / 2;
 
 /** A view at a level of the frailty journey (unless another is given), opened as from a URL. */
 function viewAt(
@@ -654,12 +661,13 @@ describe('goTo', () => {
     const next = goTo(view, state, 0, {});
     const bounds = layoutOf(next).layout.bounds;
     expect(bounds).toStrictEqual({ x: 0, y: 0, width: 1144, height: 224 });
-    const scale = Math.min((1280 - margin) / 1144, (800 - margin) / 224);
+    const scale = Math.min((1280 - margin) / 1144, ROOM_HEIGHT / 224);
     expect(next.level).toBe(0);
     expect(next.focus).toStrictEqual({ ...view.focus, journeyId: null, stageId: null });
     expect(next.camera.scale).toBeCloseTo(scale, 12);
     expect(next.camera.x).toBeCloseTo(FIT_MARGIN, 9); // the width is what binds
-    expect(next.camera.y).toBeCloseTo((800 - 224 * scale) / 2, 9);
+    // Centred down the room above the toolbar.
+    expect(next.camera.y).toBeCloseTo(ROOM_MIDDLE - (224 * scale) / 2, 9);
     // The journey just left is selected, and the level change sets a transition.
     expect(next.selection).toStrictEqual(journey(frailtyId));
     expect(next.transition).toStrictEqual(transitionFrom(view));
@@ -670,10 +678,10 @@ describe('goTo', () => {
     const next = goTo(view, state, 1, { journeyId: frailtyId });
     const bounds = layoutOf(next).layout.bounds;
     expect(bounds).toStrictEqual({ x: 0, y: 0, width: 1304, height: 728 });
-    const scale = Math.min((1280 - margin) / 1304, (800 - margin) / 728);
+    const scale = Math.min((1280 - margin) / 1304, ROOM_HEIGHT / 728);
     expect(next.camera.scale).toBeCloseTo(scale, 12);
     expect(next.camera.x).toBeCloseTo(FIT_MARGIN, 9);
-    expect(next.camera.y).toBeCloseTo((800 - 728 * scale) / 2, 9);
+    expect(next.camera.y).toBeCloseTo(ROOM_MIDDLE - (728 * scale) / 2, 9);
 
     // 400 px wide: the fitting scale is below level 1's minimum, so it clamps to 0.4.
     const narrow = goTo(setViewport(view, { width: 400, height: 800 }), state, 1, {
@@ -682,9 +690,35 @@ describe('goTo', () => {
     expect(narrow.camera).toStrictEqual({
       scale: 0.4,
       x: FIT_MARGIN,
-      y: (800 - 728 * 0.4) / 2,
+      y: ROOM_MIDDLE - (728 * 0.4) / 2,
     });
   });
+
+  it.each([
+    [1366, 768],
+    [1280, 720],
+    [1280, 800],
+    [600, 1200],
+  ])(
+    'leaves the canvas toolbar its room under a fitted level 0 or 1, in a %i by %i viewport',
+    (width, height) => {
+      for (const level of [0, 1] as const) {
+        const view = setViewport(viewAt(2, { stageId: S.caredFor }), { width, height });
+        const next = goTo(view, state, level, level === 0 ? {} : { journeyId: frailtyId });
+        const box = worldRectToScreen(next.camera, layoutOf(next).layout.bounds);
+        // Everything fitted sits between FIT_MARGIN at the top and FIT_MARGIN_BOTTOM at the foot:
+        // the toolbar's 70 px and half a margin over it.
+        expect(box.y).toBeGreaterThanOrEqual(FIT_MARGIN - 1e-9);
+        expect(box.y + box.height).toBeLessThanOrEqual(height - FIT_MARGIN_BOTTOM + 1e-9);
+        expect(FIT_MARGIN_BOTTOM).toBe(70 + FIT_MARGIN / 2);
+        // And it is centred in that room when the height doesn't bind.
+        expect(box.y - FIT_MARGIN).toBeCloseTo(
+          height - FIT_MARGIN_BOTTOM - (box.y + box.height),
+          6,
+        );
+      }
+    },
+  );
 
   it('shows level 2 at scale 1 from the top, centred across when it fits', () => {
     const view = viewAt(1);
@@ -698,12 +732,13 @@ describe('goTo', () => {
     expect(narrow.camera).toStrictEqual({ scale: 1, x: FIT_MARGIN, y: FIT_MARGIN });
   });
 
-  it("puts level 3's expanded card at the viewport's centre at scale 1", () => {
+  it("puts level 3's expanded card at the centre of the room above the toolbar at scale 1", () => {
     const view = viewAt(1);
     const next = goTo(view, state, 3, { stageId: S.caredFor, elementId: E.visitWeekly });
     expect(next.level).toBe(3);
     expect(next.camera.scale).toBe(1);
-    expectPointNear(centre(screenRect(next, element(E.visitWeekly))), { x: 640, y: 400 });
+    expectPointNear(centre(screenRect(next, element(E.visitWeekly))), { x: 640, y: ROOM_MIDDLE });
+    expect(ROOM_MIDDLE).toBe(373);
     expect(next.selection).toStrictEqual(element(E.visitWeekly));
   });
 
@@ -1173,11 +1208,11 @@ describe('level 4', () => {
       expect(next.selection).toStrictEqual(target);
       expect(next.transition).toStrictEqual(transitionFrom(view));
       expect(next.camera).toStrictEqual(goTo(view, state, 3, {}).camera);
-      // The expanded card is back at the window's centre, at scale 1.
+      // The expanded card is back at the middle of the room above the toolbar, at scale 1.
       expect(next.camera.scale).toBe(1);
       expectPointNear(centre(screenRect(next, target)), {
         x: VIEWPORT.width / 2,
-        y: VIEWPORT.height / 2,
+        y: ROOM_MIDDLE,
       });
     });
 

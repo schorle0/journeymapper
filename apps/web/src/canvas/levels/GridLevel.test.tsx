@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { emptySnapshot, layoutGrid, LEVEL_METRICS, routeConnectors } from '@journeymapper/model';
 import type {
   Element,
@@ -10,7 +13,7 @@ import type {
   Stage,
 } from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
@@ -22,6 +25,8 @@ import { NO_MARKS } from '../marks';
 import type { CanvasMarks, MarksContext } from '../marks';
 import { GridLevel } from './GridLevel';
 import type { GridLevelProps } from './GridLevel';
+import { feelingCurve, feelingFaces, gridBands, gridDividers, touchpointCells } from './visual';
+import { dressed, HOME, PHONE_LINE, PLAN, RECORD, STEPS, stepTitled } from './visual-fixture';
 
 // The grid renderers on the frailty demo's main journey (contract 4.3, 6.3, 8.1, 9.3 to 9.5).
 // jsdom loads no CSS, so these tests read the inline boxes and the markup; the stylesheet is
@@ -33,6 +38,15 @@ if (frailty === undefined) {
   throw new Error('Expected the seed workspace to hold the frailty journey.');
 }
 const { draft, records } = frailty;
+const FRAILTY_ID = seedId('journey.frailty');
+/** The journey with M8's fields: pictures, feelings, touchpoints and every status. */
+const dressedWorkspace = dressed(workspace, FRAILTY_ID);
+function dressedJourney(): { draft: JourneySnapshot } {
+  const journey = dressedWorkspace.journeys[FRAILTY_ID];
+  if (journey === undefined) throw new Error('Expected the dressed frailty journey.');
+  return journey;
+}
+const cardCss = readFileSync(resolve(import.meta.dirname, 'Card.css'), 'utf8');
 
 function stageNamed(name: string): Stage {
   const stage = Object.values(draft.stages).find((item) => item.name === name);
@@ -270,13 +284,14 @@ describe('GridLevel root and grid', () => {
     }
   });
 
-  it('draws the connectors after the grid, so they paint on top', () => {
+  it('draws the lines after the grid and the connectors last, so they paint on top', () => {
     const { container } = render(<GridLevel {...propsFor(1)} />);
 
     const grid = screen.getByRole('grid');
-    const layer = container.querySelector('svg');
-    expect(layer).not.toBeNull();
-    expect(grid.nextElementSibling).toBe(layer);
+    const lines = container.querySelector('.jm-grid-lines');
+    const connectors = container.querySelector('.jm-connectors');
+    expect(grid.nextElementSibling).toBe(lines);
+    expect(connectors?.parentElement?.lastElementChild).toBe(connectors);
   });
 });
 
@@ -361,6 +376,18 @@ describe('GridLevel items', () => {
       width: '656px',
       height: '560px',
     });
+  });
+});
+
+describe('GridLevel selection outline (VISUAL-CONTRACT 5.2)', () => {
+  it('outlines the selection 1.5 px near-black, 2 px out, from the stylesheet', () => {
+    const css = readFileSync(resolve(import.meta.dirname, 'Level.css'), 'utf8').replaceAll(
+      /\s+/g,
+      ' ',
+    );
+    expect(css).toContain(
+      '.jm-selected { outline: 1.5px solid var(--jm-color-text); outline-offset: 2px; }',
+    );
   });
 });
 
@@ -449,13 +476,44 @@ describe('GridLevel roving tabindex', () => {
 });
 
 describe('GridLevel stage and lane headers', () => {
-  it('shows only the name at level 1', () => {
+  it('shows the name, the health and the intended outcome at level 1, as round 4 draws them', () => {
     render(<GridLevel {...propsFor(1)} />);
 
     const header = byEntity({ kind: 'stage', stageId: accessCare.id });
     expect(header).toHaveAttribute('role', 'columnheader');
     expect(header).toHaveAccessibleName('Access care');
-    expect(header).toHaveTextContent(/^Access care$/);
+    expect(header.querySelector('.jm-stage-header__name')).toHaveTextContent(/^Access care$/);
+    // The health: a dot and its word; the outcome on one line (VISUAL-CONTRACT 5.2).
+    const health = header.querySelector('.jm-stage-header__health');
+    expect(health).toHaveTextContent(/^Off target$/);
+    expect(health).toHaveClass('jm-stage-header__health--off-target');
+    expect(health?.querySelector('.jm-stage-header__dot')).toHaveAttribute('aria-hidden', 'true');
+    const intended = header.querySelector('.jm-stage-header__intended');
+    expect(intended).toHaveTextContent(accessCare.intendedOutcome);
+    expect(intended).toHaveAttribute('title', accessCare.intendedOutcome);
+    // No outcomes at level 1, and nothing more in the header.
+    expect(within(header).queryByRole('list')).not.toBeInTheDocument();
+    expect(header).toHaveTextContent(`Access careOff target${accessCare.intendedOutcome}`);
+  });
+
+  it('is described by its health and its intended outcome, which its name leaves out', () => {
+    render(<GridLevel {...propsFor(1)} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(header).toHaveAccessibleDescription(`Off target ${accessCare.intendedOutcome}`);
+    const stayWell = byEntity({ kind: 'stage', stageId: stageNamed('Stay well').id });
+    expect(stayWell.querySelector('.jm-stage-header__health')).toHaveClass(
+      'jm-stage-header__health--unknown',
+    );
+    expect(stayWell).toHaveAccessibleDescription(/^No data /);
+  });
+
+  it('draws no health for a stage without the records to judge it, as no data', () => {
+    const empty = { ...records, metrics: {} };
+    render(<GridLevel {...propsFor(1, { records: empty })} />);
+
+    const header = byEntity({ kind: 'stage', stageId: accessCare.id });
+    expect(header.querySelector('.jm-stage-header__health')).toHaveTextContent('No data');
   });
 
   it('shows the intended outcome and the outcomes in id order at level 2', () => {
@@ -463,7 +521,6 @@ describe('GridLevel stage and lane headers', () => {
 
     const header = byEntity({ kind: 'stage', stageId: accessCare.id });
     expect(within(header).getByText('Access care')).toBeInTheDocument();
-    expect(within(header).getByText('Intended outcome')).toBeInTheDocument();
     expect(within(header).getByText(accessCare.intendedOutcome)).toBeInTheDocument();
 
     const outcomes = stageOutcomes(draft, accessCare.id);
@@ -479,17 +536,18 @@ describe('GridLevel stage and lane headers', () => {
     render(<GridLevel {...propsFor(3)} />);
 
     const header = byEntity({ kind: 'stage', stageId: accessCare.id });
-    expect(within(header).getByText('Intended outcome')).toBeInTheDocument();
+    expect(within(header).getByText(accessCare.intendedOutcome)).toBeInTheDocument();
     expect(within(header).getAllByRole('listitem')).toHaveLength(2);
   });
 
-  it('says there is no intended outcome yet, in place of the label, when it is blank', () => {
+  it('says there is no intended outcome yet when it is blank', () => {
     const snapshot = withStage(draft, accessCare.id, { intendedOutcome: '   ' });
     render(<GridLevel {...propsFor(2, {}, snapshot)} />);
 
     const header = byEntity({ kind: 'stage', stageId: accessCare.id });
-    expect(within(header).getByText('No intended outcome yet')).toBeInTheDocument();
-    expect(within(header).queryByText('Intended outcome')).not.toBeInTheDocument();
+    expect(within(header).getByText('No intended outcome yet')).toHaveClass(
+      'jm-stage-header__intended',
+    );
   });
 
   it('shows no outcome list for a stage without outcomes', () => {
@@ -497,7 +555,7 @@ describe('GridLevel stage and lane headers', () => {
     render(<GridLevel {...propsFor(2, {}, bare)} />);
 
     const header = byEntity({ kind: 'stage', stageId: accessCare.id });
-    expect(within(header).getByText('Intended outcome')).toBeInTheDocument();
+    expect(within(header).getByText(accessCare.intendedOutcome)).toBeInTheDocument();
     expect(within(header).queryByRole('list')).not.toBeInTheDocument();
   });
 
@@ -535,6 +593,28 @@ describe('GridLevel stage and lane headers', () => {
     expect(header).toHaveAccessibleName('AI agents');
     expect(within(header).getByText('AI agents')).toBeInTheDocument();
     expect(within(header).getByText('Agent')).toHaveClass('jm-lane-header__kind');
+  });
+
+  it('leaves the kind out of a lane named after it, ignoring case', () => {
+    const person = laneNamed('Person');
+    const shouting = {
+      ...draft,
+      lanes: { ...draft.lanes, [person.id]: { ...person, name: ' PERSON ' } },
+    };
+    render(<GridLevel {...propsFor(1, {}, shouting)} />);
+
+    for (const name of ['Frontstage', 'Backstage', 'Support', 'Data']) {
+      const header = byEntity({ kind: 'lane', laneId: laneNamed(name).id });
+      expect(header.querySelector('.jm-lane-header__kind')).toBeNull();
+      expect(header).toHaveTextContent(new RegExp(`^${name}$`));
+      expect(header).toHaveAccessibleName(name);
+    }
+    const header = byEntity({ kind: 'lane', laneId: person.id });
+    expect(header.querySelector('.jm-lane-header__kind')).toBeNull();
+    expect(header).toHaveAccessibleName('PERSON');
+    // A lane whose name says more than its kind keeps the kind.
+    const agents = byEntity({ kind: 'lane', laneId: laneNamed('AI agents').id });
+    expect(agents.querySelector('.jm-lane-header__kind')).toHaveTextContent('Agent');
   });
 });
 
@@ -614,108 +694,120 @@ describe('GridLevel cells', () => {
 });
 
 describe('GridLevel cards at level 1', () => {
-  it('names a card for its type and title', () => {
+  it('names a card by its content: the type, the title, the owner and its findings', () => {
     render(<GridLevel {...propsFor(1)} />);
 
-    expect(screen.getByRole('button', { name: 'Decision: Decide how urgent it is' })).toBe(
-      byEntity(element('Decide how urgent it is')),
-    );
+    expect(
+      screen.getByRole('button', { name: 'Decision: Decide how urgent it is, Duty nurse' }),
+    ).toBe(byEntity(element('Decide how urgent it is')));
     expect(byEntity(element('Take the first call'))).toHaveAccessibleName(
-      'Touchpoint: Take the first call',
+      'Touchpoint: Take the first call, Care navigator',
+    );
+    // The audit's findings are the one marker: the count shows, and the name says it in words.
+    expect(byEntity(element('Decide if they are ready to go home'))).toHaveAccessibleName(
+      'Decision: Decide if they are ready to go home, Consultant geriatrician, 2 findings',
+    );
+    expect(byEntity({ kind: 'element', elementId: stale.id })).toHaveAccessibleName(
+      'Action: Book transport to the clinic, Transport coordinator, 1 finding',
     );
   });
 
-  it('keeps its label, which holds the only text it shows, the title', () => {
+  it('has no label of its own: a label would have to hold every word it shows', () => {
     render(<GridLevel {...propsFor(1)} />);
 
     const card = byEntity(element('Decide how urgent it is'));
-    expect(card).toHaveAttribute('aria-label', 'Decision: Decide how urgent it is');
-    expect(card).toHaveTextContent(/^Decide how urgent it is$/);
+    expect(card).toHaveAttribute('role', 'button');
+    expect(card).not.toHaveAttribute('aria-label');
+    expect(card).not.toHaveAttribute('aria-labelledby');
   });
 
-  it('adds "not verified for 90 days" to the name of a stale card', () => {
-    render(<GridLevel {...propsFor(1)} />);
-
-    expect(byEntity({ kind: 'element', elementId: stale.id })).toHaveAccessibleName(
-      'Action: Book transport to the clinic, not verified for 90 days',
-    );
-  });
-
-  it('shows the title, and a dot that is decoration for a stale card only', () => {
-    const { container } = render(<GridLevel {...propsFor(1)} />);
-
-    const card = byEntity({ kind: 'element', elementId: stale.id });
-    expect(within(card).getByText('Book transport to the clinic')).toBeInTheDocument();
-    const dots = container.querySelectorAll('.jm-card__stale-dot');
-    expect(dots).toHaveLength(1);
-    expect(dots[0]).toHaveAttribute('aria-hidden', 'true');
-    expect(card.contains(dots[0] ?? null)).toBe(true);
-    expect(card).toHaveClass('jm-card--stale');
-  });
-
-  it('marks decisions, and only decisions', () => {
-    const { container } = render(<GridLevel {...propsFor(1)} />);
-
-    const decisions = Object.values(draft.elements).filter((item) => item.type === 'decision');
-    expect(decisions).toHaveLength(2);
-    expect(container.querySelectorAll('.jm-card--decision')).toHaveLength(decisions.length);
-    for (const decision of decisions) {
-      expect(byEntity({ kind: 'element', elementId: decision.id })).toHaveClass(
-        'jm-card--decision',
-      );
-    }
-  });
-
-  it('gives each decision a diamond that is decoration, so colour is not the only sign', () => {
-    const { container } = render(<GridLevel {...propsFor(1)} />);
-
-    const decisions = Object.values(draft.elements).filter((item) => item.type === 'decision');
-    const marks = container.querySelectorAll('.jm-card__decision-mark');
-    expect(marks).toHaveLength(decisions.length);
-    for (const decision of decisions) {
-      const card = byEntity({ kind: 'element', elementId: decision.id });
-      const mark = card.querySelector('.jm-card__decision-mark');
-      expect(mark).not.toBeNull();
-      expect(mark).toHaveAttribute('aria-hidden', 'true');
-      expect(mark).toBeEmptyDOMElement();
-    }
-    // Other cards have none, and the name already says "Decision".
-    expect(byEntity(element('Take the first call')).querySelector('.jm-card__decision-mark')).toBe(
-      null,
-    );
-    expect(byEntity({ kind: 'element', elementId: urgent.id })).toHaveAccessibleName(
-      'Decision: Decide how urgent it is',
-    );
-  });
-
-  it('draws the diamond at level 1 only', () => {
-    const { container, rerender } = render(<GridLevel {...propsFor(2)} />);
-    expect(container.querySelector('.jm-card__decision-mark')).toBeNull();
-    rerender(<GridLevel {...propsFor(3)} />);
-    expect(container.querySelector('.jm-card__decision-mark')).toBeNull();
-  });
-
-  it('shows no type, owner or freshness text on the compact card', () => {
+  it('shows the type’s icon in grey, the title and the owner, as round 4 draws a card', () => {
     render(<GridLevel {...propsFor(1)} />);
 
     const card = byEntity(element('Take the first call'));
-    expect(card).toHaveTextContent(/^Take the first call$/);
+    const icon = card.querySelector('.jm-type-icon');
+    expect(icon).toHaveAttribute('data-type', 'touchpoint');
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    expect(card.querySelector('.jm-card__title')).toHaveTextContent('Take the first call');
+    expect(card.querySelector('.jm-card__title')).toHaveClass('jm-clamp-1');
+    expect(card.querySelector('.jm-card__owner')).toHaveTextContent(/^Care navigator$/);
+    // Visible text: the title and the owner, no type word, no freshness.
+    expect(card).toHaveTextContent(/^Touchpoint:\s*Take the first call,\s*Care navigator$/);
+    expect(card).not.toHaveTextContent('Verified');
+  });
+
+  it('gives each type its own icon, so the type never rests on colour', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    for (const item of Object.values(draft.elements)) {
+      const icon = byEntity({ kind: 'element', elementId: item.id }).querySelector('.jm-type-icon');
+      expect(icon).toHaveAttribute('data-type', item.type);
+    }
+    expect(container.querySelector('.jm-card__decision-mark, .jm-card__stale-dot')).toBeNull();
+  });
+
+  it('shows nothing for a missing owner at level 1, as the mock-up draws it', () => {
+    const snapshot = withElement(draft, urgent.id, { ownerRole: undefined });
+    render(<GridLevel {...propsFor(1, {}, snapshot)} />);
+
+    const card = byEntity({ kind: 'element', elementId: urgent.id });
+    expect(card.querySelector('.jm-card__owner')).toBeNull();
+    // The audit counts it, though: a step without an owner is a finding.
+    expect(card).toHaveAccessibleName('Decision: Decide how urgent it is, 1 finding');
+  });
+
+  it('marks findings with a red dot and the count, the one marker on a card', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const marked = [...container.querySelectorAll<HTMLElement>('.jm-card__findings')];
+    expect(marked.map((marker) => marker.closest('[data-entity]')?.id).sort()).toStrictEqual(
+      [
+        'Book transport to the clinic',
+        'Decide if they are ready to go home',
+        'Hand over to home care',
+      ]
+        .map((title) => entityDomId(element(title)))
+        .sort(),
+    );
+
+    const two = byEntity(element('Decide if they are ready to go home')).querySelector(
+      '.jm-card__findings',
+    );
+    expect(two?.querySelector('.jm-card__findings-dot')).toHaveAttribute('aria-hidden', 'true');
+    expect(
+      two?.querySelector('[aria-hidden="true"]:not(.jm-card__findings-dot)'),
+    ).toHaveTextContent(/^2$/);
+    expect(within(two as HTMLElement).getByText('2 findings')).toHaveClass('jm-visually-hidden');
+    // No other marker: detail and investigation leave the collapsed card.
+    expect(container.querySelector('.jm-detail-tag, .jm-investigation-tag')).toBeNull();
+  });
+
+  it('takes no findings without the records’ audit to count them', () => {
+    const { container } = render(
+      <GridLevel {...propsFor(1, { now: '2026-01-01T00:00:00.000Z' })} />,
+    );
+    // Earlier, the stale step was fresh: its finding goes, the other two stay.
+    expect(container.querySelectorAll('.jm-card__findings')).toHaveLength(2);
+    expect(
+      byEntity({ kind: 'element', elementId: stale.id }).querySelector('.jm-card__findings'),
+    ).toBeNull();
   });
 });
 
 describe('GridLevel cards at levels 2 and 3', () => {
-  it('shows the type, owner, freshness and no agent for a plain card', () => {
+  it('shows the icon, the title, the owner, when last verified and the links to other stages', () => {
     render(<GridLevel {...propsFor(2)} />);
 
-    const card = byEntity(element('Take the first call'));
-    expect(within(card).getByText('Touchpoint')).toBeInTheDocument();
-    expect(within(card).getByText('Care navigator')).toBeInTheDocument();
-    expect(within(card).getByText('Verified 9 days ago by you')).toBeInTheDocument();
+    const card = byEntity(element('Ask for help'));
+    expect(card.querySelector('.jm-type-icon')).toHaveAttribute('data-type', 'action');
+    expect(card.querySelector('.jm-card__title')).toHaveClass('jm-clamp-2');
+    expect(within(card).getByText('Older person')).toHaveClass('jm-card__owner');
+    expect(within(card).getByText('Verified 12 days ago by you')).toBeInTheDocument();
+    expect(within(card).getByText('2 links to other stages')).toBeInTheDocument();
     expect(card).not.toHaveTextContent('Agent:');
-    expect(card).not.toHaveTextContent('Not verified');
   });
 
-  it('is named by its content, with no label of its own', () => {
+  it('is named by its content, in the order it reads, with no label of its own', () => {
     render(<GridLevel {...propsFor(2)} />);
 
     const card = byEntity(element('Take the first call'));
@@ -724,56 +816,19 @@ describe('GridLevel cards at levels 2 and 3', () => {
     expect(card).not.toHaveAttribute('aria-label');
     expect(card).not.toHaveAttribute('aria-labelledby');
     expect(card).toHaveAccessibleName(
-      inOrder('Take the first call', 'Touchpoint', 'Care navigator', 'Verified 9 days ago by you'),
-    );
-    expect(screen.getByRole('button', { name: /^Take the first call/ })).toBe(card);
-  });
-
-  it('keeps the type and the owner apart in the name, though the dot between them is skipped', () => {
-    render(<GridLevel {...propsFor(2)} />);
-
-    expect(byEntity(element('Take the first call'))).toHaveAccessibleName(
-      /Touchpoint Care navigator/,
+      'Touchpoint: Take the first call, Verified 9 days ago by you, Care navigator',
     );
     expect(byEntity({ kind: 'element', elementId: draftSummary.id })).toHaveAccessibleName(
-      /Agent task Care navigator/,
-    );
-  });
-
-  it('puts the title first, then the type and owner, the agent, the freshness and the links', () => {
-    render(<GridLevel {...propsFor(2)} />);
-
-    const bound = byEntity({ kind: 'element', elementId: draftSummary.id });
-    expect(bound).toHaveAccessibleName(
       inOrder(
-        'Draft the call summary',
-        'Agent task',
-        'Agent: Intake assistant · Assistive',
-        'Verified',
+        'Agent task: Draft the call summary',
+        ', Agent: Intake assistant · Assistive',
+        ', Verified',
+        ', Care navigator',
       ),
     );
-    const linked = byEntity(element('Ask for help'));
-    expect(linked).toHaveAccessibleName(
-      inOrder('Ask for help', 'Action', 'Older person', 'Verified', '2 links to other stages'),
+    expect(byEntity(element('Ask for help'))).toHaveAccessibleName(
+      'Action: Ask for help, Verified 12 days ago by you, 2 links to other stages, Older person',
     );
-    expect(linked.firstElementChild).toHaveTextContent('Ask for help');
-  });
-
-  it('keeps the dot between the type and the owner out of the name', () => {
-    render(<GridLevel {...propsFor(2)} />);
-
-    const card = byEntity(element('Take the first call'));
-    const dot = card.querySelector('.jm-card__meta [aria-hidden="true"]');
-    expect(dot).toHaveTextContent('·');
-    expect(card).not.toHaveAccessibleName(/·/);
-  });
-
-  it('shows the agent and its authority for a bound card', () => {
-    render(<GridLevel {...propsFor(2)} />);
-
-    const card = byEntity({ kind: 'element', elementId: draftSummary.id });
-    expect(within(card).getByText('Agent task')).toBeInTheDocument();
-    expect(within(card).getByText('Agent: Intake assistant · Assistive')).toBeInTheDocument();
   });
 
   it('says "No owner", muted, when an element has none', () => {
@@ -793,20 +848,13 @@ describe('GridLevel cards at levels 2 and 3', () => {
     ).toBeVisible();
   });
 
-  it('warns in words and in the name when a card is stale', () => {
+  it('says when last verified in grey; a stale step is a finding, not a warning of its own', () => {
     render(<GridLevel {...propsFor(2)} />);
 
     const card = byEntity({ kind: 'element', elementId: stale.id });
-    expect(card).not.toHaveAttribute('aria-label');
-    expect(card).toHaveAccessibleName(
-      inOrder(
-        'Book transport to the clinic',
-        'Verified 120 days ago by you',
-        'Not verified for 90 days',
-      ),
-    );
-    expect(within(card).getByText('Verified 120 days ago by you')).toBeInTheDocument();
-    expect(within(card).getByText('Not verified for 90 days')).toBeInTheDocument();
+    expect(within(card).getByText('Verified 120 days ago by you')).toHaveClass('jm-card__muted');
+    expect(card).not.toHaveTextContent('Not verified');
+    expect(card).toHaveAccessibleName(/, 1 finding$/);
   });
 
   it('counts the links to elements in other stages, in or out', () => {
@@ -832,15 +880,137 @@ describe('GridLevel cards at levels 2 and 3', () => {
     expect(card).toHaveAttribute('role', 'button');
     expect(card).not.toHaveAttribute('aria-label');
     expect(card).toHaveAccessibleName(
-      inOrder('Ask for help', 'Action', 'Older person', '2 links to other stages'),
+      inOrder('Action: Ask for help', '2 links to other stages', 'Older person'),
     );
-    expect(within(card).getByText('Action')).toBeInTheDocument();
-    expect(within(card).getByText('2 links to other stages')).toBeInTheDocument();
   });
 
   it('does not dim any card at level 2', () => {
     const { container } = render(<GridLevel {...propsFor(2)} />);
     expect(container.querySelector('.jm-card--dimmed')).toBeNull();
+  });
+});
+
+describe('GridLevel status (VISUAL-CONTRACT 5.2)', () => {
+  const dressedDraft = dressedJourney().draft;
+  const cardOf = (title: string): HTMLElement =>
+    byEntity({ kind: 'element', elementId: stepTitled(dressedWorkspace, FRAILTY_ID, title).id });
+
+  it.each([1, 2] as const)('draws a live step with nothing added at level %i', (level) => {
+    render(<GridLevel {...propsFor(level, {}, dressedDraft)} />);
+
+    const card = cardOf(STEPS.firstCall);
+    expect(card.querySelector('.jm-card__status')).toBeNull();
+    expect(card.className).not.toMatch(/jm-card--status-|jm-card--dashed/);
+  });
+
+  it('outlines a proposed and a planned step dashed, with the word, and the date after Planned', () => {
+    render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+
+    const planned = cardOf(STEPS.medicines);
+    expect(planned).toHaveClass('jm-card--status-planned', 'jm-card--dashed');
+    expect(planned.querySelector('.jm-card__status')).toHaveTextContent(/^Planned · Q1 2027$/);
+    expect(planned).toHaveAccessibleName(/, Community pharmacist, Planned · Q1 2027$/);
+    const proposed = cardOf(STEPS.rank);
+    expect(proposed).toHaveClass('jm-card--status-proposed', 'jm-card--dashed');
+    expect(proposed.querySelector('.jm-card__status')).toHaveTextContent(/^Proposed$/);
+  });
+
+  it('says built in grey and at risk in red, with no outline of their own', () => {
+    render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+
+    const built = cardOf(STEPS.equipment);
+    expect(built).toHaveClass('jm-card--status-built');
+    expect(built).not.toHaveClass('jm-card--dashed');
+    expect(built.querySelector('.jm-card__status')).toHaveTextContent(/^Built$/);
+    expect(built.querySelector('.jm-card__status')).not.toHaveClass('jm-card__status--fix');
+    const risk = cardOf(STEPS.sameDay);
+    expect(risk).toHaveClass('jm-card--status-atRisk');
+    expect(risk.querySelector('.jm-card__status')).toHaveTextContent(/^At risk$/);
+    expect(risk.querySelector('.jm-card__status')).toHaveClass('jm-card__status--fix');
+    // At risk is a finding too (VISUAL-CONTRACT 2.4).
+    expect(risk).toHaveAccessibleName(/, At risk, 1 finding$/);
+  });
+
+  it('fades a retired step and strikes its title through, from the stylesheet', () => {
+    render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+
+    const retired = cardOf(STEPS.transport);
+    expect(retired).toHaveClass('jm-card--status-retired');
+    expect(retired.querySelector('.jm-card__status')).toHaveTextContent(/^Retired$/);
+    const css = cardCss.replaceAll(/\s+/g, ' ');
+    expect(css).toContain(
+      '.jm-card--status-retired .jm-card__frame, .jm-card--status-retired .jm-card__thumb, .jm-card--status-retired .jm-type-icon { opacity: 0.55; }',
+    );
+    expect(css).toContain(
+      '.jm-card--status-retired .jm-card__title { text-decoration: line-through; }',
+    );
+    expect(css).toContain('.jm-card--dashed { border: 1.5px dashed var(--jm-color-grey-line); }');
+    expect(css).toMatch(/\.jm-card__status--fix \{ color: var\(--jm-color-fix\); \}/);
+  });
+});
+
+describe('GridLevel pictures (VISUAL-CONTRACT 5.2)', () => {
+  const dressedDraft = dressedJourney().draft;
+
+  it('puts a frame on a person lane’s card and a thumbnail on another, where the layout does', () => {
+    const props = propsFor(1, {}, dressedDraft);
+    const { container } = render(<GridLevel {...props} />);
+
+    const pictured = props.layout.cards.filter((card) => card.picture !== undefined);
+    expect(pictured.map((card) => card.picture?.kind)).toStrictEqual(['frame', 'thumb', 'frame']);
+    for (const box of pictured) {
+      const card = byEntity({ kind: 'element', elementId: box.elementId });
+      const picture = box.picture;
+      if (picture === undefined) throw new Error('Expected a picture.');
+      if (picture.kind === 'frame') {
+        const frame = card.querySelector<HTMLElement>('.jm-card__frame');
+        expect(frame).toHaveStyle({ height: `${picture.rect.height}px` });
+        expect(frame?.querySelector('.jm-picture')).toHaveAttribute('data-framing', 'frame');
+      } else {
+        const thumb = card.querySelector<HTMLElement>('.jm-card__thumb');
+        // Inside the card's 1px border.
+        expect(thumb).toHaveStyle({
+          left: `${picture.rect.x - box.rect.x - 1}px`,
+          top: `${picture.rect.y - box.rect.y - 1}px`,
+          width: `${picture.rect.width}px`,
+          height: `${picture.rect.height}px`,
+        });
+        expect(thumb?.querySelector('.jm-picture')).toHaveAttribute('data-framing', 'thumb');
+      }
+    }
+    // Every picture on a card is decoration: the card reads its step.
+    for (const picture of container.querySelectorAll('.jm-picture')) {
+      expect(picture).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it('starts the text of a card with a thumbnail as far after it as it is from the edge', () => {
+    render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+    // At level 1 the thumbnail is 32px, 8px in: the text starts 8px after it, less the border.
+    const checkIn = byEntity(element(STEPS.checkIn));
+    expect(checkIn.querySelector<HTMLElement>('.jm-card__content')).toHaveStyle({
+      paddingLeft: '47px',
+    });
+    // A card without one keeps the stylesheet's padding.
+    const firstCall = byEntity(element(STEPS.firstCall));
+    expect(firstCall.querySelector<HTMLElement>('.jm-card__content')?.style.paddingLeft).toBe('');
+  });
+
+  it('places no frame on the expanded card, which shows the picture in its body', () => {
+    const layout = layoutGrid(dressedDraft, {
+      metrics: LEVEL_METRICS[3],
+      stageIds: [stageNamed('Stay well').id],
+      expandedElementId: elementTitled(STEPS.routines).id,
+    });
+    render(
+      <GridLevel
+        {...propsFor(3, { layout, connectors: routeConnectors(layout, []) }, dressedDraft)}
+      />,
+    );
+
+    const card = byEntity(element(STEPS.routines));
+    expect(card).toHaveClass('jm-card--expanded');
+    expect(card.querySelector('.jm-card__frame, .jm-card__thumb')).toBeNull();
   });
 });
 
@@ -940,7 +1110,7 @@ describe('GridLevel connectors', () => {
   it('is hidden from assistive technology and has one arrowhead marker in defs', () => {
     const { container } = render(<GridLevel {...propsFor(1)} />);
 
-    const layer = container.querySelector('svg');
+    const layer = container.querySelector('svg.jm-connectors');
     const { layout } = propsFor(1);
     expect(layer).toHaveAttribute('aria-hidden', 'true');
     expect(layer).toHaveAttribute('width', String(layout.bounds.width));
@@ -948,6 +1118,25 @@ describe('GridLevel connectors', () => {
     expect(layer).toHaveAttribute('viewBox', `0 0 ${layout.bounds.width} ${layout.bounds.height}`);
     expect(layer?.querySelectorAll('defs > marker')).toHaveLength(1);
     expect(layer?.querySelector('marker')).toHaveAttribute('id', 'jm-connector-arrow');
+  });
+
+  it('draws the lines grey at 1.25 px with small arrowheads, escalations dashed', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+
+    const marker = container.querySelector('marker');
+    expect(marker).toHaveAttribute('markerWidth', '6');
+    expect(marker).toHaveAttribute('markerHeight', '6');
+    expect(marker?.querySelector('path')).toHaveAttribute('d', 'M 0 0 L 10 5 L 0 10 Z');
+    const css = readFileSync(resolve(import.meta.dirname, 'Connectors.css'), 'utf8').replaceAll(
+      /\s+/g,
+      ' ',
+    );
+    expect(css).toContain(
+      '.jm-connector { fill: none; stroke: var(--jm-color-connector); stroke-width: 1.25px; }',
+    );
+    expect(css).toContain('.jm-connector--escalation { stroke-dasharray: 4 4; }');
+    // Flow and handoff are solid: no pattern of their own.
+    expect(css).not.toMatch(/\.jm-connector--(flow|handoff)/);
   });
 
   it('draws an empty layer when there are no connectors', () => {
@@ -1274,31 +1463,33 @@ describe('GridLevel marks', () => {
     expect(container.querySelectorAll('defs > marker')).toHaveLength(1);
   });
 
-  it('names a marked compact card with its mark after its type, title and freshness', () => {
+  it('names a marked compact card with its mark after its other words', () => {
     render(<GridLevel {...propsFor(1, { marks })} />);
 
-    expect(card(firstCall)).toHaveAccessibleName('Touchpoint: Take the first call, suggested');
+    expect(card(firstCall)).toHaveAccessibleName(
+      'Touchpoint: Take the first call, Care navigator, suggested',
+    );
     expect(card(urgent)).toHaveAccessibleName(
-      'Decision: Decide how urgent it is, changed by the suggestion',
+      'Decision: Decide how urgent it is, Duty nurse, changed by the suggestion',
     );
     expect(card(stale)).toHaveAccessibleName(
-      'Action: Book transport to the clinic, not verified for 90 days, changed by the suggestion',
+      'Action: Book transport to the clinic, Transport coordinator, 1 finding, changed by the suggestion',
     );
     // Hovered alone adds nothing to the name.
-    expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help');
+    expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help, Older person');
   });
 
-  it('ends a full card name with its mark, so the name still starts with its title', () => {
+  it('ends a full card name with its mark, so the name still starts with its type and title', () => {
     render(<GridLevel {...propsFor(2, { marks })} />);
 
     expect(card(firstCall)).not.toHaveAttribute('aria-label');
     expect(card(firstCall)).toHaveAccessibleName(
-      /^Take the first call.*Touchpoint.*Care navigator.*Verified 9 days ago by you, suggested$/,
+      'Touchpoint: Take the first call, Verified 9 days ago by you, Care navigator, suggested',
     );
     expect(card(stale)).toHaveAccessibleName(
-      /^Book transport to the clinic.*Not verified for 90 days, changed by the suggestion$/,
+      /^Action: Book transport to the clinic, .*, 1 finding, changed by the suggestion$/,
     );
-    expect(card(askForHelp)).toHaveAccessibleName(/2 links to other stages$/);
+    expect(card(askForHelp)).toHaveAccessibleName(/, Older person$/);
     // The words are read, not shown.
     expect(within(card(firstCall)).getByText(', suggested')).toHaveClass('jm-visually-hidden');
   });
@@ -1338,7 +1529,9 @@ describe('GridLevel marks', () => {
     expect(wordOf(added)).toBe('New');
     expect(added).toHaveTextContent(/^$/);
     expect(added).toHaveAttribute('aria-hidden', 'true');
-    expect(card(firstCall)).toHaveTextContent(/^Take the first call$/);
+    expect(card(firstCall)).toHaveTextContent(
+      /^Touchpoint:\s*Take the first call,\s*Care navigator, suggested$/,
+    );
     const changed = tagOf(card(urgent));
     expect(changed).toHaveClass('jm-review-tag--changed');
     expect(wordOf(changed)).toBe('Changed');
@@ -1599,25 +1792,29 @@ describe('GridLevel overlay marks', () => {
       expect(card(GHOST)).toHaveAccessibleName('Take the first call, moved from here');
       if (level === 1) {
         expect(card(stale.id)).toHaveAccessibleName(
-          'Action: Book transport to the clinic, not verified for 90 days, removed',
+          'Action: Book transport to the clinic, Transport coordinator, 1 finding, removed',
         );
-        expect(card(firstCall.id)).toHaveAccessibleName('Touchpoint: Take the first call, moved');
+        expect(card(firstCall.id)).toHaveAccessibleName(
+          'Touchpoint: Take the first call, Care navigator, moved',
+        );
         expect(card(draftSummary.id)).toHaveAccessibleName(
-          `Agent task: Draft the call summary${ADDED[context]}`,
+          `Agent task: Draft the call summary, Care navigator${ADDED[context]}`,
         );
         expect(card(urgent.id)).toHaveAccessibleName(
-          `Decision: Decide how urgent it is${CHANGED[context]}`,
+          `Decision: Decide how urgent it is, Duty nurse${CHANGED[context]}`,
         );
-        expect(card(askForHelp.id)).toHaveAccessibleName('Action: Ask for help');
+        expect(card(askForHelp.id)).toHaveAccessibleName('Action: Ask for help, Older person');
         return;
       }
-      // Levels 2 and 3: named by content, the title first and the mark last.
+      // Levels 2 and 3: named by content, the type and title first and the mark last.
       expect(card(stale.id)).toHaveAccessibleName(
-        /^Book transport to the clinic.*Not verified for 90 days, removed$/,
+        /^Action: Book transport to the clinic, .*, 1 finding, removed$/,
       );
-      expect(card(firstCall.id)).toHaveAccessibleName(/^Take the first call.*, moved$/);
+      expect(card(firstCall.id)).toHaveAccessibleName(
+        /^Touchpoint: Take the first call, .*, moved$/,
+      );
       expect(card(draftSummary.id)).toHaveAccessibleName(
-        new RegExp(`^Draft the call summary.*${ADDED[context]}$`),
+        new RegExp(`^Agent task: Draft the call summary, .*${ADDED[context]}$`),
       );
       expect(card(askForHelp.id)).not.toHaveAccessibleName(/(suggested|branch|removed|moved)/);
       expect(within(card(GHOST)).getByText(', moved from here')).toHaveClass('jm-visually-hidden');
@@ -1625,7 +1822,7 @@ describe('GridLevel overlay marks', () => {
       expect(card(urgent.id)).toHaveAccessibleName(
         level === 3
           ? `Decision: Decide how urgent it is${CHANGED[context]}`
-          : new RegExp(`^Decide how urgent it is.*${CHANGED[context]}$`),
+          : new RegExp(`^Decision: Decide how urgent it is, .*${CHANGED[context]}$`),
       );
     });
 
@@ -1776,25 +1973,21 @@ describe('GridLevel investigations', () => {
       item.getAttribute('style'),
     ]);
 
-  it.each([1, 2, 3] as const)(
-    'puts the marker on the cards of the elements named, and no other, at level %i',
+  it.each([1, 2] as const)(
+    'says so in the names of the cards named, and draws no marker on a collapsed card, at level %i',
     (level) => {
       const { container } = render(<GridLevel {...propsFor(level, { investigations })} />);
 
-      for (const item of [urgent, stale]) {
+      const shown = level === 1 ? [urgent, stale] : [urgent, stale];
+      for (const item of shown) {
         expect(card(item)).toHaveClass('jm-card--investigating');
-        const marker = markerOf(item);
-        expect(marker?.querySelector('.jm-investigation-tag__ring')).not.toBeNull();
-        // Level 1 draws the ring alone; levels 2 and 3 add the word.
-        expect(wordOf(marker)).toBe(level === 1 ? undefined : 'Investigating');
-        expect(marker?.querySelector('.jm-investigation-tag__word') === null).toBe(level === 1);
-        expect(marker).toHaveAttribute('aria-hidden', 'true');
-        // The stylesheet draws the word from data-word, so the marker holds no text.
-        expect(marker).toHaveTextContent(/^$/);
+        expect(card(item)).toHaveAccessibleName(/, under investigation$/);
       }
-      expect(markerOf(askForHelp)).toBeNull();
+      // One marker on a collapsed card, its findings (VISUAL-CONTRACT 5.2): the investigation's
+      // marker waits for the expanded card and the side panel's Investigations.
+      expect(container.querySelector('.jm-investigation-tag')).toBeNull();
       expect(card(askForHelp)).not.toHaveClass('jm-card--investigating');
-      expect(container.querySelectorAll('.jm-investigation-tag')).toHaveLength(2);
+      expect(card(askForHelp)).not.toHaveAccessibleName(/investigation/);
     },
   );
 
@@ -1802,77 +1995,60 @@ describe('GridLevel investigations', () => {
     render(<GridLevel {...propsFor(1, { investigations })} />);
 
     expect(card(urgent)).toHaveAccessibleName(
-      'Decision: Decide how urgent it is, under investigation',
+      'Decision: Decide how urgent it is, Duty nurse, under investigation',
     );
     expect(card(stale)).toHaveAccessibleName(
-      'Action: Book transport to the clinic, not verified for 90 days, under investigation',
+      'Action: Book transport to the clinic, Transport coordinator, 1 finding, under investigation',
     );
-    expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help');
-    // The label holds the only text the card shows, the title: the word is drawn by CSS.
-    expect(card(urgent)).toHaveTextContent(/^Decide how urgent it is$/);
-  });
-
-  it('ends the name of a full card with it, so the name still starts with its title', () => {
-    render(<GridLevel {...propsFor(2, { investigations })} />);
-
-    expect(card(urgent)).not.toHaveAttribute('aria-label');
-    expect(card(urgent)).toHaveAccessibleName(/^Decide how urgent it is.*, under investigation$/);
-    expect(card(stale)).toHaveAccessibleName(
-      /^Book transport to the clinic.*Not verified for 90 days, under investigation$/,
-    );
-    expect(card(askForHelp)).toHaveAccessibleName(/2 links to other stages$/);
+    expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help, Older person');
     // The words are read, not shown.
     expect(within(card(urgent)).getByText(', under investigation')).toHaveClass(
       'jm-visually-hidden',
     );
   });
 
-  it('names the expanded card at level 3, and marks it, like any other', () => {
+  it('ends the name of a full card with it, after every other word', () => {
+    render(<GridLevel {...propsFor(2, { investigations })} />);
+
+    expect(card(urgent)).not.toHaveAttribute('aria-label');
+    expect(card(urgent)).toHaveAccessibleName(
+      /^Decision: Decide how urgent it is, .*, Duty nurse, under investigation$/,
+    );
+    expect(card(askForHelp)).toHaveAccessibleName(/, Older person$/);
+  });
+
+  it('marks the expanded card at level 3, and names it, as the place the marker moved to', () => {
     render(<GridLevel {...propsFor(3, { investigations })} />);
 
     expect(card(urgent)).toHaveAttribute('role', 'group');
     expect(card(urgent)).toHaveAccessibleName(
       'Decision: Decide how urgent it is, under investigation',
     );
-    expect(wordOf(markerOf(urgent))).toBe('Investigating');
-    // A card that is not expanded is named by its content, and dimmed.
-    expect(card(stale)).toHaveAccessibleName(
-      /^Book transport to the clinic.*Not verified for 90 days, under investigation$/,
-    );
+    const marker = markerOf(urgent);
+    expect(wordOf(marker)).toBe('Investigating');
+    expect(marker?.querySelector('.jm-investigation-tag__ring')).not.toBeNull();
+    expect(marker).toHaveAttribute('aria-hidden', 'true');
+    // The stylesheet draws the word from data-word, so the marker holds no text.
+    expect(marker).toHaveTextContent(/^$/);
+    expect(card(urgent)).toHaveClass('jm-card--investigating');
+    // The other cards, dimmed, carry it in their names alone.
+    expect(markerOf(stale)).toBeNull();
     expect(card(stale)).toHaveClass('jm-card--dimmed', 'jm-card--investigating');
   });
 
-  it('marks a stale decision, which shows the most besides the marker', () => {
-    const snapshot = withElement(draft, urgent.id, {
-      freshness: { ...urgent.freshness, verifiedAt: '2026-01-01T00:00:00.000Z' },
-    });
-    render(<GridLevel {...propsFor(1, { investigations }, snapshot)} />);
+  it('draws no marker and says nothing by default, for an empty set, or for ids the journey does not hold', () => {
+    const { container, rerender } = render(<GridLevel {...propsFor(3)} />);
+    expect(container.querySelector('.jm-investigation-tag, .jm-card--investigating')).toBeNull();
+    expect(card(urgent)).toHaveAccessibleName('Decision: Decide how urgent it is');
 
-    expect(card(urgent)).toHaveClass('jm-card--decision', 'jm-card--stale');
-    expect(card(urgent)).toHaveAccessibleName(
-      'Decision: Decide how urgent it is, not verified for 90 days, under investigation',
-    );
-    expect(card(urgent).querySelector('.jm-card__decision-mark')).not.toBeNull();
-    expect(card(urgent).querySelector('.jm-card__stale-dot')).not.toBeNull();
-    // The ring alone: the compact card has no room for the word.
-    expect(markerOf(urgent)?.querySelector('.jm-investigation-tag__ring')).not.toBeNull();
-    expect(markerOf(urgent)?.querySelector('.jm-investigation-tag__word')).toBeNull();
-  });
-
-  it('draws no marker by default, for an empty set, or for ids the journey does not hold', () => {
-    const { container, rerender } = render(<GridLevel {...propsFor(2)} />);
-    expect(container.querySelector('.jm-investigation-tag')).toBeNull();
-    expect(container.querySelector('.jm-card--investigating')).toBeNull();
-    expect(card(urgent)).toHaveAccessibleName(/^Decide how urgent it is.*Verified/);
-
-    rerender(<GridLevel {...propsFor(2, { investigations: new Set() })} />);
+    rerender(<GridLevel {...propsFor(3, { investigations: new Set() })} />);
     expect(container.querySelector('.jm-investigation-tag')).toBeNull();
 
-    rerender(<GridLevel {...propsFor(2, { investigations: new Set(['not-an-element']) })} />);
+    rerender(<GridLevel {...propsFor(3, { investigations: new Set(['not-an-element']) })} />);
     expect(container.querySelector('.jm-investigation-tag')).toBeNull();
   });
 
-  it('draws the marker when the marks are the shared NO_MARKS, or every set is empty', () => {
+  it('marks when the marks are the shared NO_MARKS, or every set is empty', () => {
     const empty: CanvasMarks = {
       added: new Set(),
       changed: new Set(),
@@ -1883,9 +2059,10 @@ describe('GridLevel investigations', () => {
     };
     for (const marks of [NO_MARKS, empty]) {
       const { container, unmount } = render(
-        <GridLevel {...propsFor(1, { investigations, marks })} />,
+        <GridLevel {...propsFor(3, { investigations, marks })} />,
       );
-      expect(container.querySelectorAll('.jm-investigation-tag')).toHaveLength(2);
+      expect(container.querySelectorAll('.jm-investigation-tag')).toHaveLength(1);
+      expect(container.querySelectorAll('.jm-card--investigating')).toHaveLength(2);
       unmount();
     }
   });
@@ -1905,8 +2082,8 @@ describe('GridLevel investigations', () => {
       { added: new Set([askForHelp.id]), changed: new Set(), hovered: new Set() },
     ],
   ];
-  it.each(marked)('draws no marker while the marks hold %s', (_name, marks) => {
-    const { container } = render(<GridLevel {...propsFor(1, { investigations, marks })} />);
+  it.each(marked)('marks nothing while the marks hold %s', (_name, marks) => {
+    const { container } = render(<GridLevel {...propsFor(3, { investigations, marks })} />);
 
     expect(container.querySelector('.jm-investigation-tag')).toBeNull();
     expect(container.querySelector('.jm-card--investigating')).toBeNull();
@@ -1938,30 +2115,28 @@ describe('GridLevel investigations', () => {
           height: `${box.rect.height}px`,
         });
       }
-      // The marker is placed by the stylesheet, not by an inline box of its own.
-      expect(markerOf(urgent)).not.toHaveAttribute('style');
     },
   );
 
   it('marks the fading layer of a cross-fade too, under its own ids', () => {
-    render(<GridLevel {...propsFor(2, { investigations, idSuffix: '-out' })} />);
+    render(<GridLevel {...propsFor(3, { investigations, idSuffix: '-out' })} />);
 
     const out = byEntity({ kind: 'element', elementId: urgent.id }, '-out');
     expect(out.querySelector(':scope > .jm-investigation-tag')).not.toBeNull();
+    expect(out.querySelector(':scope > .jm-investigation-tag')).not.toHaveAttribute('style');
   });
 });
 
-// The detail markers (DEPTH-CONTRACT 6.3): a small "Detail" marker on the cards of the elements
-// with detail pages or a child journey, with or without marks, and ", has detail" last in their
-// names. On the seed that is the shared care record step and "Reconcile the medicines list".
+// The detail markers (DEPTH-CONTRACT 6.3): ", has detail" last in the names of the cards of the
+// elements with detail pages or a child journey, with or without marks, and a small "Detail"
+// marker on the expanded card's header (VISUAL-CONTRACT 5.2). On the seed that is the shared care
+// record step and "Reconcile the medicines list".
 describe('GridLevel details', () => {
   const record = elementTitled('Open the shared care record');
   const reconcile = elementTitled('Reconcile the medicines list');
   const askForHelp = elementTitled('Ask for help');
   const details = elementsWithDetail(workspace.journeys, draft);
   const card = (item: Element): HTMLElement => byEntity({ kind: 'element', elementId: item.id });
-  const markerOf = (node: HTMLElement): HTMLElement | null =>
-    node.querySelector<HTMLElement>('.jm-detail-tag');
   /** Every box the level draws, as the inline styles say. */
   const boxes = (root: ParentNode): [string, string | null][] =>
     [...root.querySelectorAll<HTMLElement>('.jm-level, .jm-grid, [data-entity]')].map((item) => [
@@ -1987,27 +2162,18 @@ describe('GridLevel details', () => {
     expect([...details].sort()).toStrictEqual([record.id, reconcile.id].sort());
   });
 
-  it.each([1, 2, 3] as const)(
-    'puts the marker on the cards with detail, and no other, at level %i',
+  it.each([1, 2] as const)(
+    'says so last in the names of the cards with detail, and draws no marker on them, at level %i',
     (level) => {
-      // Level 1 draws the whole journey; levels 2 and 3 draw Access care, which holds the record.
+      // Level 1 draws the whole journey; level 2 draws Access care, which holds the record.
       const { container } = render(<GridLevel {...propsFor(level, { details })} />);
       const shown = level === 1 ? [record, reconcile] : [record];
 
       for (const item of shown) {
         expect(card(item)).toHaveClass('jm-card--has-detail');
-        const marker = markerOf(card(item));
-        expect(marker).toHaveAttribute('aria-hidden', 'true');
-        expect(marker?.querySelector('.jm-detail-tag__icon')).not.toBeNull();
-        // Level 1 draws the icon alone; levels 2 and 3 add the word.
-        expect(marker?.querySelector('.jm-detail-tag__word')?.getAttribute('data-word')).toBe(
-          level === 1 ? undefined : 'Detail',
-        );
-        expect(marker?.classList.contains('jm-detail-tag--icon-only')).toBe(level === 1);
-        expect(marker).toHaveTextContent(/^$/);
         expect(card(item)).toHaveAccessibleName(/, has detail$/);
       }
-      expect(container.querySelectorAll('.jm-detail-tag')).toHaveLength(shown.length);
+      expect(container.querySelector('.jm-detail-tag')).toBeNull();
       expect(card(askForHelp)).not.toHaveClass('jm-card--has-detail');
       expect(card(askForHelp)).not.toHaveAccessibleName(/has detail/);
     },
@@ -2017,21 +2183,10 @@ describe('GridLevel details', () => {
     render(<GridLevel {...propsFor(1, { details, investigations: new Set([record.id]) })} />);
 
     expect(card(reconcile)).toHaveAccessibleName(
-      'Action: Reconcile the medicines list, has detail',
+      'Action: Reconcile the medicines list, Community pharmacist, has detail',
     );
     expect(card(record)).toHaveAccessibleName(
-      'System: Open the shared care record, under investigation, has detail',
-    );
-    // The label holds the only text the card shows, the title: the marker draws no text.
-    expect(card(reconcile)).toHaveTextContent(/^Reconcile the medicines list$/);
-  });
-
-  it('ends a full card’s name with it, read and not shown, so the name starts with the title', () => {
-    render(<GridLevel {...propsFor(2, { details, investigations: new Set([record.id]) })} />);
-
-    expect(card(record)).not.toHaveAttribute('aria-label');
-    expect(card(record)).toHaveAccessibleName(
-      /^Open the shared care record.*, under investigation, has detail$/,
+      'System: Open the shared care record, Digital lead, under investigation, has detail',
     );
     expect(within(card(record)).getByText(', has detail')).toHaveClass('jm-visually-hidden');
   });
@@ -2042,23 +2197,27 @@ describe('GridLevel details', () => {
     expect(card(record)).toHaveAttribute('role', 'group');
     expect(card(record)).toHaveAccessibleName('System: Open the shared care record, has detail');
     const header = card(record).querySelector('.jm-card__header');
-    expect(header?.querySelector(':scope > .jm-detail-tag')).not.toBeNull();
+    const marker = header?.querySelector(':scope > .jm-detail-tag');
+    expect(marker).not.toBeNull();
+    expect(marker?.querySelector('.jm-detail-tag__word')?.getAttribute('data-word')).toBe('Detail');
+    expect(marker).toHaveAttribute('aria-hidden', 'true');
     expect(card(record).querySelectorAll('.jm-detail-tag')).toHaveLength(1);
+    expect(document.querySelectorAll('.jm-detail-tag')).toHaveLength(1);
   });
 
-  it('draws no marker by default, for an empty set, or for ids the journey does not hold', () => {
-    const { container, rerender } = render(<GridLevel {...propsFor(1)} />);
+  it('draws no marker and says nothing by default, for an empty set, or for ids the journey does not hold', () => {
+    const { container, rerender } = render(<GridLevel {...expandedRecord()} />);
     expect(container.querySelector('.jm-detail-tag')).toBeNull();
     expect(card(record)).toHaveAccessibleName('System: Open the shared care record');
 
-    rerender(<GridLevel {...propsFor(1, { details: new Set() })} />);
+    rerender(<GridLevel {...expandedRecord({ details: new Set() })} />);
     expect(container.querySelector('.jm-detail-tag')).toBeNull();
 
-    rerender(<GridLevel {...propsFor(1, { details: new Set(['not-an-element']) })} />);
+    rerender(<GridLevel {...expandedRecord({ details: new Set(['not-an-element']) })} />);
     expect(container.querySelector('.jm-detail-tag, .jm-card--has-detail')).toBeNull();
   });
 
-  it('keeps the marker beside marks, but never on a ghost', () => {
+  it('keeps it in the name beside marks, but never on a ghost', () => {
     const GHOST: Id = '0000000000GHST0000000000D1';
     const frontstage = laneNamed('Frontstage');
     const display: JourneySnapshot = {
@@ -2088,12 +2247,10 @@ describe('GridLevel details', () => {
     );
 
     expect(card(record)).toHaveAccessibleName(
-      'System: Open the shared care record, moved, has detail',
+      'System: Open the shared care record, Digital lead, moved, has detail',
     );
-    expect(markerOf(card(record))).not.toBeNull();
     const ghost = byEntity({ kind: 'element', elementId: GHOST });
     expect(ghost).toHaveAccessibleName('Open the shared care record, moved from here');
-    expect(markerOf(ghost)).toBeNull();
     expect(ghost).not.toHaveClass('jm-card--has-detail');
   });
 
@@ -2120,8 +2277,6 @@ describe('GridLevel details', () => {
           width: `${box.rect.width}px`,
           height: `${box.rect.height}px`,
         });
-        // The marker is placed by the stylesheet, not by an inline box of its own.
-        expect(markerOf(card(record))).not.toHaveAttribute('style');
         cleanup();
       }
     },
@@ -2149,5 +2304,449 @@ describe('GridLevel that takes no focus', () => {
   it('takes focus as before by default', () => {
     const { container } = render(<GridLevel {...propsFor(1)} />);
     expect(tabStops(container)).toHaveLength(1);
+  });
+});
+
+// The lines, the dividers and the two rows under the lanes (VISUAL-CONTRACT 5.2), on the frailty
+// journey dressed with feelings and touchpoints.
+describe('GridLevel lines and rows (VISUAL-CONTRACT 5.2)', () => {
+  const dressedDraft = dressedJourney().draft;
+
+  it.each([1, 2, 3] as const)(
+    'gives each band a track of its own, the rows among the lanes, at level %i',
+    (level) => {
+      const layout = layoutFor(level, dressedDraft);
+      render(<GridLevel {...propsFor(level, { layout }, dressedDraft)} />);
+      const grid = screen.getByRole('grid');
+
+      const bands = gridBands(layout);
+      expect(bands.map((band) => band.kind)).toContain('feeling');
+      expect(bands.map((band) => band.kind)).toContain('touchpoints');
+      const rows = grid.style.gridTemplateRows.split(' ').map((row) => Number.parseFloat(row));
+      expect(rows).toStrictEqual([
+        layout.metrics.stageHeaderHeight,
+        ...bands.map((band) => band.height),
+      ]);
+      // Each track starts where its band does, so each lane's header and cells sit on its row.
+      const gap = layout.metrics.gutter;
+      const startOf = (index: number): number =>
+        rows.slice(0, index).reduce((sum, size) => sum + size, 0) + index * gap;
+      bands.forEach((band, index) => {
+        expect(startOf(index + 1)).toBe(band.y);
+      });
+      for (const lane of layout.lanes) {
+        const header = byEntity({ kind: 'lane', laneId: lane.laneId });
+        const row = Number(header.style.gridRowStart || header.style.gridRow);
+        expect(startOf(row - 1)).toBe(lane.header.y);
+      }
+      for (const cell of layout.cells) {
+        const node = byEntity({ kind: 'cell', stageId: cell.stageId, laneId: cell.laneId });
+        expect(startOf(Number(node.style.gridRowStart || node.style.gridRow) - 1)).toBe(
+          cell.rect.y,
+        );
+      }
+      // The rows sit outside the ARIA grid: it still has a row for each lane and the header's.
+      expect(within(grid).getAllByRole('row')).toHaveLength(1 + layout.lanes.length);
+    },
+  );
+
+  it('draws each line across the grid with its style and its label, hidden as decoration', () => {
+    const { container } = render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+    const { layout } = propsFor(1, {}, dressedDraft);
+
+    const lines = container.querySelector('.jm-grid-lines');
+    expect(lines).toHaveAttribute('aria-hidden', 'true');
+    const drawn = [...container.querySelectorAll('.jm-grid-line')];
+    expect(drawn.map((line) => line.getAttribute('data-kind'))).toStrictEqual(
+      layout.lines.map((line) => line.kind),
+    );
+    for (const [at, line] of drawn.entries()) {
+      const source = layout.lines[at];
+      expect(line).toHaveAttribute('y1', String(source?.y));
+      expect(line).toHaveAttribute('x2', String(layout.bounds.width));
+      const visibility = source?.kind === 'visibility';
+      expect(line.classList.contains('jm-grid-line--strong')).toBe(visibility);
+      const dashes = { visibility: null, interaction: '4 4', automation: '4 4', internal: '1 3' };
+      expect(line.getAttribute('stroke-dasharray')).toBe(dashes[source?.kind ?? 'visibility']);
+    }
+    const labels = [...container.querySelectorAll('.jm-grid-lines__label')];
+    expect(labels.map((label) => label.textContent)).toStrictEqual(
+      layout.lines.map((line) => line.label),
+    );
+    expect(
+      [...container.querySelectorAll('.jm-grid-divider')].map((line) =>
+        Number(line.getAttribute('y1')),
+      ),
+    ).toStrictEqual(gridDividers(layout));
+  });
+
+  it('draws no lane tint: the cells and the lane headers have no background of their own', () => {
+    const css = (name: string): string =>
+      readFileSync(resolve(import.meta.dirname, name), 'utf8').replaceAll(/\s+/g, ' ');
+    expect(css('GridLevel.css')).not.toMatch(/\.jm-cell \{[^}]*background/);
+    expect(css('LaneHeader.css')).not.toMatch(/background/);
+  });
+
+  it('places the feeling row and the touchpoint row on their bands', () => {
+    const { container } = render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+    const { layout } = propsFor(1, {}, dressedDraft);
+
+    for (const [selector, rect] of [
+      ['.jm-feeling-row', layout.feelingRow?.rect],
+      ['.jm-touchpoint-row', layout.touchpointRow?.rect],
+    ] as const) {
+      expect(container.querySelector(selector)).toHaveStyle({
+        left: `${rect?.x}px`,
+        top: `${rect?.y}px`,
+        width: `${rect?.width}px`,
+        height: `${rect?.height}px`,
+      });
+    }
+  });
+
+  it('draws neither row for a journey without feelings or touchpoints', () => {
+    const { container } = render(<GridLevel {...propsFor(1)} />);
+    expect(container.querySelector('.jm-feeling-row, .jm-touchpoint-row')).toBeNull();
+  });
+
+  it('paints the grid, the lines, the rows and then the connectors', () => {
+    const { container } = render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+    const root = container.firstElementChild;
+    expect(
+      [...(root?.children ?? [])].map((child) => child.classList[0]).slice(0, 5),
+    ).toStrictEqual([
+      'jm-grid',
+      'jm-grid-lines',
+      'jm-feeling-row',
+      'jm-touchpoint-row',
+      'jm-connectors',
+    ]);
+  });
+});
+
+describe('GridLevel feeling row (VISUAL-CONTRACT 5.2)', () => {
+  const dressedDraft = dressedJourney().draft;
+  const titles = [STEPS.routines, STEPS.ask, STEPS.matters, STEPS.harder];
+  const idOf = (title: string): Id => stepTitled(dressedWorkspace, FRAILTY_ID, title).id;
+
+  it('is a toolbar named Feeling, described by the row as one sentence', () => {
+    render(<GridLevel {...propsFor(1, { onSelectStep: vi.fn() }, dressedDraft)} />);
+
+    const row = screen.getByRole('toolbar', { name: 'Feeling' });
+    expect(row).toHaveAccessibleDescription(
+      `How Person feels: Content at "${STEPS.routines}", then Anxious at "${STEPS.ask}", then ` +
+        `Listened to at "${STEPS.matters}" (assumed), then Worried at "${STEPS.harder}".`,
+    );
+    // The label beside it is for the eye; the toolbar's name and description say it.
+    const label = row.querySelector('.jm-feeling-row__label');
+    expect(label).toHaveAttribute('aria-hidden', 'true');
+    expect(label).toHaveTextContent('FeelingHow Person feels');
+  });
+
+  it('draws a face and its word for each step with a feeling, in reading order', () => {
+    render(<GridLevel {...propsFor(1, { onSelectStep: vi.fn() }, dressedDraft)} />);
+
+    const faces = within(screen.getByRole('toolbar', { name: 'Feeling' })).getAllByRole('button');
+    expect(faces.map((face) => face.getAttribute('data-element-id'))).toStrictEqual(
+      titles.map(idOf),
+    );
+    expect(faces.map((face) => face.getAttribute('aria-label'))).toStrictEqual([
+      `Content, at ${STEPS.routines}`,
+      `Anxious, at ${STEPS.ask}`,
+      `Listened to, assumed, at ${STEPS.matters}`,
+      `Worried, at ${STEPS.harder}`,
+    ]);
+    expect(faces.map((face) => face.getAttribute('data-score'))).toStrictEqual([
+      '1',
+      '-2',
+      '1',
+      '-1',
+    ]);
+    const words = faces.map((face) => face.querySelector('.jm-face-mark__word'));
+    expect(words.map((word) => word?.textContent)).toStrictEqual([
+      'Content',
+      'Anxious',
+      'Listened to',
+      'Worried',
+    ]);
+    // Low feelings are red; an assumed one is drawn hollow.
+    expect(words.map((word) => word?.classList.contains('jm-face-mark__word--low'))).toStrictEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+    expect(
+      faces.map((face) => face.querySelector('.jm-face')?.classList.contains('jm-face--filled')),
+    ).toStrictEqual([true, true, false, true]);
+    // 24 px faces at level 1.
+    expect(faces[0]?.querySelector('.jm-face')).toHaveAttribute('width', '24');
+  });
+
+  it('centres each face on its card, high or low by its score', () => {
+    const props = propsFor(1, { onSelectStep: vi.fn() }, dressedDraft);
+    render(<GridLevel {...props} />);
+    const { layout } = props;
+    const rect = layout.feelingRow?.rect;
+    if (rect === undefined) throw new Error('Expected a feeling row.');
+
+    for (const face of feelingFaces(layout, dressedDraft)) {
+      const button = document.querySelector<HTMLElement>(
+        `.jm-face-mark[data-element-id="${face.elementId}"]`,
+      );
+      expect(button).toHaveStyle({ left: `${face.x - 12}px`, top: `${face.y - rect.y - 12}px` });
+    }
+  });
+
+  it('draws the dashed baseline and a curve through the faces in order', () => {
+    const props = propsFor(1, { onSelectStep: vi.fn() }, dressedDraft);
+    const { container } = render(<GridLevel {...props} />);
+    const { layout } = props;
+    const rect = layout.feelingRow?.rect;
+    if (rect === undefined) throw new Error('Expected a feeling row.');
+
+    const faces = feelingFaces(layout, dressedDraft);
+    expect(container.querySelector('.jm-feeling-row__path')).toHaveAttribute(
+      'd',
+      feelingCurve(faces.map((face) => ({ x: face.x, y: face.y - rect.y }))),
+    );
+    const baseline = container.querySelector('.jm-feeling-row__baseline');
+    expect(baseline).toHaveAttribute('y1', String(rect.height / 2));
+    expect(baseline).toHaveAttribute(
+      'x1',
+      String(layout.metrics.laneHeaderWidth + layout.metrics.gutter),
+    );
+    expect(container.querySelector('.jm-feeling-row__curve')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    );
+  });
+
+  it('selects a face’s step when it is pressed', () => {
+    const onSelectStep = vi.fn();
+    render(<GridLevel {...propsFor(1, { onSelectStep }, dressedDraft)} />);
+
+    fireEvent.click(screen.getByRole('button', { name: `Anxious, at ${STEPS.ask}` }));
+
+    expect(onSelectStep).toHaveBeenCalledExactlyOnceWith(idOf(STEPS.ask));
+  });
+
+  it('is one tab stop, with the arrows, Home and End between its faces', () => {
+    render(<GridLevel {...propsFor(1, { onSelectStep: vi.fn() }, dressedDraft)} />);
+    const row = screen.getByRole('toolbar', { name: 'Feeling' });
+    const faces = within(row).getAllByRole('button');
+    const stops = () => faces.filter((face) => face.tabIndex === 0);
+
+    expect(stops()).toStrictEqual([faces[0]]);
+    act(() => {
+      faces[0]?.focus();
+    });
+    fireEvent.keyDown(faces[0] as HTMLElement, { key: 'ArrowRight' });
+    expect(faces[1]).toHaveFocus();
+    expect(stops()).toStrictEqual([faces[1]]);
+    fireEvent.keyDown(faces[1] as HTMLElement, { key: 'End' });
+    expect(faces[3]).toHaveFocus();
+    fireEvent.keyDown(faces[3] as HTMLElement, { key: 'ArrowRight' });
+    expect(faces[3]).toHaveFocus();
+    fireEvent.keyDown(faces[3] as HTMLElement, { key: 'ArrowLeft' });
+    expect(faces[2]).toHaveFocus();
+    fireEvent.keyDown(faces[2] as HTMLElement, { key: 'Home' });
+    expect(faces[0]).toHaveFocus();
+    fireEvent.keyDown(faces[0] as HTMLElement, { key: 'ArrowLeft' });
+    expect(faces[0]).toHaveFocus();
+  });
+
+  it('keeps Up and Down in the row, and leaves other keys and modified arrows to the canvas', () => {
+    render(<GridLevel {...propsFor(1, { onSelectStep: vi.fn() }, dressedDraft)} />);
+    const [face] = within(screen.getByRole('toolbar', { name: 'Feeling' })).getAllByRole('button');
+    if (face === undefined) throw new Error('Expected a face.');
+    act(() => {
+      face.focus();
+    });
+
+    expect(fireEvent.keyDown(face, { key: 'ArrowDown' })).toBe(false);
+    expect(fireEvent.keyDown(face, { key: 'ArrowUp' })).toBe(false);
+    expect(face).toHaveFocus();
+    expect(fireEvent.keyDown(face, { key: 'Escape' })).toBe(true);
+    expect(fireEvent.keyDown(face, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(face, { key: 'ArrowRight', shiftKey: true })).toBe(true);
+    expect(face).toHaveFocus();
+  });
+
+  it.each([
+    ['without a way to select', { onSelectStep: undefined }],
+    ['when the grid takes no focus', { onSelectStep: vi.fn(), focusable: false }],
+  ] as const)('draws static faces, hidden from assistive technology, %s', (_name, overrides) => {
+    const { container } = render(<GridLevel {...propsFor(1, overrides, dressedDraft)} />);
+
+    const row = container.querySelector('.jm-feeling-row');
+    expect(row).toHaveAttribute('aria-hidden', 'true');
+    expect(row).not.toHaveAttribute('role');
+    expect(row?.querySelectorAll('button')).toHaveLength(0);
+    expect(row?.querySelectorAll('.jm-face-mark')).toHaveLength(4);
+  });
+});
+
+describe('GridLevel touchpoint row (VISUAL-CONTRACT 5.2)', () => {
+  const dressedDraft = dressedJourney().draft;
+  const idOf = (title: string): Id => stepTitled(dressedWorkspace, FRAILTY_ID, title).id;
+  const cardOf = (title: string): HTMLElement =>
+    byEntity({ kind: 'element', elementId: idOf(title) });
+  const chips = (): HTMLElement[] =>
+    within(screen.getByRole('toolbar', { name: 'Touchpoints' })).getAllByRole('button');
+
+  it('is a toolbar of chips grouped by stage, each a toggle named by its touchpoint', () => {
+    render(<GridLevel {...propsFor(1, { onChooseTouchpoint: vi.fn() }, dressedDraft)} />);
+
+    const row = screen.getByRole('toolbar', { name: 'Touchpoints' });
+    const groups = within(row).getAllByRole('group');
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toStrictEqual([
+      'Stay well',
+      'Access care',
+      'Return home',
+    ]);
+    expect(
+      groups.map((group) =>
+        within(group)
+          .getAllByRole('button')
+          .map((b) => b.title),
+      ),
+    ).toStrictEqual([
+      ['Home (Place)'],
+      ['Shared care record (System)', 'GP phone line (Channel)'],
+      ['Shared care record (System)', 'Care plan (Document)'],
+    ]);
+    expect(chips().map((chip) => chip.getAttribute('data-touchpoint-id'))).toStrictEqual([
+      HOME.id,
+      RECORD.id,
+      PHONE_LINE.id,
+      RECORD.id,
+      PLAN.id,
+    ]);
+    for (const chip of chips()) {
+      expect(chip).toHaveAttribute('aria-pressed', 'false');
+      expect(chip).toHaveAccessibleName(
+        [HOME, RECORD, PHONE_LINE, PLAN].find(
+          (touchpoint) => touchpoint.id === chip.getAttribute('data-touchpoint-id'),
+        )?.name,
+      );
+    }
+  });
+
+  it('places each stage’s chips in its column, and shows the icons alone where names don’t fit', () => {
+    const props = propsFor(1, { onChooseTouchpoint: vi.fn() }, dressedDraft);
+    const { container } = render(<GridLevel {...props} />);
+    const { layout } = props;
+    const rect = layout.touchpointRow?.rect;
+    if (rect === undefined) throw new Error('Expected a touchpoint row.');
+
+    const cells = [...container.querySelectorAll<HTMLElement>('.jm-touchpoint-row__cell')];
+    const expected = touchpointCells(layout, dressedDraft);
+    expect(cells).toHaveLength(expected.length);
+    for (const [at, cell] of expected.entries()) {
+      expect(cells[at]).toHaveStyle({
+        left: `${cell.rect.x - rect.x + layout.metrics.cellPadding}px`,
+        width: `${cell.rect.width - 2 * layout.metrics.cellPadding}px`,
+      });
+      expect(cells[at]?.classList.contains('jm-touchpoint-row__cell--compact')).toBe(cell.compact);
+    }
+    // Two named chips crowd a level 1 column; at level 2 they fit.
+    expect(expected.map((cell) => cell.compact)).toStrictEqual([false, true, false, false, true]);
+    cleanup();
+    const wide = propsFor(2, { onChooseTouchpoint: vi.fn() }, dressedDraft);
+    const level2 = render(<GridLevel {...wide} />);
+    expect(level2.container.querySelector('.jm-touchpoint-row__cell--compact')).toBeNull();
+  });
+
+  it('chooses a touchpoint from its chip, and lets it go from a pressed one', () => {
+    const onChooseTouchpoint = vi.fn();
+    const { rerender } = render(
+      <GridLevel {...propsFor(1, { onChooseTouchpoint }, dressedDraft)} />,
+    );
+
+    fireEvent.click(chips()[1] as HTMLElement);
+    expect(onChooseTouchpoint).toHaveBeenLastCalledWith(RECORD.id);
+
+    rerender(
+      <GridLevel {...propsFor(1, { onChooseTouchpoint, touchpointId: RECORD.id }, dressedDraft)} />,
+    );
+    expect(chips().map((chip) => chip.getAttribute('aria-pressed'))).toStrictEqual([
+      'false',
+      'true',
+      'false',
+      'true',
+      'false',
+    ]);
+    fireEvent.click(chips()[3] as HTMLElement);
+    expect(onChooseTouchpoint).toHaveBeenLastCalledWith(null);
+    fireEvent.click(chips()[0] as HTMLElement);
+    expect(onChooseTouchpoint).toHaveBeenLastCalledWith(HOME.id);
+  });
+
+  it.each([1, 2, 3] as const)(
+    'outlines every card whose step places the chosen touchpoint, and says so, at level %i',
+    (level) => {
+      const layout = layoutGrid(dressedDraft, { metrics: LEVEL_METRICS[level] });
+      const props = propsFor(level, { layout, touchpointId: RECORD.id }, dressedDraft);
+      const { container } = render(<GridLevel {...props} />);
+
+      const placing = [STEPS.firstCall, STEPS.record, STEPS.family];
+      const outlined = [...container.querySelectorAll('.jm-card--uses-touchpoint')];
+      expect(outlined.map((card) => card.id).toSorted()).toStrictEqual(
+        placing.map((title) => cardOf(title).id).toSorted(),
+      );
+      for (const title of placing) {
+        expect(cardOf(title)).toHaveAccessibleName(/, uses Shared care record$/);
+      }
+      expect(cardOf(STEPS.routines)).not.toHaveAccessibleName(/uses/);
+    },
+  );
+
+  it('outlines nothing without a chosen touchpoint, or one the journey doesn’t hold', () => {
+    const { container, rerender } = render(<GridLevel {...propsFor(1, {}, dressedDraft)} />);
+    expect(container.querySelector('.jm-card--uses-touchpoint')).toBeNull();
+
+    rerender(<GridLevel {...propsFor(1, { touchpointId: 'gone' }, dressedDraft)} />);
+    expect(container.querySelector('.jm-card--uses-touchpoint')).toBeNull();
+    expect(cardOf(STEPS.firstCall)).not.toHaveAccessibleName(/uses/);
+  });
+
+  it('makes the chosen chip the tab stop, and moves along the row with the arrows', () => {
+    const { rerender } = render(
+      <GridLevel {...propsFor(1, { onChooseTouchpoint: vi.fn() }, dressedDraft)} />,
+    );
+    const stops = () => chips().filter((chip) => chip.tabIndex === 0);
+    expect(stops()).toStrictEqual([chips()[0]]);
+
+    rerender(
+      <GridLevel
+        {...propsFor(1, { onChooseTouchpoint: vi.fn(), touchpointId: PLAN.id }, dressedDraft)}
+      />,
+    );
+    expect(stops()).toStrictEqual([chips()[4]]);
+
+    const last = chips()[4] as HTMLElement;
+    act(() => {
+      last.focus();
+    });
+    fireEvent.keyDown(last, { key: 'ArrowLeft' });
+    // Across the stages: the arrows run along the whole row.
+    expect(chips()[3]).toHaveFocus();
+    fireEvent.keyDown(chips()[3] as HTMLElement, { key: 'Home' });
+    expect(chips()[0]).toHaveFocus();
+    expect(stops()).toStrictEqual([chips()[0]]);
+  });
+
+  it('draws static chips, hidden from assistive technology, when the grid takes no focus', () => {
+    const { container } = render(
+      <GridLevel
+        {...propsFor(1, { onChooseTouchpoint: vi.fn(), focusable: false }, dressedDraft)}
+      />,
+    );
+
+    const row = container.querySelector('.jm-touchpoint-row');
+    expect(row).toHaveAttribute('aria-hidden', 'true');
+    expect(row?.querySelectorAll('button, [role="group"]')).toHaveLength(0);
+    expect(row?.querySelectorAll('.jm-touchpoint-chip')).toHaveLength(5);
   });
 });

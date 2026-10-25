@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 
 import { DetailName, DetailTag } from './DetailTag';
 
-// The detail marker (DEPTH-CONTRACT 6.3): its markup, where the stylesheets put it so no box moves
-// and nothing else in the card is covered, and its colours against the tokens. jsdom loads no CSS,
-// and Vitest empties imported CSS, so the stylesheets are read from disk.
+// The detail marker (DEPTH-CONTRACT 6.3), on the expanded card since M8 (VISUAL-CONTRACT 5.2): its
+// markup, where the stylesheets put it so no box moves, and its colours against the tokens. jsdom
+// loads no CSS, and Vitest empties imported CSS, so the stylesheets are read from disk.
 
 const tokens = readFileSync(resolve(import.meta.dirname, '../../styles/tokens.css'), 'utf8');
 const css = readFileSync(resolve(import.meta.dirname, 'DetailTag.css'), 'utf8');
@@ -39,17 +39,6 @@ function colourOf(rule: string, property: string): string {
   const name = /var\(--jm-(color-[a-z-]+)\)/.exec(valueOf(rule, property) ?? '')?.[1];
   if (name === undefined) throw new Error(`Expected ${property} to come from a colour token.`);
   return token(name);
-}
-
-/** A spacing token such as `var(--jm-space-3)`, a bare 0 or a pixel size, in pixels. */
-function px(value: string | undefined): number {
-  const word = (value ?? '').trim();
-  if (word === '0') return 0;
-  const pixels = /^(\d+)px$/.exec(word)?.[1];
-  if (pixels !== undefined) return Number(pixels);
-  const name = /^var\(--jm-space-(\d)\)$/.exec(word)?.[1];
-  if (name === undefined) throw new Error(`Expected a spacing token or pixels, not "${word}".`);
-  return px(token(`space-${name}`));
 }
 
 /** WCAG 2.2's relative luminance of `#rrggbb`. */
@@ -91,17 +80,6 @@ describe('DetailTag', () => {
     expect(container).toHaveTextContent(/^$/);
     expect(css).toMatch(/\.jm-detail-tag__word::after\s*\{[^}]*content:\s*attr\(data-word\)/);
   });
-
-  it('is the icon alone at level 1', () => {
-    const { container } = render(<DetailTag iconOnly />);
-
-    const tag = container.firstElementChild;
-    expect(tag).toHaveClass('jm-detail-tag', 'jm-detail-tag--icon-only');
-    expect([...(tag?.children ?? [])].map((part) => part.getAttribute('class'))).toStrictEqual([
-      'jm-detail-tag__icon',
-    ]);
-    expect(container.querySelector('[data-word]')).toBeNull();
-  });
 });
 
 describe('DetailName', () => {
@@ -129,66 +107,10 @@ describe('where the marker sits, from the stylesheets', () => {
     expect(valueOf(ruleIn(cardCss, '.jm-card__header'), 'position')).toBe('relative');
   });
 
-  it('is a 12px icon in the middle of the compact card’s right edge, clear of the corners', () => {
-    const rule = ruleIn(css, '.jm-detail-tag--icon-only');
-    expect(valueOf(rule, 'top')).toBe('50%');
-    expect(valueOf(rule, 'bottom')).toBe('auto');
-    expect(valueOf(rule, 'transform')).toBe('translateY(-50%)');
-    const icon = ruleIn(css, '.jm-detail-tag__icon');
-    expect(valueOf(icon, 'height')).toBe('12px');
-
-    // The compact card is 48px tall with a 1px border. Centred, the icon spans 18px to 30px; the
-    // decision's 8px diamond, turned 45°, reaches 16.7px from the top at the top right corner
-    // (top 6px) and 31.3px at the bottom right (bottom 6px). The stale dot reaches 15px or 33px.
-    const card = 48;
-    const iconTop = 1 + (card - 2 - 12) / 2;
-    const iconBottom = iconTop + 12;
-    const halfDiagonal = (8 * Math.SQRT2) / 2;
-    expect(iconTop).toBeGreaterThan(1 + 6 + 4 + halfDiagonal);
-    expect(iconBottom).toBeLessThan(card - 1 - 6 - 4 - halfDiagonal);
-  });
-
-  it('leaves the compact card’s title 20px from the edge, or 32px beside a diamond and a dot', () => {
-    const card = '.jm-card--level-1';
-    const kinds = {
-      plain: { marks: '', padding: card },
-      decision: { marks: '.jm-card--decision', padding: `${card}.jm-card--decision` },
-      stale: { marks: '.jm-card--stale', padding: `${card}.jm-card--stale` },
-      both: {
-        marks: '.jm-card--decision.jm-card--stale',
-        padding: `${card}.jm-card--decision.jm-card--stale`,
-      },
-    } as const;
-    const inset = (kind: keyof typeof kinds): number => {
-      const { marks, padding } = kinds[kind];
-      const rule = ruleIn(cardCss, padding);
-      const right =
-        kind === 'plain'
-          ? valueOf(rule, 'padding')?.split(/\s+(?=var)/)[1]
-          : valueOf(rule, 'padding-right');
-      const title = ruleIn(
-        cardCss.replaceAll(/\s*\n\s*/g, ' '),
-        `${card}.jm-card--has-detail${marks}:not([data-mark]) .jm-card__title`,
-      );
-      return px(right) + px(valueOf(title, 'margin-right'));
-    };
-    // The icon is 12px wide and 2px in from the edge, so 20px leaves it 4px of air.
-    const right = px(valueOf(ruleIn(css, '.jm-detail-tag--icon-only'), 'right'));
-    expect(right + 12 + 4).toBe(18);
-    expect(inset('plain')).toBe(20);
-    expect(inset('decision')).toBe(20);
-    expect(inset('stale')).toBe(20);
-    expect(inset('both')).toBe(32);
-  });
-
-  it('stands aside for a review tag’s room on a marked compact card', () => {
-    // Each rule that leaves the icon room applies only without a mark: a tag's room is wider.
-    const rules = cardCss.match(/\.jm-card--has-detail[^{]*\{/g) ?? [];
-    const titleRules = rules.filter((rule) => rule.includes('.jm-card__title'));
-    expect(titleRules.length).toBeGreaterThanOrEqual(3);
-    for (const rule of titleRules) {
-      expect(rule).toContain(':not([data-mark])');
-    }
+  it('is on the expanded card only: the collapsed card carries one marker (VISUAL-CONTRACT 5.2)', () => {
+    // No rule makes room for it on a compact card any more, and it has no icon-only form.
+    expect(css).not.toContain('--icon-only');
+    expect(cardCss).not.toMatch(/\.jm-card--has-detail[^{]*\.jm-card__title/);
   });
 });
 
@@ -200,14 +122,13 @@ describe('the marker’s contrast, from the tokens', () => {
     expect(colourOf(rule, 'color')).toBe(token('color-text'));
     const ratio = contrast(colourOf(rule, 'color'), background);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
-    expect(ratio).toBeCloseTo(14.1, 1);
+    // The ratio the stylesheet's comment states: near-black on the canvas grey (B97).
+    expect(ratio).toBeCloseTo(18.2, 1);
   });
 
-  it('draws the level 1 icon in the muted text colour on the card’s white, 3:1 or better', () => {
-    const colour = colourOf(ruleIn(css, '.jm-detail-tag--icon-only'), 'color');
-    expect(colour).toBe(token('color-text-muted'));
-    const ratio = contrast(colour, token('color-surface'));
-    expect(ratio).toBeGreaterThanOrEqual(3);
-    expect(ratio).toBeCloseTo(7.5, 1);
+  it('edges the chip with the hairline, as round 4 draws a chip', () => {
+    const rule = ruleIn(css, '.jm-detail-tag');
+    expect(valueOf(rule, 'box-shadow')).toBe('inset 0 0 0 1px var(--jm-color-border)');
+    expect(token('color-border')).toBe('#e5e5e5');
   });
 });

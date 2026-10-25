@@ -63,7 +63,7 @@ export function entityRect(layout: LevelLayout, entity: LayoutEntity): Rect | nu
 
 /** The selection's rect on screen at the view's level, or `null` when the level doesn't show it. */
 export function selectionScreenRect(view: ViewState, state: WorkspaceState): Rect | null {
-  const layout = levelLayout(state, view.level, view.focus);
+  const layout = levelLayout(state, view.level, view.focus, view.filter);
   const rect =
     layout === null || view.selection === null ? null : entityRect(layout, view.selection);
   return rect === null ? null : worldRectToScreen(view.camera, rect);
@@ -162,7 +162,7 @@ export function revealHovered(
   ) {
     return view;
   }
-  const layout = levelLayout(state, view.level, view.focus);
+  const layout = levelLayout(state, view.level, view.focus, view.filter);
   const box =
     layout === null || layout.level === 0 || layout.level === 4
       ? null

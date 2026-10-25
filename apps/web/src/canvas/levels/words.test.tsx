@@ -25,6 +25,7 @@ import {
   OPEN_JOURNEY_LABEL,
   pageTextLabel,
   REFERENCES_LABEL,
+  touchpointNameText,
   waitingText,
 } from './words';
 
@@ -243,5 +244,11 @@ describe('the words of level 4 (DEPTH-CONTRACT 6.2)', () => {
       'Blueprinted in detail: Medicines at home',
     );
     expect(OPEN_JOURNEY_LABEL).toBe('Open this journey');
+  });
+});
+
+describe('the chosen touchpoint’s words (VISUAL-CONTRACT 5.2)', () => {
+  it('end the name of a card whose step places it', () => {
+    expect(touchpointNameText('Shared care record')).toBe(', uses Shared care record');
   });
 });

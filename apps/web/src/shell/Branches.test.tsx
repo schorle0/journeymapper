@@ -837,8 +837,10 @@ describe('Shell: adjusting your branch', () => {
     // The branch's state: the removed step is gone, the renamed one is marked changed.
     expect(cardOf(TRANSPORT)).toBeNull();
     expect(cardOf(URGENT)).toHaveAttribute('data-mark', 'changed');
+    // The card's name starts with its type and title and ends with the mark's words; the owner,
+    // status and findings come between (VISUAL-CONTRACT 5.2).
     expect(cardOf(URGENT)).toHaveAccessibleName(
-      'Decision: Decide how soon to visit, changed in this branch',
+      /^Decision: Decide how soon to visit, .*, changed in this branch$/,
     );
     expect(document.querySelector('[data-mark="ghost"], [data-mark="removed"]')).toBeNull();
     // The side panel shows the branch.

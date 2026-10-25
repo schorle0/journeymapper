@@ -1,13 +1,23 @@
 import { journeyMermaid } from '@journeymapper/exports';
 import { layoutGrid, LEVEL_METRICS, routeConnectors } from '@journeymapper/model';
-import type { JourneySnapshot } from '@journeymapper/model';
+import type { JourneyRecords, JourneySnapshot } from '@journeymapper/model';
 
 import { fetchBackup } from '../api/client';
-import { backupFilename, buildJourneySvg, downloadBlob, exportFilename, svgToPng } from '../export';
+import {
+  backupFilename,
+  buildJourneySvg,
+  downloadBlob,
+  exportFilename,
+  loadPictures,
+  SERVER_PICTURES,
+  svgToPng,
+} from '../export';
+import type { PictureSource } from '../export';
 
 // What the top bar's Export menu saves (docs/APP-CONTRACT.md 10, PACKAGING-CONTRACT 3.5 and 4.3,
-// B27): the focus journey, always drawn at level 1 metrics whatever level is on screen, so the
-// file shows the whole journey; and a backup of the whole database. Everything happens in the
+// B27, VISUAL-CONTRACT 5.6): the focus journey, always drawn at level 1 metrics whatever level is
+// on screen, so the file shows the whole journey, with every step whatever the status filter; and
+// a backup of the whole database. Everything happens in the
 // browser; the fonts come from the app's own files, and the backup from the app's own server.
 
 export type ExportFormat = 'svg' | 'png' | 'mermaid';
@@ -17,15 +27,26 @@ const MERMAID_TYPE = 'text/vnd.mermaid;charset=utf-8';
 /** What a backup is saved as (PACKAGING-CONTRACT 3.5). */
 const BACKUP_TYPE = 'application/json;charset=utf-8';
 
+/** What the SVG and PNG draw besides the snapshot (VISUAL-CONTRACT 5.6). */
+export interface ExportExtras {
+  /** The journey's records, for the stages' health and the cards' findings. */
+  records?: JourneyRecords;
+  /** The time the findings are judged at: the shell's clock. */
+  now?: string;
+  /** Where the pictures come from; the local server by default. */
+  pictures?: PictureSource;
+}
+
 /**
  * Saves the journey under its file name: as Mermaid text, or as an SVG built with the fonts from
- * `fontCss`, or as that SVG turned into a PNG. Rejects with the export's own message when a step
- * fails; nothing is saved then.
+ * `fontCss` and the pictures the server holds, or as that SVG turned into a PNG. Rejects with the
+ * export's own message when a step fails; nothing is saved then.
  */
 export async function exportJourney(
   snapshot: JourneySnapshot,
   format: ExportFormat,
   fontCss: () => Promise<string>,
+  extras: ExportExtras = {},
 ): Promise<void> {
   if (format === 'mermaid') {
     // Text only: no layout, no fonts.
@@ -35,7 +56,19 @@ export async function exportJourney(
   }
   const layout = layoutGrid(snapshot, { metrics: LEVEL_METRICS[1] });
   const connectors = routeConnectors(layout, Object.values(snapshot.links));
-  const svg = buildJourneySvg({ snapshot, layout, connectors, fontCss: await fontCss() });
+  const [css, pictures] = await Promise.all([
+    fontCss(),
+    loadPictures(snapshot, layout, extras.pictures ?? SERVER_PICTURES),
+  ]);
+  const svg = buildJourneySvg({
+    snapshot,
+    layout,
+    connectors,
+    fontCss: css,
+    pictures,
+    ...(extras.records === undefined ? {} : { records: extras.records }),
+    ...(extras.now === undefined ? {} : { now: extras.now }),
+  });
   const blob = format === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : await svgToPng(svg);
   downloadBlob(blob, exportFilename(snapshot.journey.name, format));
 }

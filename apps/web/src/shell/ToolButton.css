@@ -1,25 +1,30 @@
-/* The top bar's buttons (contract 6.2): quiet, with at least 4.5:1 text contrast and 3:1 borders.
-   The base styles give them the focus ring. */
+/* The top bar's buttons (VISUAL-CONTRACT 5.1, 5.3): the design system's buttons from
+   styles/controls.css, at the round 4 mock-up's 40 px height, which the shared rules widen to 44
+   px where the pointer is a finger. The base styles give them the focus ring. */
 .jm-tool-button {
   flex: none;
-  min-height: 32px;
-  padding: var(--jm-space-1) var(--jm-space-3);
-  border: 1px solid var(--jm-color-border-strong);
-  border-radius: var(--jm-radius-1);
-  background: var(--jm-color-surface);
+  min-height: 40px;
+  padding: 0 var(--jm-space-3);
   font-size: var(--jm-text-md);
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
+  font-weight: 500;
 }
 
-.jm-tool-button:hover:not([aria-disabled='true']) {
-  background: var(--jm-color-surface-muted);
+.jm-tool-button.jm-button--default,
+.jm-tool-button.jm-button--primary {
+  padding: 0 14px;
 }
 
-.jm-tool-button[aria-disabled='true'] {
-  border-color: var(--jm-color-border);
+/* An icon alone: a 40 px square. */
+.jm-tool-button--icon {
+  width: 40px;
+  padding: 0;
+}
+
+.jm-tool-button--icon svg {
+  flex: none;
+}
+
+/* A ghost button whose panel is open looks pressed, which aria-expanded says in words. */
+.jm-tool-button.jm-button--ghost[aria-expanded='true'] {
   background: var(--jm-color-surface-muted);
-  color: var(--jm-color-text-muted);
-  cursor: not-allowed;
 }

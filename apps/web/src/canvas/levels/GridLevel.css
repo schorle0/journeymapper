@@ -10,11 +10,11 @@
   display: contents;
 }
 
+/* A cell has no box of its own: the cards sit on the canvas (VISUAL-CONTRACT 5.2, B94). */
 .jm-cell {
   position: relative;
   min-width: 0;
   min-height: 0;
-  background: var(--jm-color-surface-muted);
   border-radius: var(--jm-radius-1);
 }
 

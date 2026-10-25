@@ -1,12 +1,12 @@
 import type { Lane } from '@journeymapper/model';
 import type { CSSProperties } from 'react';
 
-import { LANE_KIND_LABELS } from '../../labels';
 import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
 import type { MarksContext, ReviewMark } from '../marks';
 import { ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
+import { laneKindText } from './visual';
 import { reviewNameText } from './words';
 import './LaneHeader.css';
 
@@ -26,7 +26,8 @@ export interface LaneHeaderProps {
 }
 
 /**
- * The header at the left of a lane's row: its name and, smaller and muted, its kind. While a
+ * The header at the left of a lane's row: its name and, smaller and muted, its kind, unless the
+ * name is the kind's own word (`laneKindText`), which would say it twice. While a
  * suggestion is previewed, or a branch's overlay is shown, its marks show as for a stage header,
  * with the tag in the bottom right corner, where the short kind leaves room.
  */
@@ -39,6 +40,7 @@ export function LaneHeader({
   marksContext = 'suggestion',
 }: LaneHeaderProps) {
   const style: CSSProperties = { gridRow, gridColumn };
+  const kind = laneKindText(lane);
   return (
     <div
       {...marks.attributes}
@@ -49,7 +51,7 @@ export function LaneHeader({
       aria-label={lane.name + reviewNameText(review.mark, marksContext)}
     >
       <span className="jm-lane-header__name jm-clamp-2">{lane.name}</span>
-      <span className="jm-lane-header__kind jm-clamp-1">{LANE_KIND_LABELS[lane.kind]}</span>
+      {kind !== null && <span className="jm-lane-header__kind jm-clamp-1">{kind}</span>}
       <ReviewTag mark={review.mark} />
     </div>
   );

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ApiResult, BranchResponse, WriteResponse } from '../api/types';
 import { AuditPanel, OpenAuditContext } from '../audit';
 import { BranchesPanel } from '../branches';
-import { Canvas, entityDomId, SideBySide } from '../canvas';
+import { Canvas, entityDomId, sameEntity, SideBySide } from '../canvas';
 import type { CanvasSendResult, JourneyCounts } from '../canvas';
 import { DecisionsPanel, DecisionView, ProposalView } from '../decisions';
 import { describeRemoval } from '../editing/removal';
@@ -23,12 +23,14 @@ import { focusCrumbs, focusJourneyName } from './crumbs';
 import { DecisionBanner } from './DecisionBanners';
 import { errorMessage, exportBackup, exportJourney } from './export-journey';
 import type { ExportFormat } from './export-journey';
-import { OfficialLine } from './OfficialLine';
 import { ReviewBanner } from './ReviewBanner';
 import { boardHref } from './route';
 import type { Navigate } from './route';
 import { StatusArea } from './StatusArea';
 import type { StatusMessage } from './StatusArea';
+import { CanvasToolbar } from './Toolbar';
+import { pressInPanel } from './toolbar-model';
+import type { PanelRequest } from './toolbar-model';
 import { TopBar } from './TopBar';
 import { useAudit } from './use-audit';
 import { useBranches, useBranchModes } from './use-branches';
@@ -385,6 +387,80 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
     decisions.openProposal(id, base);
   };
 
+  // --- The chosen touchpoint (VISUAL-CONTRACT 5.2, 5.5) ---
+
+  /** A touchpoint chosen from its chip, with the journey and the selection it was chosen with. */
+  const [chosen, setChosen] = useState<{
+    id: Id;
+    journeyId: Id;
+    selection: LayoutEntity | null;
+  } | null>(null);
+  // It holds while the canvas shows the same journey at levels 1 to 3 with the same selection, and
+  // the journey still has it: a new selection, another journey or level 0 lets it go. It is the
+  // shell's, not the view's: choosing a chip changes nothing a layout or a URL knows about.
+  const touchpointId =
+    chosen !== null &&
+    view !== null &&
+    view.level >= 1 &&
+    view.level <= 3 &&
+    view.focus.journeyId === chosen.journeyId &&
+    sameEntity(view.selection, chosen.selection) &&
+    shown.journeys[chosen.journeyId]?.draft.touchpoints?.[chosen.id] !== undefined
+      ? chosen.id
+      : null;
+  /** After Esc lets the touchpoint go from inside its panel, focus goes back to its chip. */
+  const refocusChip = useRef<Id | null>(null);
+  const chooseTouchpoint = (id: Id | null) => {
+    if (id === null || view === null || focusJourneyId === null) {
+      setChosen(null);
+      return;
+    }
+    // On the plain grid the side panel shows it, so any other panel gives way; a mode's panel
+    // stays, and the grid still outlines the steps that place it.
+    if (plain) {
+      if (panel !== null) {
+        review.toggle();
+      }
+      branches.closeAll();
+      decisions.closeAll();
+      audit.closeAll();
+    }
+    setChosen({ id, journeyId: focusJourneyId, selection: view.selection });
+  };
+  // Esc lets it go wherever focus is, unless something nearer has used the key: the canvas does,
+  // and so do menus, forms and dialogs.
+  useEffect(() => {
+    if (touchpointId === null || dialogOpen) {
+      return undefined;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+      const active = document.activeElement;
+      if (active instanceof Element && active.closest('.jm-panel') !== null) {
+        refocusChip.current = touchpointId;
+      }
+      setChosen(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [touchpointId, dialogOpen]);
+  useEffect(() => {
+    const id = refocusChip.current;
+    if (id === null) {
+      return;
+    }
+    refocusChip.current = null;
+    const chip = main.current?.querySelector<HTMLElement>(
+      `.jm-canvas__layer--current button[data-touchpoint-id="${CSS.escape(id)}"]`,
+    );
+    chip?.focus({ preventScroll: true });
+  });
+
   // --- The official line (DECISION-CONTRACT 6.7) ---
 
   const official = useOfficialLine({
@@ -457,13 +533,13 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   // compare, the version that comes after, also without them.
   const runExport = (format: ExportFormat) => {
     const source = branches.exportState ?? decisions.exportState ?? review.shownState();
-    const draft = focusJourneyId === null ? undefined : source.journeys[focusJourneyId]?.draft;
-    if (draft === undefined || exportingNow.current) {
+    const journey = focusJourneyId === null ? undefined : source.journeys[focusJourneyId];
+    if (journey === undefined || exportingNow.current) {
       return;
     }
     exportingNow.current = true;
     setExporting(true);
-    void exportJourney(draft, format, fontCss)
+    void exportJourney(journey.draft, format, fontCss, { records: journey.records, now })
       .catch((error: unknown) => {
         report(errorMessage(error));
       })
@@ -508,6 +584,27 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
     setView((current) => select(current, review.shownState(), entity));
   };
   const [editRequest, setEditRequest] = useState(0);
+  // The toolbar's `Add › Step`, which the canvas opens as N does.
+  const [addRequest, setAddRequest] = useState(0);
+  // The toolbar's `Add › Stage`, `Add › Lane` and `Link` press the side panel's own controls once
+  // it shows what they belong to: after the selection they made has been drawn.
+  const pendingPanel = useRef<PanelRequest | null>(null);
+  const [panelTick, setPanelTick] = useState(0);
+  const requestPanel = useCallback((request: PanelRequest) => {
+    pendingPanel.current = request;
+    setPanelTick((count) => count + 1);
+  }, []);
+  const requestAddStep = useCallback(() => {
+    setAddRequest((count) => count + 1);
+  }, []);
+  useEffect(() => {
+    const request = pendingPanel.current;
+    if (request === null) {
+      return;
+    }
+    pendingPanel.current = null;
+    pressInPanel(request);
+  }, [panelTick, view]);
   const requestEdit = useCallback(() => {
     setEditRequest((count) => count + 1);
   }, []);
@@ -629,6 +726,13 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
     return found;
   }, [state.journeys, branches.gaps, flow.proposals]);
 
+  // --- The canvas toolbar (VISUAL-CONTRACT 5.3) ---
+
+  // The side panel holds the forms for a stage, a lane and a link; it shows when no other panel
+  // stands in its place.
+  const detailsShown =
+    panel === null && branchesPanel === null && decisionsPanel === null && auditPanel === null;
+
   return (
     <div className="jm-app">
       <TopBar
@@ -680,18 +784,18 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
         boardHref={boardHref(focusJourneyId)}
         onNavigate={onNavigate}
         live={workspace.live}
+        line={line}
       />
       <StatusArea messages={statusMessages} />
       <div className="jm-app__body">
         <main
           ref={main}
           className={
-            reviewing || banner !== null || decisionBanner !== null || line !== null
+            reviewing || banner !== null || decisionBanner !== null
               ? 'jm-app__main jm-app__main--reviewing'
               : 'jm-app__main'
           }
         >
-          {line !== null && <OfficialLine {...line} />}
           {reviewing && <ReviewBanner onClose={review.closePreview} />}
           {banner?.kind === 'overlay' && <OverlayBanner {...banner.props} />}
           {banner?.kind === 'adjust' && <AdjustBanner {...banner.props} />}
@@ -727,6 +831,21 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
               }
               investigations={plain ? investigated : undefined}
               counts={counts}
+              touchpointId={touchpointId}
+              onChooseTouchpoint={chooseTouchpoint}
+              addRequest={addRequest}
+            />
+          )}
+          {view !== null && side === null && (
+            <CanvasToolbar
+              view={view}
+              state={shown}
+              readOnly={readOnly}
+              detailsShown={detailsShown}
+              setView={setView}
+              shownState={review.shownState}
+              onAddStep={requestAddStep}
+              onPanel={requestPanel}
             />
           )}
         </main>
@@ -806,6 +925,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
                       onSelectInvestigation: decisions.selectInvestigation,
                     }
                   : {})}
+                touchpointId={touchpointId}
               />
             </OpenAuditContext>
           )}

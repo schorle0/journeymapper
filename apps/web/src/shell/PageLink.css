@@ -1,17 +1,17 @@
-/* The link to the app's other page: text in the accent, underlined, so it reads as a link and
-   not a button, at least 24 px tall to point at. The accent on white is well over 4.5:1. The base
-   styles give it the focus ring. */
+/* A link to the app's other pages, in the top bar's quiet second row (VISUAL-CONTRACT 5.3): text
+   in the text colour, underlined, so it reads as a link and not a button, at least 24 px tall to
+   point at. The base styles give it the focus ring. */
 .jm-page-link {
   display: inline-flex;
   flex: none;
   align-items: center;
-  min-height: 32px;
+  min-height: 28px;
   padding: 0 var(--jm-space-1);
-  color: var(--jm-color-accent);
-  font-size: var(--jm-text-md);
-  font-weight: 600;
+  color: var(--jm-color-text);
+  font-size: var(--jm-text-sm);
+  font-weight: 500;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
   white-space: nowrap;
 }
 

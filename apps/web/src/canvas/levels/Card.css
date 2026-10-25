@@ -1,98 +1,71 @@
-/* An element's card (contract 6.2, 9.3 to 9.5, B23). The size is the layout's and never changes:
-   the box is set inline, and anything that does not fit is clipped. A card is placed inside its
-   cell, which has no border, so `left` and `top` are measured from the cell's corner. */
+/* An element's card (VISUAL-CONTRACT 5.2, B23), as the round 4 mock-up draws it: white with a
+   hairline border and 2 px corners, no tint. The size is the layout's and never changes: the box
+   is set inline, and anything that does not fit is clipped. A card is placed inside its cell, so
+   `left` and `top` are measured from the cell's corner. */
 .jm-card {
   position: absolute;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--jm-color-surface);
-  border: 1px solid var(--jm-color-border-strong);
+  border: 1px solid var(--jm-color-border);
   border-radius: var(--jm-radius-1);
+  color: var(--jm-color-text);
   font-size: var(--jm-text-xs);
 }
 
-.jm-card__title {
-  font-weight: 600;
+/* A picture across the top of a card in a person lane: flush, with no border of its own. */
+.jm-card__frame {
+  flex: none;
+  overflow: hidden;
+  background: var(--jm-color-canvas);
 }
 
-.jm-card__muted {
+/* A square thumbnail at the left of any other card, where the layout puts it. */
+.jm-card__thumb {
+  position: absolute;
+  overflow: hidden;
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-canvas);
+}
+
+/* The words: the type's icon and the title at the top, the owner, status and findings at the
+   bottom, and at levels 2 and 3 the agent, when last verified and the links between them. */
+.jm-card__content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+  padding: 5px var(--jm-space-2);
+}
+
+.jm-card--level-2 .jm-card__content,
+.jm-card--level-3 .jm-card__content {
+  gap: var(--jm-space-1);
+  padding: var(--jm-space-3);
+}
+
+.jm-card__head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jm-type-icon {
+  flex: none;
+  margin-top: 1px;
   color: var(--jm-color-text-muted);
 }
 
-/* Level 1: the title, a bar down the left edge for the type, and a dot when stale. */
-.jm-card--level-1 {
-  justify-content: center;
-  padding: var(--jm-space-1) var(--jm-space-2) var(--jm-space-1) var(--jm-space-3);
-}
-
-.jm-card--level-1 .jm-card__title {
+.jm-card__title {
+  min-width: 0;
   font-size: var(--jm-text-sm);
-}
-
-.jm-card--level-1::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--jm-color-border-strong);
-}
-
-/* The accent marks decisions (contract 6.2); the type is also in the accessible name and shows
-   in words from level 2. */
-.jm-card--level-1.jm-card--decision::before {
-  background: var(--jm-color-accent);
-}
-
-/* Room for the dot, so a long title never runs under it. */
-.jm-card--level-1.jm-card--stale {
-  padding-right: var(--jm-space-4);
-}
-
-.jm-card__stale-dot {
-  position: absolute;
-  top: var(--jm-space-1);
-  right: var(--jm-space-1);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--jm-color-warning);
-}
-
-/* A decision's diamond in the top right corner: a shape as well as the accent bar, so colour
-   isn't the only sign (contract 6.2). Rotated, its 8px square spans about 11px. */
-.jm-card--level-1.jm-card--decision {
-  padding-right: var(--jm-space-4);
-}
-
-.jm-card__decision-mark {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 8px;
-  height: 8px;
-  background: var(--jm-color-accent);
-  transform: rotate(45deg);
-}
-
-/* A stale decision shows both marks, the dot to the left of the diamond. */
-.jm-card--level-1.jm-card--decision.jm-card--stale {
-  padding-right: var(--jm-space-6);
-}
-
-.jm-card--decision .jm-card__stale-dot {
-  top: 6px;
-  right: 20px;
-}
-
-/* Levels 2 and 3: the full card, from the title down. The rows are tight on purpose: a title of
-   two lines, the type and owner, an agent, freshness on two lines and the links note just fit in
-   the 136px card. */
-.jm-card--level-2,
-.jm-card--level-3 {
-  padding: var(--jm-space-2) var(--jm-space-3);
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .jm-card--level-2 .jm-card__title,
@@ -100,17 +73,116 @@
   font-size: var(--jm-text-md);
 }
 
-.jm-card__meta,
-.jm-card__agent,
-.jm-card__links {
-  font-size: var(--jm-text-sm);
-}
-
-.jm-card__links {
+.jm-card__muted {
   color: var(--jm-color-text-muted);
 }
 
-/* The expanded card at level 3: a header, then a body that scrolls inside the card. */
+.jm-card__line {
+  flex: none;
+  font-size: var(--jm-text-sm);
+}
+
+.jm-card__line.jm-card__muted {
+  color: var(--jm-color-text-muted);
+}
+
+/* The foot sits at the bottom of the card: the owner takes what room is left. */
+.jm-card__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: auto;
+  color: var(--jm-color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.jm-card--level-2 .jm-card__foot,
+.jm-card--level-3 .jm-card__foot {
+  font-size: var(--jm-text-xs);
+}
+
+.jm-card__owner {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The status word, in grey, or in red when at risk: the one status that needs fixing. */
+.jm-card__status {
+  flex: none;
+  margin-left: auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jm-card__status--fix {
+  color: var(--jm-color-fix);
+}
+
+/* The one marker: the audit's findings, as a red dot and the count (5.26:1 on the canvas). */
+.jm-card__findings {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--jm-space-1);
+  margin-left: auto;
+  color: var(--jm-color-fix);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jm-card__status + .jm-card__findings {
+  margin-left: 0;
+}
+
+.jm-card__findings-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jm-color-fix);
+}
+
+/* --- Status (VISUAL-CONTRACT 5.2, round 7) ----------------------------------------------------- */
+
+/* Proposed and planned: an idea or a plan, not yet in use, with a dashed grey outline. */
+.jm-card--dashed {
+  border: 1.5px dashed var(--jm-color-grey-line);
+}
+
+/* Retired: faded and struck through. The surface, the picture and the icon fade to 55%; the words
+   stay opaque, in the muted grey, so they keep 4.5:1 or better on the faded surface (B97). */
+.jm-card--status-retired {
+  background: color-mix(in srgb, var(--jm-color-surface) 55%, transparent);
+  border-color: color-mix(in srgb, var(--jm-color-border) 55%, transparent);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-card--status-retired .jm-card__frame,
+.jm-card--status-retired .jm-card__thumb,
+.jm-card--status-retired .jm-type-icon {
+  opacity: 0.55;
+}
+
+.jm-card--status-retired .jm-card__title {
+  text-decoration: line-through;
+}
+
+/* --- The chosen touchpoint (VISUAL-CONTRACT 5.2) ------------------------------------------------ */
+
+/* Every step that places the chosen touchpoint: a near-black line hugging the card, inside the
+   selection's outline, which keeps its 2 px gap. */
+.jm-card--uses-touchpoint {
+  border-color: var(--jm-color-text);
+  box-shadow: 0 0 0 1px var(--jm-color-text);
+}
+
+/* --- The expanded card at level 3: a header, then a body that scrolls inside the card --------- */
+
 .jm-card--expanded {
   padding: 0;
 }
@@ -121,12 +193,17 @@
   display: flex;
   flex: none;
   flex-direction: column;
+  gap: var(--jm-space-1);
   padding: var(--jm-space-3) var(--jm-space-3) var(--jm-space-2);
   border-bottom: 1px solid var(--jm-color-border);
 }
 
 .jm-card--expanded .jm-card__title {
   font-size: var(--jm-text-lg);
+}
+
+.jm-card__meta {
+  font-size: var(--jm-text-sm);
 }
 
 .jm-card__body {
@@ -139,6 +216,12 @@
 /* The focus ring goes inside the body, where the card's clipping cannot cut it off. */
 .jm-card__body:focus-visible {
   outline-offset: -2px;
+}
+
+/* The investigation marker takes the expanded card's top right corner; the title leaves it room:
+   the ring and the word, about 94px, less the header's 12px padding. */
+.jm-card--expanded.jm-card--investigating .jm-card__head {
+  margin-right: calc(3 * var(--jm-space-6) - var(--jm-space-3));
 }
 
 /* Level 3 dims the cards that are not expanded. The background and border are muted; the text
@@ -154,9 +237,11 @@
   border-style: dashed;
 }
 
-/* A suggestion's marks (MCP contract 8.4). They are shadows inside and around the box, so the box
-   keeps the layout's size and the selection's outline still shows. Added: a 2px accent edge, the
-   border and a line inside it. Hovered: a thicker accent ring around the card. */
+/* --- Review marks (MCP contract 8.4, BRANCH-CONTRACT 6.4) -------------------------------------- */
+
+/* They are shadows inside and around the box, so the box keeps the layout's size and the
+   selection's outline still shows. Added: a 2px accent edge, the border and a line inside it.
+   Hovered: a thicker accent ring around the card. */
 .jm-card[data-mark='added'] {
   border-color: var(--jm-color-accent);
   box-shadow: inset 0 0 0 1px var(--jm-color-accent);
@@ -174,39 +259,17 @@
 
 /* The title leaves room for the tag in the top right corner, "New" (36px) or a dot and "Changed"
    (72px), less the card's own padding there (at least 8px). */
-.jm-card[data-mark='added'] .jm-card__title {
+.jm-card[data-mark='added'] .jm-card__head {
   margin-right: calc(var(--jm-space-6) + var(--jm-space-1) - var(--jm-space-2));
 }
 
-.jm-card[data-mark='changed'] .jm-card__title {
+.jm-card[data-mark='changed'] .jm-card__head {
   margin-right: calc(2 * var(--jm-space-6));
 }
 
-/* At level 1 the tag takes the top right corner, so the decision's diamond and the stale dot move
-   to the bottom right, inside the room the title already leaves. */
-.jm-card.jm-card--level-1[data-mark] {
-  padding-right: var(--jm-space-2);
-}
-
-.jm-card--level-1[data-mark] .jm-card__decision-mark {
-  top: auto;
-  bottom: 6px;
-}
-
-.jm-card--level-1[data-mark] .jm-card__stale-dot {
-  top: auto;
-  bottom: var(--jm-space-1);
-}
-
-.jm-card--level-1.jm-card--decision[data-mark] .jm-card__stale-dot {
-  bottom: 6px;
-}
-
-/* A branch's overlay (BRANCH-CONTRACT 6.4). Removed: faded and struck through. The surface and the
-   edges are drawn at reduced opacity, so the cell shows through; the text stays opaque, in the
-   muted colour, so it keeps 4.5:1 or better (6.2:1 on a cell, more on the faded surface), and
-   the stale and health colours inside keep theirs. Opacity on the whole card would take the muted
-   and warning text below 4.5:1. */
+/* A branch's overlay. Removed: faded and struck through. The surface and the edges are drawn at
+   reduced opacity, so the canvas shows through; the text stays opaque, in the muted colour, so it
+   keeps 4.5:1 or better. Opacity on the whole card would take the muted text below 4.5:1. */
 .jm-card[data-mark='removed'] {
   background: color-mix(in srgb, var(--jm-color-surface) 50%, transparent);
   border-color: var(--jm-color-border);
@@ -217,97 +280,27 @@
   text-decoration: line-through;
 }
 
-.jm-card--level-1[data-mark='removed']::before,
-.jm-card[data-mark='removed'] .jm-card__decision-mark {
+.jm-card[data-mark='removed'] .jm-type-icon,
+.jm-card[data-mark='removed'] .jm-card__frame,
+.jm-card[data-mark='removed'] .jm-card__thumb {
   opacity: 0.5;
 }
 
-/* The ghost where a moved element was: no surface of its own, a dashed edge and muted text
-   (6.2:1 on a cell). It shows the title alone. */
+/* The ghost where a moved element was: no surface of its own, a dashed edge and muted text. It
+   shows the title alone. */
 .jm-card[data-mark='ghost'] {
   background: transparent;
   border-style: dashed;
   color: var(--jm-color-text-muted);
 }
 
-.jm-card--level-1[data-mark='ghost']::before {
-  opacity: 0.5;
-}
-
 /* The title leaves room for the tag, as for "New" and "Changed" above: "Removed" and "Was here"
    (64px) or "Moved" (48px), less the card's own padding there (at least 8px). */
-.jm-card[data-mark='removed'] .jm-card__title,
-.jm-card[data-mark='ghost'] .jm-card__title {
+.jm-card[data-mark='removed'] .jm-card__head,
+.jm-card[data-mark='ghost'] .jm-card__head {
   margin-right: calc(2 * var(--jm-space-6) - var(--jm-space-2));
 }
 
-.jm-card[data-mark='moved'] .jm-card__title {
+.jm-card[data-mark='moved'] .jm-card__head {
   margin-right: calc(var(--jm-space-6) + var(--jm-space-2));
-}
-
-/* An element under investigation (DECISION-CONTRACT 6.6). The marker takes the top right corner,
-   as a review tag does, and the title leaves room for it. The marker is not drawn beside a review
-   mark, so the two never share the corner.
-
-   Levels 2 and 3 draw the ring and the word, about 94px wide, so the title leaves 96px, less the
-   card's own padding there (at least 8px). */
-.jm-card--level-2.jm-card--investigating .jm-card__title,
-.jm-card--level-3.jm-card--investigating .jm-card__title {
-  margin-right: calc(3 * var(--jm-space-6) - var(--jm-space-2));
-}
-
-/* Level 1 draws the ring alone, 16px wide, so the title needs only 20px from the edge, the ring
-   and 4px of air, where a word would cost it most of its width. The card's own padding there is
-   8px, or 16px beside a decision's diamond or a stale dot, or 32px beside both, and counts toward
-   the 20px. */
-.jm-card--level-1.jm-card--investigating .jm-card__title {
-  margin-right: var(--jm-space-3);
-}
-
-.jm-card--level-1.jm-card--investigating.jm-card--decision .jm-card__title,
-.jm-card--level-1.jm-card--investigating.jm-card--stale .jm-card__title {
-  margin-right: var(--jm-space-1);
-}
-
-.jm-card--level-1.jm-card--investigating.jm-card--decision.jm-card--stale .jm-card__title {
-  margin-right: 0;
-}
-
-/* At level 1 the ring takes the corner the decision's diamond and the stale dot use, so they move
-   to the bottom right, inside the padding they already have, as they do for a review mark. */
-.jm-card--level-1.jm-card--investigating .jm-card__decision-mark {
-  top: auto;
-  bottom: 6px;
-}
-
-.jm-card--level-1.jm-card--investigating .jm-card__stale-dot {
-  top: auto;
-  bottom: var(--jm-space-1);
-}
-
-.jm-card--level-1.jm-card--decision.jm-card--investigating .jm-card__stale-dot {
-  bottom: 6px;
-}
-
-/* An element with detail (DEPTH-CONTRACT 6.3). Its marker has a place of its own, so it never meets
-   the investigation marker or a review tag in the top right corner (DetailTag.css): the bottom
-   right corner of a full card and of the expanded card's header, and the middle of the compact
-   card's right edge.
-
-   At level 1 the icon is 12px wide, 2px in from the edge, so the title needs 20px from the edge,
-   as beside the investigation ring: the icon and 4px of air. The card's own padding there is 8px,
-   or 16px beside a decision's diamond or a stale dot, or 32px beside both, and counts toward it. A
-   marked card already leaves a tag's width, more than that, so these rules stand aside for it. */
-.jm-card--level-1.jm-card--has-detail:not([data-mark]) .jm-card__title {
-  margin-right: var(--jm-space-3);
-}
-
-.jm-card--level-1.jm-card--has-detail.jm-card--decision:not([data-mark]) .jm-card__title,
-.jm-card--level-1.jm-card--has-detail.jm-card--stale:not([data-mark]) .jm-card__title {
-  margin-right: var(--jm-space-1);
-}
-
-.jm-card--level-1.jm-card--has-detail.jm-card--decision.jm-card--stale:not([data-mark])
-  .jm-card__title {
-  margin-right: 0;
 }

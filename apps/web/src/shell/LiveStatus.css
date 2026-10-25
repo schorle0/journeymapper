@@ -1,19 +1,18 @@
-/* The live status (contract 9.1). Greys only: it is not a health status, and the word says it. */
+/* The live status (contract 9.1, VISUAL-CONTRACT 5.3): quiet greys in the top bar's second row.
+   It is not a health status, and the word says it. */
 .jm-live {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: var(--jm-space-2);
+  gap: 6px;
   margin: 0;
   color: var(--jm-color-text-muted);
   font-size: var(--jm-text-sm);
   white-space: nowrap;
 }
 
-.jm-live--open {
-  color: var(--jm-color-text);
-}
-
 .jm-live__icon {
   flex: none;
+  width: 8px;
+  height: 8px;
 }

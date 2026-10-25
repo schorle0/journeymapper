@@ -32,23 +32,23 @@ function Arrowhead({ id, accent }: { id: string; accent: boolean }) {
       id={id}
       className={accent ? 'jm-connector-arrow jm-connector-arrow--accent' : 'jm-connector-arrow'}
       viewBox="0 0 10 10"
-      refX="9"
+      refX="10"
       refY="5"
-      markerWidth="8"
-      markerHeight="8"
+      markerWidth="6"
+      markerHeight="6"
       markerUnits="userSpaceOnUse"
       orient="auto"
     >
-      <path d="M 0 1 L 9 5 L 0 9 Z" />
+      <path d="M 0 0 L 10 5 L 0 10 Z" />
     </marker>
   );
 }
 
 /**
- * The connectors of a level: one path for each, in the order given, over the whole level. Flow is
- * solid, handoff dashed and escalation dotted, so the kind never rests on colour. The layer is
- * decoration (the links are in the side panel), so it is hidden from assistive technology and
- * takes no pointer events.
+ * The connectors of a level: one path for each, in the order given, over the whole level, in grey
+ * at 1.25 px with small arrowheads; escalations are dashed (VISUAL-CONTRACT 5.2). The layer is
+ * decoration (the links and their kinds are in the side panel), so it is hidden from assistive
+ * technology and takes no pointer events.
  *
  * While a suggestion is previewed, the line of a link it adds is drawn in the accent, and the line
  * of a link on the hovered line is thicker, with an accent arrowhead for both. The suggestion's

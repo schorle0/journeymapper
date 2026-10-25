@@ -31,6 +31,7 @@ export function SuggestionsButton({
   return (
     <ToolButton
       ref={ref}
+      variant="ghost"
       className="jm-suggestions-button"
       aria-label={suggestionsButtonName(waiting)}
       aria-expanded={open}

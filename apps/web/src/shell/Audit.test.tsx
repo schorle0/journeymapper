@@ -318,7 +318,10 @@ describe('Shell: the Audit button', () => {
       expect(decisionsButton().nextElementSibling).toBe(auditButton());
       const links = within(banner()).getAllByRole('link');
       expect(links.map((link) => link.textContent)).toStrictEqual(['My step', 'Board']);
-      expect(auditButton().nextElementSibling).toBe(links[0]);
+      // The links are in the bar's quiet second row, after every button of the first.
+      expect(auditButton().compareDocumentPosition(links[0] as Node)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
     },
   );
 
@@ -427,7 +430,7 @@ describe('Shell: the Audit button', () => {
     expect(document.querySelectorAll('.jm-app__suggestions')).toHaveLength(1);
   });
 
-  it('gives way to the Decisions panel the official line opens', async () => {
+  it('gives way to the Decisions panel the top bar’s main action opens', async () => {
     const { store, user } = await renderApp({ url: urlAt(1, { journey: MEDICINES }) });
     // A step the official version doesn't have, so the line offers Show changes.
     const beside = Object.values(medicines.elements)[0];
@@ -446,8 +449,11 @@ describe('Shell: the Audit button', () => {
     ]);
     await user.click(auditButton());
 
-    const line = screen.getByRole('region', { name: 'Official version' });
-    await user.click(within(line).getByRole('button', { name: 'Propose release' }));
+    // The official line offers the release as the top bar's one primary button (VISUAL-CONTRACT 5.3).
+    expect(screen.getByRole('region', { name: 'Official version' })).toHaveTextContent(
+      'not released yet',
+    );
+    await user.click(within(banner()).getByRole('button', { name: 'Propose release' }));
 
     expect(queryPanel()).not.toBeInTheDocument();
     expect(auditButton()).toHaveAttribute('aria-expanded', 'false');

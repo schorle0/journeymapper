@@ -1,21 +1,39 @@
-/* The header over a stage's column (contract 9.3 to 9.5). Its size is the layout's; what does
-   not fit is clipped, never allowed to spill out of the box. */
+/* The header over a stage's column (VISUAL-CONTRACT 5.2): no box of its own, the name and the
+   health on one line and the intended outcome under them, at the foot of the header, as the round
+   4 mock-up draws it. Its size is the layout's; what does not fit is clipped, never allowed to
+   spill out of the box. */
 .jm-stage-header {
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   gap: var(--jm-space-1);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: var(--jm-space-2) var(--jm-space-3);
-  background: var(--jm-color-surface-muted);
+  padding: 6px var(--jm-space-3) var(--jm-space-3);
   border-radius: var(--jm-radius-1);
   font-size: var(--jm-text-xs);
 }
 
-.jm-stage-header__name {
+/* Levels 2 and 3 have room for the outcomes, so the header reads from the top. */
+.jm-stage-header--level-2,
+.jm-stage-header--level-3 {
+  justify-content: flex-start;
+  padding-top: var(--jm-space-3);
+}
+
+.jm-stage-header__top {
+  display: flex;
   flex: none;
-  font-size: var(--jm-text-md);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--jm-space-2);
+  min-width: 0;
+}
+
+.jm-stage-header__name {
+  min-width: 0;
+  font-size: 15px;
   font-weight: 600;
 }
 
@@ -24,10 +42,48 @@
   font-size: var(--jm-text-lg);
 }
 
-.jm-stage-header__intended {
-  display: flex;
+/* The health: a 6 px dot and its word. The word carries the meaning; the dot is red only when off
+   target, and a quiet grey otherwise. */
+.jm-stage-header__health {
+  display: inline-flex;
   flex: none;
-  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-xs);
+  white-space: nowrap;
+}
+
+.jm-stage-header__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jm-color-grey-line);
+}
+
+.jm-stage-header__health--on-target .jm-stage-header__dot {
+  background: var(--jm-color-text-muted);
+}
+
+.jm-stage-header__health--off-target .jm-stage-header__dot {
+  background: var(--jm-color-fix);
+}
+
+/* The intended outcome, in Lora, grey, on one line. */
+.jm-stage-header__intended {
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--jm-color-text-muted);
+  font-family: var(--jm-font-prose);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jm-stage-header--level-2 .jm-stage-header__intended,
+.jm-stage-header--level-3 .jm-stage-header__intended {
+  font-size: var(--jm-text-md);
 }
 
 .jm-stage-header__label,
@@ -36,11 +92,6 @@
   color: var(--jm-color-text-muted);
 }
 
-.jm-stage-header__intended .jm-clamp-3 {
-  font-size: var(--jm-text-sm);
-}
-
-.jm-stage-header__empty,
 .jm-stage-header__more {
   color: var(--jm-color-text-muted);
 }
@@ -101,7 +152,6 @@
    is drawn at reduced opacity and a light edge keeps the header's shape; the text stays opaque,
    in the muted colour, so it keeps 4.5:1 or better (6.2:1 or more). */
 .jm-stage-header[data-mark='removed'] {
-  background: color-mix(in srgb, var(--jm-color-surface-muted) 40%, transparent);
   box-shadow: inset 0 0 0 1px var(--jm-color-border);
   color: var(--jm-color-text-muted);
 }

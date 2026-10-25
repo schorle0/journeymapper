@@ -634,6 +634,11 @@ describe('App: export', () => {
       layout,
       connectors: routeConnectors(layout, Object.values(draft.links)),
       fontCss: '@font-face{}',
+      // Since M8 (VISUAL-CONTRACT 5.6): the pictures (the demo has none yet), and the records and
+      // the clock for the stages' health and the cards' findings.
+      pictures: new Map(),
+      records: seedWorkspace().journeys[FRAILTY]?.records,
+      now: expect.any(String) as unknown,
     });
     const [svgBlob, svgName] = vi.mocked(downloadBlob).mock.calls[0] ?? [];
     expect(svgName).toBe('frailty-pathway-end-to-end-demo.svg');

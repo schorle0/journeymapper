@@ -1,24 +1,34 @@
-import monoRegularUrl from '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2?url';
-import monoSemiBoldUrl from '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2?url';
-import sansRegularUrl from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url';
-import sansSemiBoldUrl from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2?url';
+import franklin400Url from '@fontsource/libre-franklin/files/libre-franklin-latin-400-normal.woff2?url';
+import franklin500Url from '@fontsource/libre-franklin/files/libre-franklin-latin-500-normal.woff2?url';
+import franklin600Url from '@fontsource/libre-franklin/files/libre-franklin-latin-600-normal.woff2?url';
+import franklin700Url from '@fontsource/libre-franklin/files/libre-franklin-latin-700-normal.woff2?url';
+import lora400Url from '@fontsource/lora/files/lora-latin-400-normal.woff2?url';
+import lora400ItalicUrl from '@fontsource/lora/files/lora-latin-400-italic.woff2?url';
+import mono400Url from '@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2?url';
+import mono500Url from '@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2?url';
 
-// The fonts for an exported file (B28, contract 10). A saved SVG can't point at the app's font
+// The fonts for an exported file (B28, B91, contract 10). A saved SVG can't point at the app's font
 // files, so each is read once and written into the file as a data URL. The files are the ones
-// styles/fonts.css uses; they come from the app's own origin, so export makes no outbound call.
+// styles/fonts.css uses: Libre Franklin for the interface, Lora for prose and Geist Mono for ids.
+// They come from the app's own origin, so export makes no outbound call.
 
 export interface FontFile {
   family: string;
-  weight: 400 | 600;
+  weight: 400 | 500 | 600 | 700;
+  style: 'normal' | 'italic';
   url: string;
 }
 
-/** The four bundled faces, in the same order as styles/fonts.css. */
+/** The bundled faces, in the same order as styles/fonts.css. */
 export const FONT_FILES: readonly FontFile[] = [
-  { family: 'IBM Plex Sans', weight: 400, url: sansRegularUrl },
-  { family: 'IBM Plex Sans', weight: 600, url: sansSemiBoldUrl },
-  { family: 'IBM Plex Mono', weight: 400, url: monoRegularUrl },
-  { family: 'IBM Plex Mono', weight: 600, url: monoSemiBoldUrl },
+  { family: 'Libre Franklin', weight: 400, style: 'normal', url: franklin400Url },
+  { family: 'Libre Franklin', weight: 500, style: 'normal', url: franklin500Url },
+  { family: 'Libre Franklin', weight: 600, style: 'normal', url: franklin600Url },
+  { family: 'Libre Franklin', weight: 700, style: 'normal', url: franklin700Url },
+  { family: 'Lora', weight: 400, style: 'normal', url: lora400Url },
+  { family: 'Lora', weight: 400, style: 'italic', url: lora400ItalicUrl },
+  { family: 'Geist Mono', weight: 400, style: 'normal', url: mono400Url },
+  { family: 'Geist Mono', weight: 500, style: 'normal', url: mono500Url },
 ];
 
 /** What `loadFontCss` needs of `fetch`, so a test can hand it a fake. */
@@ -55,12 +65,12 @@ async function fontFaceRule(file: FontFile, fetchFont: FontFetch): Promise<strin
     );
   }
   const data = toBase64(new Uint8Array(await response.arrayBuffer()));
-  return `@font-face{font-family:'${file.family}';font-style:normal;font-weight:${file.weight};src:url(data:font/woff2;base64,${data}) format('woff2')}`;
+  return `@font-face{font-family:'${file.family}';font-style:${file.style};font-weight:${file.weight};src:url(data:font/woff2;base64,${data}) format('woff2')}`;
 }
 
 /**
- * `@font-face` rules for IBM Plex Sans and Mono (400 and 600, latin), each file inlined as a
- * base64 data URL. Reads the files with `fetch` from the app's own origin; pass `fetchFont` and
+ * `@font-face` rules for every face styles/fonts.css bundles (Libre Franklin 400 to 700, Lora 400
+ * and its italic, Geist Mono 400 and 500, latin), each file inlined as a base64 data URL. Reads the files with `fetch` from the app's own origin; pass `fetchFont` and
  * `files` only to test.
  */
 export async function loadFontCss(

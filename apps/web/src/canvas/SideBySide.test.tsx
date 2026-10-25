@@ -110,7 +110,9 @@ const branchMarks: CanvasMarks = {
   moved: new Set([record.id]),
 };
 
-const PANE = { width: 600, height: 400 };
+// Tall enough that the width binds a level 1 fit, with the room the fit leaves at the foot for
+// the canvas toolbar (VISUAL-CONTRACT 5.3).
+const PANE = { width: 600, height: 500 };
 const NO_HISTORY: ExpandedCardHistory = { entries: [], loading: false, error: null };
 const BRANCH_HEADING = "Community nurse's branch";
 
@@ -370,14 +372,14 @@ describe('SideBySide panes', () => {
     expect(officialCard(transport.id)).toHaveAttribute('data-mark', 'removed');
     expect(officialCard(transport.id)).toHaveAccessibleName(/, removed$/);
     expect(officialCard(urgent.id)).toHaveAccessibleName(
-      'Decision: Decide how urgent it is, changed in this branch',
+      'Decision: Decide how urgent it is, Duty nurse, changed in this branch',
     );
     expect(branchCard(NEW_ELEMENT)).toHaveAccessibleName(
-      'Action: Ring the family back, added in this branch',
+      'Action: Ring the family back, 1 finding, added in this branch',
     );
     // The step has a detail page, so its name ends with that, after the mark (DEPTH-CONTRACT 6.3).
     expect(branchCard(record.id)).toHaveAccessibleName(
-      'System: Open the shared care record, moved, has detail',
+      'System: Open the shared care record, Digital lead, moved, has detail',
     );
     expect(nodeIn(h.branchPane(), { kind: 'stage', stageId: NEW_STAGE })).toHaveAccessibleName(
       'Check in after, added in this branch',
@@ -400,12 +402,14 @@ describe('SideBySide marksContext (DECISION-CONTRACT 6.6)', () => {
 
     // Both panes mark "Decide how urgent it is" as changed; only the right pane adds an element.
     expect(officialCard(h, urgent.id)).toHaveAccessibleName(
-      `Decision: Decide how urgent it is${changed}`,
+      `Decision: Decide how urgent it is, Duty nurse${changed}`,
     );
     expect(branchCard(h, urgent.id)).toHaveAccessibleName(
-      `Decision: Decide how soon to visit${changed}`,
+      `Decision: Decide how soon to visit, Duty nurse${changed}`,
     );
-    expect(branchCard(h, NEW_ELEMENT)).toHaveAccessibleName(`Action: Ring the family back${added}`);
+    expect(branchCard(h, NEW_ELEMENT)).toHaveAccessibleName(
+      `Action: Ring the family back, 1 finding${added}`,
+    );
     expect(nodeIn(h.branchPane(), { kind: 'stage', stageId: NEW_STAGE })).toHaveAccessibleName(
       `Check in after${added}`,
     );
@@ -420,10 +424,10 @@ describe('SideBySide marksContext (DECISION-CONTRACT 6.6)', () => {
     for (const context of [undefined, 'branch' as const]) {
       const h = setup(viewAt(1), undefined, context);
       expect(branchCard(h, NEW_ELEMENT)).toHaveAccessibleName(
-        'Action: Ring the family back, added in this branch',
+        'Action: Ring the family back, 1 finding, added in this branch',
       );
       expect(officialCard(h, urgent.id)).toHaveAccessibleName(
-        'Decision: Decide how urgent it is, changed in this branch',
+        'Decision: Decide how urgent it is, Duty nurse, changed in this branch',
       );
       h.unmount();
     }

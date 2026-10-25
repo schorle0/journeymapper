@@ -11,18 +11,27 @@ import type {
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import * as view from './index';
-import type { Camera, Focus, Level, LevelLayout, UrlView, ViewState } from './index';
+import type { Camera, Focus, Level, LevelLayout, StatusFilter, UrlView, ViewState } from './index';
 
 // The view model's public API is exactly contract sections 7.1 and 7.5, with level 4 from
-// DEPTH-CONTRACT 6.1: these values, and these types with these shapes. The type checks run when
-// `pnpm typecheck` compiles the tests.
+// DEPTH-CONTRACT 6.1 and the status filter from VISUAL-CONTRACT 5.3: these values, and these types
+// with these shapes. The type checks run when `pnpm typecheck` compiles the tests.
 
 describe('the public API', () => {
-  it('exports exactly the values of contract 7.1 and 7.5', () => {
+  it('exports exactly the values of contract 7.1 and 7.5, and the status filter', () => {
     expect(Object.keys(view).sort()).toStrictEqual(
       [
         'FIT_MARGIN',
+        'FIT_MARGIN_BOTTOM',
+        'TOOLBAR_ROOM',
         'SCALE_RANGE',
+        'STATUS_FILTERS',
+        'STATUS_FILTER_HIDES',
+        'STATUS_FILTER_LABELS',
+        'hiddenStatuses',
+        'isHiddenBy',
+        'setStatusFilter',
+        'shownSnapshot',
         'endTransition',
         'formatUrl',
         'goTo',
@@ -45,6 +54,9 @@ describe('the public API', () => {
 
   it('has the contract constants', () => {
     expect(view.FIT_MARGIN).toBe(32);
+    // The floating toolbar's room under a fit (VISUAL-CONTRACT 5.3), and half a margin above it.
+    expect(view.TOOLBAR_ROOM).toBe(70);
+    expect(view.FIT_MARGIN_BOTTOM).toBe(86);
     expect(view.SCALE_RANGE).toStrictEqual({
       0: { min: 0.5, max: 2 },
       1: { min: 0.4, max: 2 },
@@ -73,7 +85,9 @@ describe('the public API', () => {
       camera: Camera;
       viewport: { width: number; height: number };
       transition: { id: number; from: { level: Level; focus: Focus; camera: Camera } } | null;
+      filter?: StatusFilter;
     }>();
+    expectTypeOf<StatusFilter>().toEqualTypeOf<'everything' | 'todayAndPlanned' | 'today'>();
     expectTypeOf<LevelLayout>().toEqualTypeOf<
       | { level: 0; serviceId: Id; layout: ServiceLayout }
       | { level: 1 | 2 | 3; journeyId: Id; layout: GridLayout }
@@ -92,7 +106,15 @@ describe('the public API', () => {
   it('has the contract signatures', () => {
     type Size = { width: number; height: number };
     expectTypeOf(view.levelLayout).toEqualTypeOf<
-      (state: WorkspaceState, level: Level, focus: Focus) => LevelLayout | null
+      (
+        state: WorkspaceState,
+        level: Level,
+        focus: Focus,
+        filter?: StatusFilter,
+      ) => LevelLayout | null
+    >();
+    expectTypeOf(view.setStatusFilter).toEqualTypeOf<
+      (view: ViewState, state: WorkspaceState, filter: StatusFilter) => ViewState
     >();
     expectTypeOf(view.initialView).toEqualTypeOf<
       (state: WorkspaceState | null, url: UrlView, viewport: Size) => ViewState

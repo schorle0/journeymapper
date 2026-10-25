@@ -1,15 +1,84 @@
-/* The top bar (contract 9.1): the breadcrumb takes the room that's left, and the buttons keep
-   theirs. On a narrow window the buttons wrap below the breadcrumb rather than squeezing it. */
+/* The top bar (contract 9.1, VISUAL-CONTRACT 5.3), as round 4 draws it: two rows on the page's
+   colour. The first holds where you are at the left and the buttons at the right; the second, quiet
+   and grey, the official line at the left and the links and live status at the right. On a narrow
+   window each row's right part wraps under its left rather than cut anything off (B82). */
 .jm-topbar {
   display: flex;
   flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--jm-space-2) var(--jm-space-5) var(--jm-space-2);
+  border-bottom: 1px solid var(--jm-color-border);
+  background: var(--jm-color-page);
+}
+
+.jm-topbar__row {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--jm-space-2) var(--jm-space-4);
-  min-height: 52px;
-  padding: var(--jm-space-2) var(--jm-space-4);
-  border-bottom: 1px solid var(--jm-color-border);
-  background: var(--jm-color-surface);
+  justify-content: space-between;
+  gap: var(--jm-space-1) var(--jm-space-4);
+  min-height: 44px;
+}
+
+.jm-topbar__row--quiet {
+  min-height: 28px;
+  gap: var(--jm-space-1) var(--jm-space-3);
+}
+
+/* Where you are: the mark, the name, the breadcrumb and the tag. It gives way to the buttons, its
+   breadcrumb ending in an ellipsis, down to 360 px; below that the buttons wrap under it. */
+.jm-topbar__where {
+  display: flex;
+  flex: 1 1 360px;
+  align-items: center;
+  gap: 10px;
+  min-width: min(100%, 360px);
+}
+
+/* The breadcrumb takes the room its names need and no more, so the tag sits right after it. */
+.jm-topbar__where > .jm-breadcrumb {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.jm-topbar__mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-navy);
+  color: var(--jm-color-on-accent);
+}
+
+.jm-topbar__name {
+  flex: none;
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.jm-topbar__slash {
+  flex: none;
+  color: var(--jm-color-grey-line);
+}
+
+/* The tag gives its room to the breadcrumb below 1366 px, so the current level's name can stay
+   whole beside every action (VISUAL-CONTRACT 5.3). */
+.jm-topbar__tag {
+  flex: none;
+  padding: 3px var(--jm-space-2);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-xs);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .jm-topbar__actions {
@@ -17,11 +86,49 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--jm-space-4);
+  gap: var(--jm-space-1);
   margin-left: auto;
 }
 
 .jm-topbar__group {
   display: flex;
-  gap: var(--jm-space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-1);
+}
+
+.jm-topbar__group--panels {
+  gap: 0;
+}
+
+/* A hairline between the groups, as the mock-up draws it. */
+.jm-topbar__rule {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--jm-space-2);
+  background: var(--jm-color-border);
+}
+
+.jm-topbar__main {
+  margin-left: var(--jm-space-1);
+}
+
+.jm-topbar__spacer {
+  flex: 1 1 auto;
+}
+
+.jm-topbar__links {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-1) var(--jm-space-4);
+  margin-left: auto;
+}
+
+@media (max-width: 1365.98px) {
+  .jm-topbar__tag {
+    display: none;
+  }
 }

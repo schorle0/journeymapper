@@ -1,0 +1,150 @@
+/* The canvas toolbar (VISUAL-CONTRACT 5.3), as round 4 draws it: floating at the foot of the
+   canvas, in the middle, white with a hairline, 2 px corners and a soft shadow. Every control is a
+   44 px target. Its menus open upwards. */
+.jm-toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: var(--jm-space-4);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 2 * var(--jm-space-4));
+  padding: var(--jm-space-1);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  box-shadow: 0 4px 12px rgb(10 10 10 / 6%);
+  color: var(--jm-color-text);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.jm-toolbar__button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 var(--jm-space-3);
+  border: 0;
+  border-radius: var(--jm-radius-1);
+  background: transparent;
+  color: inherit;
+  font-family: var(--jm-font-sans);
+  font-size: var(--jm-text-md);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--jm-motion-fast) var(--jm-ease);
+}
+
+.jm-toolbar__button--icon {
+  width: 44px;
+  padding: 0;
+  font-size: 18px;
+}
+
+.jm-toolbar__button:hover:not([aria-disabled='true']),
+.jm-toolbar__button[aria-expanded='true'] {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-toolbar__button[aria-disabled='true'] {
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+.jm-toolbar__button[aria-expanded='true'] .jm-toolbar__chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jm-toolbar__button:active:not([aria-disabled='true']) {
+    transform: scale(0.97);
+  }
+}
+
+.jm-toolbar__rule {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--jm-color-border);
+}
+
+.jm-toolbar__zoom {
+  flex: none;
+  min-width: 44px;
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-sm);
+  text-align: center;
+}
+
+/* A menu, above its button. */
+.jm-toolbar-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.jm-toolbar-menu__menu {
+  position: absolute;
+  bottom: calc(100% + var(--jm-space-2));
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-width: calc(100vw - 3rem);
+  padding: var(--jm-space-1);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  box-shadow: 0 4px 16px rgb(10 10 10 / 8%);
+}
+
+.jm-toolbar-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--jm-space-2);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--jm-space-3) 0 var(--jm-space-2);
+  border: 0;
+  border-radius: var(--jm-radius-1);
+  background: transparent;
+  color: var(--jm-color-text);
+  font-family: var(--jm-font-sans);
+  font-size: var(--jm-text-md);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jm-toolbar-menu__item:hover:not([aria-disabled='true']),
+.jm-toolbar-menu__item:focus-visible {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-toolbar-menu__item[aria-disabled='true'] {
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+.jm-toolbar-menu__check {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+
+.jm-toolbar-menu__text {
+  flex: 1 1 auto;
+}
+
+.jm-toolbar-menu__key {
+  flex: none;
+  color: var(--jm-color-text-muted);
+  font-family: var(--jm-font-mono);
+  font-size: var(--jm-text-xs);
+}

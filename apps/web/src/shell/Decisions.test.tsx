@@ -309,6 +309,10 @@ function canvas(): HTMLElement {
 function line(): HTMLElement | null {
   return screen.queryByRole('region', { name: 'Official version' });
 }
+/** The top bar's primary button, the action that moves the work on (VISUAL-CONTRACT 5.3). */
+function mainAction(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.jm-topbar__main');
+}
 function statusArea(): HTMLElement {
   const area = document.querySelector<HTMLElement>('.jm-status');
   if (area === null) throw new Error('Expected the status area.');
@@ -1354,9 +1358,11 @@ describe('Shell: the official line', () => {
       `Official: version 2, released ${formatDate(medicinesV2.releasedAt)}. The draft matches version 2.`,
     );
     expect(within(line() ?? document.body).queryByRole('button')).not.toBeInTheDocument();
-    // Above the grid, in the canvas area.
-    expect(screen.getByRole('main')).toContainElement(line());
+    // Quiet, in the top bar's second row (VISUAL-CONTRACT 5.3), above the grid; no main action
+    // while the draft matches the official version.
+    expect(screen.getByRole('banner')).toContainElement(line());
     expect(line()?.compareDocumentPosition(canvas()) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(mainAction()).toBeNull();
   });
 
   it('counts the draft’s changes as proposalReview lists them, with Show changes and Propose release', async () => {
@@ -1379,8 +1385,11 @@ describe('Shell: the official line', () => {
       `Official: version 2, released ${formatDate(medicinesV2.releasedAt)}. The draft has 1 change not released yet.`,
     );
 
+    // The main action is the top bar's one primary button; Show changes stays in the line.
+    expect(mainAction()).toHaveTextContent('Propose release');
+    expect(mainAction()).toHaveClass('jm-button--primary');
     await user.click(
-      within(line() ?? document.body).getByRole('button', { name: 'Propose release' }),
+      within(screen.getByRole('banner')).getByRole('button', { name: 'Propose release' }),
     );
     await flush();
 
@@ -1438,7 +1447,7 @@ describe('Shell: the official line', () => {
 
     expect(line()).toHaveTextContent('No official version yet.');
     await user.click(
-      within(line() ?? document.body).getByRole('button', { name: 'Release version 1' }),
+      within(screen.getByRole('banner')).getByRole('button', { name: 'Release version 1' }),
     );
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent(
@@ -1452,6 +1461,8 @@ describe('Shell: the official line', () => {
     expect(line()).toHaveTextContent(
       `Official: version 1, released ${formatDate(NOW)}. The draft matches version 1.`,
     );
+    // Released, the draft matches it: no main action is left to take.
+    expect(mainAction()).toBeNull();
   });
 
   it('releases nothing when the person says no', async () => {
@@ -1469,7 +1480,7 @@ describe('Shell: the official line', () => {
     });
 
     await user.click(
-      within(line() ?? document.body).getByRole('button', { name: 'Release version 1' }),
+      within(screen.getByRole('banner')).getByRole('button', { name: 'Release version 1' }),
     );
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
 

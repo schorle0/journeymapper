@@ -12,7 +12,8 @@
   overflow: clip;
   /* Every touch gesture is the canvas's: one finger pans or drags, two pinch. */
   touch-action: none;
-  background: var(--jm-color-bg);
+  /* The journey's canvas grey, on which the white cards stand (VISUAL-CONTRACT 5.1). */
+  background: var(--jm-color-canvas);
   /* Pressing and moving pans or drags; it never selects text, except in the bodies below. */
   user-select: none;
   -webkit-user-select: none;
@@ -99,9 +100,9 @@
   padding: var(--jm-space-1) var(--jm-space-2) var(--jm-space-1) var(--jm-space-3);
   transform-origin: 0 0;
   background: var(--jm-color-surface);
-  border: 1px solid var(--jm-color-accent);
+  border: 1px solid var(--jm-color-text);
   border-radius: var(--jm-radius-1);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  box-shadow: 0 4px 12px rgb(10 10 10 / 0.12);
   color: var(--jm-color-text);
   font-size: var(--jm-text-sm);
   line-height: 1.25;
@@ -128,7 +129,7 @@
   height: 40px;
   padding: 0 var(--jm-space-2);
   background: var(--jm-color-surface);
-  border: 1px solid var(--jm-color-border-strong);
+  border: 1px solid var(--jm-color-field-border);
   border-radius: var(--jm-radius-1);
   font-size: var(--jm-text-md);
   user-select: text;

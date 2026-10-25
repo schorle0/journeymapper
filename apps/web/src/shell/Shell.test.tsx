@@ -316,15 +316,28 @@ describe('Shell: the Suggestions button', () => {
     expect(suggestionsButton()).toHaveAccessibleName('Suggestions');
   });
 
-  it.each([0, 1, 2, 3] as const)('is in the top bar at level %i, beside Export', async (level) => {
-    await renderApp({ url: urlAt(level) });
+  it.each([0, 1, 2, 3] as const)(
+    'is in the top bar at level %i, first of the panels’ buttons',
+    async (level) => {
+      await renderApp({ url: urlAt(level) });
 
-    const banner = screen.getByRole('banner');
-    expect(banner).toContainElement(suggestionsButton());
-    // The Export menu comes just before it, at every level (PACKAGING-CONTRACT 3.5).
-    const exportButton = within(banner).getByRole('button', { name: 'Export' });
-    expect(exportButton.parentElement?.nextElementSibling).toBe(suggestionsButton());
-  });
+      const banner = screen.getByRole('banner');
+      expect(banner).toContainElement(suggestionsButton());
+      // Round 4's order (VISUAL-CONTRACT 5.3): the four panels, Suggestions first, after undo
+      // and redo and before Export, at every level.
+      const names = within(banner)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+      const at = names.findIndex((name) => name.startsWith('Suggestions'));
+      expect(names[at - 1]).toBe('Redo');
+      expect(names.slice(at + 1, at + 5).map((name) => name.split(',')[0])).toStrictEqual([
+        'Branches',
+        'Decisions',
+        'Audit',
+        'Export',
+      ]);
+    },
+  );
 
   it('opens the inbox in the side panel’s place and closes it again, keeping focus', async () => {
     const { user } = await renderApp({ url: urlAt(1) });

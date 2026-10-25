@@ -298,13 +298,15 @@ function clamp(scale: number, level: Level): number {
 
 /**
  * The scale `goTo` fits a level at, from 7.4's words: levels 0 and 1 fit the bounds inside the
- * viewport less a 32 px margin each side; levels 2, 3 and 4 use 1. Keyboard zooms land at it.
+ * viewport less a 32 px margin at the top and each side, and 86 px at the foot, where the canvas
+ * toolbar floats (its 70 px and half a margin, VISUAL-CONTRACT 5.3); levels 2, 3 and 4 use 1.
+ * Keyboard zooms land at it.
  */
 function fittedScale(layout: LevelLayout, viewport: { width: number; height: number }): number {
   if (layout.level === 0 || layout.level === 1) {
     const { width, height } = layout.layout.bounds;
     return clamp(
-      Math.min((viewport.width - 64) / width, (viewport.height - 64) / height),
+      Math.min((viewport.width - 64) / width, (viewport.height - 32 - 86) / height),
       layout.level,
     );
   }
@@ -313,7 +315,8 @@ function fittedScale(layout: LevelLayout, viewport: { width: number; height: num
 
 /**
  * The camera `goTo` fits levels 3 and 4 at, from 7.4's words: scale 1; at level 3 the expanded
- * card's centre at the viewport's centre; at level 4 the frame centred across where it fits
+ * card's centre at the middle of the room above the toolbar (across the viewport's centre, down
+ * between the 32 px margin at the top and the 86 px at the foot); at level 4 the frame centred across where it fits
  * inside the 32 px margins, else 32 px from the left, and 32 px from the top. Keyboard moves
  * between levels 3 and 4 land on it (B75).
  */
@@ -327,7 +330,7 @@ function fittedCamera(layout: LevelLayout, viewport: { width: number; height: nu
     return {
       scale: 1,
       x: viewport.width / 2 - (card.x + card.width / 2),
-      y: viewport.height / 2 - (card.y + card.height / 2),
+      y: (32 + viewport.height - 86) / 2 - (card.y + card.height / 2),
     };
   }
   if (layout.level !== 4) {
