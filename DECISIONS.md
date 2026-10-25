@@ -436,3 +436,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B96. The seed ships its drawings
 
 25 Oct 2026. Drawing a scene takes seconds in software rendering, so the demo and the end-to-end tests would wait for eleven drawings on first open. The seed carries them as files, keyed like any drawing, loads them into the cache, and a test fails when the kit's version moves on without them being drawn again (`pnpm seed:renders`).
+
+### B97. The design system's grey and red, darkened to pass on the canvas
+
+25 Oct 2026. The design system's muted text (`#737373`) and destructive red (`#DC2626`) are built for white. On journeymapper's `#F5F5F5` canvas they fall just short of WCAG AA for text (4.35:1 and 4.43:1), and the grid puts a lot of both there. They become `#6B6B6B` (4.89:1) and `#C81E1E` (5.26:1), close enough to read as the same colours. Form fields get a `#8F8F8F` border so their boundary meets 3:1; the `#E5E5E5` hairline stays on cards and panels, whose content identifies them. Raised by the builder of M8-14.

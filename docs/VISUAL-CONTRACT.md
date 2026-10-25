@@ -189,11 +189,12 @@ From the design system (`docs/design-system/`), neutral first:
 | canvas | `#F5F5F5` | the journey's canvas |
 | card, panel | `#FFFFFF` | cards, the side panel, the toolbar, menus |
 | border | `#E5E5E5` | hairlines, 1 px |
+| field border | `#8F8F8F` | the borders of inputs, selects and text areas (3.2:1 on white; B97) |
 | grey line | `#A1A1A1` | connectors, the lines other than visibility |
-| text muted | `#737373` | secondary text, counts, kinds |
+| text muted | `#6B6B6B` | secondary text, counts, kinds (4.89:1 on the canvas; B97) |
 | text | `#0A0A0A` | text, the line of visibility, the selected outline |
 | primary | `#171717` on `#FAFAFA` text | the one main action in a view |
-| fix | `#DC2626` | only what needs fixing: findings, off target, at risk, low feelings |
+| fix | `#C81E1E` | only what needs fixing: findings, off target, at risk, low feelings (5.26:1 on the canvas; B97) |
 | navy | `#0E1233` | the logo mark only |
 
 Corners 2 px (`--radius: 0.125rem`). Buttons: primary (near-black), default (frosted light, `rgba(255,253,253,0.5)` with a hairline), ghost (text) and link (underlined); a press scales to 97% unless reduced motion is set. Focus: a 2 px ring with a 2 px offset. Type: **Libre Franklin** stands in for Tablet Gothic for headings and the interface (400, 500, 600, 700), **Lora** for prose (descriptions, outcomes, quotes; 400 and italic), **Geist Mono** for ids, all from `@fontsource` packages and served with the app (B28). IBM Plex goes. Green and amber leave the interface: on target is a neutral dot with its word; a stale source is a finding.
