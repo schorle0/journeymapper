@@ -1,35 +1,72 @@
-/* IBM Plex, bundled from @fontsource and served with the app, never from a font CDN (B28).
-   Latin only, in the two weights the design uses. These rules point at woff2 alone rather than
-   importing the packages' CSS, which adds a woff fallback no supported browser needs. */
+/* The app's fonts (B91), bundled from @fontsource and served with the app, never from a font CDN
+   (B28). Latin only, in the weights the design uses: Libre Franklin for the interface and
+   headings (it stands in for Tablet Gothic), Lora for prose and Geist Mono for ids. These rules
+   point at woff2 alone rather than importing the packages' CSS, which adds a woff fallback no
+   supported browser needs. All three are under the SIL Open Font License 1.1.
+
+   The IBM Plex packages stay installed for the PNG export, which embeds them until it moves to
+   these fonts (M8-20); the app itself no longer loads them. */
 
 @font-face {
-  font-family: 'IBM Plex Sans';
+  font-family: 'Libre Franklin';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2') format('woff2');
+  src: url('@fontsource/libre-franklin/files/libre-franklin-latin-400-normal.woff2') format('woff2');
 }
 
 @font-face {
-  font-family: 'IBM Plex Sans';
+  font-family: 'Libre Franklin';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('@fontsource/libre-franklin/files/libre-franklin-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Libre Franklin';
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2') format('woff2');
+  src: url('@fontsource/libre-franklin/files/libre-franklin-latin-600-normal.woff2') format('woff2');
 }
 
 @font-face {
-  font-family: 'IBM Plex Mono';
+  font-family: 'Libre Franklin';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('@fontsource/libre-franklin/files/libre-franklin-latin-700-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Lora';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  src: url('@fontsource/lora/files/lora-latin-400-normal.woff2') format('woff2');
 }
 
 @font-face {
-  font-family: 'IBM Plex Mono';
-  font-style: normal;
-  font-weight: 600;
+  font-family: 'Lora';
+  font-style: italic;
+  font-weight: 400;
   font-display: swap;
-  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
+  src: url('@fontsource/lora/files/lora-latin-400-italic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2') format('woff2');
 }

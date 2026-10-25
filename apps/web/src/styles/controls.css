@@ -1,0 +1,164 @@
+/* Buttons and form fields (VISUAL-CONTRACT 5.1), from the design system's component notes.
+   Needs tokens.css first; base.css imports this file. The base styles draw the focus ring.
+
+   A button is `jm-button` plus one kind: `jm-button--primary` (near-black, the one main action
+   in a view), `jm-button--default` (frosted, with a hairline; what a bare `jm-button` is too),
+   `jm-button--ghost` (text only) or `jm-button--link` (underlined). Fields are `jm-input`,
+   `jm-select` and `jm-textarea`. Corners are 2 px. Every button and single-line field is at
+   least 44 px high where the pointer is coarse (a finger). */
+
+/* --- Buttons ---------------------------------------------------------------------------------- */
+
+.jm-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--jm-space-2);
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-button-default);
+  color: var(--jm-color-text);
+  font-family: var(--jm-font-sans);
+  font-size: var(--jm-text-md);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--jm-motion-fast) var(--jm-ease),
+    border-color var(--jm-motion-fast) var(--jm-ease),
+    transform var(--jm-motion-instant) var(--jm-ease);
+}
+
+.jm-button:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--jm-color-grey-line);
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-button--primary {
+  border-color: var(--jm-color-primary);
+  background: var(--jm-color-primary);
+  color: var(--jm-color-on-accent);
+}
+
+.jm-button--primary:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--jm-color-text);
+  background: var(--jm-color-text);
+}
+
+.jm-button--ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.jm-button--ghost:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+}
+
+.jm-button--link {
+  padding-inline: var(--jm-space-1);
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.jm-button--link:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  background: transparent;
+  text-decoration-thickness: 2px;
+}
+
+/* Disabled looks the same for every kind: the words stay, the weight goes. */
+.jm-button:disabled,
+.jm-button[aria-disabled='true'] {
+  border-color: var(--jm-color-border);
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+.jm-button--ghost:disabled,
+.jm-button--ghost[aria-disabled='true'],
+.jm-button--link:disabled,
+.jm-button--link[aria-disabled='true'] {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* A press scales a button to 97%, unless the person asked for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .jm-button:active:not(:disabled, [aria-disabled='true']) {
+    transform: scale(0.97);
+  }
+}
+
+/* --- Fields ----------------------------------------------------------------------------------- */
+
+.jm-input,
+.jm-select,
+.jm-textarea {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-2);
+  border: 1px solid var(--jm-color-field-border);
+  border-radius: var(--jm-radius-1);
+  background-color: var(--jm-color-input-fill);
+  color: var(--jm-color-text);
+  font-family: var(--jm-font-sans);
+  font-size: var(--jm-text-md);
+  line-height: 1.4;
+  transition: border-color var(--jm-motion-fast) var(--jm-ease);
+}
+
+.jm-textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+
+.jm-input::placeholder,
+.jm-textarea::placeholder {
+  color: var(--jm-color-text-muted);
+  opacity: 1;
+}
+
+.jm-input:hover:not(:disabled),
+.jm-select:hover:not(:disabled),
+.jm-textarea:hover:not(:disabled) {
+  border-color: var(--jm-color-text-muted);
+}
+
+/* The message says what is wrong; the red inner line only points at the field, and takes no room
+   so nothing moves. */
+.jm-input[aria-invalid='true'],
+.jm-select[aria-invalid='true'],
+.jm-textarea[aria-invalid='true'] {
+  border-color: var(--jm-color-fix);
+  box-shadow: inset 0 0 0 1px var(--jm-color-fix);
+}
+
+.jm-input:disabled,
+.jm-select:disabled,
+.jm-textarea:disabled {
+  background-color: var(--jm-color-surface-muted);
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+/* --- Touch ------------------------------------------------------------------------------------ */
+
+@media (pointer: coarse) {
+  .jm-button,
+  .jm-input,
+  .jm-select {
+    min-height: 44px;
+  }
+
+  .jm-button {
+    min-width: 44px;
+  }
+}

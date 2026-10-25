@@ -1,4 +1,6 @@
-/* Base styles for the whole app (contract 6.2). Needs tokens.css first. */
+/* Base styles for the whole app (contract 6.2). Needs tokens.css first. The shared button and
+   field classes come with it, so one import brings them all (VISUAL-CONTRACT 5.1). */
+@import './controls.css';
 
 *,
 *::before,
