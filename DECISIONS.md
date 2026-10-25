@@ -460,3 +460,16 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B102. A drawing not made yet is `204`, not `404`
 
 25 Oct 2026. Every scene's first showing asks `GET /api/renders/:key` for a drawing that doesn't exist yet, which is the normal path, not a fault. Answered with `404`, the browser logs each one as a console error, which a person reading the console takes for a bug and which the end-to-end console guard counts as a failure. Raised by the builder of M8-21. Instead, a well-formed key with no drawing answers `204 No Content` with `Cache-Control: no-store`, and the app reads it as "none yet". A key that isn't 64 lowercase hex characters still answers `404 NOT_FOUND`, and the app treats that as a failure, since its keys are always well formed. A missing image under `/api/pictures/:id` stays `404`: an image is never expected to be absent. The end-to-end guard stays strict.
+
+### B103. How the phone reads the blueprint
+
+25 Oct 2026. VISUAL-CONTRACT 7 left some of the phone view open. The builder of M8-30 settled these, and they're kept:
+
+- A step's sheet is level 3 of that step. The URL keeps it, so a reload reopens the sheet, a wider window shows the card expanded, and Back closes it.
+- At level 0 the phone lists the service's journeys to choose from. At level 1 it shows the selection's stage, else the first. Only choosing a tab moves the stage focus, which is level 2 in the URL.
+- The breadcrumb stops at the journey, since the stage is the chosen tab and the step is its sheet.
+- The phone shows every step and ignores the grid's status filter, since it has no control to change it.
+- Person cards also show a status and findings when they have them, as the grid does. A lane reads `Kind · Name`, the mock-up's order, with the kind left out when it repeats the name (as on the grid).
+- A sheet takes focus to its heading when it opens, because the button that opened it closed with the menu. Closing a step's sheet returns focus to its card.
+- The switch asks `(min-width: 768px)`, and the phone is the answer no. A browser without `matchMedia` gets the grid.
+- The frame keeps the drawing's 12:7 shape rather than the mock-up's shorter crop, so nothing in the scene is cut.
