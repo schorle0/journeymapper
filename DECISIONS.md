@@ -408,3 +408,31 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B89. The Audit panel sits beside the other panels and leads to the fix
 
 23 Oct 2026. `Audit` sits after `Decisions` at every level, as Decisions does, with a badge counting only the first two tiers, so it signals what is urgent rather than everything. It audits the focus journey, or the selected one at level 0, against the real draft even during a preview, and opening it closes any other panel and its mode, as Decisions does. Choosing a step or stage keeps the panel open and moves the grid there; choosing a hard limit goes to the journey panel's Purpose section. The journey panel reaches the opener through a React context, the first in the app, because the side panel between them is a plain pass-through.
+
+### B90. Pictures live in the database, drawings are a cache
+
+25 Oct 2026. D39 said an image "stored locally beside the database". It is stored inside it instead, in a `pictures` table keyed by the SHA-256 of its bytes, so the JSON backup carries images and a restore brings them back without a folder to keep in step. Drawings of scene recipes go in a `renders` table keyed by a hash of everything that changes the drawing; they are derived, so the backup leaves them out and a restore starts with none. Images are never deleted in M8, because older versions may show them (VISUAL-CONTRACT 4).
+
+### B91. Libre Franklin stands in for Tablet Gothic
+
+25 Oct 2026. The design system sets Tablet Gothic for headings and the interface, Lora for prose and Geist Mono for code. Tablet Gothic is commercial and licensed for Sebastian's portfolio, not for journeymapper (D46), so Libre Franklin (SIL OFL), which the approved mock-ups used, stands in for it. All three come from `@fontsource` and are served with the app (B28); exports embed them. IBM Plex goes.
+
+### B92. Touchpoints belong to a journey for now
+
+25 Oct 2026. Uno Blueprint keeps one touchpoint registry for a whole installation. In M8 a journey's snapshot holds its own registry, so touchpoints version, branch and merge with the journey like everything else. A registry shared across journeys, and lived journeys (M9) placing the same touchpoints, need a service-level home and are M9's question.
+
+### B93. The kit owns the recipe vocabulary
+
+25 Oct 2026. The model checks a recipe's shape, its size and that the people it names are in the cast; `packages/scenes` checks the vocabulary (settings, props, poses) and draws. The kit can then grow without a model change, the MCP server refuses an undrawable recipe before it reaches a person, and the app shows a recipe the kit can't draw as `Can't draw this scene` instead of failing.
+
+### B94. Lanes are not coloured
+
+25 Oct 2026. D39 coloured lanes by kind. Round 4 of the mock-up, which Sebastian approved ("Much better"), took the tints out: the design system allows one accent per composition, and the pictures now carry the colour. Lanes are told apart by name, kind and the lines between them. A small colour marker per lane was offered as an option and isn't built.
+
+### B95. A feeling may sit on any step
+
+25 Oct 2026. The model accepts a feeling on any step rather than refusing one outside a person lane, which would have made moving a step fail for a reason far from the move. The app shows the feeling row and the Feeling section for person lanes only, which is what D41 asks for; staff feelings can come later without a model change.
+
+### B96. The seed ships its drawings
+
+25 Oct 2026. Drawing a scene takes seconds in software rendering, so the demo and the end-to-end tests would wait for eleven drawings on first open. The seed carries them as files, keyed like any drawing, loads them into the cache, and a test fails when the kit's version moves on without them being drawn again (`pnpm seed:renders`).

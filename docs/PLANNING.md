@@ -23,6 +23,7 @@
 | [`docs/DEPTH-CONTRACT.md`](DEPTH-CONTRACT.md) | The contract for M5: the stage and journey briefs, zoom level 4, the SKILL.md and delivery manual exports |
 | [`docs/PACKAGING-CONTRACT.md`](PACKAGING-CONTRACT.md) | The contract for M6: the one-command start, the JSON backup and restore, the Mermaid export, the network check, the README |
 | [`docs/CONTEXT-CONTRACT.md`](CONTEXT-CONTRACT.md) | The contract for M7: sources on steps, the ranked audit, the one-step install for Claude and the agent guide |
+| [`docs/VISUAL-CONTRACT.md`](VISUAL-CONTRACT.md) | The contract for M8: the design system, pictures drawn from recipes, the four lines, feelings, step status, touchpoints and the blueprint on a phone |
 | [`docs/design-system/`](design-system/README.md) | Sebastian's design system, copied from his portfolio repo, where journeymapper's visual design iterates (D39) |
 | [`docs/BRIEF-TEST.md`](BRIEF-TEST.md) | The kit for the brief test: five seed scenarios, what a good answer does, the protocol and the score sheet |
 | [`docs/LIVE-CHECK.md`](LIVE-CHECK.md) | The steps for the gate checks that need a real conversation with Claude |
@@ -95,7 +96,7 @@ Everything rests on one untested assumption: **agents act better and more safely
 
 ## Decisions
 
-Forty-five decisions are numbered: thirty-six settled and nine open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
+Forty-six decisions are numbered: thirty-six settled and ten open. Settled decisions date from 16 Oct 2026 unless the row says otherwise. Build-level choices made while coding are in [`DECISIONS.md`](../DECISIONS.md).
 
 ### Settled
 
@@ -151,6 +152,7 @@ None of these blocks the MVP. Each must be settled before the point named. D10 c
 | D14 | Consent and retention for staff accounts | Danish data and consent rules, checked with a Danish data protection lawyer | The pilot |
 | D15 | Pilot partner | Which organisation, and whether to involve Livework (would Livework rather partner than watch?) | The pilot |
 | D43 | Consent for lived journeys | How people served give consent for their journeys, quotes and drawn likeness to be recorded and kept, how pseudonyms work, and how long journeys are kept. Extends D14, which covers staff accounts | Before the first real lived journey is recorded |
+| D46 | Tablet Gothic for journeymapper | Whether journeymapper can use the design system's heading and interface typeface, which is commercial and licensed for Sebastian's portfolio. Until then Libre Franklin stands in (B91) | Before the first public release |
 | D16 | Purpose model | How Purpose grows from three text fields into Ben Reason's nine levers | Phase 3 |
 | D17 | What-if | Whether impact moves from rule-based to simulation | Phase 3 |
 
@@ -700,3 +702,4 @@ Key sources below. Every source from the notes is in [sources.md](research/sourc
 | 24 Oct 2026 | Settled D42 (lived journeys, personas and blueprint as three levels of abstraction, each linked to the one below, with storyboard and expanded views and the feeling curve). Opened D43 (consent for the lived journeys of people served). |
 | 25 Oct 2026 | Settled D44 (phones: lived journeys, personas and My step fully on a phone, the blueprint readable a stage at a time; and the split into M8 Visual design and M9 Lived journeys and personas). Added the post-MVP milestones M7 to M9 to the roadmap. |
 | 25 Oct 2026 | Read Uno Blueprint's repository: its top level is the service, then phase, scenario and path; it has no epics and no emotions. Settled D45 (paths, a touchpoint registry and step status, from Uno). |
+| 25 Oct 2026 | Wrote the M8 contract ([VISUAL-CONTRACT.md](VISUAL-CONTRACT.md)) from the seven rounds of the design canvas; build choices B90 to B96. Opened D46 (Tablet Gothic for journeymapper). |

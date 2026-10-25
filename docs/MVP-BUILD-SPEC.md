@@ -122,7 +122,18 @@ interface Element {
   type: ElementType; title: string; description?: string; ownerRole?: string;
   freshness: Freshness; agent?: AgentBinding;
   sources?: Source[];                        // M7 (D38): where the step is written down
+  // M8 (D40, D41, D45; VISUAL-CONTRACT 2.1):
+  picture?: Picture; feeling?: Feeling;
+  status?: StepStatus; plannedFor?: string;  // absent status means 'live'
+  touchpointIds?: Id[];
 }
+type Picture =
+  | { kind: 'scene'; recipe: SceneRecipe; description: string }  // drawn on this computer (packages/scenes)
+  | { kind: 'image'; imageId: string; description: string };    // SHA-256 of the image's bytes
+interface Feeling { score: -2 | -1 | 0 | 1 | 2; word: string; quote?: string; basis: EvidenceStrength }
+type StepStatus = 'proposed' | 'planned' | 'built' | 'live' | 'atRisk' | 'retired';
+interface Touchpoint { id: Id; name: string; kind: 'channel' | 'system' | 'document' | 'place' | 'device'; description?: string; ownerRole?: string }
+interface CastMember { id: Id; name: string; role: string; look: Record<string, unknown> }
 interface Source {
   id: Id; label: string; url?: string; system?: string; freshness: Freshness;
 }
@@ -189,6 +200,7 @@ interface JourneySnapshot {
   journey: Journey; stages: Record<Id, Stage>; lanes: Record<Id, Lane>;
   elements: Record<Id, Element>; links: Record<Id, Link>; outcomes: Record<Id, Outcome>;
   purpose?: Purpose; detailPages: Record<Id, DetailPage>;
+  touchpoints?: Record<Id, Touchpoint>; cast?: Record<Id, CastMember>;   // M8 (D45, D40)
 }
 
 // D22: evidence and metrics are live records beside each journey, never inside a version.
