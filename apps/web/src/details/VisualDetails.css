@@ -1,0 +1,57 @@
+/* How the person feels and a step's touchpoints, read-only (VISUAL-CONTRACT 5.5). */
+.jm-feeling {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--jm-space-3);
+}
+
+.jm-feeling__words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  min-width: 0;
+}
+
+.jm-feeling__word,
+.jm-feeling__basis {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  overflow-wrap: anywhere;
+}
+
+.jm-feeling__word {
+  font-weight: 600;
+}
+
+.jm-feeling__basis {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* The person's own words, in the prose face. */
+.jm-feeling__quote {
+  margin: 0;
+}
+
+.jm-feeling__quote p {
+  margin: 0;
+  font-family: var(--jm-font-prose);
+  font-size: var(--jm-text-md);
+  font-style: italic;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.jm-touchpoint-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-touchpoint-list__item {
+  display: flex;
+  max-width: 100%;
+}

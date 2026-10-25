@@ -1,0 +1,96 @@
+/* The journey panel's touchpoint registry and cast (VISUAL-CONTRACT 5.5): one item after another,
+   divided only by space; each with its icon, name and a grey line, then its actions. */
+.jm-registry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-registry__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jm-registry__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-registry__line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--jm-space-2);
+}
+
+.jm-registry__line > .jm-touchpoint-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--jm-color-text-muted);
+}
+
+.jm-registry__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.jm-registry__name {
+  margin: 0;
+  font-size: var(--jm-text-md);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* Each cast member's form starts under their name, set apart from the one before. */
+.jm-registry__list > .jm-registry__item + .jm-registry__item > .jm-registry__name {
+  padding-top: var(--jm-space-2);
+}
+
+.jm-registry__meta,
+.jm-registry__where {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-registry__where {
+  margin: 0;
+}
+
+.jm-registry__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+/* The cast member's look, as JSON, behind `Advanced`. */
+.jm-cast__advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-cast__advanced > summary {
+  width: fit-content;
+  min-height: 32px;
+  padding: var(--jm-space-1) 0;
+  font-size: var(--jm-text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jm-cast__advanced[open] > summary {
+  margin-bottom: var(--jm-space-2);
+}
+
+@media (pointer: coarse) {
+  .jm-cast__advanced > summary {
+    min-height: 44px;
+  }
+}

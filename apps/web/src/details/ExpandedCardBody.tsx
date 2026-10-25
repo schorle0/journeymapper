@@ -5,6 +5,7 @@ import type {
   LogEntry,
 } from '@journeymapper/model';
 
+import { PictureFrame } from '../pictures';
 import { EvidenceList } from './EvidenceList';
 import { elementEvidence, stageOutcomes } from './helpers';
 import { HistoryList } from './HistoryList';
@@ -12,6 +13,8 @@ import { OpenDetailButton } from './OpenDetailButton';
 import type { OpenDetailButtonProps } from './OpenDetailButton';
 import { OutcomeList } from './OutcomeList';
 import { SourceList } from './SourceList';
+import { statusOf, statusText } from './visual-labels';
+import { FeelingSummary, isPersonStep, placedTouchpoints, TouchpointList } from './VisualDetails';
 import './ExpandedCardBody.css';
 
 /** The element's history as the data layer holds it. */
@@ -44,12 +47,14 @@ export interface ExpandedCardBodyProps {
 
 /**
  * What the level 3 card shows below its header, and what the side panel shows too (contract 9.5):
- * the description, the element's sources (read-only, CONTEXT-CONTRACT 2.7), its evidence, the
- * metrics of its stage's outcomes, and its history, each under an `h3`. A section with nothing in
- * it is left out. The history shows while loading, on an error, or when it has entries. When the
- * description, evidence and metrics are all absent it says so. An element with detail starts with
- * the Open detail button, when the canvas passes `detail` (DEPTH-CONTRACT 6.3). It renders only
- * the body, not the card's header or frame.
+ * the step's picture (VISUAL-CONTRACT 5.5), then how the person feels (person lanes only), its
+ * status when it isn't live and its touchpoints, then the description, the element's sources
+ * (read-only, CONTEXT-CONTRACT 2.7), its evidence, the metrics of its stage's outcomes, and its
+ * history, each under an `h3`. A section with nothing in it is left out. The history shows while
+ * loading, on an error, or when it has entries. When the description, evidence and metrics are all
+ * absent it says so. An element with detail starts with the Open detail button, when the canvas
+ * passes `detail` (DEPTH-CONTRACT 6.3). It renders only the body, not the card's header or frame.
+ * Nothing in it can be changed.
  */
 export function ExpandedCardBody({
   element,
@@ -68,6 +73,9 @@ export function ExpandedCardBody({
   const hasMetrics = outcomes.some((outcome) =>
     outcome.metricIds.some((metricId) => Object.hasOwn(records.metrics, metricId)),
   );
+  const feeling = isPersonStep(snapshot, element) ? element.feeling : undefined;
+  const status = statusOf(element);
+  const touchpoints = placedTouchpoints(snapshot, element);
   const entries = history.entries ?? [];
   const hasError = history.error !== null && history.error !== '';
   const showHistory = history.loading || hasError || entries.length > 0;
@@ -75,6 +83,32 @@ export function ExpandedCardBody({
   return (
     <div className="jm-card-body">
       {detail !== undefined && <OpenDetailButton {...detail} />}
+      {element.picture !== undefined && (
+        // The card's body reads the picture's description: the card's own name is the step's.
+        <div className="jm-card-body__picture">
+          <PictureFrame element={element} snapshot={snapshot} framing="frame" />
+        </div>
+      )}
+      {feeling !== undefined && (
+        <section className="jm-card-body__section">
+          <h3 className="jm-card-body__heading">Feeling</h3>
+          <FeelingSummary feeling={feeling} />
+        </section>
+      )}
+      {status !== 'live' && (
+        <section className="jm-card-body__section">
+          <h3 className="jm-card-body__heading">Status</h3>
+          <p className="jm-card-body__status" data-status={status}>
+            {statusText(element)}
+          </p>
+        </section>
+      )}
+      {touchpoints.length > 0 && (
+        <section className="jm-card-body__section">
+          <h3 className="jm-card-body__heading">Touchpoints</h3>
+          <TouchpointList touchpoints={touchpoints} />
+        </section>
+      )}
       {description !== '' && (
         <section className="jm-card-body__section">
           <h3 className="jm-card-body__heading">Description</h3>

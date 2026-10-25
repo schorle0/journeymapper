@@ -1,0 +1,70 @@
+/* The touchpoint panel (VISUAL-CONTRACT 5.5), as the round 7 mock-up's card: the kind as a
+   kicker, the name, the description in Lora, its count, and the steps that use it. */
+.jm-touchpoint-panel__description {
+  margin: 0;
+  font-family: var(--jm-font-prose);
+  font-size: var(--jm-text-md);
+  line-height: 1.55;
+  color: var(--jm-color-text);
+}
+
+.jm-touchpoint-panel__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jm-space-2) var(--jm-space-5);
+  margin: 0;
+  font-size: var(--jm-text-sm);
+}
+
+.jm-touchpoint-panel__fact dt {
+  color: var(--jm-color-text-muted);
+}
+
+.jm-touchpoint-panel__fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.jm-touchpoint-panel__count {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-touchpoint-panel__number {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--jm-color-text);
+}
+
+.jm-touchpoint-panel__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each step leads to it: a ghost button the width of the panel, its title over where it is. */
+.jm-touchpoint-panel__step {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: calc(100% + 2 * var(--jm-space-2));
+  padding: var(--jm-space-2);
+  margin-inline: calc(-1 * var(--jm-space-2));
+  white-space: normal;
+  text-align: left;
+}
+
+.jm-touchpoint-panel__step-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.jm-touchpoint-panel__step-where {
+  font-size: var(--jm-text-sm);
+  font-weight: 400;
+  color: var(--jm-color-text-muted);
+}

@@ -1,0 +1,43 @@
+/* The element panel's Touchpoints (VISUAL-CONTRACT 5.5): the step's chips, each with a small
+   button that takes it off, then Add a touchpoint. */
+.jm-touchpoints {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-touchpoints__remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: calc(-1 * var(--jm-space-2));
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--jm-color-text-muted);
+  cursor: pointer;
+}
+
+.jm-touchpoints__remove:hover:not(:disabled) {
+  background: var(--jm-color-surface-muted);
+  color: var(--jm-color-text);
+}
+
+.jm-touchpoints__remove:disabled {
+  cursor: not-allowed;
+}
+
+.jm-touchpoints__add {
+  display: flex;
+}
+
+@media (pointer: coarse) {
+  .jm-touchpoints__remove {
+    width: 44px;
+    height: 44px;
+  }
+}

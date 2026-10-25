@@ -4,3 +4,5 @@ export type { ConfirmDialogProps } from './ConfirmDialog';
 export { panelJourneyId, SidePanel } from './SidePanel';
 export type { PanelSendResult, SidePanelProps } from './SidePanel';
 export type { PanelGaps } from './BranchesAndGaps';
+export { TouchpointPanel } from './TouchpointPanel';
+export type { TouchpointPanelProps } from './TouchpointPanel';

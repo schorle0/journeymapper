@@ -5,7 +5,9 @@ import type { JourneyState } from '@journeymapper/model';
 import { auditLineText, JOURNEY_PURPOSE_ID, useOpenAudit } from '../audit';
 import { addLaneCommand, addStageCommand } from '../editing/commands';
 import { AddForm, AddPrompt } from './AddForm';
+import { CastSection } from './CastSection';
 import { Button, PanelSection, PanelTitle } from './controls';
+import { TouchpointRegistry } from './TouchpointRegistry';
 import type { PanelActions } from './types';
 import {
   BLANK_LANE_NAME,
@@ -23,9 +25,10 @@ export interface JourneyPanelProps extends PanelActions {
 /**
  * Shows a journey (contract 9.6): its counts, its purpose when it has one, under `Checks` one
  * line with how many findings the audit has (CONTEXT-CONTRACT 3.4), a button that opens the
- * Audit panel where they are listed, and buttons to add a stage or a lane at the end, so an empty
- * journey can be started here. Shown when nothing else is selected. Outside the shell, with no
- * Audit panel to open, the line is plain text.
+ * Audit panel where they are listed, its touchpoint registry and its cast (VISUAL-CONTRACT 5.5),
+ * and buttons to add a stage or a lane at the end, so an empty journey can be started here. Shown
+ * when nothing else is selected. Outside the shell, with no Audit panel to open, the line is plain
+ * text.
  */
 export function JourneyPanel({ journey, send, newId, now, onSelect }: JourneyPanelProps) {
   const { draft, records } = journey;
@@ -93,6 +96,10 @@ export function JourneyPanel({ journey, send, newId, now, onSelect }: JourneyPan
           </div>
         )}
       </PanelSection>
+
+      <TouchpointRegistry snapshot={draft} send={send} />
+
+      <CastSection snapshot={draft} send={send} />
 
       <PanelSection title="Add to the journey">
         <div className="jm-panel__actions">

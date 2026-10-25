@@ -95,8 +95,17 @@ const names = () =>
   items().map((item) => item.querySelector('.jm-source__name')?.textContent ?? '(a form)');
 const button = (name: string) => screen.getByRole('button', { name });
 const checkButton = (source: Source) => button(`Mark as checked: ${source.label}`);
-const editButton = (source: Source) => button(`Edit: ${source.label}`);
-const removeButton = (source: Source) => button(`Remove: ${source.label}`);
+/** The source's `···` menu, which holds Edit and Remove (VISUAL-CONTRACT 5.5). */
+const moreButton = (source: Source) => button(`More for ${source.label}`);
+/** Opens the source's `···` menu and chooses Edit or Remove in it. */
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  source: Source,
+  action: 'Edit' | 'Remove',
+): Promise<void> {
+  await user.click(moreButton(source));
+  await user.click(screen.getByRole('menuitem', { name: `${action}: ${source.label}` }));
+}
 const addButton = () => button('Add source');
 const form = (name: 'Add source' | 'Edit source') => screen.getByRole('form', { name });
 const field = (formName: 'Add source' | 'Edit source', label: string) =>
@@ -206,10 +215,17 @@ function renderWithHistory(initial: WorkspaceState, overrides: Partial<SidePanel
 // --- What it shows -----------------------------------------------------------------------------
 
 describe('SourceEditor: what it shows', () => {
-  it('sits under the element’s fields, before Freshness', () => {
+  it('sits under the element’s fields and M8’s sections, before Freshness', () => {
     selected();
 
-    expect(headings().slice(0, 2)).toStrictEqual(['Sources', 'Freshness']);
+    // Not a person step, so no Feeling (VISUAL-CONTRACT 5.5).
+    expect(headings().slice(0, 5)).toStrictEqual([
+      'Picture',
+      'Status',
+      'Touchpoints',
+      'Sources',
+      'Freshness',
+    ]);
     const editForm = screen.getByRole('form', { name: 'Edit element' });
     expect(
       editForm.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -248,18 +264,30 @@ describe('SourceEditor: what it shows', () => {
     expect(within(section()).getAllByText('Not verified for 90 days')).toHaveLength(1);
   });
 
-  it('names each button with the source it acts on', () => {
+  it('names each button and menu item with the source it acts on', async () => {
+    const user = userEvent.setup();
     selected();
 
     for (const source of SOURCES) {
       const actions = within(itemOf(source))
         .getAllByRole('button')
         .map((item) => item.getAttribute('aria-label'));
+      // Mark as checked, and the `···` menu with Edit and Remove in it, as round 4 has them.
       expect(actions).toStrictEqual([
         `Mark as checked: ${source.label}`,
-        `Edit: ${source.label}`,
-        `Remove: ${source.label}`,
+        `More for ${source.label}`,
       ]);
+      expect(moreButton(source)).toHaveAttribute('aria-haspopup', 'menu');
+      await user.click(moreButton(source));
+      const menu = within(itemOf(source)).getByRole('menu');
+      expect(menu).toHaveAccessibleName(`More for ${source.label}`);
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((item) => item.getAttribute('aria-label')),
+      ).toStrictEqual([`Edit: ${source.label}`, `Remove: ${source.label}`]);
+      await user.keyboard('{Escape}');
+      expect(moreButton(source)).toHaveFocus();
     }
   });
 
@@ -360,7 +388,7 @@ describe('SourceEditor: Edit', () => {
     const user = userEvent.setup();
     selected();
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
 
     expect(itemOf(policy)).toContainElement(form('Edit source'));
     expect(field('Edit source', 'Label')).toHaveValue('Discharge policy');
@@ -387,26 +415,29 @@ describe('SourceEditor: Edit', () => {
     ['the system', 'System', 'Intranet', { system: 'Intranet' }],
     ['the link, emptied', 'Link or location', '', { url: null }],
     ['the system, emptied', 'System', '  ', { system: null }],
-  ])('sends only %s, then closes with the focus on Edit', async (_what, label, text, patch) => {
-    const user = userEvent.setup();
-    const { send, calls } = recordingSend();
-    selected({ send });
+  ])(
+    'sends only %s, then closes with the focus on its ··· menu',
+    async (_what, label, text, patch) => {
+      const user = userEvent.setup();
+      const { send, calls } = recordingSend();
+      selected({ send });
 
-    await user.click(editButton(policy));
-    await replaceText(user, field('Edit source', label), text);
-    await user.click(button('Save source'));
+      await choose(user, policy, 'Edit');
+      await replaceText(user, field('Edit source', label), text);
+      await user.click(button('Save source'));
 
-    expect(calls).toStrictEqual([[{ type: 'updateSource', sourceId: policy.id, patch }]]);
-    expect(rejection(draft, calls[0] ?? [])).toBeNull();
-    expect(screen.queryByRole('form', { name: 'Edit source' })).not.toBeInTheDocument();
-    expect(editButton(policy)).toHaveFocus();
-  });
+      expect(calls).toStrictEqual([[{ type: 'updateSource', sourceId: policy.id, patch }]]);
+      expect(rejection(draft, calls[0] ?? [])).toBeNull();
+      expect(screen.queryByRole('form', { name: 'Edit source' })).not.toBeInTheDocument();
+      expect(moreButton(policy)).toHaveFocus();
+    },
+  );
 
   it('sends every field that changed in one command, and shows the edit once it arrives', async () => {
     const user = userEvent.setup();
     const { sent } = renderWithHistory(state);
 
-    await user.click(editButton(agreement));
+    await choose(user, agreement, 'Edit');
     await replaceText(user, field('Edit source', 'Label'), 'Sharing agreement');
     await replaceText(user, field('Edit source', 'Link or location'), 'https://example.org/isa');
     await replaceText(user, field('Edit source', 'System'), 'Shared care record');
@@ -429,7 +460,7 @@ describe('SourceEditor: Edit', () => {
     expect(link).toHaveAttribute('href', 'https://example.org/isa');
     // An edit isn't a check: it is still stale.
     expect(within(itemOf(agreement)).getByText('Not verified for 90 days')).toBeInTheDocument();
-    expect(editButton({ ...agreement, label: 'Sharing agreement' })).toHaveFocus();
+    expect(moreButton({ ...agreement, label: 'Sharing agreement' })).toHaveFocus();
   });
 
   it('sends nothing when nothing changed, and closes', async () => {
@@ -437,31 +468,31 @@ describe('SourceEditor: Edit', () => {
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(editButton(medicines));
+    await choose(user, medicines, 'Edit');
     await user.type(field('Edit source', 'Label'), '  ');
     await user.click(button('Save source'));
 
     expect(calls).toStrictEqual([]);
     expect(screen.queryByRole('form', { name: 'Edit source' })).not.toBeInTheDocument();
-    expect(editButton(medicines)).toHaveFocus();
+    expect(moreButton(medicines)).toHaveFocus();
   });
 
-  it('closes with Cancel or Esc, sending nothing, with the focus back on Edit', async () => {
+  it('closes with Cancel or Esc, sending nothing, with the focus back on its ··· menu', async () => {
     const user = userEvent.setup();
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     await user.type(field('Edit source', 'Label'), ' changed');
     await user.click(button('Cancel'));
     expect(screen.queryByRole('form', { name: 'Edit source' })).not.toBeInTheDocument();
-    expect(editButton(policy)).toHaveFocus();
+    expect(moreButton(policy)).toHaveFocus();
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     expect(field('Edit source', 'Label')).toHaveValue('Discharge policy');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('form', { name: 'Edit source' })).not.toBeInTheDocument();
-    expect(editButton(policy)).toHaveFocus();
+    expect(moreButton(policy)).toHaveFocus();
     expect(calls).toStrictEqual([]);
   });
 
@@ -470,7 +501,7 @@ describe('SourceEditor: Edit', () => {
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     await user.clear(field('Edit source', 'Label'));
     fireEvent.change(field('Edit source', 'System'), { target: { value: 's'.repeat(101) } });
     await user.click(button('Save source'));
@@ -496,7 +527,7 @@ describe('SourceEditor: Edit', () => {
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     fireEvent.change(field('Edit source', 'Label'), {
       target: { value: `Discharge${String.fromCharCode(0x2028)}policy` },
     });
@@ -513,7 +544,7 @@ describe('SourceEditor: Edit', () => {
     const { send } = recordingSend({ ok: false, message: 'There is no source with that id.' });
     selected({ send });
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     await replaceText(user, field('Edit source', 'Label'), 'Discharge policy v4');
     await user.click(button('Save source'));
 
@@ -529,7 +560,7 @@ describe('SourceEditor: Edit', () => {
     const pending = pendingSend();
     selected({ send: pending.send });
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     await replaceText(user, field('Edit source', 'Label'), 'Discharge policy v4');
     await user.click(button('Save source'));
 
@@ -552,7 +583,7 @@ describe('SourceEditor: Remove', () => {
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(removeButton(agreement));
+    await choose(user, agreement, 'Remove');
 
     expect(dialog()).toHaveAccessibleName('Remove "Information-sharing agreement"?');
     expect(dialog()).toHaveAccessibleDescription(
@@ -564,20 +595,20 @@ describe('SourceEditor: Remove', () => {
     expect(calls).toStrictEqual([]);
   });
 
-  it('sends nothing on Cancel or Esc, and gives the focus back to Remove', async () => {
+  it('sends nothing on Cancel or Esc, and gives the focus back to its ··· menu', async () => {
     const user = userEvent.setup();
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(removeButton(agreement));
+    await choose(user, agreement, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(removeButton(agreement)).toHaveFocus();
+    expect(moreButton(agreement)).toHaveFocus();
 
-    await user.click(removeButton(agreement));
+    await choose(user, agreement, 'Remove');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(removeButton(agreement)).toHaveFocus();
+    expect(moreButton(agreement)).toHaveFocus();
     expect(calls).toStrictEqual([]);
     expect(names()).toHaveLength(3);
   });
@@ -587,7 +618,7 @@ describe('SourceEditor: Remove', () => {
     const { send, calls } = recordingSend();
     selected({ send });
 
-    await user.click(removeButton(agreement));
+    await choose(user, agreement, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
 
     expect(calls).toStrictEqual([[{ type: 'removeSource', sourceId: agreement.id }]]);
@@ -595,41 +626,41 @@ describe('SourceEditor: Remove', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('puts the focus on the Remove of the source that took its place once it has gone', async () => {
+  it('puts the focus on the ··· menu of the source that took its place once it has gone', async () => {
     const user = userEvent.setup();
     renderWithHistory(state);
 
-    await user.click(removeButton(agreement));
+    await choose(user, agreement, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
 
     expect(names()).toStrictEqual(['Discharge policy', 'Medicines reconciliation procedure']);
-    expect(removeButton(medicines)).toHaveFocus();
+    expect(moreButton(medicines)).toHaveFocus();
 
     // The last one: the one before it takes the focus.
-    await user.click(removeButton(medicines));
+    await choose(user, medicines, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
-    expect(removeButton(policy)).toHaveFocus();
+    expect(moreButton(policy)).toHaveFocus();
 
     // None left: Add source.
-    await user.click(removeButton(policy));
+    await choose(user, policy, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
     expect(within(section()).getByText('No sources yet.')).toBeInTheDocument();
     expect(addButton()).toHaveFocus();
   });
 
-  it('keeps the source, shows why under the list and focuses its Remove when refused', async () => {
+  it('keeps the source, shows why under the list and focuses its ··· menu when refused', async () => {
     const user = userEvent.setup();
     const { send } = recordingSend({ ok: false, message: 'There is no source with that id.' });
     selected({ send });
 
-    await user.click(removeButton(policy));
+    await choose(user, policy, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
 
     expect(within(section()).getByRole('alert')).toHaveTextContent(
       'There is no source with that id.',
     );
     expect(names()).toHaveLength(3);
-    expect(removeButton(policy)).toHaveFocus();
+    expect(moreButton(policy)).toHaveFocus();
   });
 });
 
@@ -849,7 +880,7 @@ describe('SourceEditor: undo and redo', () => {
     const user = userEvent.setup();
     const history = renderWithHistory(state);
 
-    await user.click(editButton(policy));
+    await choose(user, policy, 'Edit');
     await replaceText(user, field('Edit source', 'Label'), 'Policy v4');
     await replaceText(user, field('Edit source', 'Link or location'), '');
     await replaceText(user, field('Edit source', 'System'), '');
@@ -891,7 +922,7 @@ describe('SourceEditor: undo and redo', () => {
     const user = userEvent.setup();
     const history = renderWithHistory(state);
 
-    await user.click(removeButton(agreement));
+    await choose(user, agreement, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
     expect(names()).toHaveLength(2);
 
@@ -913,7 +944,7 @@ describe('SourceEditor: undo and redo', () => {
     ]);
     const history = renderWithHistory(single, { selection: elementEntity(plain) });
 
-    await user.click(removeButton(medicines));
+    await choose(user, medicines, 'Remove');
     await user.click(within(dialog()).getByRole('button', { name: 'Remove source' }));
     expect(within(section()).getByText('No sources yet.')).toBeInTheDocument();
 
@@ -942,33 +973,39 @@ describe('SourceEditor: the keyboard alone', () => {
     expect(addButton()).toHaveFocus();
     expect(names().at(-1)).toBe('Ward checklist');
 
-    // Back from Add source: Shift+Tab reaches the new source's Remove, Edit and Mark as checked.
+    // Back from Add source: Shift+Tab reaches the new source's ··· menu, then Mark as checked.
     await user.tab({ shift: true });
-    expect(screen.getByRole('button', { name: 'Remove: Ward checklist' })).toHaveFocus();
-    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'More for Ward checklist' })).toHaveFocus();
     await user.tab({ shift: true });
     expect(screen.getByRole('button', { name: 'Mark as checked: Ward checklist' })).toHaveFocus();
     await user.keyboard(' ');
     expect(sent).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Mark as checked: Ward checklist' })).toHaveFocus();
 
-    // Edit: Enter opens it with the label focused; Enter in a field saves.
+    // Edit: Enter opens the menu on Edit, Enter opens the form with the label focused, and Enter
+    // in a field saves.
     await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: 'Edit: Ward checklist' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(field('Edit source', 'Label')).toHaveFocus();
     await user.keyboard(' v2{Enter}');
-    expect(screen.getByRole('button', { name: 'Edit: Ward checklist v2' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'More for Ward checklist v2' })).toHaveFocus();
 
-    // Remove: Enter asks, Tab reaches the dialog's Remove source, Enter removes.
-    await user.tab();
+    // Remove: Down opens the menu, Down again reaches Remove, Enter asks, Tab reaches the
+    // dialog's Remove source, Enter removes.
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Edit: Ward checklist v2' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Remove: Ward checklist v2' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(within(dialog()).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     await user.tab();
     expect(within(dialog()).getByRole('button', { name: 'Remove source' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(names()).toHaveLength(3);
-    // It was the last source: the focus goes to the Remove of the one before it.
-    expect(removeButton(medicines)).toHaveFocus();
+    // It was the last source: the focus goes to the ··· menu of the one before it.
+    expect(moreButton(medicines)).toHaveFocus();
     expect(sent.map((commands) => commands.map((command) => command.type))).toStrictEqual([
       ['addSource'],
       ['updateSource'],

@@ -6,6 +6,7 @@ import { SourceLine } from '../details';
 import { AddPrompt } from './AddForm';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button, FormError, TextField } from './controls';
+import { MoreMenu } from './MoreMenu';
 import {
   addSourceCommand,
   checkSourceCommand,
@@ -31,8 +32,11 @@ import {
 } from './words';
 import './SourceEditor.css';
 
-/** The buttons each source has, as `data-source-action` names them. */
-type SourceAction = 'check' | 'edit' | 'remove';
+/**
+ * What each source offers, as `data-source-action` names it: `Mark as checked` as a button, and
+ * `Edit` and `Remove` in its `···` menu (`more`), as the round 4 mock-up has them.
+ */
+type SourceAction = 'check' | 'more';
 
 /** Whether the focus has gone nowhere: to the page itself, or with something that was removed. */
 function focusLost(): boolean {
@@ -192,13 +196,14 @@ export interface SourceEditorProps {
 
 /**
  * The element panel's Sources (CONTEXT-CONTRACT 2.7): each source as `SourceLine` shows it, with
- * `Mark as checked`, `Edit` and `Remove` (which asks first), then `Add source`. Each action sends
- * one command through the panel's `send`, so undo and redo work as for any other edit. While one
- * is in flight every button that sends is disabled, and the one pressed says "Saving…".
+ * `Mark as checked`, and `Edit` and `Remove` (which asks first) in its `···` menu (VISUAL-CONTRACT
+ * 5.5), then `Add source`. Each action sends one command through the panel's `send`, so undo and
+ * redo work as for any other edit. While one is in flight every button that sends is disabled, and
+ * the one pressed says "Saving…".
  *
- * Focus stays where it makes sense: on the button pressed once its send is done, back on `Edit`
- * when an edit closes, on the next source's `Remove` (or `Add source`) after a removal, and on
- * `Add source` when the new source's form closes.
+ * Focus stays where it makes sense: on the button pressed once its send is done, back on the
+ * source's `···` when an edit closes, on the next source's `···` (or `Add source`) after a
+ * removal, and on `Add source` when the new source's form closes.
  */
 export function SourceEditor({ element, send, newId, now, actor }: SourceEditorProps) {
   const sources = element.sources ?? [];
@@ -234,7 +239,9 @@ export function SourceEditor({ element, send, newId, now, actor }: SourceEditorP
   function button(sourceId: Id, action: SourceAction): HTMLElement | null {
     return (
       root.current?.querySelector<HTMLElement>(
-        `[data-source-id="${sourceId}"] [data-source-action="${action}"]`,
+        action === 'more'
+          ? `[data-source-id="${sourceId}"] .jm-more__button`
+          : `[data-source-id="${sourceId}"] [data-source-action="${action}"]`,
       ) ?? null
     );
   }
@@ -256,7 +263,7 @@ export function SourceEditor({ element, send, newId, now, actor }: SourceEditorP
   function stopEdit(sourceId: Id): void {
     editing.setError(null);
     setEditingId(null);
-    focusNext.current = () => button(sourceId, 'edit');
+    focusNext.current = () => button(sourceId, 'more');
   }
 
   async function saveEdit(source: Source, fields: SourceFields): Promise<void> {
@@ -281,18 +288,18 @@ export function SourceEditor({ element, send, newId, now, actor }: SourceEditorP
 
   function remove(source: Source): void {
     const index = sources.findIndex((candidate) => candidate.id === source.id);
-    // While the source is there its own Remove waits (disabled while the send is in flight, and
-    // back if the send was refused); once it has gone, the Remove of the source that took its
+    // While the source is there its own `···` waits (disabled while the send is in flight, and
+    // back if the send was refused); once it has gone, the `···` of the source that took its
     // place, or of the last one, or Add source when none is left.
     focusNext.current = () => {
-      const own = button(source.id, 'remove');
+      const own = button(source.id, 'more');
       if (own !== null) {
         return own;
       }
-      const removes = Array.from(
-        root.current?.querySelectorAll<HTMLElement>('[data-source-action="remove"]') ?? [],
+      const menus = Array.from(
+        root.current?.querySelectorAll<HTMLElement>('[data-source-id] .jm-more__button') ?? [],
       );
-      return removes[Math.min(index, removes.length - 1)] ?? addButton();
+      return menus[Math.min(index, menus.length - 1)] ?? addButton();
     };
     void listed.run([removeSourceCommand(source.id)], `remove-${source.id}`);
   }
@@ -335,25 +342,28 @@ export function SourceEditor({ element, send, newId, now, actor }: SourceEditorP
                         check(source);
                       }}
                     />
-                    <SourceButton
-                      action="edit"
-                      text="Edit"
-                      source={source}
-                      submit={listed}
-                      busy={busy}
-                      onClick={() => {
-                        startEdit(source);
-                      }}
-                    />
-                    <SourceButton
-                      action="remove"
-                      text="Remove"
-                      source={source}
-                      submit={listed}
-                      busy={busy}
-                      onClick={() => {
-                        setConfirming(source);
-                      }}
+                    <MoreMenu
+                      label={`More for ${source.label}`}
+                      action="more"
+                      disabled={busy}
+                      items={[
+                        {
+                          text: 'Edit',
+                          label: `Edit: ${source.label}`,
+                          action: 'edit',
+                          onSelect: () => {
+                            startEdit(source);
+                          },
+                        },
+                        {
+                          text: 'Remove',
+                          label: `Remove: ${source.label}`,
+                          action: 'remove',
+                          onSelect: () => {
+                            setConfirming(source);
+                          },
+                        },
+                      ]}
                     />
                   </div>
                 </>

@@ -1,0 +1,66 @@
+/* The `···` menu (VISUAL-CONTRACT 5.5): a quiet ghost button, and under it a white menu with a
+   hairline and a soft shadow, as the toolbar's. It never reaches past the window's edges. */
+.jm-more {
+  position: relative;
+  display: inline-flex;
+}
+
+.jm-more__button {
+  min-width: 32px;
+  padding-inline: var(--jm-space-2);
+  color: var(--jm-color-text-muted);
+  font-size: var(--jm-text-lg);
+  letter-spacing: 1px;
+}
+
+.jm-more__menu {
+  position: absolute;
+  top: calc(100% + var(--jm-space-1));
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  max-width: calc(100vw - 3rem);
+  padding: var(--jm-space-1);
+  border: 1px solid var(--jm-color-border);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-surface);
+  box-shadow: 0 4px 16px rgb(10 10 10 / 8%);
+}
+
+.jm-more__item {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: var(--jm-space-1) var(--jm-space-3);
+  border: 0;
+  border-radius: var(--jm-radius-1);
+  background: transparent;
+  font-size: var(--jm-text-md);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jm-more__item:hover:not([aria-disabled='true']),
+.jm-more__item:focus-visible {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-more__item[aria-disabled='true'] {
+  color: var(--jm-color-text-muted);
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse) {
+  .jm-more__button,
+  .jm-more__item {
+    min-height: 44px;
+  }
+
+  .jm-more__button {
+    min-width: 44px;
+  }
+}

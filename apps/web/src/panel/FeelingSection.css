@@ -1,0 +1,83 @@
+/* The element panel's Feeling (VISUAL-CONTRACT 5.5): five faces in a row, as the round 6 capture
+   screen draws them, each with its name under it. The chosen face is filled, with a border in its
+   colour, red at Bad and Very bad; the radio itself is hidden, and its focus ring is drawn on the
+   face it belongs to. */
+.jm-feeling-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-4);
+}
+
+.jm-faces {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.jm-faces__legend {
+  padding: 0;
+  margin-bottom: var(--jm-space-2);
+  font-size: var(--jm-text-sm);
+  font-weight: 600;
+}
+
+.jm-faces__options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.jm-faces__option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: var(--jm-space-2) 0;
+  border: 1.5px solid transparent;
+  border-radius: var(--jm-radius-1);
+  cursor: pointer;
+}
+
+.jm-faces__option:hover {
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-faces__option[data-checked='true'] {
+  border-color: var(--jm-color-text);
+  background: var(--jm-color-surface-muted);
+}
+
+.jm-faces__option[data-checked='true'][data-low='true'] {
+  border-color: var(--jm-color-fix);
+}
+
+.jm-faces__option:has(input:focus-visible) {
+  outline: 2px solid var(--jm-color-focus);
+  outline-offset: 2px;
+}
+
+.jm-faces__name {
+  font-size: var(--jm-text-xs);
+  line-height: 1.2;
+  text-align: center;
+  color: var(--jm-color-text-muted);
+}
+
+.jm-faces__option[data-checked='true'] .jm-faces__name {
+  font-weight: 600;
+  color: var(--jm-color-text);
+}
+
+.jm-faces__option[data-checked='true'][data-low='true'] .jm-faces__name {
+  color: var(--jm-color-fix);
+}
+
+.jm-faces[disabled] .jm-faces__option {
+  cursor: not-allowed;
+}

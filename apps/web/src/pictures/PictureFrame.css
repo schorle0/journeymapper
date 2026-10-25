@@ -1,0 +1,31 @@
+/* A step's picture (VISUAL-CONTRACT 5.4): it fills whatever holds it, the picture cropped to the
+   box (`object-fit: cover`), on the canvas's muted grey until it is ready. The holder gives it its
+   shape and corners; the picture sits flush, with no border of its own. */
+.jm-picture {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--jm-color-canvas);
+}
+
+.jm-picture__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Why there is no picture, in small grey words inside the box. */
+.jm-picture__message {
+  padding: var(--jm-space-2);
+  font-family: var(--jm-font-sans);
+  font-size: var(--jm-text-xs);
+  line-height: 1.3;
+  color: var(--jm-color-text-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}

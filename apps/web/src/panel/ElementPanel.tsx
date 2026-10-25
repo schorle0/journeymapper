@@ -13,6 +13,7 @@ import {
   EvidenceList,
   FreshnessBadge,
   HistoryList,
+  isPersonStep,
   OutcomeList,
   stageOutcomes,
 } from '../details';
@@ -32,8 +33,12 @@ import { BranchesAndGaps } from './BranchesAndGaps';
 import type { PanelGaps } from './BranchesAndGaps';
 import { ElementInvestigations } from './ElementInvestigations';
 import type { SelectInvestigation, SetInvestigationStatus } from './ElementInvestigations';
+import { FeelingSection } from './FeelingSection';
 import { LinkEditor } from './LinkEditor';
+import { PictureSection } from './PictureSection';
 import { SourceEditor } from './SourceEditor';
+import { StatusSection } from './StatusSection';
+import { TouchpointsSection } from './TouchpointsSection';
 import type { PanelActions } from './types';
 import { useEdits } from './use-edits';
 import { pendingText, useSubmit } from './use-submit';
@@ -94,10 +99,12 @@ function storedFields(values: ElementFields): ElementFields {
 }
 
 /**
- * Edits an element and shows everything about it (contract 9.6): its fields, its sources
- * (CONTEXT-CONTRACT 2.7), freshness, links, evidence, its stage's outcomes, its branches and gaps,
- * its investigations and its history. Mounted with a `key` of the element's id, so choosing
- * another element starts a new draft.
+ * Edits an element and shows everything about it (contract 9.6), in the round 4 style
+ * (VISUAL-CONTRACT 5.5): a header with its lane and stage, its title, and its type and owner; its
+ * picture; its fields; how the person feels (person lanes only), its status and its touchpoints;
+ * its sources (CONTEXT-CONTRACT 2.7), freshness, links, evidence, its stage's outcomes, its
+ * branches and gaps, its investigations and its history. Mounted with a `key` of the element's
+ * id, so choosing another element starts a new draft.
  */
 export function ElementPanel({
   element,
@@ -159,9 +166,21 @@ export function ElementPanel({
     }
   }
 
+  const lane = snapshot.lanes[element.laneId];
+  const stage = snapshot.stages[element.stageId];
+  const kicker = [lane?.name, stage?.name].filter((part) => part !== undefined).join(' · ');
+  const meta = [ELEMENT_TYPE_LABELS[element.type], element.ownerRole]
+    .filter((part) => part !== undefined && part.trim() !== '')
+    .join(' · ');
+
   return (
     <>
-      <PanelTitle>{`Element: ${element.title}`}</PanelTitle>
+      <PanelTitle kicker={kicker === '' ? undefined : kicker} meta={meta} hiddenPrefix="Element: ">
+        {element.title}
+      </PanelTitle>
+
+      <PictureSection element={element} snapshot={snapshot} send={send} />
+
       <form
         className="jm-panel__form"
         aria-label="Edit element"
@@ -227,6 +246,12 @@ export function ElementPanel({
           </Button>
         </div>
       </form>
+
+      {isPersonStep(snapshot, element) && <FeelingSection element={element} send={send} />}
+
+      <StatusSection element={element} send={send} />
+
+      <TouchpointsSection element={element} snapshot={snapshot} send={send} newId={newId} />
 
       <PanelSection title={SOURCES_HEADING}>
         <SourceEditor element={element} send={send} newId={newId} now={now} actor={actor} />

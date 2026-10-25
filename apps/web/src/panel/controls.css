@@ -1,10 +1,13 @@
 /* Form controls, buttons and the error message for the side panel and the dialog (contract 6.2,
-   9.6). Text on every surface here has at least 4.5:1 contrast, and the borders of inputs have
-   at least 3:1. The base styles give everything focusable a visible ring. */
+   9.6), in the round 4 style (VISUAL-CONTRACT 5.1, 5.5). The panel's controls carry the shared
+   `jm-button` and `jm-input` classes (styles/controls.css), which draw them; the rules here are
+   what the panel adds, and the look of `jm-panel-field__control` for forms elsewhere in the app
+   that use the class without the shared one. Text has at least 4.5:1 contrast, and the borders of
+   fields at least 3:1. The base styles give everything focusable a visible ring. */
 .jm-panel-field {
   display: flex;
   flex-direction: column;
-  gap: var(--jm-space-1);
+  gap: 6px;
 }
 
 .jm-panel-field__label {
@@ -23,20 +26,41 @@
   width: 100%;
   min-height: 32px;
   padding: var(--jm-space-1) var(--jm-space-2);
-  border: 1px solid var(--jm-color-border-strong);
+  border: 1px solid var(--jm-color-field-border);
   border-radius: var(--jm-radius-1);
-  background: var(--jm-color-surface);
+  background-color: var(--jm-color-input-fill);
   font-size: var(--jm-text-md);
+  line-height: 1.4;
 }
 
 textarea.jm-panel-field__control {
-  line-height: 1.4;
+  min-height: 80px;
+  padding-block: var(--jm-space-2);
+  line-height: 1.5;
   resize: vertical;
 }
 
-/* The message carries the meaning; the thicker border only points at the field. */
+/* Words people read, such as a description or a quote, in the prose face (B91). */
+.jm-panel-field__control--prose {
+  font-family: var(--jm-font-prose);
+  line-height: 1.55;
+}
+
+/* A recipe or a look, as JSON. */
+.jm-panel-field__control--code {
+  font-family: var(--jm-font-mono);
+  font-size: var(--jm-text-xs);
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+/* The message carries the meaning; the red inner line only points at the field, and takes no
+   room, so nothing moves. */
 .jm-panel-field__control[aria-invalid='true'] {
-  border: 2px solid var(--jm-color-off-target);
+  border-color: var(--jm-color-fix);
+  box-shadow: inset 0 0 0 1px var(--jm-color-fix);
 }
 
 .jm-panel-field__hint {
@@ -55,45 +79,27 @@ textarea.jm-panel-field__control {
   color: var(--jm-color-off-target);
 }
 
-.jm-panel-button {
-  min-height: 32px;
-  padding: var(--jm-space-1) var(--jm-space-3);
-  border: 1px solid var(--jm-color-border-strong);
-  border-radius: var(--jm-radius-1);
-  background: var(--jm-color-surface);
-  font-size: var(--jm-text-md);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.jm-panel-button:hover:not(:disabled, .jm-panel-button--primary, .jm-panel-button--danger) {
-  background: var(--jm-color-surface-muted);
-}
-
-.jm-panel-button--primary {
-  border-color: var(--jm-color-accent);
-  background: var(--jm-color-accent);
-  color: var(--jm-color-on-accent);
-}
-
-/* Always labelled with what it deletes, so the colour is never the only signal. */
-.jm-panel-button--danger {
+/* The button that confirms a delete: red, and always labelled with what it deletes, so the colour
+   is never the only signal. */
+.jm-panel-button--danger,
+.jm-panel-button--danger:hover:not(:disabled, [aria-disabled='true']) {
   border-color: var(--jm-color-off-target);
   background: var(--jm-color-off-target);
   color: var(--jm-color-on-accent);
 }
 
 /* The quieter way to offer a delete in the panel, where the dialog asks before anything goes. */
-.jm-panel-button--danger-outline {
+.jm-panel-button--danger-outline,
+.jm-panel-button--danger-outline:hover:not(:disabled, [aria-disabled='true']) {
   border-color: var(--jm-color-off-target);
   color: var(--jm-color-off-target);
 }
 
-.jm-panel-button:disabled {
+.jm-panel-button--danger:disabled,
+.jm-panel-button--danger-outline:disabled {
   border-color: var(--jm-color-border);
   background: var(--jm-color-surface-muted);
   color: var(--jm-color-text-muted);
-  cursor: not-allowed;
 }
 
 /* The message itself says what went wrong; the colour and the border only back it up. */

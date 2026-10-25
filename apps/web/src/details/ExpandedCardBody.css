@@ -32,3 +32,21 @@
 .jm-card-body__empty {
   color: var(--jm-color-text-muted);
 }
+
+/* The step's picture, at the frame's 12:7 (VISUAL-CONTRACT 3.4), flush with the body. */
+.jm-card-body__picture {
+  aspect-ratio: 12 / 7;
+  border-radius: var(--jm-radius-1);
+  overflow: hidden;
+}
+
+.jm-card-body__status {
+  margin: 0;
+  font-size: var(--jm-text-md);
+}
+
+/* At risk is the one status that needs fixing: its word is red (VISUAL-CONTRACT 5.2). */
+.jm-card-body__status[data-status='atRisk'] {
+  color: var(--jm-color-fix);
+  font-weight: 600;
+}

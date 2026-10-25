@@ -179,6 +179,13 @@ export const HISTORY_LABELS: Record<AnyCommand['type'], string> = {
   removeSource: 'Removed a source',
   attachChildJourney: 'Attached a child journey',
   detachChildJourney: 'Detached the child journey',
+  // M8 (VISUAL-CONTRACT 2.2): the journey's touchpoint registry and its cast.
+  addTouchpoint: 'Added a touchpoint',
+  updateTouchpoint: 'Edited a touchpoint',
+  removeTouchpoint: 'Removed a touchpoint',
+  addCastMember: 'Added someone to the cast',
+  updateCastMember: 'Edited someone in the cast',
+  removeCastMember: 'Removed someone from the cast',
   addEvidence: 'Added evidence',
   removeEvidence: 'Removed evidence',
   addMetric: 'Added a metric',

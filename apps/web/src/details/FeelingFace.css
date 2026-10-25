@@ -1,0 +1,35 @@
+/* A feeling's face (VISUAL-CONTRACT 5.2). Its colour is the text's, or the fix red at -1 and
+   below; a hollow face is that colour on white, a filled one white on that colour. */
+.jm-face {
+  flex: none;
+  color: var(--jm-color-text);
+}
+
+.jm-face--low {
+  color: var(--jm-color-fix);
+}
+
+.jm-face__head {
+  fill: var(--jm-color-surface);
+  stroke: currentcolor;
+}
+
+.jm-face__eye {
+  fill: currentcolor;
+}
+
+.jm-face__mouth {
+  stroke: currentcolor;
+}
+
+.jm-face--filled .jm-face__head {
+  fill: currentcolor;
+}
+
+.jm-face--filled .jm-face__eye {
+  fill: var(--jm-color-surface);
+}
+
+.jm-face--filled .jm-face__mouth {
+  stroke: var(--jm-color-surface);
+}

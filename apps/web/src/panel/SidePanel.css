@@ -1,16 +1,19 @@
-/* The side panel (contract 9.1 and 9.6): 360 px wide on the right, and it scrolls on its own. */
+/* The side panel (contract 9.1 and 9.6) in the round 4 style (VISUAL-CONTRACT 5.5): 360 px wide
+   on the right, white, and it scrolls on its own. Its parts are divided by hairlines, with no boxes
+   inside it; headings are small and in the text colour, secondary words grey. */
 .jm-panel {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: var(--jm-space-4);
+  gap: var(--jm-space-5);
   width: 360px;
   height: 100%;
   overflow-y: auto;
-  padding: var(--jm-space-4);
+  padding: var(--jm-space-5);
   border-left: 1px solid var(--jm-color-border);
   background: var(--jm-color-surface);
   color: var(--jm-color-text);
+  overflow-wrap: break-word;
 }
 
 /* The panel scrolls rather than squashing what is in it. */
@@ -18,37 +21,69 @@
   flex: none;
 }
 
+.jm-panel__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+}
+
+.jm-panel__kicker,
+.jm-panel__meta {
+  margin: 0;
+  color: var(--jm-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.jm-panel__kicker {
+  font-size: var(--jm-text-xs);
+}
+
+.jm-panel__meta {
+  font-size: var(--jm-text-sm);
+}
+
 .jm-panel__title {
   margin: 0;
-  font-size: var(--jm-text-lg);
+  font-size: var(--jm-text-xl);
   font-weight: 600;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
 .jm-panel__section {
   display: flex;
   flex-direction: column;
-  gap: var(--jm-space-2);
-  padding-top: var(--jm-space-4);
+  gap: var(--jm-space-3);
+  padding-top: var(--jm-space-5);
   border-top: 1px solid var(--jm-color-border);
+}
+
+/* A heading with its action at the right, as the mock-up's `Sources` and `Add`. */
+.jm-panel__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jm-space-3);
+  min-height: 32px;
 }
 
 .jm-panel__heading {
   margin: 0;
   font-size: var(--jm-text-sm);
   font-weight: 600;
-  color: var(--jm-color-text-muted);
+  color: var(--jm-color-text);
 }
 
 .jm-panel__form {
   display: flex;
   flex-direction: column;
-  gap: var(--jm-space-3);
+  gap: var(--jm-space-4);
 }
 
 .jm-panel__actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--jm-space-2);
 }
 

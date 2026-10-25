@@ -291,6 +291,12 @@ describe('historyLabel', () => {
     removeSource: 'Removed a source',
     attachChildJourney: 'Attached a child journey',
     detachChildJourney: 'Detached the child journey',
+    addTouchpoint: 'Added a touchpoint',
+    updateTouchpoint: 'Edited a touchpoint',
+    removeTouchpoint: 'Removed a touchpoint',
+    addCastMember: 'Added someone to the cast',
+    updateCastMember: 'Edited someone in the cast',
+    removeCastMember: 'Removed someone from the cast',
     addEvidence: 'Added evidence',
     removeEvidence: 'Removed evidence',
     addMetric: 'Added a metric',
@@ -311,7 +317,7 @@ describe('historyLabel', () => {
     // The `Record` type makes tsc fail on a missing label; this checks the same at run time,
     // against the schema's own list of command types.
     const schemaTypes = AnyCommandSchema.options.map((option) => option.shape.type.value);
-    expect(schemaTypes).toHaveLength(41);
+    expect(schemaTypes).toHaveLength(47);
     expect(Object.keys(HISTORY_LABELS).toSorted()).toStrictEqual(schemaTypes.toSorted());
     expect(ALL_TYPES.toSorted()).toStrictEqual(schemaTypes.toSorted());
   });

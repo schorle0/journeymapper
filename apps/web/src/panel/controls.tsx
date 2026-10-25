@@ -17,6 +17,8 @@ export interface TextFieldProps {
    * the field marked invalid, so a screen reader hears it when the focus moves there.
    */
   problem?: string;
+  /** Words under the field that explain it, linked to it for screen readers. */
+  hint?: string;
   autoFocus?: boolean;
   inputRef?: Ref<HTMLInputElement>;
 }
@@ -29,11 +31,16 @@ export function TextField({
   required = false,
   invalid = false,
   problem,
+  hint,
   autoFocus = false,
   inputRef,
 }: TextFieldProps) {
   const id = useId();
   const problemId = useId();
+  const hintId = useId();
+  const described = [problem === undefined ? null : problemId, hint === undefined ? null : hintId]
+    .filter((part) => part !== null)
+    .join(' ');
   return (
     <div className={required ? 'jm-panel-field jm-panel-field--required' : 'jm-panel-field'}>
       <label className="jm-panel-field__label" htmlFor={id}>
@@ -42,12 +49,12 @@ export function TextField({
       <input
         id={id}
         ref={inputRef}
-        className="jm-panel-field__control"
+        className="jm-panel-field__control jm-input"
         type="text"
         value={value}
         required={required}
         aria-invalid={invalid || problem !== undefined ? true : undefined}
-        aria-describedby={problem === undefined ? undefined : problemId}
+        aria-describedby={described === '' ? undefined : described}
         autoFocus={autoFocus}
         onChange={(event) => {
           onChange(event.target.value);
@@ -56,6 +63,11 @@ export function TextField({
       {problem !== undefined && (
         <p id={problemId} className="jm-panel-field__problem">
           {problem}
+        </p>
+      )}
+      {hint !== undefined && (
+        <p id={hintId} className="jm-panel-field__hint">
+          {hint}
         </p>
       )}
     </div>
@@ -67,25 +79,70 @@ export interface TextAreaFieldProps {
   value: string;
   onChange: (value: string) => void;
   rows?: number;
+  required?: boolean;
+  /** What is wrong with the value, under the field and tied to it, as for `TextField`. */
+  problem?: string;
+  /** Words under the field that explain it, linked to it for screen readers. */
+  hint?: string;
+  /** `prose` sets it in Lora, for words people read; `code` in Geist Mono, for JSON. */
+  face?: 'prose' | 'code';
+  autoFocus?: boolean;
+  textareaRef?: Ref<HTMLTextAreaElement>;
 }
 
 /** A multi-line text field with its label above it. */
-export function TextAreaField({ label, value, onChange, rows = 4 }: TextAreaFieldProps) {
+export function TextAreaField({
+  label,
+  value,
+  onChange,
+  rows = 4,
+  required = false,
+  problem,
+  hint,
+  face,
+  autoFocus = false,
+  textareaRef,
+}: TextAreaFieldProps) {
   const id = useId();
+  const problemId = useId();
+  const hintId = useId();
+  const described = [problem === undefined ? null : problemId, hint === undefined ? null : hintId]
+    .filter((part) => part !== null)
+    .join(' ');
+  const classes = ['jm-panel-field__control', 'jm-textarea'];
+  if (face !== undefined) {
+    classes.push(`jm-panel-field__control--${face}`);
+  }
   return (
-    <div className="jm-panel-field">
+    <div className={required ? 'jm-panel-field jm-panel-field--required' : 'jm-panel-field'}>
       <label className="jm-panel-field__label" htmlFor={id}>
         {label}
       </label>
       <textarea
         id={id}
-        className="jm-panel-field__control"
+        ref={textareaRef}
+        className={classes.join(' ')}
         rows={rows}
         value={value}
+        required={required}
+        aria-invalid={problem === undefined ? undefined : true}
+        aria-describedby={described === '' ? undefined : described}
+        spellCheck={face === 'code' ? false : undefined}
+        autoFocus={autoFocus}
         onChange={(event) => {
           onChange(event.target.value);
         }}
       />
+      {problem !== undefined && (
+        <p id={problemId} className="jm-panel-field__problem">
+          {problem}
+        </p>
+      )}
+      {hint !== undefined && (
+        <p id={hintId} className="jm-panel-field__hint">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -96,23 +153,38 @@ export interface SelectFieldProps {
   onChange: (value: string) => void;
   /** Words under the select that explain it, linked to it for screen readers. */
   hint?: string;
+  autoFocus?: boolean;
+  /** Keeps the label for screen readers only, when the section's heading already says it. */
+  hideLabel?: boolean;
   /** The `option` and `optgroup` elements. */
   children: ReactNode;
 }
 
 /** A select with its label above it. */
-export function SelectField({ label, value, onChange, hint, children }: SelectFieldProps) {
+export function SelectField({
+  label,
+  value,
+  onChange,
+  hint,
+  autoFocus = false,
+  hideLabel = false,
+  children,
+}: SelectFieldProps) {
   const id = useId();
   const hintId = useId();
   return (
     <div className="jm-panel-field">
-      <label className="jm-panel-field__label" htmlFor={id}>
+      <label
+        className={hideLabel ? 'jm-panel-field__label jm-visually-hidden' : 'jm-panel-field__label'}
+        htmlFor={id}
+      >
         {label}
       </label>
       <select
         id={id}
-        className="jm-panel-field__control"
+        className="jm-panel-field__control jm-select"
         value={value}
+        autoFocus={autoFocus}
         aria-describedby={hint === undefined ? undefined : hintId}
         onChange={(event) => {
           onChange(event.target.value);
@@ -130,16 +202,36 @@ export function SelectField({ label, value, onChange, hint, children }: SelectFi
 }
 
 export interface ButtonProps extends Omit<ComponentProps<'button'>, 'type'> {
-  variant?: 'default' | 'primary' | 'danger' | 'danger-outline';
+  /**
+   * The design system's kinds (VISUAL-CONTRACT 5.1): `primary` for the one main action, `default`
+   * (frosted, with a hairline), `ghost` (text) and `link` (underlined); and `danger` for the button
+   * that confirms a delete, or `danger-outline` for one that asks to delete.
+   */
+  variant?: 'default' | 'primary' | 'ghost' | 'link' | 'danger' | 'danger-outline';
   type?: 'button' | 'submit';
 }
 
-/** A button. It is a plain button unless it says it submits, so no click sends a form by chance. */
+/** The shared button classes for each kind (`styles/controls.css`). */
+const BUTTON_KINDS: Record<NonNullable<ButtonProps['variant']>, string> = {
+  default: 'jm-button--default',
+  primary: 'jm-button--primary',
+  ghost: 'jm-button--ghost',
+  link: 'jm-button--link',
+  danger: 'jm-button--default',
+  'danger-outline': 'jm-button--default',
+};
+
+/**
+ * A button. It is a plain button unless it says it submits, so no click sends a form by chance.
+ * It carries the shared `jm-button` classes and, for code that styles the panel's buttons, its
+ * own `jm-panel-button` ones.
+ */
 export function Button({ variant = 'default', type = 'button', className, ...rest }: ButtonProps) {
   const classes = ['jm-panel-button'];
   if (variant !== 'default') {
     classes.push(`jm-panel-button--${variant}`);
   }
+  classes.push('jm-button', BUTTON_KINDS[variant]);
   if (className !== undefined) {
     classes.push(className);
   }
@@ -161,20 +253,70 @@ export function FormError({ message }: { message: string | null }) {
   );
 }
 
-/** A titled part of the panel, with an `h3`. */
-export function PanelSection({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * A titled part of the panel, with an `h3`, set off from the part above by a hairline (round 4:
+ * no boxes). `action` sits at the right of the heading, as the mock-up's `Add` does.
+ */
+export function PanelSection({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
   const headingId = useId();
+  const heading = (
+    <h3 id={headingId} className="jm-panel__heading">
+      {title}
+    </h3>
+  );
   return (
     <section className="jm-panel__section" aria-labelledby={headingId}>
-      <h3 id={headingId} className="jm-panel__heading">
-        {title}
-      </h3>
+      {action === undefined ? (
+        heading
+      ) : (
+        <div className="jm-panel__section-head">
+          {heading}
+          {action}
+        </div>
+      )}
       {children}
     </section>
   );
 }
 
-/** The panel's `h2`, naming what it shows. */
-export function PanelTitle({ children }: { children: ReactNode }) {
-  return <h2 className="jm-panel__title">{children}</h2>;
+export interface PanelTitleProps {
+  children: ReactNode;
+  /** A small grey line above the title, such as the lane and stage: "Person · Stay well". */
+  kicker?: string;
+  /** A grey line under it, such as the type and owner: "Decision · Consultant geriatrician". */
+  meta?: string;
+  /**
+   * Words read before the title but not shown, so the heading still says what it is
+   * ("Element: Ask for help") while the panel shows the title alone, as the mock-up does.
+   */
+  hiddenPrefix?: string;
+}
+
+/** The panel's `h2`, naming what it shows, with its kicker and meta lines when it has them. */
+export function PanelTitle({ children, kicker, meta, hiddenPrefix }: PanelTitleProps) {
+  const title = (
+    <h2 className="jm-panel__title">
+      {hiddenPrefix !== undefined && <span className="jm-visually-hidden">{hiddenPrefix}</span>}
+      {children}
+    </h2>
+  );
+  if (kicker === undefined && meta === undefined) {
+    return title;
+  }
+  return (
+    // A plain block, not a `header`: inside the app it would read as a second banner landmark.
+    <div className="jm-panel__header">
+      {kicker !== undefined && <p className="jm-panel__kicker">{kicker}</p>}
+      {title}
+      {meta !== undefined && <p className="jm-panel__meta">{meta}</p>}
+    </div>
+  );
 }

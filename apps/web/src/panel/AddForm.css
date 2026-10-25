@@ -1,14 +1,11 @@
-/* The small "add" forms in the side panel (contract 9.6). The surface stays white so the inputs'
-   and buttons' borders keep their 3:1 against what is around them. */
+/* The small "add" forms in the side panel (contract 9.6), open in place of their button. Round 4
+   draws no box around them (VISUAL-CONTRACT 5.5); the panel's white keeps the fields' and buttons'
+   borders at 3:1 against what is around them. */
 .jm-add-form {
   flex: 1 1 100%;
   display: flex;
   flex-direction: column;
   gap: var(--jm-space-3);
-  padding: var(--jm-space-3);
-  border: 1px solid var(--jm-color-border);
-  border-radius: var(--jm-radius-1);
-  background: var(--jm-color-surface);
 }
 
 .jm-add-form__actions {

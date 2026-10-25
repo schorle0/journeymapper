@@ -1,0 +1,107 @@
+/* The element panel's Picture (VISUAL-CONTRACT 5.5), as the round 4 mock-up draws it: the
+   picture at the frame's 12:7, flush, with 2 px corners; a grey line saying where it came from,
+   with its actions as links; and, without a picture, a muted 16:9 box. */
+.jm-picture-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-picture-panel__frame {
+  aspect-ratio: 12 / 7;
+  border-radius: var(--jm-radius-1);
+  overflow: hidden;
+  background: var(--jm-color-canvas);
+}
+
+.jm-picture-panel__preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.jm-picture-panel__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--jm-space-2);
+  aspect-ratio: 16 / 9;
+  padding: var(--jm-space-3);
+  border-radius: var(--jm-radius-1);
+  background: var(--jm-color-canvas);
+}
+
+.jm-picture-panel__empty-text {
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+.jm-picture-panel__links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--jm-space-3);
+}
+
+.jm-picture-panel__origin {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+  color: var(--jm-color-text-muted);
+}
+
+/* The links sit in the line of text, at its size. */
+.jm-picture-panel__origin .jm-button--link,
+.jm-picture-panel__links .jm-button--link {
+  min-height: 0;
+  padding: 0;
+  font-size: var(--jm-text-sm);
+  vertical-align: baseline;
+}
+
+.jm-picture-panel__description {
+  margin: 0;
+  font-family: var(--jm-font-prose);
+  font-size: var(--jm-text-md);
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+.jm-picture-panel__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+/* The kit's verdict on the recipe as it is typed: grey when it can draw it, red when it can't. */
+.jm-scene-check p,
+.jm-scene-check ul {
+  margin: 0;
+  font-size: var(--jm-text-sm);
+}
+
+.jm-scene-check__ok {
+  color: var(--jm-color-text-muted);
+}
+
+.jm-scene-check__title {
+  font-weight: 600;
+  color: var(--jm-color-fix);
+}
+
+.jm-scene-check__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-1);
+  padding-left: var(--jm-space-4);
+  color: var(--jm-color-fix);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .jm-picture-panel__origin .jm-button--link,
+  .jm-picture-panel__links .jm-button--link {
+    min-height: 44px;
+  }
+}

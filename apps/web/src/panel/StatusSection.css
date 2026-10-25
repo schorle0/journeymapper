@@ -1,0 +1,17 @@
+/* The element panel's Status (VISUAL-CONTRACT 5.5). */
+.jm-status-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-3);
+}
+
+.jm-status-text {
+  margin: 0;
+  font-size: var(--jm-text-md);
+}
+
+/* At risk is the one status that needs fixing: its word is red, and says so itself. */
+.jm-status-text[data-status='atRisk'] {
+  color: var(--jm-color-fix);
+  font-weight: 600;
+}

@@ -300,7 +300,8 @@ describe('Sources in the app: the store path, undo and redo', () => {
     await flush();
     expect(within(panelSources()).getByText('Not verified for 90 days')).toBeInTheDocument();
 
-    await user.click(within(details()).getByRole('button', { name: 'Edit: Discharge policy' }));
+    await user.click(within(details()).getByRole('button', { name: 'More for Discharge policy' }));
+    await user.click(within(details()).getByRole('menuitem', { name: 'Edit: Discharge policy' }));
     const label = within(details()).getByRole('textbox', { name: 'Label' });
     await user.clear(label);
     await user.type(label, 'Discharge policy v4{Enter}');
@@ -310,7 +311,8 @@ describe('Sources in the app: the store path, undo and redo', () => {
     await flush();
     expect(panelNames()[0]).toBe('Discharge policy');
 
-    await user.click(within(details()).getByRole('button', { name: 'Remove: Discharge policy' }));
+    await user.click(within(details()).getByRole('button', { name: 'More for Discharge policy' }));
+    await user.click(within(details()).getByRole('menuitem', { name: 'Remove: Discharge policy' }));
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove source' }),
     );
@@ -388,6 +390,6 @@ describe('Sources in the app: a read-only preview', () => {
     // Nowhere on the page is there a way to change a source.
     expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add source' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^(Mark as checked|Edit|Remove): / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Mark as checked: |More for )/ })).toBeNull();
   });
 });

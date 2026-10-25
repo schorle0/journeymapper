@@ -19,3 +19,29 @@ export { OutcomeList } from './OutcomeList';
 export type { OutcomeListProps } from './OutcomeList';
 export { checkedText, SourceLine, SourceList } from './SourceList';
 export type { SourceLineProps, SourceListProps } from './SourceList';
+// M8 (VISUAL-CONTRACT 5.2, 5.5): faces, touchpoint chips and the words for status and feelings.
+export { FeelingFace, mouthPath } from './FeelingFace';
+export type { FeelingFaceProps } from './FeelingFace';
+export { TouchpointChip, TouchpointIcon } from './TouchpointChip';
+export type { TouchpointChipProps } from './TouchpointChip';
+export {
+  feelingText,
+  FeelingSummary,
+  isPersonStep,
+  placedTouchpoints,
+  TouchpointList,
+} from './VisualDetails';
+export {
+  BASES,
+  BASIS_LABELS,
+  FEELING_NAMES,
+  FEELING_SCORES,
+  scoreText,
+  STATUS_HINTS,
+  STATUS_LABELS,
+  STATUSES,
+  statusOf,
+  statusText,
+  TOUCHPOINT_KIND_LABELS,
+  TOUCHPOINT_KINDS,
+} from './visual-labels';
