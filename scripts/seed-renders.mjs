@@ -307,9 +307,10 @@ function loadChromium(root) {
 /**
  * Opens headless Chromium on the built kit and gives back a drawer: `draw(render)` draws one scene
  * and returns its PNG bytes. The kit must be built (`packages/scenes/dist`). Each drawing gets a
- * page of its own: the kit shares some geometry between drawings, so one made after another can
- * differ from the same scene made first by a few pixels, and a page for each keeps the files the
- * same whatever the order and whatever is already in the folder.
+ * page of its own. The kit no longer needs that: since M8-12b it draws the same pixels for the same
+ * input whatever it drew before, on one canvas or another, and `pnpm test:browser` checks so. The
+ * page per drawing stays because it costs little and a page that fails takes only its own drawing
+ * with it.
  */
 export async function openChromiumDrawer({ root = REPO_ROOT } = {}) {
   if (!existsSync(join(root, 'packages', 'scenes', 'dist', 'render', 'index.js'))) {

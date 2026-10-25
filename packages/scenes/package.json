@@ -17,7 +17,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.recipe.json"
+    "typecheck": "tsc -p tsconfig.kit.json && tsc -p tsconfig.recipe.json && tsc -p tsconfig.browser-test.json"
   },
   "dependencies": {
     "three": "0.186.1"

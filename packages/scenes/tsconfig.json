@@ -1,9 +1,7 @@
 {
-  // The whole package. The render half draws into a canvas, so the DOM's types.
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": []
-  },
-  "include": ["src"]
+  // Two programs, so each file sees only the types it can use at run time (as in apps/web).
+  // Editors and ESLint find a file's program through these references; `pnpm typecheck` checks
+  // each program, and `tsconfig.recipe.json` too.
+  "files": [],
+  "references": [{ "path": "./tsconfig.kit.json" }, { "path": "./tsconfig.browser-test.json" }]
 }

@@ -186,6 +186,8 @@ Run these from the journeymapper folder.
 | `pnpm check`          | Types, lint, formatting and the unit tests.                                                                             |
 | `pnpm test:e2e`       | Builds, then runs the end-to-end tests in the browser.                                                                  |
 | `pnpm check:network`  | Builds, then runs the network check.                                                                                    |
+| `pnpm test:browser`   | The tests that draw in a browser, which `pnpm check` skips because they take minutes.                                   |
+| `pnpm seed:renders`   | Redraws the demo's pictures in `seed/renders` when the picture kit changes.                                             |
 
 ## When something goes wrong
 

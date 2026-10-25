@@ -9,7 +9,7 @@ import type { CastMember, Expression, Framing, SceneRecipe } from '../recipe/typ
 import { PROPS, lightForTime, posesAt, spotsFor } from '../recipe/vocabulary.js';
 import type { GripKind } from '../recipe/vocabulary.js';
 import { validateRecipe } from '../recipe/validate.js';
-import { hashString, resetMaterials, shadowAll, v3 } from './base.js';
+import { hashString, resetShared, shadowAll, v3 } from './base.js';
 import { ACTION_DRAW, bubbleMesh, buildPerson } from './person.js';
 import type { BuiltPerson, Look } from './person.js';
 import { placeHeld, placeProp, slotPosition } from './props.js';
@@ -175,7 +175,8 @@ export function buildScene(
 ): BuiltScene {
   const issues = validateRecipe(recipe, cast);
   if (issues.length) throw new RecipeError(issues);
-  resetMaterials();
+  // nothing made for an earlier scene carries over, so the scene is the same whatever came before
+  resetShared();
   const looks = new Map(cast.map((m) => [m.id, m.look as Look]));
   const block = recipe.setting;
   const kind = block.kind;
@@ -529,7 +530,7 @@ export function buildScene(
     dispose() {
       groundGeo.dispose();
       groundMat.dispose();
-      resetMaterials();
+      resetShared();
     },
   };
 }

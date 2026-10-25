@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEMO_CAST,
   DEMO_RECIPES,
@@ -17,7 +17,10 @@ import type { BuildFraming, BuiltScene } from './scene.js';
 // What the reference kit (1.2.0, the picture tests' own code) builds for each reference recipe, in
 // Node, at 832 × 480 and in the 192 × 192 thumbnail framing: the mesh and triangle counts, a
 // fingerprint of every mesh (vertex count, world matrix, colour, roughness, glow), the camera's
-// frame and the tallest person's share of it. The port must build the same scenes.
+// frame and the tallest person's share of it. The port must build the same scenes. Each is what the
+// scene gives built first: the reference tool built them one after another, and shared geometry
+// then carried a few tenths of a millimetre from one scene into the next (M8-12b), which moved
+// edith/gp's frame camera in the fifth decimal; its entry is the value built first.
 const REFERENCE: Record<
   string,
   { meshes: number; tris: number; hash: string; camera: number[]; tallest: number }
@@ -152,7 +155,7 @@ const REFERENCE: Record<
     meshes: 140,
     tris: 111706,
     hash: '7433510e3a175a61',
-    camera: [-1.6028, 1.74922, 0.94229, -0.99156],
+    camera: [-1.60295, 1.74907, 0.94229, -0.99156],
     tallest: 0.64,
   },
   'edith/gp#thumb': {
@@ -295,6 +298,49 @@ async function fingerprint(b: Built) {
   };
 }
 
+/**
+ * Every mesh's geometry to the bit (each attribute's words and the index), in scene order. The
+ * reference fingerprint counts vertices but doesn't look at where they are, so a sphere a tenth of
+ * a millimetre larger passes it; this doesn't.
+ */
+function geometryPrint(b: Built): string {
+  let h = 2166136261;
+  const mix = (word: number) => {
+    h = Math.imul(h ^ word, 16777619);
+  };
+  b.scene.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const geometry = o.geometry as THREE.BufferGeometry;
+    for (const name of Object.keys(geometry.attributes).sort()) {
+      const array = geometry.attributes[name]?.array;
+      if (!(array instanceof Float32Array)) throw new Error(`${name} isn't Float32.`);
+      for (const word of new Uint32Array(array.buffer, array.byteOffset, array.length)) mix(word);
+    }
+    for (const index of geometry.index?.array ?? []) mix(index);
+  });
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/** Each mesh's material by its rank among the scene's material ids, in scene order. */
+function materialOrder(b: Built): number[] {
+  const ids: number[] = [];
+  b.scene.traverse((o) => {
+    if (o instanceof THREE.Mesh) ids.push((o.material as unknown as { id: number }).id);
+  });
+  const sorted = [...new Set(ids)].sort((x, y) => x - y);
+  return ids.map((id) => sorted.indexOf(id));
+}
+
+/**
+ * The reference fingerprint, the geometry to the bit, and the material order: three draws opaque
+ * meshes sorted by material id, so where two surfaces meet, the order can change a pixel.
+ */
+const scenePrint = async (b: Built) => ({
+  ...(await fingerprint(b)),
+  geometry: geometryPrint(b),
+  materials: materialOrder(b),
+});
+
 const ALL_CAST: CastMember[] = [...DEMO_CAST, ...EDITH_CAST.filter((m) => m.id !== 'nurse')];
 const build = (
   recipe: SceneRecipe,
@@ -378,23 +424,58 @@ describe('buildScene: the reference scenes, built in Node', () => {
   it('builds the same scene however often, and whatever was built before', async () => {
     const plan = DEMO_RECIPES['plan'] as SceneRecipe;
     const ward = EDITH_RECIPES['ward'] as SceneRecipe;
-    const materialOrder = (b: Built) => {
-      const ids: number[] = [];
-      b.scene.traverse((o) => {
-        if (o instanceof THREE.Mesh) ids.push((o.material as unknown as { id: number }).id);
-      });
-      const sorted = [...new Set(ids)].sort((x, y) => x - y);
-      return ids.map((id) => sorted.indexOf(id));
-    };
     const first = build(plan);
-    const a = { print: await fingerprint(first), order: materialOrder(first) };
+    const a = { print: await scenePrint(first), order: materialOrder(first) };
     first.dispose();
     build(ward).dispose();
     const again = build(plan);
-    expect(await fingerprint(again)).toEqual(a.print);
+    expect(await scenePrint(again)).toEqual(a.print);
     // the draw order three sorts by follows material ids; it is the same after another scene
     expect(materialOrder(again)).toEqual(a.order);
     again.dispose();
+  });
+
+  // The demo's scenes that drew a few pixels differently after another one (M8-12b): the same
+  // geometry, to the bit, whichever was built first, as in a page that builds nothing else. A
+  // module of its own (vi.resetModules) stands in for a fresh page.
+  it.each([
+    ['settle-home', 'visit'],
+    ['routines', 'ask-for-help'],
+    ['ask-for-help', 'plan'],
+  ] as const)('builds %s and %s one after the other as each is built first', async (a, b) => {
+    const freshBuild = async () => {
+      vi.resetModules();
+      const fresh = await import('./scene.js');
+      return (key: string) =>
+        fresh.buildScene(DEMO_RECIPES[key] as SceneRecipe, DEMO_CAST, {
+          width: 832,
+          height: 480,
+          framing: 'close',
+        });
+    };
+    const firstPrint = async (key: string) => {
+      const built = (await freshBuild())(key);
+      const print = await scenePrint(built);
+      built.dispose();
+      return print;
+    };
+    const expected: Record<string, Awaited<ReturnType<typeof scenePrint>>> = {
+      [a]: await firstPrint(a),
+      [b]: await firstPrint(b),
+    };
+    for (const order of [
+      [a, b, a],
+      [b, a, b],
+    ]) {
+      const inOnePage = await freshBuild();
+      for (const [i, key] of order.entries()) {
+        const built = inOnePage(key);
+        expect(await scenePrint(built), `${key}, drawing ${i + 1} of ${order.join(', ')}`).toEqual(
+          expected[key],
+        );
+        built.dispose();
+      }
+    }
   });
 });
 

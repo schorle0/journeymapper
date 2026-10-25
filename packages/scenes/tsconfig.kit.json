@@ -1,0 +1,11 @@
+{
+  // The whole package but the Chromium test. The render half draws into a canvas, so the DOM's
+  // types, and no Node types: it runs in a page or a worker.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": ["src/render/draw-order.test.ts"]
+}

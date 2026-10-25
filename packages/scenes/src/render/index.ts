@@ -17,7 +17,9 @@ export const SAMPLES = { frame: 48, thumb: 48 } as const;
 type DrawCanvas = HTMLCanvasElement | OffscreenCanvas;
 
 // One renderer per canvas, kept for its next drawing: compiled shaders are reused, and three
-// keeps track of the context's state.
+// keeps track of the context's state. Nothing else carries over: each drawing makes its own
+// materials, geometry, lights and render targets (base.ts `resetShared`, soft.ts), so a drawing is
+// the one a fresh page would make.
 const renderers = new WeakMap<DrawCanvas, THREE.WebGLRenderer>();
 
 function rendererFor(canvas: DrawCanvas): THREE.WebGLRenderer {
@@ -44,7 +46,8 @@ function rendererFor(canvas: DrawCanvas): THREE.WebGLRenderer {
  * `thumb` at 192 × 192 (the kit's square framing), on a white backdrop. The canvas is resized to
  * the output and keeps the drawing until the next one. When `expression` is given, the recipe's
  * subject (or first person) takes it unless the recipe sets that person's own. Deterministic: the
- * same input gives the same pixels on the same machine, whatever was drawn before. Rejects with a
+ * same input gives the same pixels on the same machine, whatever was drawn before, on this canvas
+ * or another; the pixels are those of the same input drawn first in a fresh page. Rejects with a
  * RecipeError when the kit can't draw the recipe, and with an Error when the browser has no WebGL2.
  *
  * The kit keeps a WebGL context and renderer for each canvas it draws into, so reuse one canvas for

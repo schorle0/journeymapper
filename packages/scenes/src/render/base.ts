@@ -1,7 +1,7 @@
 // Shared basics for the scene kit: palette, calibrated matte materials, rounded geometry helpers
-// and a seeded random source. Geometry is cached; materials are cached within one scene and made
-// afresh for the next (`resetMaterials`), so a drawing never depends on what was drawn before it.
-// Nothing depends on time or Math.random, so the same recipe always gives the same picture.
+// and a seeded random source. Materials and geometry are shared within one scene and made afresh
+// for the next (`resetShared`), so a drawing never depends on what was drawn before it. Nothing
+// depends on time or Math.random, so the same recipe always gives the same picture.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CALIB } from './calib.js';
@@ -98,13 +98,8 @@ export type Finish = 'matte' | 'soft' | 'satin' | 'gloss';
 const ROUGH: Record<Finish, number> = { matte: 0.9, soft: 0.72, satin: 0.45, gloss: 0.18 };
 const SPEC: Record<Finish, number> = { matte: 0.5, soft: 0.5, satin: 0.7, gloss: 1.0 };
 
+// The scene's materials, by colour, finish and surface; `resetShared` (below) starts them afresh.
 let materials = new Map<string, THREE.MeshPhysicalMaterial>();
-
-/** Dispose the materials made so far; the next scene makes its own, so its ids start afresh. */
-export function resetMaterials(): void {
-  for (const m of materials.values()) m.dispose();
-  materials = new Map();
-}
 
 /** The one material constructor. */
 function makeMaterial(rgb: Vec3Tuple, kind: Finish): THREE.MeshPhysicalMaterial {
@@ -148,10 +143,27 @@ export function mat(
 
 // ---- geometry -------------------------------------------------------------
 
-const geometries = new Map<string, THREE.BufferGeometry>();
+// A key rounds its sizes to the millimetre, and a few leave out what the shape hardly changes with,
+// so the first geometry made for a key stands for every near-identical one after it. That is part
+// of how a scene looks, but only within the scene: kept from one drawing to the next, the first one
+// could come from an earlier scene, and the same recipe would draw a few pixels differently
+// depending on what was drawn before it.
+let geometries = new Map<string, THREE.BufferGeometry>();
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 
-/** A geometry made once for its key and shared from then on. */
+/**
+ * Dispose the materials and geometry made so far, so the next scene makes its own from nothing, as
+ * in a fresh page: its materials' ids (which set three's draw order) start afresh, and each
+ * geometry key stands for what this scene first made for it.
+ */
+export function resetShared(): void {
+  for (const m of materials.values()) m.dispose();
+  materials = new Map();
+  for (const g of geometries.values()) g.dispose();
+  geometries = new Map();
+}
+
+/** A geometry made once for its key and shared for the rest of the scene. */
 export function cachedGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
   let g = geometries.get(key);
   if (!g) {

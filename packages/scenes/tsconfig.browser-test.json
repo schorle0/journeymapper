@@ -1,0 +1,10 @@
+{
+  // The Chromium test (`pnpm test:browser`). It runs in Node, so Node's types; the callbacks it
+  // hands to the page run in the browser, so the DOM's types too.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": ["src/render/draw-order.test.ts"]
+}

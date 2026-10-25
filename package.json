@@ -20,6 +20,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:browser": "node scripts/test-browser.mjs",
     "test:e2e": "pnpm build && pnpm --filter @journeymapper/web test:e2e",
     "check:network": "pnpm build && pnpm --filter @journeymapper/web exec playwright test e2e/network.spec.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
