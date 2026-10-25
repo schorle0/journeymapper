@@ -348,6 +348,8 @@ Ids follow the seed's scheme. The drawings ship with the seed (B96):
 
 ## 9. Testing and the gate
 
+The kit's Chromium draw-order test (M8-12b) runs on demand with `pnpm test:browser` and in the gate run, not in every check (B105).
+
 - **Model:** every new command's checks, errors, effects and inverses (including `removeElement` with the new fields, and undo); describe lines; diff, `diffToCommands` and impact round trips for the new fields and entities; `step-at-risk` and its audit tier; context; the brief's suffixes and Feelings section; layout (frames, thumbnails, each line's placement across lane orders, the feeling and touchpoint rows, the filter); properties: random new commands then their inverses give the snapshot back.
 - **Scenes:** as 3.5.
 - **Server:** both tables and all four routes, with every check; `UNKNOWN_IMAGE`; the backup with images and without drawings; restore.
