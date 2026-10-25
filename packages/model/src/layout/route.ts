@@ -5,7 +5,12 @@ import type { CardBox, Connector, GridLayout, Gutter, Point } from './types.js';
 // Orthogonal connector routing through the grid's gutters (docs/APP-CONTRACT.md section 4.6,
 // B19). No card ever sits in a gutter or in the padding strip on a card's right, so a connector
 // that leaves a card's side, runs along those channels and enters the other card's side never
-// crosses a card. Pure and deterministic: the same layout and links give the same points.
+// crosses a card. The feeling and touchpoint rows (VISUAL-CONTRACT 5.2) are rows of their own
+// between gutters, and the horizontal gutters a connector may run along are those just above a
+// lane row and the last one, never inside a row, so a connector crosses those rows only in a
+// vertical gutter, clear of their cells and faces. A line runs along the centre of the gutter it
+// sits in, so connectors along such a gutter keep to the part below the line. Pure and
+// deterministic: the same layout and links give the same points.
 
 type Side = 'left' | 'right';
 
@@ -148,7 +153,12 @@ function verticalLeg(layout: GridLayout, index: number): Leg {
   };
 }
 
-/** The horizontal gutter closest to both ports; on a tie, the one higher up. */
+/**
+ * The horizontal gutter closest to both ports, by its centre; on a tie, the one higher up. When
+ * lines run along it (VISUAL-CONTRACT 5.2), the connectors' tracks keep to the part of the gutter
+ * below the lowest line, so none runs on a line: with the line on the centre, that is the lower
+ * half, its tracks spread around the centre plus a quarter of the gutter.
+ */
 function horizontalLeg(layout: GridLayout, fromY: number, toY: number): Leg {
   let best: Gutter | undefined;
   let bestCost = Infinity;
@@ -161,10 +171,13 @@ function horizontalLeg(layout: GridLayout, fromY: number, toY: number): Leg {
     }
   }
   const gutter = best ?? gutterAt(layout.horizontalGutters, 0, 'horizontal');
+  const end = gutter.start + gutter.size;
+  const lineYs = layout.lines.map((line) => line.y).filter((y) => y > gutter.start && y < end);
+  const top = lineYs.length === 0 ? gutter.start : Math.max(...lineYs);
   return {
     key: `h${gutter.index}`,
-    centre: gutter.start + gutter.size / 2,
-    size: gutter.size,
+    centre: (top + end) / 2,
+    size: end - top,
     strip: false,
   };
 }

@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { apply } from '../apply/index.js';
-import { sortById } from '../snapshot.js';
+import { cellElementIds, orderedTouchpoints, sortById } from '../snapshot.js';
 import {
   arbIntents,
   childJourneyPoolId,
@@ -13,9 +13,18 @@ import {
   richJourneySnapshot,
   runIntents,
   smallJourneySnapshot,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Intent, IntentType } from '../testing/index.js';
-import type { Id, Journey, JourneySnapshot, Link } from '../types.js';
+import type {
+  Element,
+  Id,
+  Journey,
+  JourneySnapshot,
+  LaneKind,
+  Link,
+  StepStatus,
+} from '../types.js';
 import { layoutDetail } from './detail.js';
 import { layoutGrid } from './grid.js';
 import {
@@ -44,13 +53,14 @@ import type {
   ServiceLayout,
 } from './types.js';
 
-// Property tests for the layout (docs/APP-CONTRACT.md sections 4.3, 4.4, 4.6 and 4.7). Each run
-// builds a random valid snapshot by folding random intents through `apply` from the empty, small
-// or rich journey, then lays it out at levels 1, 2 and 3, each with its own random stage filter
-// and expanded element. Snapshots come deep-frozen from `runIntents` and the options are frozen,
-// so a layout function that changed its input would throw. Level 4 (docs/DEPTH-CONTRACT.md
-// section 2.2) lays out every element's detail of snapshots that also gain and lose detail pages
-// and child journeys.
+// Property tests for the layout (docs/APP-CONTRACT.md sections 4.3, 4.4, 4.6 and 4.7, and M8's
+// additions from docs/VISUAL-CONTRACT.md section 5.2). Each run builds a random valid snapshot
+// by folding random intents through `apply` from the empty, small, rich or visual journey, with
+// pictures, feelings, statuses and touchpoints among them, then lays it out at levels 1, 2 and 3,
+// each with its own random stage filter, expanded element and status filter. Snapshots come
+// deep-frozen from `runIntents` and the options are frozen, so a layout function that changed its
+// input would throw. Level 4 (docs/DEPTH-CONTRACT.md section 2.2) lays out every element's
+// detail of snapshots that also gain and lose detail pages and child journeys.
 
 const RUNS = 200;
 const MAX_INTENTS = 40;
@@ -60,10 +70,32 @@ const MAX_LINK_INTENTS = 12;
 const LINK_SEED_OFFSET = 10_000;
 const TIMEOUT_MS = 30_000;
 const GRID_LEVELS = [1, 2, 3] as const;
+type GridLevel = (typeof GRID_LEVELS)[number];
 /** An id that is never a stage or an element. */
 const UNKNOWN_ID = fixtureId(99_999);
+const STATUSES: readonly StepStatus[] = [
+  'proposed',
+  'planned',
+  'built',
+  'live',
+  'atRisk',
+  'retired',
+];
 
-/** The commands that change what the grid shows. */
+/**
+ * M8's sizes, written out by level (VISUAL-CONTRACT 5.2): the picture frame,
+ * round((columnWidth − 2 × cellPadding) × 7 / 12), the thumbnail, and the two rows' heights.
+ */
+const VISUAL_SIZES: Record<
+  GridLevel,
+  { frame: number; thumbnail: number; feelingRow: number; touchpointRow: number }
+> = {
+  1: { frame: 107, thumbnail: 32, feelingRow: 56, touchpointRow: 32 },
+  2: { frame: 219, thumbnail: 48, feelingRow: 96, touchpointRow: 44 },
+  3: { frame: 383, thumbnail: 48, feelingRow: 96, touchpointRow: 44 },
+};
+
+/** The commands that change what the grid shows, with M8's registry and cast, and edits twice. */
 const LAYOUT_TYPES: readonly IntentType[] = [
   'addStage',
   'moveStage',
@@ -73,11 +105,18 @@ const LAYOUT_TYPES: readonly IntentType[] = [
   'removeLane',
   'addElement',
   'updateElement',
+  'updateElement',
   'moveElement',
   'removeElement',
   'linkElements',
   'unlinkElements',
   'bindAgent',
+  'addTouchpoint',
+  'addTouchpoint',
+  'updateTouchpoint',
+  'removeTouchpoint',
+  'addCastMember',
+  'removeCastMember',
 ];
 
 function build(start: JourneySnapshot, intents: readonly Intent[]): JourneySnapshot {
@@ -87,7 +126,12 @@ function build(start: JourneySnapshot, intents: readonly Intent[]): JourneySnaps
 function arbSnapshot(maxIntents: number): fc.Arbitrary<JourneySnapshot> {
   return fc
     .tuple(
-      fc.constantFrom(emptyJourneySnapshot, smallJourneySnapshot, richJourneySnapshot),
+      fc.constantFrom(
+        emptyJourneySnapshot,
+        smallJourneySnapshot,
+        richJourneySnapshot,
+        visualJourneySnapshot,
+      ),
       arbIntents({ maxLength: maxIntents, types: LAYOUT_TYPES }),
       arbIntents({ maxLength: MAX_LINK_INTENTS, types: ['linkElements'] }),
     )
@@ -106,6 +150,8 @@ interface ViewPick {
   filter: { picks: number[]; unknown: boolean; reversed: boolean } | null;
   /** `null` expands nothing; a pick past the last element expands an unknown id. */
   expanded: number | null;
+  /** `null` hides nothing; otherwise the statuses to hide, maybe none. */
+  hide: StepStatus[] | null;
 }
 
 const arbViewPick: fc.Arbitrary<ViewPick> = fc.record({
@@ -117,6 +163,7 @@ const arbViewPick: fc.Arbitrary<ViewPick> = fc.record({
     }),
   ),
   expanded: fc.option(fc.nat({ max: 99 })),
+  hide: fc.option(fc.subarray([...STATUSES])),
 });
 const arbViews = fc.tuple(arbViewPick, arbViewPick, arbViewPick);
 
@@ -126,7 +173,7 @@ function pickOf<T>(items: readonly T[], pick: number): T | undefined {
 
 function optionsFor(
   snapshot: JourneySnapshot,
-  level: (typeof GRID_LEVELS)[number],
+  level: GridLevel,
   view: ViewPick,
 ): GridLayoutOptions {
   const { stageIds } = snapshot.journey;
@@ -152,18 +199,30 @@ function optionsFor(
     metrics: LEVEL_METRICS[level],
     ...(filter === undefined ? {} : { stageIds: filter }),
     ...(expanded === undefined ? {} : { expandedElementId: expanded }),
+    ...(view.hide === null ? {} : { hide: view.hide }),
   });
+}
+
+interface LaidOut {
+  level: GridLevel;
+  options: GridLayoutOptions;
+  layout: GridLayout;
 }
 
 /** Lays out the snapshot at each grid level with that level's view. */
 function layouts(
   snapshot: JourneySnapshot,
   views: readonly [ViewPick, ViewPick, ViewPick],
-): { options: GridLayoutOptions; layout: GridLayout }[] {
+): LaidOut[] {
   return GRID_LEVELS.map((level, index) => {
     const options = optionsFor(snapshot, level, views[index] ?? views[0]);
-    return { options, layout: deepFreeze(layoutGrid(snapshot, options)) };
+    return { level, options, layout: deepFreeze(layoutGrid(snapshot, options)) };
   });
+}
+
+/** Whether the options' status filter shows the element. A step without a status is live. */
+function isShown(options: GridLayoutOptions, element: Element): boolean {
+  return !(options.hide ?? []).includes(element.status ?? 'live');
 }
 
 interface PointPick {
@@ -221,6 +280,14 @@ function pointFor(bounds: Rect, rects: readonly Rect[], pick: PointPick): Point 
   }
 }
 
+/** The feeling row and the touchpoint row, where there are any. */
+function rowRects(layout: GridLayout): Rect[] {
+  return [
+    ...(layout.feelingRow === undefined ? [] : [layout.feelingRow.rect]),
+    ...(layout.touchpointRow === undefined ? [] : [layout.touchpointRow.rect]),
+  ];
+}
+
 /** Every box a point can land on in the grid. */
 function gridRects(layout: GridLayout): Rect[] {
   return [
@@ -228,6 +295,8 @@ function gridRects(layout: GridLayout): Rect[] {
     ...layout.cells.map((cell) => cell.rect),
     ...layout.stages.map((stage) => stage.header),
     ...layout.lanes.map((lane) => lane.header),
+    ...rowRects(layout),
+    ...(layout.touchpointRow?.cells.map((cell) => cell.rect) ?? []),
   ];
 }
 
@@ -263,17 +332,27 @@ function cardOf(layout: GridLayout, elementId: Id): CardBox | undefined {
   return layout.cards.find((card) => card.elementId === elementId);
 }
 
+/** Every number anywhere in a value. */
+function numbersIn(value: unknown): number[] {
+  if (typeof value === 'number') {
+    return [value];
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value).flatMap(numbersIn);
+  }
+  return [];
+}
+
 // --- Grid geometry -----------------------------------------------------------------------------
 
-function checkGeometry(
-  snapshot: JourneySnapshot,
-  options: GridLayoutOptions,
-  layout: GridLayout,
-): void {
+function checkGeometry(snapshot: JourneySnapshot, laidOut: LaidOut): void {
+  const { level, options, layout } = laidOut;
   const m = options.metrics;
+  const sizes = VISUAL_SIZES[level];
   const { stageIds, laneIds } = snapshot.journey;
   const wanted = options.stageIds === undefined ? undefined : new Set(options.stageIds);
   const visible = stageIds.filter((id) => wanted === undefined || wanted.has(id));
+  const kindOf = (laneId: Id): LaneKind | undefined => snapshot.lanes[laneId]?.kind;
 
   expect(layout.journeyId).toBe(snapshot.journey.id);
   expect(layout.bounds.x).toBe(0);
@@ -283,6 +362,11 @@ function checkGeometry(
   expect(layout.cells).toHaveLength(visible.length * laneIds.length);
   expect(layout.verticalGutters).toHaveLength(visible.length + 1);
   expect(layout.horizontalGutters).toHaveLength(laneIds.length + 1);
+
+  // Whole pixels everywhere: every edge, every gutter, every line and every feeling's x.
+  for (const value of numbersIn(layout)) {
+    expect(Number.isInteger(value)).toBe(true);
+  }
 
   // Every row is at least the minimum height.
   for (const lane of layout.lanes) {
@@ -295,14 +379,15 @@ function checkGeometry(
     expect(rectContains(layout.bounds, cell.rect)).toBe(true);
   }
 
-  // Every element of a visible stage has exactly one card, the others none.
+  // Every shown element of a visible stage has exactly one card, the others none.
   const visibleSet = new Set(visible);
   const cardCounts = new Map<Id, number>();
   for (const card of layout.cards) {
     cardCounts.set(card.elementId, (cardCounts.get(card.elementId) ?? 0) + 1);
   }
   for (const element of Object.values(snapshot.elements)) {
-    expect(cardCounts.get(element.id) ?? 0).toBe(visibleSet.has(element.stageId) ? 1 : 0);
+    const shown = visibleSet.has(element.stageId) && isShown(options, element);
+    expect(cardCounts.get(element.id) ?? 0).toBe(shown ? 1 : 0);
   }
   expect(layout.cards.every((card) => snapshot.elements[card.elementId] !== undefined)).toBe(true);
 
@@ -313,8 +398,37 @@ function checkGeometry(
     expect(card.slot).toBe(element?.slot);
     const expanded = card.elementId === options.expandedElementId;
     expect(card.expanded).toBe(expanded);
-    expect(card.rect.height).toBe(expanded ? m.expandedCardHeight : m.cardHeight);
     expect(card.rect.width).toBe(m.columnWidth - 2 * m.cellPadding);
+
+    // The card's height and its picture box: none when expanded or without a picture, a frame
+    // on top in a person lane, a thumbnail at the left anywhere else.
+    const pictured = !expanded && element?.picture !== undefined;
+    const framed = pictured && kindOf(card.laneId) === 'person';
+    expect(card.rect.height).toBe(
+      expanded ? m.expandedCardHeight : framed ? m.cardHeight + sizes.frame : m.cardHeight,
+    );
+    if (!pictured) {
+      expect(card).not.toHaveProperty('picture');
+    } else if (framed) {
+      expect(card.picture).toStrictEqual({
+        kind: 'frame',
+        rect: { x: card.rect.x, y: card.rect.y, width: card.rect.width, height: sizes.frame },
+      });
+    } else {
+      const size = sizes.thumbnail;
+      expect(card.picture).toStrictEqual({
+        kind: 'thumb',
+        rect: {
+          x: card.rect.x + m.cellPadding,
+          y: card.rect.y + (m.cardHeight - size) / 2,
+          width: size,
+          height: size,
+        },
+      });
+    }
+    if (card.picture !== undefined) {
+      expect(rectContains(card.rect, card.picture.rect)).toBe(true);
+    }
 
     // Every card inside its cell, and clear of every gutter.
     const cell = layout.cells.find(
@@ -339,6 +453,155 @@ function checkGeometry(
       expect(interiorsOverlap(a.rect, b.rect)).toBe(false);
     }
   });
+
+  checkRows(snapshot, laidOut);
+  checkLines(snapshot, laidOut);
+}
+
+/**
+ * The feeling row and the touchpoint row (VISUAL-CONTRACT 5.2): whether they show, where they
+ * go, what they hold, and that every row of the grid, theirs included, has a gutter of its own.
+ */
+function checkRows(snapshot: JourneySnapshot, { level, options, layout }: LaidOut): void {
+  const m = options.metrics;
+  const sizes = VISUAL_SIZES[level];
+  const lanes = snapshot.journey.laneIds.map((id) => snapshot.lanes[id]);
+  const lastIndex = (kind: LaneKind): number => lanes.findLastIndex((lane) => lane?.kind === kind);
+  const lastPerson = lastIndex('person');
+  const lastFrontstage = lastIndex('frontstage');
+  const rowBottom = (j: number): number => {
+    const row = layout.lanes[j]?.row;
+    return row === undefined ? NaN : row.y + row.height;
+  };
+  const fullWidth = layout.bounds.width - m.gutter;
+
+  // The feeling row: there when a shown step in a person lane has a feeling.
+  const felt = layout.cards.filter(
+    (card) =>
+      snapshot.lanes[card.laneId]?.kind === 'person' &&
+      snapshot.elements[card.elementId]?.feeling !== undefined,
+  );
+  const { feelingRow, touchpointRow } = layout;
+  if (felt.length === 0) {
+    expect(layout).not.toHaveProperty('feelingRow');
+  } else {
+    expect(feelingRow).toStrictEqual({
+      rect: {
+        x: 0,
+        y: rowBottom(lastPerson) + m.gutter,
+        width: fullWidth,
+        height: sizes.feelingRow,
+      },
+      laneId: snapshot.journey.laneIds[lastPerson],
+      points: felt.map((card) => ({
+        elementId: card.elementId,
+        x: card.rect.x + card.rect.width / 2,
+      })),
+    });
+  }
+
+  // The touchpoint row: there when a shown step places a touchpoint. Each stage lists what its
+  // shown steps place, once each, in registry order.
+  const registry = orderedTouchpoints(snapshot).map((touchpoint) => touchpoint.id);
+  const placed = layout.stages.map((stage) => {
+    const ids = new Set(
+      layout.cards
+        .filter((card) => card.stageId === stage.stageId)
+        .flatMap((card) => snapshot.elements[card.elementId]?.touchpointIds ?? []),
+    );
+    return registry.filter((id) => ids.has(id));
+  });
+  if (placed.every((ids) => ids.length === 0)) {
+    expect(layout).not.toHaveProperty('touchpointRow');
+  } else {
+    let top: number;
+    if (lastFrontstage >= 0) {
+      top = rowBottom(lastFrontstage) + m.gutter;
+    } else if (lastPerson >= 0) {
+      const above =
+        feelingRow === undefined ? rowBottom(lastPerson) : feelingRow.rect.y + sizes.feelingRow;
+      top = above + m.gutter;
+    } else {
+      top = m.stageHeaderHeight + m.gutter;
+    }
+    expect(touchpointRow).toStrictEqual({
+      rect: { x: 0, y: top, width: fullWidth, height: sizes.touchpointRow },
+      cells: layout.stages.map((stage, i) => ({
+        stageId: stage.stageId,
+        rect: { x: stage.header.x, y: top, width: m.columnWidth, height: sizes.touchpointRow },
+        touchpointIds: placed[i],
+      })),
+    });
+  }
+
+  // Every row, the lanes' and the two new ones, stacked from the top with one gutter between
+  // each and after the last; gutter j just above lane row j, and the last below everything.
+  const bands = [...layout.lanes.map((lane) => lane.row), ...rowRects(layout)].sort(
+    (a, b) => a.y - b.y,
+  );
+  let y = m.stageHeaderHeight + m.gutter;
+  for (const band of bands) {
+    expect(band.y).toBe(y);
+    y = band.y + band.height + m.gutter;
+  }
+  expect(layout.bounds.height).toBe(y);
+  layout.horizontalGutters.forEach((gutter, j) => {
+    expect(gutter).toStrictEqual({
+      index: j,
+      start: (layout.lanes[j]?.row.y ?? layout.bounds.height) - m.gutter,
+      size: m.gutter,
+    });
+  });
+  // The rows inside the bounds, and the columns running through every row.
+  for (const rect of rowRects(layout)) {
+    expect(rectContains(layout.bounds, rect)).toBe(true);
+  }
+  for (const stage of layout.stages) {
+    expect(stage.column.y).toBe(m.stageHeaderHeight + m.gutter);
+    expect(stage.column.height).toBe(
+      bands.length === 0 ? 0 : layout.bounds.height - m.gutter - stage.column.y,
+    );
+  }
+}
+
+/** The four lines: each where the contract puts it, drawn only with lanes on both sides. */
+function checkLines(snapshot: JourneySnapshot, { layout }: LaidOut): void {
+  const kinds = snapshot.journey.laneIds.map((id) => snapshot.lanes[id]?.kind);
+  const labels = {
+    interaction: 'Line of interaction',
+    visibility: 'Line of visibility',
+    internal: 'Line of internal interaction',
+    automation: 'Line of automation',
+  } as const;
+  const expected: GridLayout['lines'] = [];
+  for (let k = 1; k < kinds.length; k += 1) {
+    const above = kinds.slice(0, k);
+    const below = kinds.slice(k);
+    const gutter = layout.horizontalGutters[k];
+    const y = gutter === undefined ? NaN : gutter.start + gutter.size / 2;
+    const add = (kind: keyof typeof labels): void => {
+      expected.push({ kind, y, x: 0, width: layout.bounds.width, label: labels[kind] });
+    };
+    if (above.at(-1) === 'person' && !below.includes('person')) {
+      add('interaction');
+    }
+    if (above.at(-1) === 'frontstage' && !below.includes('frontstage')) {
+      add('visibility');
+    }
+    if (above.at(-1) === 'backstage' && !below.includes('backstage')) {
+      add('internal');
+    }
+    if (!above.includes('agent') && below[0] === 'agent') {
+      add('automation');
+    }
+  }
+  expect(layout.lines).toStrictEqual(expected);
+  // Every line in a gutter, clear of every row.
+  for (const line of layout.lines) {
+    for (const rect of [...layout.lanes.map((lane) => lane.row), ...rowRects(layout)]) {
+      expect(line.y > rect.y && line.y < rect.y + rect.height).toBe(false);
+    }
+  }
 }
 
 // --- Connectors --------------------------------------------------------------------------------
@@ -366,11 +629,34 @@ function inHorizontalGutter(layout: GridLayout, y: number): boolean {
   );
 }
 
+/**
+ * The parts of the feeling and touchpoint rows a connector must keep out of: each row's span
+ * over every column. Connectors may cross the rows only in a vertical gutter.
+ */
+function rowBlocks(layout: GridLayout): Rect[] {
+  return rowRects(layout).flatMap((row) =>
+    layout.stages.map((stage) => ({
+      x: stage.header.x,
+      y: row.y,
+      width: stage.header.width,
+      height: row.height,
+    })),
+  );
+}
+
+/** How far a horizontal run keeps from a line, at the least, in pixels. */
+const LINE_CLEARANCE = 2;
+
+/**
+ * Checks the connectors, and returns how many horizontal runs went along a gutter that holds a
+ * line, so the caller can tell the line rule was put to the test.
+ */
 function checkConnectors(
   layout: GridLayout,
   links: readonly Link[],
   connectors: readonly Connector[],
-): void {
+): number {
+  let alongLines = 0;
   // Exactly one connector per link with both ends visible, sorted by link id.
   const visible = sortById(links).filter(
     (link) =>
@@ -381,6 +667,8 @@ function checkConnectors(
   expect(connectors.map((connector) => connector.linkId)).toStrictEqual(
     visible.map((link) => link.id),
   );
+  const blocks = rowBlocks(layout);
+  const rows = rowRects(layout);
 
   for (const connector of connectors) {
     const { points } = connector;
@@ -409,9 +697,31 @@ function checkConnectors(
           (point.x === next.x && next.x === after.x) || (point.y === next.y && next.y === after.y),
         ).toBe(false);
       }
-      // Never through the inside of any card.
+      // Never through the inside of any card, nor of the new rows over a column.
       for (const card of layout.cards) {
         expect(segmentCrossesInside(point, next, card.rect)).toBe(false);
+      }
+      for (const block of blocks) {
+        expect(segmentCrossesInside(point, next, block)).toBe(false);
+      }
+      if (point.y === next.y) {
+        // Never along the inside of a new row.
+        for (const row of rows) {
+          expect(point.y > row.y && point.y < row.y + row.height).toBe(false);
+        }
+        // Never on a line, and clear of it by a couple of pixels at least.
+        for (const line of layout.lines) {
+          expect(Math.abs(point.y - line.y)).toBeGreaterThanOrEqual(LINE_CLEARANCE);
+        }
+        const gutter = layout.horizontalGutters.find(
+          (g) => point.y > g.start && point.y < g.start + g.size,
+        );
+        if (
+          gutter !== undefined &&
+          layout.lines.some((line) => line.y > gutter.start && line.y < gutter.start + gutter.size)
+        ) {
+          alongLines += 1;
+        }
       }
       // Segments between the two port segments run on a track strictly inside a channel.
       if (index > 0 && index < points.length - 2) {
@@ -423,6 +733,7 @@ function checkConnectors(
       }
     });
   }
+  return alongLines;
 }
 
 /**
@@ -471,32 +782,54 @@ function checkPorts(layout: GridLayout, connectors: readonly Connector[]): void 
 
 describe('the layout, as a property over random snapshots at levels 1 to 3', () => {
   it(
-    'puts every card in its cell, every cell in the bounds, and never overlaps cards',
+    'puts every card in its cell, every cell in the bounds, never overlaps cards, and places the rows and lines',
     { timeout: TIMEOUT_MS },
     () => {
+      const seen = { frame: 0, thumb: 0, feelingRow: 0, touchpointRow: 0, lines: 0, hidden: 0 };
       fc.assert(
         fc.property(arbSnapshot(MAX_INTENTS), arbViews, (snapshot, views) => {
-          for (const { options, layout } of layouts(snapshot, views)) {
-            checkGeometry(snapshot, options, layout);
-            expect(layoutGrid(snapshot, options)).toStrictEqual(layout);
+          for (const laidOut of layouts(snapshot, views)) {
+            checkGeometry(snapshot, laidOut);
+            expect(layoutGrid(snapshot, laidOut.options)).toStrictEqual(laidOut.layout);
+            const { layout, options } = laidOut;
+            seen.frame += layout.cards.filter((card) => card.picture?.kind === 'frame').length;
+            seen.thumb += layout.cards.filter((card) => card.picture?.kind === 'thumb').length;
+            seen.feelingRow += layout.feelingRow === undefined ? 0 : 1;
+            seen.touchpointRow += layout.touchpointRow === undefined ? 0 : 1;
+            seen.lines += layout.lines.length;
+            seen.hidden += Object.values(snapshot.elements).filter(
+              (element) => !isShown(options, element),
+            ).length;
           }
         }),
         { numRuns: RUNS },
       );
+      // The runs reach every new box often enough to mean something.
+      for (const count of Object.values(seen)) {
+        expect(count).toBeGreaterThanOrEqual(RUNS / 4);
+      }
     },
   );
 
   it(
-    'routes every visible link once, orthogonally, around every card and inside the bounds',
+    'routes every visible link once, orthogonally, around every card and row, off every line and inside the bounds',
     { timeout: TIMEOUT_MS },
     () => {
+      let alongLines = 0;
       fc.assert(
         fc.property(arbSnapshot(MAX_INTENTS), arbViews, (snapshot, views) => {
           const links = deepFreeze(Object.values(snapshot.links));
-          for (const { layout } of layouts(snapshot, views)) {
+          for (const { options, layout } of layouts(snapshot, views)) {
             const connectors = routeConnectors(layout, links);
-            checkConnectors(layout, links, connectors);
+            alongLines += checkConnectors(layout, links, connectors);
             checkPorts(layout, connectors);
+            // No connector touches a hidden step.
+            for (const connector of connectors) {
+              for (const id of [connector.from, connector.to]) {
+                const element = snapshot.elements[id];
+                expect(element !== undefined && isShown(options, element)).toBe(true);
+              }
+            }
             // The same input gives the same output, whatever order the links come in.
             expect(routeConnectors(layout, links)).toStrictEqual(connectors);
             expect(routeConnectors(layout, [...links].reverse())).toStrictEqual(connectors);
@@ -504,72 +837,132 @@ describe('the layout, as a property over random snapshots at levels 1 to 3', () 
         }),
         { numRuns: RUNS },
       );
+      // Runs along gutters that hold a line come up often enough to put the rule to the test.
+      expect(alongLines).toBeGreaterThanOrEqual(RUNS / 4);
     },
   );
 
-  it('drops only into a cell, at a slot moveElement accepts', { timeout: TIMEOUT_MS }, () => {
-    fc.assert(
-      fc.property(
-        arbSnapshot(MAX_INTENTS),
-        arbViews,
-        arbPointPicks,
-        fc.nat({ max: 999 }),
-        (snapshot, views, picks, dragPick) => {
-          const elementIds = Object.keys(snapshot.elements).sort();
-          for (const { layout } of layouts(snapshot, views)) {
-            const rects = gridRects(layout);
-            picks.forEach((pick, index) => {
-              const point = pointFor(layout.bounds, rects, pick);
-              const elementId = pickOf(elementIds, dragPick + index) ?? UNKNOWN_ID;
-              const target = dropTarget(layout, point, elementId);
-              const cell = layout.cells.find((box) => pointInRect(box.rect, point));
-              if (target === null) {
-                expect(cell).toBeUndefined();
-                return;
-              }
-              expect(cell).toBeDefined();
-              expect([target.stageId, target.laneId]).toStrictEqual([cell?.stageId, cell?.laneId]);
-              const others = layout.cards.filter(
-                (card) =>
-                  card.stageId === target.stageId &&
-                  card.laneId === target.laneId &&
-                  card.elementId !== elementId,
-              );
-              expect(target.slot).toBeGreaterThanOrEqual(0);
-              expect(target.slot).toBeLessThanOrEqual(others.length);
+  it(
+    'drops only into a cell, at a slot moveElement accepts, right after the card above',
+    { timeout: TIMEOUT_MS },
+    () => {
+      /** Drops into a cell that holds a step the status filter hides. */
+      let pastHidden = 0;
+      fc.assert(
+        fc.property(
+          arbSnapshot(MAX_INTENTS),
+          arbViews,
+          arbPointPicks,
+          fc.nat({ max: 999 }),
+          (snapshot, views, picks, dragPick) => {
+            for (const { options, layout } of layouts(snapshot, views)) {
+              // Only a step on screen can be dragged; an unknown id stands for a new step.
+              const draggable = [
+                ...Object.values(snapshot.elements)
+                  .filter((element) => isShown(options, element))
+                  .map((element) => element.id)
+                  .sort(),
+                UNKNOWN_ID,
+              ];
+              const rects = gridRects(layout);
+              picks.forEach((pick, index) => {
+                const point = pointFor(layout.bounds, rects, pick);
+                const elementId = pickOf(draggable, dragPick + index) ?? UNKNOWN_ID;
+                const target = dropTarget(layout, point, elementId);
+                const cell = layout.cells.find((box) => pointInRect(box.rect, point));
+                if (target === null) {
+                  expect(cell).toBeUndefined();
+                  return;
+                }
+                expect(cell).toBeDefined();
+                expect([target.stageId, target.laneId]).toStrictEqual([
+                  cell?.stageId,
+                  cell?.laneId,
+                ]);
+                // Within what moveElement takes: up to the cell's count without the dragged step,
+                // hidden steps included.
+                const inCell = cellElementIds(snapshot.elements, target.stageId, target.laneId);
+                const others = inCell.filter((id) => id !== elementId);
+                expect(target.slot).toBeGreaterThanOrEqual(0);
+                expect(target.slot).toBeLessThanOrEqual(others.length);
+                const shownInCell = layout.cards.filter(
+                  (card) => card.stageId === target.stageId && card.laneId === target.laneId,
+                );
+                if (shownInCell.length < inCell.length) {
+                  pastHidden += 1;
+                }
 
-              const line = dropIndicator(layout, target, elementId);
-              expect(line).not.toBeNull();
-              if (line !== null && cell !== undefined) {
-                expect(line.y).toBeGreaterThan(cell.rect.y);
-                expect(line.y).toBeLessThan(cell.rect.y + cell.rect.height);
-              }
+                const line = dropIndicator(layout, target, elementId);
+                expect(line).not.toBeNull();
+                if (line !== null && cell !== undefined) {
+                  expect(line.y).toBeGreaterThan(cell.rect.y);
+                  expect(line.y).toBeLessThan(cell.rect.y + cell.rect.height);
+                }
 
-              const element = snapshot.elements[elementId];
-              if (element === undefined) {
-                return;
-              }
-              const result = apply(
-                snapshot,
-                { type: 'moveElement', elementId, ...target },
-                fixedActor,
-              );
-              if (!result.ok) {
-                // The one rejection a drop may meet: an agent task outside an agent lane.
-                expect(result.error.code).toBe('AGENT_LANE_REQUIRED');
-                expect(element.type).toBe('agentTask');
-                expect(snapshot.lanes[target.laneId]?.kind).not.toBe('agent');
-              }
-            });
-          }
-        },
-      ),
-      { numRuns: RUNS },
-    );
-  });
+                const element = snapshot.elements[elementId];
+                if (element === undefined) {
+                  // A new step lands right after the last card above the point.
+                  const above = layout.cards.filter(
+                    (card) =>
+                      card.stageId === target.stageId &&
+                      card.laneId === target.laneId &&
+                      card.rect.y + card.rect.height / 2 < point.y,
+                  );
+                  const last = above.at(-1);
+                  expect(target.slot).toBe(
+                    last === undefined ? 0 : others.indexOf(last.elementId) + 1,
+                  );
+                  return;
+                }
+                const result = apply(
+                  snapshot,
+                  { type: 'moveElement', elementId, ...target },
+                  fixedActor,
+                );
+                if (!result.ok) {
+                  // The one rejection a drop may meet: an agent task outside an agent lane.
+                  expect(result.error.code).toBe('AGENT_LANE_REQUIRED');
+                  expect(element.type).toBe('agentTask');
+                  expect(snapshot.lanes[target.laneId]?.kind).not.toBe('agent');
+                  return;
+                }
+                // The step lands after every other card above the point and before the rest,
+                // hidden steps notwithstanding.
+                const after = cellElementIds(
+                  result.snapshot.elements,
+                  target.stageId,
+                  target.laneId,
+                );
+                const shownOthers = shownInCell.filter((card) => card.elementId !== elementId);
+                const isAbove = (card: CardBox): boolean =>
+                  card.rect.y + card.rect.height / 2 < point.y;
+                const at = after.indexOf(elementId);
+                for (const card of shownOthers) {
+                  expect(after.indexOf(card.elementId) < at).toBe(isAbove(card));
+                }
+                // Dropped where it shows already, it doesn't move at all.
+                const own = cardOf(layout, elementId);
+                if (
+                  own !== undefined &&
+                  own.stageId === target.stageId &&
+                  own.laneId === target.laneId &&
+                  shownOthers.every((card) => isAbove(card) === card.slot < own.slot)
+                ) {
+                  expect(target.slot).toBe(own.slot);
+                  expect(result.events).toStrictEqual([]);
+                }
+              });
+            }
+          },
+        ),
+        { numRuns: RUNS },
+      );
+      expect(pastHidden).toBeGreaterThanOrEqual(RUNS / 4);
+    },
+  );
 
   it(
-    'hits the card under any point on it, and every hit’s rect holds the point',
+    'hits the card under any point on it, nothing in the new rows, and every hit’s rect holds the point',
     { timeout: TIMEOUT_MS },
     () => {
       fc.assert(
@@ -595,6 +988,16 @@ describe('the layout, as a property over random snapshots at levels 1 to 3', () 
                   });
                 }
               }
+              // A point on or inside the feeling row or the touchpoint row hits nothing.
+              for (const row of rowRects(layout)) {
+                for (const point of [
+                  { x: row.x + (a / 1000) * row.width, y: row.y + (b / 1000) * row.height },
+                  { x: row.x, y: row.y },
+                  { x: row.x + row.width, y: row.y + row.height },
+                ]) {
+                  expect(hitTestGrid(layout, point)).toBeNull();
+                }
+              }
               // Whatever a point hits, the hit's rect contains the point.
               const rects = gridRects(layout);
               for (const pick of picks) {
@@ -603,6 +1006,7 @@ describe('the layout, as a property over random snapshots at levels 1 to 3', () 
                 if (hit !== null) {
                   const rect = gridEntityRect(layout, hit);
                   expect(rect !== null && pointInRect(rect, point)).toBe(true);
+                  expect(rowRects(layout).some((row) => pointInRect(row, point))).toBe(false);
                 }
               }
             }

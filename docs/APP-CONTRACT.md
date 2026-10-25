@@ -271,6 +271,13 @@ Let `m` be the metrics, `n` the number of visible stages and the lanes `0 … L�
 
 So every card lies inside its cell, every cell inside the bounds, and no two cards overlap. Property tests prove it for random snapshots.
 
+**Since M8** (VISUAL-CONTRACT 5.2, B101), at levels 1 to 3:
+
+- **Pictures.** A non-expanded card in a `person` lane whose step has a picture is taller by its frame, `round((m.columnWidth − 2 × m.cellPadding) × 7 / 12)`, and `CardBox.picture` is `{ kind: 'frame', rect }` (the card's top part); a card elsewhere whose step has a picture gets `{ kind: 'thumb', rect }`, an `m.thumbSize` square at the card's left (inset by `m.cellPadding`), centred in the card's normal height.
+- **The feeling row** (`m.feelingRowHeight`, with its own gutter) follows the last `person` lane when any shown step there has a feeling; **the touchpoint row** (`m.touchpointRowHeight`, its own gutter) follows the last `frontstage` lane, or the person lanes and the feeling row when there is none, or sits on top when there are neither, whenever a shown step places a touchpoint. Gutters between a lane and its own rows aren't in `horizontalGutters`, so connectors never run there. Stage columns run through every row.
+- **Lines** sit on the centre of the gutter just above their lower lane, across the bounds' width: interaction after the last `person` lane, visibility after the last `frontstage` lane, internal after the last `backstage` lane, automation before the first `agent` lane, each only with lanes on both sides; lines sharing a gutter are listed in that order.
+- **The filter** `hide` leaves those steps out before layout; a card's `slot` stays the step's real slot.
+
 ### 4.4 Service geometry (level 0)
 
 `journeys` come in the service's `journeyIds` order. Let `S` be the most stages any of them has (at least 1). Row `i` is at `y = p + i × (rowHeight + rowGap)`, `x = p`, `width = nameWidth + S × segmentWidth + summaryWidth`, `height = rowHeight`, with `p = padding`. Inside it, from left to right: `name` (`nameWidth`), `strip` (`S × segmentWidth`), `summary` (`summaryWidth`), each the row's full height. Segment `k` of the journey's stages is at `strip.x + k × segmentWidth`, `segmentWidth` wide, full height. A journey with fewer stages leaves the rest of its strip empty. `bounds = { 0, 0, 2p + row width, 2p + n × rowHeight + (n − 1) × rowGap }`, and `2p` tall with no journeys.
@@ -285,6 +292,8 @@ So every card lies inside its cell, every cell inside the bounds, and no two car
 | Level 2 | 200 | 168 | 400 | 32 | 12 | 136 | 12 | 136 |
 | Level 3 | 200 | 168 | 680 | 32 | 12 | 136 | 12 | 560 |
 
+Since M8 (B101): `thumbSize`, `feelingRowHeight` and `touchpointRowHeight` are 32, 56 and 32 at level 1, and 48, 96 and 44 at levels 2 and 3.
+
 Level 0: `padding 32, nameWidth 280, segmentWidth 104, summaryWidth 280, rowHeight 72, rowGap 16`.
 
 ### 4.6 Connector routing
@@ -298,7 +307,7 @@ Our own router (B19). Connectors run in the gutters and in the padding strip bes
 
 **Ports.** Each side of each card spreads its connectors evenly: the `k`-th of `count` connectors on a side sits at `y = card.y + card.height × (k + 1) / (count + 1)`, ordered by the other end's port y, then by link id.
 
-**Tracks.** Connectors sharing a gutter (or a padding strip) get distinct offsets from its centre line, in link id order: with `count` connectors and `size` the gutter's width or height, `spacing = min(6, (size − 4) / count)` and track `t` sits at `centre + (t − (count − 1) / 2) × spacing`. A padding strip uses `min(3, (m.cellPadding − 2) / count)`. Every track stays strictly inside its gutter or strip.
+**Tracks.** Connectors sharing a gutter (or a padding strip) get distinct offsets from its centre line, in link id order: with `count` connectors and `size` the gutter's width or height, `spacing = min(6, (size − 4) / count)` and track `t` sits at `centre + (t − (count − 1) / 2) × spacing`. A padding strip uses `min(3, (m.cellPadding − 2) / count)`. Every track stays strictly inside its gutter or strip. Since M8, a horizontal gutter that holds a line puts its tracks in the band below the lowest line (the gutter's lower half), by the same formula, so no run lies within 2 px of a line; one connector runs a quarter of the gutter below the centre.
 
 **Output.** Points run from A's port to B's port. Every segment is horizontal or vertical, with no zero-length segments and no three collinear points in a row. Links whose ends don't both have a card in the layout get no connector. Connectors come out sorted by link id.
 
@@ -306,11 +315,11 @@ Our own router (B19). Connectors run in the gutters and in the padding strip bes
 
 ### 4.7 Hit testing and dropping
 
-- `hitTestGrid`: a card (the card wins over its cell), else a cell, else a stage header (`stage`), else a lane header (`lane`), else `null`. Points on an edge count as inside.
+- `hitTestGrid`: a card (the card wins over its cell), else a cell, else a stage header (`stage`), else a lane header (`lane`), else `null`. Points on an edge count as inside. Since M8, the feeling and touchpoint rows hit nothing: the app gives faces and chips their own targets.
 - `hitTestService`: a segment (`segment`), else anywhere else in a row (`journey`), else `null`.
 - `gridEntityRect`: element → its card; cell → the cell; stage → the union of its header and column; lane → the union of its header and row; journey → `bounds` when it's the layout's journey. Anything else, or anything not in the layout: `null`.
 - `serviceEntityRect`: journey → its row; segment → its segment rect; otherwise `null`.
-- `dropTarget(layout, point, elementId)`: the cell containing the point (edges inclusive), or `null` when the point is in no cell. The slot is the number of the cell's cards, not counting the dragged one, whose vertical centre is above `point.y`. So the slot is always from 0 to the cell's count without the dragged card, which is exactly what `moveElement` accepts.
+- `dropTarget(layout, point, elementId)`: the cell containing the point (edges inclusive), or `null` when the point is in no cell. The slot is the number of the cell's cards, not counting the dragged one, whose vertical centre is above `point.y`. So the slot is always from 0 to the cell's count without the dragged card, which is exactly what `moveElement` accepts. Under the M8 filter, a drop lands right after the last visible card above the point, so hidden steps keep their place; dropped where it already shows, a card keeps its slot.
 - `dropIndicator`: the horizontal line where the card would land: `x` and `width` of the cell's card column, `y` halfway between the cards on either side, `cellPadding / 2` inside the cell's top edge for the first slot, and `cellPadding / 2` below the last card for the last slot, ignoring the dragged card. `null` if the target isn't in the layout or the slot is out of range.
 
 ## 5. Health and freshness

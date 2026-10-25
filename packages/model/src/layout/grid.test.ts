@@ -189,6 +189,7 @@ describe('layoutGrid with no stages and no lanes', () => {
       cards: [],
       verticalGutters: [{ index: 0, start: 160, size: 24 }],
       horizontalGutters: [{ index: 0, start: 64, size: 24 }],
+      lines: [],
     });
   });
 

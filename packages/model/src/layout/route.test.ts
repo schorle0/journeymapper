@@ -8,6 +8,7 @@ import {
   IDS,
   mustApplyAll,
   smallJourneySnapshot,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Command, Id, JourneySnapshot, Link } from '../types.js';
 import { layoutGrid } from './grid.js';
@@ -406,5 +407,89 @@ describe('routeConnectors: which links get a connector', () => {
 
   it('routes nothing for no links', () => {
     expect(routeConnectors(layoutOf(smallJourneySnapshot), [])).toStrictEqual([]);
+  });
+});
+
+describe('routeConnectors around the feeling and touchpoint rows (M8)', () => {
+  it('crosses the rows only in a vertical gutter, on the visual journey', () => {
+    // The visual journey at level 1 (visual.test.ts): the feeling row 283–339 and the touchpoint
+    // row 507–539. "Leave the ward" is 155 tall with its frame, so its one port is at
+    // 96 + 155 / 2 = 173.5. Vertical gutter 2 (608–632, centre 620) carries two connectors, on
+    // tracks 617 and 623; both cross both rows there and nowhere else.
+    expect(routes(visualJourneySnapshot)).toStrictEqual({
+      [IDS.links.checkToAssess]: pts([376, 395], [416, 395]),
+      [IDS.links.transportToLeave]: pts([600, 451], [617, 451], [617, 173.5], [640, 173.5]),
+      [IDS.links.letterToAssess]: pts([600, 595], [623, 595], [623, 395], [600, 395]),
+    });
+  });
+
+  /**
+   * Three stages, a frontstage lane (Seen) and a backstage lane (Unseen), with a step in stage 0
+   * of Seen that places a touchpoint and one in stage 2 of Unseen, linked; `second` adds another
+   * step under the first in Seen, linked to the same step. The line of visibility runs along
+   * the gutter just above Unseen.
+   */
+  function seenAndUnseen(second: boolean): JourneySnapshot {
+    const touchpoint = fixtureId(1400);
+    const step = (n: number, stage: number, lane: number, slot: number): Command => ({
+      type: 'addElement',
+      element: {
+        id: elementId(n),
+        stageId: stageId(stage),
+        laneId: laneId(lane),
+        slot,
+        type: 'action',
+        title: `Step ${n}`,
+        freshness: fixedFreshness,
+        ...(n === 0 ? { touchpointIds: [touchpoint] } : {}),
+      },
+    });
+    const link = (n: number, from: number): Command => ({
+      type: 'linkElements',
+      link: { id: linkId(n), from: elementId(from), to: elementId(1), kind: 'flow' },
+    });
+    return deepFreeze(
+      mustApplyAll(emptyJourneySnapshot, [
+        ...[0, 1, 2].map((k): Command => ({
+          type: 'addStage',
+          stage: { id: stageId(k), name: `Stage ${k}`, intendedOutcome: '', order: k },
+        })),
+        { type: 'addLane', lane: { id: laneId(0), kind: 'frontstage', name: 'Seen', order: 0 } },
+        { type: 'addLane', lane: { id: laneId(1), kind: 'backstage', name: 'Unseen', order: 1 } },
+        { type: 'addTouchpoint', touchpoint: { id: touchpoint, name: 'Phone', kind: 'channel' } },
+        step(0, 0, 0, 0),
+        step(1, 2, 1, 0),
+        link(0, 0),
+        ...(second ? [step(2, 0, 0, 1), link(1, 2)] : []),
+      ]),
+    );
+  }
+
+  it('runs a long link along the gutter below the touchpoint row, clear of its line', () => {
+    // Seen 88–152, the touchpoint row 176–208, Unseen 232–296. Gutter 1 (208–232, centre 220) is
+    // just above Unseen: |220 − 120| + |220 − 264| = 144 beats gutter 0 (76: 44 + 188 = 232) and
+    // gutter 2 (308: 188 + 44 = 232). The line of visibility runs along its centre, so the
+    // connector keeps to the half below it, 220–232, on its centre: 226.
+    const snapshot = seenAndUnseen(false);
+    const layout = layoutOf(snapshot);
+    expect(layout.touchpointRow?.rect).toStrictEqual({ x: 0, y: 176, width: 832, height: 32 });
+    expect(layout.lines.map((line) => [line.kind, line.y])).toStrictEqual([['visibility', 220]]);
+    expect(routes(snapshot)).toStrictEqual({
+      [linkId(0)]: pts([376, 120], [396, 120], [396, 226], [620, 226], [620, 264], [640, 264]),
+    });
+  });
+
+  it('spreads connectors along a gutter with a line over the half below the line', () => {
+    // Seen holds two steps now (88–208), the touchpoint row 232–264, Unseen 288–352, and the
+    // line of visibility at 276, the centre of gutter 1 (264–288). Both links take gutter 1:
+    // ports 120 and 312 cost 156 + 36 = 192 there, ports 176 and 328 cost 100 + 52 = 152. Their
+    // half, 276–288, is 12 high: spacing min(6, (12 − 4) / 2) = 4, so tracks 280 and 284.
+    // Vertical gutters 1 and 2 give them 393 and 399, 617 and 623.
+    const snapshot = seenAndUnseen(true);
+    expect(layoutOf(snapshot).lines.map((line) => line.y)).toStrictEqual([276]);
+    expect(routes(snapshot)).toStrictEqual({
+      [linkId(0)]: pts([376, 120], [393, 120], [393, 280], [617, 280], [617, 312], [640, 312]),
+      [linkId(1)]: pts([376, 176], [399, 176], [399, 284], [623, 284], [623, 328], [640, 328]),
+    });
   });
 });

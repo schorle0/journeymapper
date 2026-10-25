@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import type { Id, Journey, JourneySnapshot, Link } from '../types.js';
+import type { Id, Journey, JourneySnapshot, Link, StepStatus } from '../types.js';
 import * as layout from './index.js';
 import type {
   CardBox,
@@ -24,9 +24,10 @@ import type {
 } from './index.js';
 
 // The layout's public API is exactly docs/APP-CONTRACT.md sections 4.1 and 4.2, with level 4 from
-// docs/DEPTH-CONTRACT.md section 2.2 and its rect and hit helpers. The type checks below run at
-// compile time (`pnpm typecheck`): each type and signature must equal the contract's text,
-// written out here again.
+// docs/DEPTH-CONTRACT.md section 2.2 and its rect and hit helpers, and M8's additions to the grid
+// from docs/VISUAL-CONTRACT.md section 5.2. The type checks below run at compile time
+// (`pnpm typecheck`): each type and signature must equal the contract's text, written out here
+// again.
 
 describe('the layout API', () => {
   it('exports exactly the functions and constant of section 4.2, and level 4', () => {
@@ -68,6 +69,9 @@ describe('the layout API', () => {
         cardHeight: 48,
         cardGap: 8,
         expandedCardHeight: 48,
+        thumbSize: 32,
+        feelingRowHeight: 56,
+        touchpointRowHeight: 32,
       },
       2: {
         laneHeaderWidth: 200,
@@ -78,6 +82,9 @@ describe('the layout API', () => {
         cardHeight: 136,
         cardGap: 12,
         expandedCardHeight: 136,
+        thumbSize: 48,
+        feelingRowHeight: 96,
+        touchpointRowHeight: 44,
       },
       3: {
         laneHeaderWidth: 200,
@@ -88,6 +95,9 @@ describe('the layout API', () => {
         cardHeight: 136,
         cardGap: 12,
         expandedCardHeight: 560,
+        thumbSize: 48,
+        feelingRowHeight: 96,
+        touchpointRowHeight: 44,
       },
       4: {
         padding: 32,
@@ -124,6 +134,9 @@ describe('the layout API', () => {
       cardHeight: number;
       cardGap: number;
       expandedCardHeight: number;
+      thumbSize: number;
+      feelingRowHeight: number;
+      touchpointRowHeight: number;
     }>();
     expectTypeOf<ServiceMetrics>().toEqualTypeOf<{
       padding: number;
@@ -148,6 +161,7 @@ describe('the layout API', () => {
       slot: number;
       rect: Rect;
       expanded: boolean;
+      picture?: { kind: 'frame' | 'thumb'; rect: Rect };
     }>();
     expectTypeOf<Gutter>().toEqualTypeOf<{ index: number; start: number; size: number }>();
     expectTypeOf<GridLayout>().toEqualTypeOf<{
@@ -160,11 +174,21 @@ describe('the layout API', () => {
       cards: CardBox[];
       verticalGutters: Gutter[];
       horizontalGutters: Gutter[];
+      lines: {
+        kind: 'interaction' | 'visibility' | 'internal' | 'automation';
+        y: number;
+        x: number;
+        width: number;
+        label: string;
+      }[];
+      feelingRow?: { rect: Rect; laneId: Id; points: { elementId: Id; x: number }[] };
+      touchpointRow?: { rect: Rect; cells: { stageId: Id; rect: Rect; touchpointIds: Id[] }[] };
     }>();
     expectTypeOf<GridLayoutOptions>().toEqualTypeOf<{
       metrics: GridMetrics;
       stageIds?: Id[];
       expandedElementId?: Id;
+      hide?: StepStatus[];
     }>();
     expectTypeOf<ServiceRow>().toEqualTypeOf<{
       journeyId: Id;

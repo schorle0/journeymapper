@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { apply } from '../apply/index.js';
+import { cellElementIds } from '../snapshot.js';
 import {
   deepFreeze,
   fixedActor,
@@ -11,6 +12,7 @@ import {
   mustApply,
   richJourneySnapshot,
   smallJourneySnapshot,
+  visualJourneySnapshot,
 } from '../testing/index.js';
 import type { Journey, JourneySnapshot } from '../types.js';
 import { layoutDetail } from './detail.js';
@@ -481,5 +483,126 @@ describe('hitTestDetail and detailEntityRect', () => {
     ] satisfies LayoutEntity[]) {
       expect(detailEntityRect(frozen, entity)).toBeNull();
     }
+  });
+});
+
+describe('hit testing and dropping around the feeling and touchpoint rows (M8)', () => {
+  // The visual journey at level 1, as visual.test.ts works it out: Patient 88–259 (its framed
+  // cards 96–251), the feeling row {0, 283, 832, 56}, Ward staff 363–483, the touchpoint row
+  // {0, 507, 832, 32} and Agents 563–627, with the last gutter to 651.
+  const visual = deepFreeze(layoutGrid(visualJourneySnapshot, { metrics: LEVEL_METRICS[1] }));
+
+  it('hits nothing anywhere in the feeling row: its label, its faces, its gutters and its edges', () => {
+    for (const point of [
+      { x: 10, y: 300 }, // the label, in the lane header column
+      { x: 284, y: 311 }, // "Welcomed", at its card's centre
+      { x: 396, y: 300 }, // over vertical gutter 1
+      { x: 0, y: 283 },
+      { x: 832, y: 339 },
+      { x: 732, y: 283 },
+    ]) {
+      expect(hitTestGrid(visual, point)).toBeNull();
+    }
+  });
+
+  it('hits nothing anywhere in the touchpoint row, its cells included', () => {
+    for (const point of [
+      { x: 10, y: 520 },
+      { x: 284, y: 520 },
+      { x: 184, y: 507 },
+      { x: 620, y: 520 },
+      { x: 832, y: 539 },
+    ]) {
+      expect(hitTestGrid(visual, point)).toBeNull();
+    }
+  });
+
+  it('still hits the cards, cells and headers next to the rows, and nothing in their gutters', () => {
+    expect(hitTestGrid(visual, { x: 300, y: 251 })).toStrictEqual(element(E.arriveOnWard));
+    expect(hitTestGrid(visual, { x: 300, y: 259 })).toStrictEqual(cell(S.arrive, L.patient));
+    expect(hitTestGrid(visual, { x: 10, y: 259 })).toStrictEqual({
+      kind: 'lane',
+      laneId: L.patient,
+    });
+    expect(hitTestGrid(visual, { x: 300, y: 363 })).toStrictEqual(cell(S.arrive, L.ward));
+    expect(hitTestGrid(visual, { x: 300, y: 371 })).toStrictEqual(element(E.admissionCheck));
+    expect(hitTestGrid(visual, { x: 300, y: 271 })).toBeNull(); // between Patient and the feeling row
+    expect(hitTestGrid(visual, { x: 300, y: 351 })).toBeNull(); // the line of interaction's gutter
+    expect(hitTestGrid(visual, { x: 300, y: 495 })).toBeNull(); // between Ward staff and the touchpoints
+  });
+
+  it('drops nothing into the rows', () => {
+    expect(dropTarget(visual, { x: 284, y: 311 }, '')).toBeNull();
+    expect(dropTarget(visual, { x: 284, y: 520 }, E.leaveWard)).toBeNull();
+  });
+
+  it('gives a stage the rect of its header and its column, which runs through every row', () => {
+    expect(gridEntityRect(visual, { kind: 'stage', stageId: S.arrive })).toStrictEqual({
+      x: 184,
+      y: 0,
+      width: 200,
+      height: 627,
+    });
+  });
+});
+
+describe('dropping past steps the status filter hides', () => {
+  // "Today" hides "Ready to go home?" (proposed), slot 0 where Assess meets Ward staff, so
+  // "Book transport" (slot 1) shows alone there: the cell {408, 363, 200, 64}, its card
+  // {416, 371, 184, 48}, centre y 395.
+  const today = deepFreeze(
+    layoutGrid(visualJourneySnapshot, {
+      metrics: LEVEL_METRICS[1],
+      hide: ['proposed', 'planned', 'retired'],
+    }),
+  );
+  const at = (slot: number): DropTarget => ({ stageId: S.assess, laneId: L.ward, slot });
+
+  it('puts a new step first above the card on screen, and after it, past the hidden step, below', () => {
+    expect(dropTarget(today, { x: 500, y: 380 }, '')).toStrictEqual(at(0));
+    // Slot 2, not 1: slot 1 would put it between the hidden step and "Book transport".
+    expect(dropTarget(today, { x: 500, y: 420 }, '')).toStrictEqual(at(2));
+  });
+
+  it('moves a card from another cell to right after the card above the point', () => {
+    const target = dropTarget(today, { x: 500, y: 420 }, E.admissionCheck);
+    expect(target).toStrictEqual(at(2));
+    const moved = mustApply(visualJourneySnapshot, {
+      type: 'moveElement',
+      elementId: E.admissionCheck,
+      ...at(2),
+    }).snapshot;
+    expect(cellElementIds(moved.elements, S.assess, L.ward)).toStrictEqual([
+      E.assessFrailty,
+      E.bookTransport,
+      E.admissionCheck,
+    ]);
+  });
+
+  it('keeps a dragged card in its own slot when it is dropped where it shows', () => {
+    // Nothing else shows in its cell, so anywhere there is where it already is.
+    expect(dropTarget(today, { x: 500, y: 380 }, E.bookTransport)).toStrictEqual(at(1));
+    expect(dropTarget(today, { x: 500, y: 420 }, E.bookTransport)).toStrictEqual(at(1));
+    const result = apply(
+      visualJourneySnapshot,
+      { type: 'moveElement', elementId: E.bookTransport, ...at(1) },
+      fixedActor,
+    );
+    expect(result.ok && result.events).toStrictEqual([]);
+  });
+
+  it('draws the line where the step will show, and none past the slots the cell can take', () => {
+    // Slots 0 and 1 both land above "Book transport"; slot 2 below it.
+    expect(dropIndicator(today, at(0), '')).toStrictEqual({ x: 416, y: 367, width: 184 });
+    expect(dropIndicator(today, at(1), '')).toStrictEqual({ x: 416, y: 367, width: 184 });
+    expect(dropIndicator(today, at(2), '')).toStrictEqual({ x: 416, y: 423, width: 184 });
+    expect(dropIndicator(today, at(3), '')).toBeNull();
+    // Dragging "Book transport" itself: its own slot is fine, and there's no card to pass.
+    expect(dropIndicator(today, at(1), E.bookTransport)).toStrictEqual({
+      x: 416,
+      y: 367,
+      width: 184,
+    });
+    expect(dropIndicator(today, at(2), E.bookTransport)).toBeNull();
   });
 });

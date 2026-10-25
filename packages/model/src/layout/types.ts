@@ -1,7 +1,8 @@
-import type { Id, Link } from '../types.js';
+import type { Id, Link, StepStatus } from '../types.js';
 
-// The layout's types (docs/APP-CONTRACT.md section 4.1). Every box is in world pixels with the
-// origin at the top left and y growing downwards. Metrics are integers, so every edge is too.
+// The layout's types (docs/APP-CONTRACT.md section 4.1, with M8's additions from
+// docs/VISUAL-CONTRACT.md section 5.2). Every box is in world pixels with the origin at the top
+// left and y growing downwards. Metrics are integers, so every edge is too.
 
 export interface Point {
   x: number;
@@ -32,6 +33,9 @@ export interface GridMetrics {
   cardHeight: number;
   cardGap: number; // between cards in a cell
   expandedCardHeight: number; // the expanded card at level 3
+  thumbSize: number; // the side of a picture's square thumbnail on a card outside a person lane
+  feelingRowHeight: number; // the feeling row
+  touchpointRowHeight: number; // the touchpoint row
 }
 
 export interface ServiceMetrics {
@@ -67,6 +71,12 @@ export interface CardBox {
   slot: number;
   rect: Rect;
   expanded: boolean;
+  /**
+   * Where the step's picture goes, when it has one and the card isn't expanded (the expanded card
+   * shows it in its body): a frame across the top of a card in a person lane, which makes the
+   * card taller by the frame, or a square thumbnail at the left of a card in any other lane.
+   */
+  picture?: { kind: 'frame' | 'thumb'; rect: Rect };
 }
 export interface Gutter {
   index: number;
@@ -83,13 +93,37 @@ export interface GridLayout {
   cells: CellBox[]; // stage by stage, then lane by lane
   cards: CardBox[]; // stage, then lane, then slot
   verticalGutters: Gutter[]; // gutter i sits left of visible column i; the last sits right of the last column
-  horizontalGutters: Gutter[]; // gutter j sits above lane row j; the last sits below the last row
+  horizontalGutters: Gutter[]; // gutter j sits just above lane row j; the last sits below the last row of all
+  /**
+   * The lines between kinds of lane, drawn from the lanes and never stored, each centred in the
+   * gutter just above a lane row, across the whole width. Top to bottom; two in one gutter come
+   * in the order interaction, visibility, internal, automation.
+   */
+  lines: {
+    kind: 'interaction' | 'visibility' | 'internal' | 'automation';
+    y: number;
+    x: number;
+    width: number;
+    label: string;
+  }[];
+  /**
+   * How the person feels, when a shown step in a person lane has a feeling: a row after the last
+   * person lane (`laneId`), with each such step's card centre x, in the cards' order.
+   */
+  feelingRow?: { rect: Rect; laneId: Id; points: { elementId: Id; x: number }[] };
+  /**
+   * The touchpoints, when a shown step places one: a row after the last frontstage lane, or after
+   * the person lanes and the feeling row, with a cell per visible stage listing its touchpoints
+   * in registry order.
+   */
+  touchpointRow?: { rect: Rect; cells: { stageId: Id; rect: Rect; touchpointIds: Id[] }[] };
 }
 
 export interface GridLayoutOptions {
   metrics: GridMetrics;
   stageIds?: Id[]; // show only these stages (levels 2 and 3); default every stage
   expandedElementId?: Id; // level 3: this card is expandedCardHeight tall
+  hide?: StepStatus[]; // leave out the steps with these statuses; a step without one is live
 }
 
 export interface ServiceRow {

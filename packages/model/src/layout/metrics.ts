@@ -1,7 +1,8 @@
 import type { DetailMetrics, GridMetrics, ServiceMetrics } from './types.js';
 
-// The metrics of each zoom level (docs/APP-CONTRACT.md section 4.5, and level 4 from
-// docs/DEPTH-CONTRACT.md section 2.2): the one source for card sizes. The web app's CSS sizes
+// The metrics of each zoom level (docs/APP-CONTRACT.md section 4.5, level 4 from
+// docs/DEPTH-CONTRACT.md section 2.2, and M8's thumbnail and rows from docs/VISUAL-CONTRACT.md
+// section 5.2, B101): the one source for card sizes. The web app's CSS sizes
 // come from these numbers. Frozen, so no caller can change them.
 
 /**
@@ -32,6 +33,9 @@ export const LEVEL_METRICS: {
     cardHeight: 48,
     cardGap: 8,
     expandedCardHeight: 48,
+    thumbSize: 32,
+    feelingRowHeight: 56,
+    touchpointRowHeight: 32,
   }),
   2: Object.freeze({
     laneHeaderWidth: 200,
@@ -42,6 +46,9 @@ export const LEVEL_METRICS: {
     cardHeight: 136,
     cardGap: 12,
     expandedCardHeight: 136,
+    thumbSize: 48,
+    feelingRowHeight: 96,
+    touchpointRowHeight: 44,
   }),
   3: Object.freeze({
     laneHeaderWidth: 200,
@@ -52,6 +59,9 @@ export const LEVEL_METRICS: {
     cardHeight: 136,
     cardGap: 12,
     expandedCardHeight: 560,
+    thumbSize: 48,
+    feelingRowHeight: 96,
+    touchpointRowHeight: 44,
   }),
   4: Object.freeze({
     padding: 32,
@@ -62,3 +72,13 @@ export const LEVEL_METRICS: {
     childHeadingHeight: 56,
   }),
 });
+
+// --- M8's picture frame (docs/VISUAL-CONTRACT.md section 5.2) ------------------------------
+
+/**
+ * How tall a picture frame is on a card in a person lane: seven twelfths of the card's width,
+ * rounded to whole pixels. 107 at level 1, 219 at level 2 and 383 at level 3.
+ */
+export function pictureFrameHeight(metrics: GridMetrics): number {
+  return Math.round(((metrics.columnWidth - 2 * metrics.cellPadding) * 7) / 12);
+}
