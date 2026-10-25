@@ -452,3 +452,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B100. Status and touchpoints get their own sections in the brief
 
 25 Oct 2026. VISUAL-CONTRACT 2.5 first put a step's status and touchpoints as suffixes on its line, but the stage brief has no line per step: `## Who does what` joins a role's steps with commas, so a touchpoint list and a step list would run together. Raised by the builder of M8-24. Instead the brief gains three sections after `## Sources`, each one line per step: `## Status`, `## Touchpoints` (names joined with `; `, since a name may hold a comma) and `## Feelings`. No existing line changes, and an agent finds each kind of fact under its own heading.
+
+### B101. M8's sizes live in the level metrics
+
+25 Oct 2026. The thumbnail's size and the heights of the feeling and touchpoint rows join `GridMetrics`, set per level in `LEVEL_METRICS` (level 1: 32, 56 and 32 px; levels 2 and 3: 48, 96 and 44 px), so the layout and the app's CSS keep one source for every size, as `metrics.ts` promises. The picture frame's height stays derived from the column width (VISUAL-CONTRACT 5.2). Proposed by the builder of M8-11, instead of guessing the level from a card's height.
