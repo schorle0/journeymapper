@@ -17,12 +17,14 @@ import type {
 } from '@journeymapper/model';
 
 // The MCP server's one client to the local journeymapper server (MCP-CONTRACT 7.3 and section 6,
-// part 1; BRANCH-CONTRACT 5; DECISION-CONTRACT 5.1). It knows exactly fifteen requests:
+// part 1; BRANCH-CONTRACT 5; DECISION-CONTRACT 5.1). It knows exactly seventeen requests:
 // GET /api/health, GET /api/state, GET /api/suggestions, POST /api/suggestions, GET /api/branches,
 // POST /api/branches/record, GET /api/journeys/:id/gaps, and from M4 GET /api/flow,
 // POST /api/proposals, GET /api/proposals/:id, GET /api/decisions/:id,
 // POST /api/journeys/:id/evidence, POST /api/journeys/:id/narrative,
-// POST /api/journeys/:id/gap-labels and GET /api/journeys/:id/board. It sends JSON and never an
+// POST /api/journeys/:id/gap-labels and GET /api/journeys/:id/board, and from M8 the two reads of
+// pictures, GET /api/pictures/:id and GET /api/renders/:key (VISUAL-CONTRACT 6), which answer
+// image bytes rather than JSON. It sends JSON and never an
 // `Origin` header, so the server's accept and reject routes for suggestions (5.4), every branch
 // route but recording (save, share, adjust, discard) and every decision route but filing a
 // proposal (edit, decide, investigations, removing the board summary) always refuse it. It never
@@ -243,7 +245,20 @@ export interface BoardResponse {
   board: BoardData;
 }
 
-/** The fifteen requests the MCP server can make, and the address it makes them to. */
+/**
+ * An image the local server holds: a picture someone added (`GET /api/pictures/:id`) or a drawing
+ * the app made of a scene recipe (`GET /api/renders/:key`), as its bytes and its media type.
+ */
+export interface ImageResponse {
+  /** `image/png`, `image/jpeg` or `image/webp`. */
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+/** The media types an image answer may have: what the server stores (VISUAL-CONTRACT 4.1). */
+const IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+/** The seventeen requests the MCP server can make, and the address it makes them to. */
 export interface LocalApi {
   health(): Promise<ApiResult<HealthResponse>>;
   state(): Promise<ApiResult<StateResponse>>;
@@ -260,6 +275,10 @@ export interface LocalApi {
   setNarrative(journeyId: Id, body: SetNarrativeRequest): Promise<ApiResult<NarrativeResponse>>;
   labelGaps(journeyId: Id, body: LabelGapsRequest): Promise<ApiResult<GapLabelsResponse>>;
   board(journeyId: Id): Promise<ApiResult<BoardResponse>>;
+  /** An image someone added to a step (M8): `GET /api/pictures/:id`. */
+  picture(imageId: string): Promise<ApiResult<ImageResponse>>;
+  /** A scene's drawing by its render key (M8): `GET /api/renders/:key`. */
+  render(key: string): Promise<ApiResult<ImageResponse>>;
   /** The local server's address, without a trailing slash. */
   readonly baseUrl: string;
 }
@@ -414,6 +433,54 @@ export function createLocalApi(
     return { ok: true, value: parsed as T };
   }
 
+  /**
+   * A GET that answers an image. An error comes as the server's JSON, read as `request` reads it;
+   * a good answer must have an image type and at least one byte.
+   */
+  async function requestImage(path: string): Promise<ApiResult<ImageResponse>> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const init: RequestInit = {
+      method: 'GET',
+      headers: { Accept: 'image/png, image/jpeg, image/webp, application/json' },
+      signal,
+      redirect: 'error',
+    };
+
+    let status: number;
+    let contentType: string;
+    let bytes: Uint8Array;
+    try {
+      const response = await untilAborted(fetchImpl(`${baseUrl}${path}`, init), signal);
+      status = response.status;
+      contentType = response.headers.get('content-type') ?? '';
+      bytes = new Uint8Array(await untilAborted(response.arrayBuffer(), signal));
+    } catch {
+      return { ok: false, error: { status: 0, code: 'NETWORK', message: networkMessage(baseUrl) } };
+    }
+
+    if (status < 200 || status > 299) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(new TextDecoder().decode(bytes));
+      } catch {
+        return { ok: false, error: badResponse(baseUrl, status, "an answer that isn't JSON") };
+      }
+      const error = serverError(status, parsed);
+      return {
+        ok: false,
+        error: error ?? badResponse(baseUrl, status, "an error the MCP server can't read"),
+      };
+    }
+    const mimeType = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+    if (!IMAGE_TYPES.has(mimeType) || bytes.length === 0) {
+      return {
+        ok: false,
+        error: badResponse(baseUrl, status, "an answer that isn't a PNG, JPEG or WebP image"),
+      };
+    }
+    return { ok: true, value: { mimeType, bytes } };
+  }
+
   return {
     baseUrl,
     health: () => request<HealthResponse>('GET', '/api/health'),
@@ -483,5 +550,7 @@ export function createLocalApi(
       ),
     board: (journeyId) =>
       request<BoardResponse>('GET', `/api/journeys/${encodeURIComponent(journeyId)}/board`),
+    picture: (imageId) => requestImage(`/api/pictures/${encodeURIComponent(imageId)}`),
+    render: (key) => requestImage(`/api/renders/${encodeURIComponent(key)}`),
   };
 }

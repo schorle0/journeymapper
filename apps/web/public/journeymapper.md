@@ -10,12 +10,13 @@ journeymapper is a decision-making tool for people and AI agents, built on a liv
 
 - A **service** holds **journeys**. A journey is a grid: **stages** run across in order, and **lanes** run down (the person served, front stage, back stage, support, data, agents).
 - A **step** sits where a stage meets a lane. The tools call it an element. It can have an owner role, an agent (a name, an authority from `assistive` to `autonomous`, the role it escalates to and the role accountable for it), a last-checked date, **detail pages** and a **child journey** that it opens.
+- A step can also have a **picture** (a scene the app draws from a recipe, or an image someone added), a **feeling** (how the person feels: a score from -2 to +2, a word and what it rests on), a **status** (proposed, planned, built, live, at risk or retired) and **touchpoints** (channels, systems, documents and places). The people in the pictures are the journey's **cast**.
 - A journey's purpose can hold **hard limits**: rules that must always hold.
 - **Sources** say where a step is written down: a label, a location, the system it lives in and when someone last checked it. Unchecked for 90 days, a source is stale.
 - A journey has one working **draft**. Released **versions** are official and never change. A merged proposal releases the next one.
 - A **branch** is one person's account of how the work really goes, written against the official version. Where shared branches agree, they show as **gaps**.
 - A **proposal** asks to change the official version. A person merges it, declines it or opens an investigation. Each decision is logged with its reason.
-- Each stage has a **brief**: a short summary of its purpose, who does what, agents, when to escalate, hard limits, hand-offs and sources.
+- Each stage has a **brief**: its purpose, who does what, agents, when to escalate, hard limits, hand-offs, sources, status, touchpoints and feelings.
 
 ## Set up
 
@@ -51,6 +52,8 @@ The app must be running, or every tool says it can't reach journeymapper. Ask th
 - `get_board_data`: what a journey's board page shows.
 - `set_board_narrative`: writes the summary at the top of the board page.
 - `audit_blueprint`: the lint warnings ranked by what to fix first, in four tiers.
+- `get_picture_kit`: the picture kit's vocabulary and recipe schema, and the journey's cast.
+- `get_picture`: a step's picture as an image, with its description.
 
 ## Prompts
 
@@ -62,6 +65,7 @@ In Claude Code they appear as slash commands.
 - `group_gaps`: labels the gaps so related ones group.
 - `write_board_summary`: writes the board summary for leaders.
 - `audit_blueprint`: runs the audit and explains the top findings.
+- `draw_pictures`: suggests a scene and cast for the steps that have no picture.
 
 ## How to work
 
@@ -72,6 +76,7 @@ In Claude Code they appear as slash commands.
 5. **Keep to the brief.** Stay within each agent's authority and every hard limit it gives. When it says a case escalates, tell the person and leave it to the role it names.
 6. **Audit before you tidy.** Run `audit_blueprint` before you propose tidying changes. Fix only what the blueprint settles, such as linking a hand-off. Ask the person for what only they know: an owner, who an agent escalates to, whether a source still holds. Never mark a source or a step as checked to clear a finding.
 7. **Never invent.** Not evidence, not a source, not a number. Evidence, labels and the board summary are written directly and show as yours.
+8. **Pictures and feelings.** Read `get_picture_kit` before you write a recipe, and use only what it lists. A step's feeling gives its person their face. Record a feeling only when a person or a text gives one, and never rate its basis higher than its source. Set a status only when the text says so.
 
 ## Example requests
 
@@ -81,7 +86,7 @@ In Claude Code they appear as slash commands.
 - "Map this document into a journey." (`map_document`)
 - "Structure my pending accounts." (`structure_account`)
 - "Turn the biggest gap into a proposal." (`draft_proposal`)
-- "Write the board summary." (`write_board_summary`)
+- "Draw pictures for this stage." (`draw_pictures`)
 
 ## Limits
 

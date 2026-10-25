@@ -194,7 +194,8 @@ export const auditBlueprintTool: ToolDefinition<typeof inputSchema> = {
     'Audits a journey: its lint warnings ranked by what to fix first. Tier 1, Agents and hard ' +
     'limits: an agent with no escalation, an agent free to act under a hard limit, and a hard ' +
     'limit that applies to nothing. Tier 2, Ownership and hand-offs: steps with no owner role, ' +
-    'hand-offs that lead to nothing and decisions on weak evidence. Tier 3, Freshness: sources ' +
+    'hand-offs that lead to nothing, decisions on weak evidence and steps marked at risk. Tier 3, ' +
+    'Freshness: sources ' +
     'and steps not checked for more than 90 days. Tier 4, Tidiness: stages with no intended ' +
     'outcome. Each finding has its tier, the rule, a plain message, the kind and id of what it ' +
     'is about with its name (a step with its stage, a stage, or a hard limit), and one sentence ' +
@@ -204,8 +205,8 @@ export const auditBlueprintTool: ToolDefinition<typeof inputSchema> = {
     'Use it to see what needs attention in a journey, to explain the top findings in plain ' +
     'words, and to find fixes worth suggesting with suggest_changes. Some fixes you can make ' +
     'from what the blueprint says, such as linking a hand-off to the step that receives it. ' +
-    'Others only a person knows, such as an owner, the role an agent escalates to, or whether a ' +
-    'source still holds: ask them. It only reads: nothing changes.',
+    'Others only a person knows, such as an owner, the role an agent escalates to, why a step is ' +
+    'at risk, or whether a source still holds: ask them. It only reads: nothing changes.',
   inputSchema,
   annotations: { readOnlyHint: true, openWorldHint: false },
   async handler({ journeyId, version }, ctx): Promise<CallToolResult> {

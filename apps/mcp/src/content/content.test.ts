@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import { auditBlueprintPrompt } from '../prompts/audit-blueprint.js';
 import { draftProposalPrompt } from '../prompts/draft-proposal.js';
+import { drawPicturesPrompt } from '../prompts/draw-pictures.js';
 import { groupGapsPrompt } from '../prompts/group-gaps.js';
 import { mapDocumentPrompt } from '../prompts/map-document.js';
 import { structureAccountPrompt } from '../prompts/structure-account.js';
@@ -22,6 +23,7 @@ import {
   AUDIT_RULES,
   BOARD_SUMMARY_RULES,
   BRANCH_RULES,
+  DRAW_RULES,
   fenced,
   GROUP_GAPS_RULES,
   PROPOSAL_RULES,
@@ -33,7 +35,7 @@ import type { ContentName } from './versions.js';
 import { fakeApi, SEED_NOW } from '../testing.js';
 
 // The hashes and snapshots of the texts that travel with the server (MCP-CONTRACT 7.8, B43): the
-// guide and the six prompts as rendered for the fixture arguments. A prompt's hash covers the
+// guide and the seven prompts as rendered for the fixture arguments. A prompt's hash covers the
 // text the prompt owns, its instructions and the line or fence after the guide, and not the guide
 // it embeds: the guide has its own version and hash, so a new guide version doesn't change the
 // version of a prompt whose own text is the same. A text that changes without a new version
@@ -128,6 +130,31 @@ async function renderAuditBlueprint(): Promise<GetPromptResult> {
 }
 
 /**
+ * The ways `draw_pictures` is rendered for the hashes: with no arguments, which asks the person
+ * which journey, with a journey, with a journey and a stage, and with a stage alone. Together they
+ * print every clause of its instructions. Three are also snapshotted.
+ */
+type DrawPicturesMode = 'any' | 'journey' | 'stage' | 'stage-only';
+
+const DRAW_PICTURES_MODES: readonly DrawPicturesMode[] = ['any', 'journey', 'stage', 'stage-only'];
+
+/** A stage of that journey, as `draw_pictures` is given one. Any 26 characters will do. */
+const STAGE_ID = '01M3TC5H00STAGEXRETURNHOME';
+
+async function renderDrawPictures(mode: DrawPicturesMode): Promise<GetPromptResult> {
+  switch (mode) {
+    case 'any':
+      return await drawPicturesPrompt.render({}, ctx);
+    case 'journey':
+      return await drawPicturesPrompt.render({ journeyId: JOURNEY_ID }, ctx);
+    case 'stage':
+      return await drawPicturesPrompt.render({ journeyId: JOURNEY_ID, stageId: STAGE_ID }, ctx);
+    case 'stage-only':
+      return await drawPicturesPrompt.render({ stageId: STAGE_ID }, ctx);
+  }
+}
+
+/**
  * The text a prompt owns: the text messages of a rendered prompt, joined with a blank line. The
  * embedded guide is left out, because it has its own version and hash.
  */
@@ -147,9 +174,9 @@ function ownText(result: GetPromptResult): string {
 
 /**
  * The current text of each versioned text: the guide, `map_document` rendered for its fixture,
- * `structure_account` and `draft_proposal` rendered in each of their modes, because each mode has
- * its own instructions, and `group_gaps`, `write_board_summary` and `audit_blueprint`, which have
- * one.
+ * `structure_account`, `draft_proposal` and `draw_pictures` rendered in each of their modes,
+ * because each mode has its own instructions, and `group_gaps`, `write_board_summary` and
+ * `audit_blueprint`, which have one.
  */
 async function currentText(name: ContentName): Promise<string> {
   switch (name) {
@@ -175,6 +202,12 @@ async function currentText(name: ContentName): Promise<string> {
       return ownText(await renderWriteBoardSummary());
     case 'audit_blueprint':
       return ownText(await renderAuditBlueprint());
+    case 'draw_pictures': {
+      const texts = await Promise.all(
+        DRAW_PICTURES_MODES.map(async (mode) => ownText(await renderDrawPictures(mode))),
+      );
+      return texts.join('\n\n');
+    }
   }
 }
 
@@ -191,6 +224,7 @@ const RecordedHashesSchema = z.strictObject({
   group_gaps: RecordedSchema,
   write_board_summary: RecordedSchema,
   audit_blueprint: RecordedSchema,
+  draw_pictures: RecordedSchema,
   'guide/modelling': RecordedSchema,
 });
 type Recorded = z.infer<typeof RecordedSchema>;
@@ -317,6 +351,19 @@ describe('content hashes', () => {
     expect(await currentText('draft_proposal')).toBe(texts.join('\n\n'));
   });
 
+  it('hashes draw_pictures in each of its four modes, so no wording can change without a new version', async () => {
+    const texts = await Promise.all(
+      DRAW_PICTURES_MODES.map(async (mode) => ownText(await renderDrawPictures(mode))),
+    );
+    expect(new Set(texts).size).toBe(DRAW_PICTURES_MODES.length);
+    expect(texts[0]).toContain('Call `list_journeys`.');
+    expect(texts[1]).toContain(`The journey has the id "${JOURNEY_ID}".`);
+    expect(texts[2]).toContain(`Draw only the steps in the stage with the id "${STAGE_ID}"`);
+    expect(texts[3]).toContain('Call `list_journeys`.');
+    expect(texts[3]).toContain(`Draw only the steps in the stage with the id "${STAGE_ID}"`);
+    expect(await currentText('draw_pictures')).toBe(texts.join('\n\n'));
+  });
+
   it('hashes group_gaps, write_board_summary and audit_blueprint as they render for their one argument', async () => {
     expect(await currentText('group_gaps')).toBe(ownText(await renderGroupGaps()));
     expect(await currentText('write_board_summary')).toBe(ownText(await renderWriteBoardSummary()));
@@ -403,6 +450,25 @@ describe('snapshots', () => {
     const result = await renderWriteBoardSummary();
     await expect(describeMessages(result)).toMatchFileSnapshot(
       './__snapshots__/write_board_summary.md',
+    );
+  });
+
+  it('keeps draw_pictures as rendered for a journey', async () => {
+    const result = await renderDrawPictures('journey');
+    await expect(describeMessages(result)).toMatchFileSnapshot('./__snapshots__/draw_pictures.md');
+  });
+
+  it('keeps draw_pictures as rendered for a journey and a stage', async () => {
+    const result = await renderDrawPictures('stage');
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/draw_pictures-stage.md',
+    );
+  });
+
+  it('keeps draw_pictures as rendered with no arguments', async () => {
+    const result = await renderDrawPictures('any');
+    await expect(describeMessages(result)).toMatchFileSnapshot(
+      './__snapshots__/draw_pictures-any.md',
     );
   });
 
@@ -586,6 +652,40 @@ describe('promptMessages', () => {
       expect(rule).not.toContain('propose_change');
     }
   });
+
+  it('states the rules of draw_pictures: read the steps and the cast, add the people, one recipe each, the face follows the feeling, one suggestion, never decide', () => {
+    expect(DRAW_RULES).toHaveLength(8);
+    const [guideRule, read, order, cast, recipes, expression, oneCall, decide] = DRAW_RULES;
+    expect(guideRule).toContain('"Pictures and recipes"');
+    expect(guideRule).toContain('"Feelings and their basis"');
+    expect(guideRule).toContain('"The cast"');
+    expect(read).toContain('`get_blueprint_context` at `depth` 2');
+    expect(read).toContain('`get_picture_kit`');
+    expect(read).toContain('Leave a step that already has a picture as it is');
+    expect(order).toContain(
+      'Start with the steps in person lanes, then the steps the person meets',
+    );
+    expect(cast).toContain('Propose cast members if the people the pictures need are missing');
+    expect(cast).toContain('`addCastMember`');
+    expect(cast).toContain('never a real person');
+    expect(recipes).toContain('one recipe and one description for each step');
+    expect(recipes).toContain('`updateElement`');
+    expect(recipes).toContain('Use only what `get_picture_kit` lists');
+    expect(recipes).toContain('Do not invent places, people, objects or events');
+    expect(recipes).toContain('at most 300 characters');
+    expect(expression).toContain("Keep the subject's expression to the step's feeling");
+    expect(expression).toContain('leave `expression` out');
+    expect(expression).toContain('do not invent a feeling');
+    expect(oneCall).toContain('one `suggest_changes` call');
+    expect(oneCall).toContain('the `addCastMember` commands first');
+    expect(oneCall).toContain('Nothing was filed');
+    expect(decide).toContain('Never decide');
+    expect(decide).toContain('review link');
+    for (const rule of DRAW_RULES) {
+      expect(rule).not.toContain('record_branch');
+      expect(rule).not.toContain('propose_change');
+    }
+  });
 });
 
 // --- The guide ---------------------------------------------------------------------------------
@@ -605,7 +705,7 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
   ['the invariants a command can break', '## 8. What a command can break'],
   ['how suggestions work', '## 9. How suggestions work'],
   ['the draft-command rules', '## 10. Draft command rules'],
-  ['every command with its fields', '## 11. All 33 commands'],
+  ['every command with its fields', '## 11. All 39 commands'],
   ['the worked example', '## 12. Worked example'],
   ['how to read and fix an error', '## 13. Reading an error'],
   [
@@ -628,6 +728,13 @@ const GUIDE_TOPICS: readonly (readonly [topic: string, heading: string])[] = [
     '## Sources',
   ],
   ['the audit (the four tiers, what to fix and what to ask)', '## The audit'],
+  [
+    'pictures and recipes (scenes and images, the kit, the check before filing, a worked call)',
+    '## Pictures and recipes',
+  ],
+  ['feelings and their basis', '## Feelings and their basis'],
+  ['status and touchpoints', '## Status and touchpoints'],
+  ['the cast', '## The cast'],
 ];
 
 interface JsonObjectSchema {
@@ -670,9 +777,9 @@ function commandRows(): Map<string, string> {
 
 describe('the modelling guide', () => {
   it('has the version in its heading', () => {
-    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v5)\n')).toBe(true);
+    expect(MODELLING_GUIDE.startsWith('# Modelling guide (v6)\n')).toBe(true);
     expect(`Modelling guide (v${CONTENT_VERSIONS['guide/modelling']})`).toBe(
-      'Modelling guide (v5)',
+      'Modelling guide (v6)',
     );
   });
 
@@ -699,6 +806,8 @@ describe('the modelling guide', () => {
       'get_board_data',
       'set_board_narrative',
       'audit_blueprint',
+      'get_picture_kit',
+      'get_picture',
     ]) {
       expect(MODELLING_GUIDE).toContain(`\`${tool}\``);
     }
@@ -728,6 +837,8 @@ describe('the modelling guide', () => {
       'get_board_data',
       'set_board_narrative',
       'audit_blueprint',
+      'get_picture_kit',
+      'get_picture',
     ]);
     expect(tools).toContain(
       '`add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours.',
@@ -759,11 +870,11 @@ describe('the modelling guide', () => {
     }
   });
 
-  it('has a row for each of the 33 commands, with the fields the draft schemas have', () => {
+  it('has a row for each of the 39 commands, with the fields the draft schemas have', () => {
     const rows = commandRows();
     expect([...rows.keys()].sort()).toStrictEqual([...BLUEPRINT_COMMAND_TYPES].sort());
-    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(33);
-    expect(DraftCommandSchema.options).toHaveLength(33);
+    expect(BLUEPRINT_COMMAND_TYPES).toHaveLength(39);
+    expect(DraftCommandSchema.options).toHaveLength(39);
     for (const option of DraftCommandSchema.options) {
       const schema = z.toJSONSchema(option, { io: 'input' }) as unknown as JsonObjectSchema;
       const type = schema.properties?.type?.const;
@@ -786,11 +897,13 @@ describe('the modelling guide', () => {
       '`$` and a letter, then up to 63 letters, digits, `_` or `-`',
       'at most 500 commands',
       '200,000 characters',
-      '`stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id`, `purpose.id` and `source.id`',
+      '`stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id`, `purpose.id`, `source.id`, `touchpoint.id` and `member.id`',
       '`stage.order`, `lane.order`, `element.slot` and the `slot` of `moveElement`',
       '`element.freshness` in `addElement`, `page.freshness` in `addDetailPage`, `source.freshness` in `addSource` (and in the `sources` of `addElement`) and `freshness` in `verifyElement`',
-      'purpose or source. Each field expects a kind:',
+      'purpose, source, touchpoint or cast member. Each field expects a kind:',
       '`sourceId` a source',
+      '`touchpointId` and each id in `touchpointIds` a touchpoint',
+      "`memberId`, the `who` of each person in a recipe and a recipe's `subject` a cast member",
       '`stage.intendedOutcome` is `""`, `outcome.metricIds` is `[]`, `page.audienceRoles` is `[]` and `page.refs` is `[]`',
       'refused with `NOT_ALLOWED`',
       '`newJourney`',
@@ -868,9 +981,9 @@ describe('the modelling guide', () => {
     return MODELLING_GUIDE.slice(start, next === -1 ? undefined : next);
   }
 
-  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches, then the section of M5 and the two of M7', () => {
+  it('ends with the sections of M4, in the order of DECISION-CONTRACT 5.3, after Branches, then the section of M5, the two of M7 and the four of M8', () => {
     const headings = [...MODELLING_GUIDE.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
-    expect(headings.slice(-8)).toStrictEqual([
+    expect(headings.slice(-12)).toStrictEqual([
       'Branches',
       'Proposals and decisions',
       'Evidence',
@@ -879,6 +992,10 @@ describe('the modelling guide', () => {
       'Briefs and exports',
       'Sources',
       'The audit',
+      'Pictures and recipes',
+      'Feelings and their basis',
+      'Status and touchpoints',
+      'The cast',
     ]);
   });
 
@@ -1011,7 +1128,7 @@ describe('the modelling guide', () => {
       expect(briefs).toContain('Depth 0 has none.');
     });
 
-    it('lists the eight sections of a stage brief, in the order the model writes them, one line each', () => {
+    it('lists the eleven sections of a stage brief, in the order the model writes them, one line each', () => {
       const sections = [...briefs.matchAll(/^- `([^`]+)`: /gmu)].map((match) => match[1]);
       expect(sections).toStrictEqual([
         'Purpose',
@@ -1022,6 +1139,9 @@ describe('the modelling guide', () => {
         'Hard limits',
         'Hand-offs',
         'Sources',
+        'Status',
+        'Touchpoints',
+        'Feelings',
       ]);
       expect(briefs).toContain(
         "A stage brief starts with the stage's name and the journey it is part of",
@@ -1170,7 +1290,7 @@ describe('the modelling guide', () => {
       }
     });
 
-    it('gives the four tiers in order with the nine rules, each in its tier', () => {
+    it('gives the four tiers in order with the ten rules, each in its tier', () => {
       const tiers = [...audit.matchAll(/^- (Tier \d), ([^:]+):(.*)$/gmu)].map((match) => [
         match[1],
         match[2],
@@ -1185,7 +1305,12 @@ describe('the modelling guide', () => {
         [
           'Tier 2',
           'Ownership and hand-offs',
-          ['element-without-owner', 'handoff-without-link', 'decision-on-weak-evidence'],
+          [
+            'element-without-owner',
+            'handoff-without-link',
+            'decision-on-weak-evidence',
+            'step-at-risk',
+          ],
         ],
         ['Tier 3', 'Freshness', ['source-stale', 'element-not-verified']],
         ['Tier 4', 'Tidiness', ['stage-without-intended-outcome']],
@@ -1207,6 +1332,178 @@ describe('the modelling guide', () => {
 
     it('names no bullet of its own like the brief sections', () => {
       expect(audit).not.toMatch(/^- `[^`]+`: /mu);
+    });
+  });
+
+  describe('the audit section and the at-risk rule', () => {
+    const audit = section('## The audit');
+
+    it('puts step-at-risk in tier 2 and tells Claude to ask why, never to change a status to clear it', () => {
+      expect(audit).toContain('a step marked at risk (`step-at-risk`)');
+      expect(audit).toContain('why a step is at risk');
+      expect(audit).toContain("or change a step's status, to clear a finding");
+    });
+  });
+
+  describe('the Pictures and recipes section', () => {
+    const pictures = section('## Pictures and recipes');
+
+    it('says the two kinds of picture, the limit on a description and that Claude writes scenes only', () => {
+      expect(pictures).toContain('`{ "kind": "scene", "recipe": { … }, "description": "…" }`');
+      expect(pictures).toContain('`{ "kind": "image", "imageId": "…", "description": "…" }`');
+      expect(pictures).toContain('at most 300 characters');
+      expect(pictures).toContain('**You write scenes. People add images.**');
+      expect(pictures).toContain('Never make up an `imageId`');
+    });
+
+    it('sends Claude to get_picture_kit for the vocabulary instead of listing it, and says what the model checks', () => {
+      expect(pictures).toContain('**Call `get_picture_kit` and use only what it lists.**');
+      expect(pictures).toContain('at most 8,000 characters');
+      expect(pictures).toContain(
+        'The model checks only that shape, and that the people are in the cast',
+      );
+      expect(pictures).toContain('belongs to the picture kit');
+      // The kit's own words (settings, places, props) are not copied into the guide, apart from
+      // the worked example's few.
+      const prose = pictures.slice(0, pictures.indexOf('**Worked example.**'));
+      for (const kitWord of ['table.chair-left', 'living-room', 'walking-stick']) {
+        expect(prose, kitWord).not.toContain(kitWord);
+      }
+    });
+
+    it("says all three filing tools check every scene recipe against the kit first, with the cast and the same call's addCastMember", () => {
+      expect(pictures).toContain('**Checked before it is filed.**');
+      expect(pictures).toContain('`suggest_changes`, `record_branch` and `propose_change`');
+      expect(pictures).toContain('every `addCastMember` in the same call');
+      expect(pictures).toContain('stops the whole call');
+      expect(pictures).toContain('nothing is filed');
+    });
+
+    it('says how to set, change and remove a picture, and that the app draws', () => {
+      expect(pictures).toContain('`picture: null` in a patch removes the picture');
+      expect(pictures).toContain('send the whole recipe again');
+      expect(pictures).toContain("**Drawing is the app's.**");
+      expect(pictures).toContain('`Not drawn yet. Open journeymapper and it draws the picture.`');
+      expect(pictures).toContain('`get_picture`');
+      expect(pictures).toContain('The `draw_pictures` prompt does this for the person');
+    });
+
+    it('names no bullet of its own like the brief sections', () => {
+      expect(pictures).not.toMatch(/^- `[^`]+`: /mu);
+    });
+  });
+
+  describe('the Feelings and their basis section', () => {
+    const feelings = section('## Feelings and their basis');
+
+    it('gives the fields with their limits and the five scores', () => {
+      for (const field of ['score', 'word', 'quote', 'basis']) {
+        expect(feelings, field).toContain(`\`${field}\``);
+      }
+      expect(feelings).toContain('-2 (very bad), -1 (bad), 0 (neutral), 1 (good) or 2 (very good)');
+      expect(feelings).toContain('at most 40 characters');
+      expect(feelings).toContain('at most 280 characters');
+      expect(feelings).toContain('`feeling: null` removes it');
+    });
+
+    it('ties the basis to the five evidence strengths, with assumption shown as assumed', () => {
+      for (const strength of ['assumption', 'anecdote', 'qualitative', 'quantitative', 'tested']) {
+        expect(feelings, strength).toContain(`\`${strength}\``);
+      }
+      expect(feelings).toContain('which the app shows as assumed');
+      expect(feelings).toContain('Never rate the basis higher than its source');
+    });
+
+    it('limits Claude to feelings it was given, with no invented quote', () => {
+      expect(feelings).toContain(
+        '**Record a feeling only when the text or the person gives you one.**',
+      );
+      expect(feelings).toContain('Never invent a quote');
+      expect(feelings).toContain('record no feeling');
+    });
+
+    it('states the rule that a feeling gives the subject their face, unless the recipe sets it', () => {
+      expect(feelings).toContain('-2 upset, -1 worried, 0 neutral, +1 content, +2 happy');
+      expect(feelings).toContain(
+        "the recipe's `subject`, or its first person when the recipe has no subject",
+      );
+      expect(feelings).toContain('keeps what it says');
+      expect(feelings).toContain('leave `expression` out');
+    });
+
+    it('names no bullet of its own like the brief sections', () => {
+      expect(feelings).not.toMatch(/^- `[^`]+`: /mu);
+    });
+  });
+
+  describe('the Status and touchpoints section', () => {
+    const status = section('## Status and touchpoints');
+
+    it('gives the six statuses, live as the default, plannedFor with its limit and the way back to live', () => {
+      for (const word of ['proposed', 'planned', 'built', 'live', 'atRisk', 'retired']) {
+        expect(status, word).toContain(`\`${word}\``);
+      }
+      expect(status).toContain('A step with no status is live');
+      expect(status).toContain('`status: null` makes the step live again');
+      expect(status).toContain('at most 40 characters');
+      expect(status).toContain('`plannedFor` goes only with `planned`');
+      expect(status).toContain('`INVALID_VALUE`');
+    });
+
+    it('says a status is set only when the text says so, and that at risk is a lint warning to ask about', () => {
+      expect(status).toContain('Set a status only when the text says where the step stands');
+      expect(status).toContain('(`step-at-risk`)');
+      expect(status).toContain('find out why from the person');
+    });
+
+    it('gives the touchpoint kinds, the registry commands and their limits', () => {
+      for (const kind of ['channel', 'system', 'document', 'place', 'device']) {
+        expect(status, kind).toContain(`\`${kind}\``);
+      }
+      for (const command of ['addTouchpoint', 'updateTouchpoint', 'removeTouchpoint']) {
+        expect(status, command).toContain(`\`${command}\``);
+      }
+      expect(status).toContain('at most 80 characters');
+      expect(status).toContain('ignoring case (`DUPLICATE_NAME`)');
+      expect(status).toContain('`touchpointIds: null` takes them all off the step');
+      expect(status).toContain('`IN_USE`');
+      expect(status).toContain('place a touchpoint that is there rather than adding a second one');
+    });
+
+    it("says which of M8's fields make a branch differ", () => {
+      expect(status).toContain('a different status or different touchpoints on a step count');
+      expect(status).toContain("A different picture or feeling doesn't");
+    });
+
+    it('names no bullet of its own like the brief sections', () => {
+      expect(status).not.toMatch(/^- `[^`]+`: /mu);
+    });
+  });
+
+  describe('the cast section', () => {
+    const cast = section('## The cast');
+
+    it('says the cast is made-up people for roles, with the commands and their limits', () => {
+      expect(cast).toContain('made-up people who stand for roles');
+      expect(cast).toContain('They are never real people');
+      for (const command of ['addCastMember', 'updateCastMember', 'removeCastMember']) {
+        expect(cast, command).toContain(`\`${command}\``);
+      }
+      expect(cast).toContain('at most 60 characters');
+      expect(cast).toContain('at most 100 characters');
+      expect(cast).toContain('at most 2,000 characters as JSON');
+      expect(cast).toContain('(`IN_USE` otherwise)');
+    });
+
+    it('says to read the cast first, reuse who is there and add new people in the same call as the recipes', () => {
+      expect(cast).toContain('`get_picture_kit` gives it with each look');
+      expect(cast).toContain('so that one person is drawn the same way in every picture');
+      expect(cast).toContain('add them first, with a placeholder as `member.id`');
+      expect(cast).toContain('use that placeholder as `who` and as `subject`');
+    });
+
+    it('names no bullet of its own like the brief sections', () => {
+      expect(cast).not.toMatch(/^- `[^`]+`: /mu);
     });
   });
 

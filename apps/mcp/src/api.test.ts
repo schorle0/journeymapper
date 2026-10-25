@@ -19,7 +19,8 @@ import type {
 } from './api.js';
 
 // The API client (MCP-CONTRACT 7.3 and section 6, part 1; BRANCH-CONTRACT 5; DECISION-CONTRACT
-// 5.1): exactly fifteen requests, JSON, no Origin, a timeout, and plain errors instead of throws.
+// 5.1; VISUAL-CONTRACT 6): exactly seventeen requests, JSON (and, for the two reads of pictures,
+// image bytes), no Origin, a timeout, and plain errors instead of throws.
 
 const BASE = 'http://127.0.0.1:4280';
 const JOURNEY = '01JABCDEFGHJKMNPQRSTVWXYZ0';
@@ -74,6 +75,10 @@ const RECORD_BODY: RecordBranchRequest = {
 
 const PROPOSAL = '01JABCDEFGHJKMNPQRSTVWXYZ3';
 
+/** The id of a stored image and the key of a stored drawing: 64 hex characters each. */
+const IMAGE = 'a3f1c2e4b5d6978812345678901234567890abcdefabcdefabcdefabcdef0123';
+const KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
 const PROPOSAL_BODY: FileProposalRequest = {
   client: 'claude-code',
   journeyId: JOURNEY,
@@ -119,10 +124,12 @@ async function callEverything(api: LocalApi): Promise<void> {
   await api.setNarrative(JOURNEY, NARRATIVE_BODY);
   await api.labelGaps(JOURNEY, LABELS_BODY);
   await api.board(JOURNEY);
+  await api.picture(IMAGE);
+  await api.render(KEY);
 }
 
 describe('createLocalApi requests', () => {
-  it('knows exactly fifteen requests, and nothing else', async () => {
+  it('knows exactly seventeen requests, and nothing else', async () => {
     const { fetch, sent } = recordingFetch();
     const api = createLocalApi(BASE, fetch);
 
@@ -144,6 +151,8 @@ describe('createLocalApi requests', () => {
         'setNarrative',
         'labelGaps',
         'board',
+        'picture',
+        'render',
       ].toSorted(),
     );
     await callEverything(api);
@@ -164,6 +173,8 @@ describe('createLocalApi requests', () => {
       `POST ${BASE}/api/journeys/${JOURNEY}/narrative`,
       `POST ${BASE}/api/journeys/${JOURNEY}/gap-labels`,
       `GET ${BASE}/api/journeys/${JOURNEY}/board`,
+      `GET ${BASE}/api/pictures/${IMAGE}`,
+      `GET ${BASE}/api/renders/${KEY}`,
     ]);
     expect(api.baseUrl).toBe(BASE);
   });
@@ -409,7 +420,7 @@ describe('createLocalApi requests', () => {
     await api.listSuggestions({ status: 'pending', journeyId: JOURNEY });
     await api.listBranches({ status: 'pending', journeyId: JOURNEY });
     await api.flow({ journeyId: JOURNEY });
-    expect(sent).toHaveLength(18);
+    expect(sent).toHaveLength(20);
     for (const request of sent) {
       expect(Object.keys(request.headers)).not.toContain('origin');
     }
@@ -469,6 +480,8 @@ describe('createLocalApi against a real loopback server', () => {
       `POST /api/journeys/${JOURNEY}/narrative`,
       `POST /api/journeys/${JOURNEY}/gap-labels`,
       `GET /api/journeys/${JOURNEY}/board`,
+      `GET /api/pictures/${IMAGE}`,
+      `GET /api/renders/${KEY}`,
     ]);
     for (const { headers } of seen) {
       expect(headers.origin).toBeUndefined();
@@ -477,6 +490,152 @@ describe('createLocalApi against a real loopback server', () => {
       expect(seen[index]?.method, `request ${index}`).toBe('POST');
       expect(seen[index]?.headers['content-type'], `request ${index}`).toBe('application/json');
     }
+  });
+});
+
+describe('createLocalApi images', () => {
+  /** A few bytes with the PNG signature, and every byte value, so base64 loses nothing. */
+  const BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 254, 255]);
+
+  function image(type: string | undefined, bytes: Uint8Array = BYTES, status = 200): Response {
+    return new Response(bytes, {
+      status,
+      headers: type === undefined ? {} : { 'Content-Type': type },
+    });
+  }
+
+  it('asks for a picture and a drawing by id and key, escaping them, with no body and no JSON accept', async () => {
+    const { fetch, sent } = recordingFetch(() => image('image/png'));
+    const api = createLocalApi(BASE, fetch);
+
+    await api.picture(IMAGE);
+    await api.render(KEY);
+    await api.picture('a/b?c');
+    await api.render('a/b?c');
+
+    expect(sent.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
+      `GET ${BASE}/api/pictures/${IMAGE}`,
+      `GET ${BASE}/api/renders/${KEY}`,
+      `GET ${BASE}/api/pictures/a%2Fb%3Fc`,
+      `GET ${BASE}/api/renders/a%2Fb%3Fc`,
+    ]);
+    for (const request of sent) {
+      expect(request.body).toBeUndefined();
+      expect(request.headers).toStrictEqual({
+        accept: 'image/png, image/jpeg, image/webp, application/json',
+      });
+    }
+  });
+
+  it('returns the bytes exactly and the media type, for each type the server stores', async () => {
+    for (const type of ['image/png', 'image/jpeg', 'image/webp']) {
+      const { fetch } = recordingFetch(() => image(type));
+      const picture = await createLocalApi(BASE, fetch).picture(IMAGE);
+      expect(picture, type).toStrictEqual({ ok: true, value: { mimeType: type, bytes: BYTES } });
+    }
+  });
+
+  it('reads the media type without its parameters and in lower case', async () => {
+    const { fetch } = recordingFetch(() => image('Image/PNG; charset=binary'));
+    expect(await createLocalApi(BASE, fetch).render(KEY)).toStrictEqual({
+      ok: true,
+      value: { mimeType: 'image/png', bytes: BYTES },
+    });
+  });
+
+  it("passes the server's own error through with its status, for a missing picture or drawing", async () => {
+    const { fetch } = recordingFetch(() =>
+      json(404, { error: { code: 'NOT_FOUND', message: 'There is no drawing with the key K.' } }),
+    );
+    const api = createLocalApi(BASE, fetch);
+    const expected = {
+      ok: false,
+      error: { status: 404, code: 'NOT_FOUND', message: 'There is no drawing with the key K.' },
+    };
+    expect(await api.render(KEY)).toStrictEqual(expected);
+    expect(await api.picture(IMAGE)).toStrictEqual(expected);
+  });
+
+  it('gives BAD_RESPONSE for an error that is not JSON or that it cannot read', async () => {
+    const answers = [
+      new Response('Bad gateway', { status: 502 }),
+      json(404, { message: 'no error key' }),
+    ];
+    const { fetch } = recordingFetch(() => answers.shift() ?? json(500, {}));
+    const api = createLocalApi(BASE, fetch);
+
+    expect(await api.render(KEY)).toStrictEqual({
+      ok: false,
+      error: {
+        status: 502,
+        code: 'BAD_RESPONSE',
+        message:
+          "journeymapper at http://127.0.0.1:4280 sent an answer that isn't JSON (HTTP 502). Check that the address is a journeymapper server, then try again.",
+      },
+    });
+    expect(await api.render(KEY)).toMatchObject({
+      ok: false,
+      error: { status: 404, code: 'BAD_RESPONSE' },
+    });
+  });
+
+  it('gives BAD_RESPONSE for a good answer that is not a PNG, JPEG or WebP image, or has no bytes', async () => {
+    const answers = [
+      json(200, {}),
+      image('text/html'),
+      image('image/gif'),
+      image(undefined),
+      image('image/png', new Uint8Array()),
+    ];
+    const { fetch } = recordingFetch(() => answers.shift() ?? json(500, {}));
+    const api = createLocalApi(BASE, fetch);
+    for (let call = 0; call < 5; call += 1) {
+      const result = await api.picture(IMAGE);
+      expect(result, `answer ${call}`).toStrictEqual({
+        ok: false,
+        error: {
+          status: 200,
+          code: 'BAD_RESPONSE',
+          message:
+            "journeymapper at http://127.0.0.1:4280 sent an answer that isn't a PNG, JPEG or WebP image (HTTP 200). Check that the address is a journeymapper server, then try again.",
+        },
+      });
+    }
+  });
+
+  it('gives NETWORK when fetch rejects, or the server or its body never finishes', async () => {
+    const network = {
+      ok: false,
+      error: { status: 0, code: 'NETWORK', message: networkMessage(BASE) },
+    };
+    const rejecting = (() => Promise.reject(new TypeError('fetch failed'))) as typeof fetch;
+    expect(await createLocalApi(BASE, rejecting).picture(IMAGE)).toStrictEqual(network);
+
+    const silent = (() => new Promise<Response>(() => undefined)) as typeof fetch;
+    expect(await createLocalApi(BASE, silent, { timeoutMs: 20 }).render(KEY)).toStrictEqual(
+      network,
+    );
+
+    const stalled = new Response(new ReadableStream({ start: () => undefined }), {
+      status: 200,
+      headers: { 'Content-Type': 'image/png' },
+    });
+    const { fetch: stalling } = recordingFetch(() => stalled);
+    expect(await createLocalApi(BASE, stalling, { timeoutMs: 20 }).render(KEY)).toStrictEqual(
+      network,
+    );
+  });
+
+  it('refuses a redirect, as it does for JSON', async () => {
+    const { fetch, sent } = recordingFetch(() => image('image/png'));
+    let redirect: string | undefined;
+    const watching = ((input: FetchInput, init?: RequestInit) => {
+      redirect = init?.redirect;
+      return fetch(input, init);
+    }) as typeof fetch;
+    await createLocalApi(BASE, watching).picture(IMAGE);
+    expect(sent).toHaveLength(1);
+    expect(redirect).toBe('error');
   });
 });
 
@@ -510,6 +669,8 @@ describe('createLocalApi errors', () => {
     expect(await api.setNarrative(JOURNEY, NARRATIVE_BODY)).toStrictEqual(network);
     expect(await api.labelGaps(JOURNEY, LABELS_BODY)).toStrictEqual(network);
     expect(await api.board(JOURNEY)).toStrictEqual(network);
+    expect(await api.picture(IMAGE)).toStrictEqual(network);
+    expect(await api.render(KEY)).toStrictEqual(network);
   });
 
   it('gives NETWORK when fetch throws instead of rejecting', async () => {

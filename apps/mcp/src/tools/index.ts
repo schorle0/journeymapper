@@ -8,6 +8,8 @@ import { getBlueprintContextTool } from './get-blueprint-context.js';
 import { getBoardDataTool } from './get-board-data.js';
 import { getDecisionTool } from './get-decision.js';
 import { getElementDetailTool } from './get-element-detail.js';
+import { getPictureKitTool } from './get-picture-kit.js';
+import { getPictureTool } from './get-picture.js';
 import { labelGapsTool } from './label-gaps.js';
 import { lintBlueprintTool } from './lint-blueprint.js';
 import { listBranchesTool } from './list-branches.js';
@@ -78,4 +80,6 @@ export const TOOLS: readonly ToolDefinition[] = Object.freeze([
   getBoardDataTool,
   setBoardNarrativeTool,
   auditBlueprintTool,
+  getPictureKitTool,
+  getPictureTool,
 ]);

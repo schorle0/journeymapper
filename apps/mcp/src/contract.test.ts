@@ -15,6 +15,8 @@ import {
   stageBrief,
 } from '@journeymapper/model';
 import type { Id, JourneyList, JourneySnapshot, Proposal, Suggestion } from '@journeymapper/model';
+import { fixtureId } from '@journeymapper/model/testing';
+import { describeKit } from '@journeymapper/scenes/recipe';
 import { McpServer } from '@modelcontextprotocol/server';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -28,6 +30,7 @@ import { createMcpServer, registerToolDefinition, runTool } from './server.js';
 import {
   connectClient,
   createJourneyThroughApi,
+  postAsApp,
   postWithoutOrigin,
   readCommandsFixture,
   readFixture,
@@ -48,6 +51,7 @@ import { TESTED_MESSAGE } from './tools/add-evidence.js';
 import { auditBody } from './tools/audit-blueprint.js';
 import type { AuditBlueprintResult } from './tools/audit-blueprint.js';
 import { unknownDecisionMessage } from './tools/get-decision.js';
+import { unknownStepMessage } from './tools/get-picture.js';
 import { TOOLS } from './tools/index.js';
 import type { ToolDefinition } from './tools/index.js';
 import { unknownJourneyMessage } from './tools/lint-blueprint.js';
@@ -67,7 +71,7 @@ import { ONE_TARGET_MESSAGE } from './tools/suggest-changes.js';
 // `propose_change` from the three branches behind the seed's gap, read back with `get_decision` and
 // first in `list_open_decisions`; the `map_document` and `draft_proposal` prompts followed end to
 // end with no model, the tests playing Claude's part; the routes only the app may call refusing
-// the MCP client; and section 6, part 1: only `api.ts` calls `fetch`, and it knows exactly fifteen
+// the MCP client; and section 6, part 1: only `api.ts` calls `fetch`, and it knows exactly seventeen
 // requests. Last, that a tool's `advertisedSchema` is what `tools/list` shows while its
 // `inputSchema` is what gets checked, and that no advertised schema passes 60 KB.
 
@@ -98,6 +102,8 @@ afterEach(async () => {
 });
 
 const UNKNOWN_ID = `01J${'Z'.repeat(23)}`;
+/** A picture id and a render key: 64 lower-case hex characters. */
+const HASH = 'ab'.repeat(32);
 const FRAILTY_NAME = 'Frailty pathway, end to end (demo)';
 
 /** `text` as a pattern that matches exactly it. */
@@ -265,6 +271,8 @@ interface ToolCase {
    * the result as JSON with two-space indents unless a tool writes its text another way.
    */
   body?: (structured: Record<string, unknown>) => string;
+  /** Lines of words between the sentence and the blank line, for a tool that writes more than one. */
+  summaryLines?: number;
   invalid: Record<string, unknown>;
   /** Every input problem the invalid call is told about, one per line. */
   issues: string[];
@@ -557,10 +565,48 @@ const TOOL_CASES: Record<string, ToolCase> = {
       message: unknownJourneyMessage(UNKNOWN_ID),
     }),
   },
+  get_picture_kit: {
+    valid: () => ({ journeyId: frailtyId() }),
+    // The cast is whatever the journey holds, so the sentence is checked by its shape.
+    sentence: () =>
+      new RegExp(
+        '^' +
+          literally(`The picture kit, version ${describeKit().kit}. '${FRAILTY_NAME}' `) +
+          '(has no cast yet: .+|has \\d+ (person|people) in its cast: .+)\\.$',
+      ),
+    // The text is the sentence, a summary line, a blank line and the result as compact JSON
+    // without the recipe's schema or the feeling rule, which the summary states.
+    summaryLines: 1,
+    body: (structured) => {
+      const { schema, ...vocabulary } = structured.kit as Record<string, unknown>;
+      expect(schema).toMatchObject({ type: 'object' });
+      const rest = Object.entries(structured).filter(
+        ([key]) => key !== 'kit' && key !== 'feelingRule',
+      );
+      return JSON.stringify({ kit: vocabulary, ...Object.fromEntries(rest) });
+    },
+    invalid: { journeyId: 'frailty' },
+    issues: ['journeyId: must be a 26-character ULID'],
+    refused: () => ({
+      args: { journeyId: UNKNOWN_ID },
+      message: unknownJourneyMessage(UNKNOWN_ID),
+    }),
+  },
+  get_picture: {
+    // A backstage step, which the demo gives no picture: the answer is the sentence and the result.
+    valid: () => ({ elementId: elementIdOf('Reconcile the medicines list') }),
+    sentence: () => /^'Reconcile the medicines list' has no picture\. A picture is a scene /u,
+    invalid: { elementId: 'reconcile' },
+    issues: ['elementId: must be a 26-character ULID'],
+    refused: () => ({
+      args: { elementId: UNKNOWN_ID },
+      message: unknownStepMessage(UNKNOWN_ID, 'draft'),
+    }),
+  },
 };
 
 describe('every tool', () => {
-  it('covers all eighteen tools, in the order tools/list shows them', async () => {
+  it('covers all twenty tools, in the order tools/list shows them', async () => {
     const { tools } = await connected.client.listTools();
     expect(tools.map((tool) => tool.name)).toStrictEqual([
       'list_journeys',
@@ -581,6 +627,8 @@ describe('every tool', () => {
       'get_board_data',
       'set_board_narrative',
       'audit_blueprint',
+      'get_picture_kit',
+      'get_picture',
     ]);
     expect(TOOLS.map((tool) => tool.name)).toStrictEqual(tools.map((tool) => tool.name));
     expect(Object.keys(TOOL_CASES)).toStrictEqual(tools.map((tool) => tool.name));
@@ -602,7 +650,9 @@ describe('every tool', () => {
 
       expect(moved, `${name} moved the wrong tables`).toStrictEqual(moves);
       const structured = structuredOf(result);
-      const [first, blank, ...json] = textOf(result).split('\n');
+      const { summaryLines = 0 } = toolCase();
+      const [first, ...afterFirst] = textOf(result).split('\n');
+      const [blank, ...json] = afterFirst.slice(summaryLines);
       const expected = sentence();
       if (typeof expected === 'string') {
         expect(first).toBe(expected);
@@ -740,6 +790,8 @@ describe('every tool', () => {
       get_board_data: [],
       set_board_narrative: ['narratives'],
       audit_blueprint: [],
+      get_picture_kit: [],
+      get_picture: [],
     });
   });
 
@@ -910,8 +962,9 @@ describe('get_blueprint_context and its brief', () => {
     ].map((match) => match[1]);
 
     expect(guided).toStrictEqual(written);
-    expect(written).toHaveLength(8);
-    expect(written.at(-1)).toBe('Sources');
+    // The eight of M5 and M7, then Status, Touchpoints and Feelings after Sources (B100).
+    expect(written).toHaveLength(11);
+    expect(written.slice(-4)).toStrictEqual(['Sources', 'Status', 'Touchpoints', 'Feelings']);
     // Its heading and its first line are the stage's name and its journey, as the guide says.
     expect(brief.startsWith(`# Cared for\n\nPart of ${FRAILTY_NAME}.\n`)).toBe(true);
   });
@@ -1418,7 +1471,7 @@ describe('draft_proposal, followed end to end without a model', () => {
 
 // --- The MCP rule, part 1 ----------------------------------------------------------------------
 
-describe('the MCP rule, part 1: the MCP server can only ask for fifteen things', () => {
+describe('the MCP rule, part 1: the MCP server can only ask for seventeen things', () => {
   const SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
 
   /** Every TypeScript file under `src`, relative to it, with forward slashes. */
@@ -1460,7 +1513,7 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
     expect(readFileSync(join(SOURCE_DIR, 'api.ts'), 'utf8')).toMatch(/\bfetchImpl\(/);
   });
 
-  it("names only the fifteen requests' methods and paths in api.ts", () => {
+  it("names only the seventeen requests' methods and paths in api.ts", () => {
     const source = readFileSync(join(SOURCE_DIR, 'api.ts'), 'utf8');
     const methods = new Set(
       Array.from(source.matchAll(/'(GET|POST|PUT|PATCH|DELETE)'/g), (m) => m[1]),
@@ -1468,7 +1521,8 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
     const paths = new Set(Array.from(source.matchAll(/['`](\/api\/[A-Za-z/]*)/g), (m) => m[1]));
 
     expect([...methods].toSorted()).toStrictEqual(['GET', 'POST']);
-    // `/api/journeys/`, `/api/proposals/` and `/api/decisions/` start a path whose id is spliced in.
+    // `/api/journeys/`, `/api/proposals/`, `/api/decisions/`, `/api/pictures/` and `/api/renders/`
+    // start a path whose id or key is spliced in.
     expect([...paths].toSorted()).toStrictEqual([
       '/api/branches',
       '/api/branches/record',
@@ -1476,8 +1530,10 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
       '/api/flow',
       '/api/health',
       '/api/journeys/',
+      '/api/pictures/',
       '/api/proposals',
       '/api/proposals/',
+      '/api/renders/',
       '/api/state',
       '/api/suggestions',
     ]);
@@ -1486,7 +1542,7 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
     }
   });
 
-  it('makes exactly the fifteen requests: health, state, suggestions (read and file), branches (list and record), gaps, the flow, proposals (file and read), decisions, evidence, the narrative, gap labels and the board', async () => {
+  it('makes exactly the seventeen requests: health, state, suggestions (read and file), branches (list and record), gaps, the flow, proposals (file and read), decisions, evidence, the narrative, gap labels, the board and the reads of a picture and a drawing', async () => {
     const sent: string[] = [];
     const fake = (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
       const url = new URL(
@@ -1512,7 +1568,9 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
       'labelGaps',
       'listBranches',
       'listSuggestions',
+      'picture',
       'recordBranch',
+      'render',
       'setNarrative',
       'state',
     ]);
@@ -1568,6 +1626,8 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
       labels: [{ gapId: UNKNOWN_ID, label: 'L' }],
     });
     await api.board(UNKNOWN_ID);
+    await api.picture(HASH);
+    await api.render(HASH);
 
     expect(new Set(sent)).toStrictEqual(
       new Set([
@@ -1586,6 +1646,8 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
         `POST /api/journeys/${UNKNOWN_ID}/narrative`,
         `POST /api/journeys/${UNKNOWN_ID}/gap-labels`,
         `GET /api/journeys/${UNKNOWN_ID}/board`,
+        `GET /api/pictures/${HASH}`,
+        `GET /api/renders/${HASH}`,
       ]),
     );
   });
@@ -1625,14 +1687,69 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
       );
       // An id is part of the path; the route is what counts.
       sent.push(
-        `${init?.method ?? 'GET'} ${url.pathname.replace(/\/[0-9A-Z]{26}(?=\/|$)/g, '/:id')}`,
+        `${init?.method ?? 'GET'} ${url.pathname
+          .replace(/\/[0-9A-Z]{26}(?=\/|$)/g, '/:id')
+          .replace(/\/[0-9a-f]{64}(?=\/|$)/g, '/:key')}`,
       );
       return await fetch(input, init);
     };
+    // A step with a scene and a step with an image, so that get_picture reaches for both routes.
+    const personSteps = Object.values(frailtyDraft().elements).filter(
+      (element) => frailtyDraft().lanes[element.laneId]?.kind === 'person',
+    );
+    const [sceneStep, imageStep] = personSteps;
+    if (sceneStep === undefined || imageStep === undefined) {
+      throw new Error('The frailty journey has fewer than two person steps.');
+    }
+    const maya = fixtureId(201);
+    const pictured = await postAsApp(local, '/api/commands', {
+      journeyId: frailtyId(),
+      commands: [
+        {
+          type: 'addCastMember',
+          member: { id: maya, name: 'Maya', role: 'Patient', look: {} },
+        },
+        {
+          type: 'updateElement',
+          elementId: sceneStep.id,
+          patch: {
+            picture: {
+              kind: 'scene',
+              description: 'Maya phones the pharmacy.',
+              recipe: {
+                v: 1,
+                setting: { kind: 'kitchen' },
+                people: [{ who: maya, at: 'table.chair-left' }],
+                props: [],
+              },
+            },
+          },
+        },
+        {
+          type: 'updateElement',
+          elementId: imageStep.id,
+          patch: {
+            picture: {
+              kind: 'image',
+              imageId: local.store.putPicture(
+                'image/png',
+                Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0),
+                SEED_NOW,
+              ),
+              description: 'A photograph.',
+            },
+          },
+        },
+      ],
+    });
+    expect(pictured.status, JSON.stringify(pictured.body)).toBe(200);
     const watched = await connectClient(
       createMcpServer({ api: createLocalApi(local.url, recording), now: () => SEED_NOW }),
     );
     try {
+      for (const id of [sceneStep.id, imageStep.id]) {
+        await watched.client.callTool({ name: 'get_picture', arguments: { elementId: id } });
+      }
       for (const name of Object.keys(TOOL_CASES)) {
         const toolCase = TOOL_CASES[name];
         if (toolCase === undefined) {
@@ -1684,6 +1801,8 @@ describe('the MCP rule, part 1: the MCP server can only ask for fifteen things',
         'POST /api/journeys/:id/narrative',
         'POST /api/journeys/:id/gap-labels',
         'GET /api/journeys/:id/board',
+        'GET /api/pictures/:key',
+        'GET /api/renders/:key',
       ].toSorted(),
     );
   });

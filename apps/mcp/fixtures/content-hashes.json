@@ -23,8 +23,12 @@
     "version": 1,
     "sha256": "a6741d4d7591a4152f0b30dc375533ccff91416ee5fe9e172c1e0c78dd416bea"
   },
+  "draw_pictures": {
+    "version": 1,
+    "sha256": "ee71982079420680c7d84dd6ded3564becac76985d09a842886e601743050171"
+  },
   "guide/modelling": {
-    "version": 5,
-    "sha256": "cc38ec0a0408d47d0bded9c48e07d336dcece5c836c2dbab7430037a33795320"
+    "version": 6,
+    "sha256": "4e09ce587c4ecd623d4fb2e4e0ffed14381204727021f0b1cb1c6fe541d45220"
   }
 }

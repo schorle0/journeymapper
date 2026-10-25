@@ -14,6 +14,7 @@ import { z } from 'zod';
 import type { FileProposalRequest } from '../api.js';
 import { apiErrorResult, toolResult } from '../format.js';
 import type { ToolDefinition } from './index.js';
+import { officialCast, refuseUndrawableScenes } from './recipe-check.js';
 import { conflictLine, counted, journeyIn, numbered, own } from './shared.js';
 import type { ReadableLine } from './shared.js';
 import { UNKNOWN_JOURNEY_NAME } from './suggest-changes.js';
@@ -336,7 +337,8 @@ export const proposeChangeTool: ToolDefinition<typeof inputSchema> = {
     '(impact: stages, steps, roles, agents and outcomes by name, the conflicts with their line ' +
     'numbers, checksAfter, the number of lint warnings after it, and sourceChanges, a line for ' +
     'each step whose sources it changes), and the link where a ' +
-    'person reviews and decides on it, which you should give them.',
+    'person reviews and decides on it, which you should give them. The picture kit checks any ' +
+    'scene recipe (get_picture_kit lists what it can draw) before the proposal is filed.',
   inputSchema,
   advertisedSchema,
   annotations: {
@@ -346,6 +348,15 @@ export const proposeChangeTool: ToolDefinition<typeof inputSchema> = {
     openWorldHint: false,
   },
   async handler({ journeyId, title, rationale, source, commands, evidenceIds }, ctx) {
+    // The picture kit's check (VISUAL-CONTRACT 6), against the official version the commands are
+    // written against: a scene recipe it can't draw never reaches a person.
+    const refused = await refuseUndrawableScenes(ctx, 'proposal', commands, (state) =>
+      officialCast(state, journeyId),
+    );
+    if (refused !== undefined) {
+      return refused;
+    }
+
     const body: FileProposalRequest = {
       client: ctx.client(),
       journeyId,

@@ -1,11 +1,11 @@
-# Modelling guide (v5)
+# Modelling guide (v6)
 
 Read this before you write anything to journeymapper. It says how a service is modelled here, what the server accepts and how to ask for a change. What you write becomes a suggestion, a branch or a proposal that a person reviews in the app, so write for someone who will approve, reject or decide on it line by line. Three things you write directly, each marked as yours: evidence, gap labels and the board summary (see Evidence, Gaps and labels and The board).
 
 ## The tools
 
 - `list_journeys`: the services and journeys with their ids. Start here.
-- `get_blueprint_context`: a journey's draft as JSON. `depth` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits. Depth 3 adds descriptions, evidence, metrics and each step's sources. Depth 4 adds detail pages and child journeys. `focus` narrows the elements to one stage, lane or element. `version` is `"draft"` (the default) or `"official"`, the journey's official version, which is what a branch is written against (see Branches). From depth 1 the result also has a `brief`, the plain-language summary of the stage or journey you are working in, with who does what, when to escalate and the hard limits (see Briefs and exports).
+- `get_blueprint_context`: a journey's draft as JSON. `depth` 0 lists the services with their journeys' stages and health. Depth 1 gives one journey's stages, lanes, elements and links, with its touchpoints and its cast. Depth 2 adds owner roles, agent bindings, freshness, outcomes and the purpose with its hard limits, and each step's picture (its kind and description), feeling, status and touchpoints. Depth 3 adds descriptions, evidence, metrics and each step's sources. Depth 4 adds detail pages and child journeys. `focus` narrows the elements to one stage, lane or element. `version` is `"draft"` (the default) or `"official"`, the journey's official version, which is what a branch is written against (see Branches). From depth 1 the result also has a `brief`, the plain-language summary of the stage or journey you are working in, with who does what, when to escalate and the hard limits (see Briefs and exports).
 - `get_element_detail`: one element's detail pages and child journey.
 - `lint_blueprint`: the lint warnings for a journey's draft.
 - `list_suggestions`: the suggestions already filed and what became of them.
@@ -22,6 +22,8 @@ Read this before you write anything to journeymapper. It says how a service is m
 - `get_board_data`: what a journey's board page shows: its metrics, top gaps, open investigations, decisions waiting and last decisions.
 - `set_board_narrative`: writes the summary at the top of a journey's board page.
 - `audit_blueprint`: a journey's lint warnings ranked by what to fix first, in four tiers, each with what it is about and one sentence on how to fix it (see The audit).
+- `get_picture_kit`: the picture kit's vocabulary, the journey's cast and the rule that a feeling gives a face, as compact JSON in the text, and the JSON Schema of a scene recipe in the structured result (see Pictures and recipes).
+- `get_picture`: a step's picture as an image, with its description and, for a scene, its recipe; it says when a scene is not drawn yet (see Pictures and recipes).
 
 `suggest_changes`, `record_branch` and `propose_change` file work that a person reviews and decides on. `add_evidence`, `label_gaps` and `set_board_narrative` write directly, and what they write shows as yours. Every other tool only reads. Use ids exactly as the tools give them. Never make one up.
 
@@ -33,7 +35,7 @@ A service holds journeys, and a journey belongs to one service. A journey is a g
 - Lanes run down, top to bottom. A lane has a name and one of six kinds (section 2).
 - Elements are the steps. An element sits in one cell, where one stage meets one lane, and takes its place in that cell by its slot: 0 for the first, 1 for the second, and so on. There are no coordinates anywhere. A step's place is its stage, its lane and its slot.
 - Links join elements: this step leads to that one.
-- A stage can hold outcomes. A journey can have a purpose with hard limits. An element can have detail pages, a child journey and sources.
+- A stage can hold outcomes. A journey can have a purpose with hard limits. An element can have detail pages, a child journey and sources. It can also have a picture, a feeling, a status and touchpoints, and a journey has a cast and a registry of touchpoints (see Pictures and recipes and the sections after The audit).
 
 A journey has one working draft. It is what `get_blueprint_context` reads and what a suggestion changes.
 
@@ -116,7 +118,7 @@ A command that breaks one of these rules fails, and the server tells you which c
 - **Things must exist.** An id that names nothing fails with `NOT_FOUND`: an element needs a real stage and lane, a link needs two real elements, and so on. Inside one suggestion, what an earlier command creates exists for the commands after it.
 - **Ids are unique** across the whole journey, whatever they name (`DUPLICATE_ID`). Placeholders get fresh ids, so only an id you write out yourself can clash.
 - **Positions are in range** (`INVALID_POSITION`, section 4).
-- **Names and titles aren't blank:** a stage's name, a lane's name, an element's title, a detail page's title, a hard limit's text, a source's label, `agentName` and `accountableRole`. Other text can be empty, and lint may warn.
+- **Names and titles aren't blank:** a stage's name, a lane's name, an element's title, a detail page's title, a hard limit's text, a source's label, a touchpoint's name, a cast member's name and role, a picture's description, a feeling's word, `agentName` and `accountableRole`. Other text can be empty, and lint may warn.
 - **Removing needs `cascade`.** A stage that still holds elements or outcomes, or a lane that still holds elements, can't be removed unless you send `cascade: true` (`STAGE_NOT_EMPTY`, `LANE_NOT_EMPTY`). With it, the elements go too, with their links and detail pages, and a stage's outcomes go with it. Use it only when the text says the whole stage or lane goes.
 - **An `agentTask` sits in an `agent` lane** (`AGENT_LANE_REQUIRED`) **and has an agent binding** with an accountable role (`AGENT_BINDING_REQUIRED`). So `addElement` of an `agentTask` needs `element.agent`. `updateElement` can make an element an `agentTask` only if it already sits in an agent lane and has a binding. `moveElement` can't take an `agentTask` out of an agent lane. `unbindAgent` can't remove an `agentTask`'s binding.
 - **Links** never join an element to itself (`SELF_LINK`), and a link with the same `from`, `to` and `kind` can't be added twice (`DUPLICATE_LINK`).
@@ -124,7 +126,8 @@ A command that breaks one of these rules fails, and the server tells you which c
 - **Purpose:** `addHardLimit`, `removeHardLimit` and `clearPurpose` need a purpose (`NO_PURPOSE`). `setPurpose` with the id of a different purpose fails (`PURPOSE_ID_MISMATCH`), so leave `purpose.id` out.
 - **A journey is never its own child** (`CHILD_JOURNEY_SELF`).
 - **A patch changes something.** `patch` in `updateElement` and `updateDetailPage` needs at least one field.
-- **Lists of ids are sets:** `metricIds` and `appliesTo` can't repeat an id.
+- **Lists of ids are sets:** `metricIds`, `appliesTo` and a step's `touchpointIds` can't repeat an id (`INVALID_VALUE` for `touchpointIds`).
+- **Pictures, status, touchpoints and the cast** (see the sections after The audit): a touchpoint's name can't repeat another's in the journey, ignoring case (`DUPLICATE_NAME`). An id that names no touchpoint or cast member fails with `NOT_FOUND`, and so does a recipe that names someone who isn't in the cast. `plannedFor` on a step that isn't planned is `INVALID_VALUE`. A touchpoint that a step places, or a cast member that a recipe names, can't be removed (`IN_USE`): take it off first.
 - **Objects are strict.** A field that isn't in the command's table (section 11) is an error, so a typo fails loudly.
 
 A command that changes nothing, such as a move to where the thing already is, succeeds.
@@ -156,11 +159,11 @@ A draft command is a command with a few relaxations, so you don't have to make u
 
 - A placeholder is defined where it stands as the `id` of the thing a command creates, and used anywhere else an id goes.
 - Define each placeholder once, in an earlier command than the ones that use it. A command can't use the placeholder it defines.
-- A placeholder has a kind, from where it is defined: stage, lane, element, link, outcome, detailPage, hardLimit, purpose or source. Each field expects a kind: `stageId` a stage, `laneId` a lane, `elementId`, `link.from` and `link.to` an element, `linkId` a link, `outcomeId` an outcome, `pageId` a detail page, `hardLimitId` a hard limit, `sourceId` a source, and `hardLimit.appliesTo` an element or a stage.
+- A placeholder has a kind, from where it is defined: stage, lane, element, link, outcome, detailPage, hardLimit, purpose, source, touchpoint or cast member. Each field expects a kind: `stageId` a stage, `laneId` a lane, `elementId`, `link.from` and `link.to` an element, `linkId` a link, `outcomeId` an outcome, `pageId` a detail page, `hardLimitId` a hard limit, `sourceId` a source, `touchpointId` and each id in `touchpointIds` a touchpoint, `memberId`, the `who` of each person in a recipe and a recipe's `subject` a cast member, and `hardLimit.appliesTo` an element or a stage.
 - `metricId`, `outcome.metricIds` and `childJourneyId` take the ids of things that already exist. No command creates a metric or a journey, so a placeholder there is an error.
 - An existing thing is referred to by its real id from the tools.
 
-**Ids you can leave out.** The `id` of the thing a command creates can be a placeholder or left out: `stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id`, `purpose.id` and `source.id`. Left out, it gets a fresh id that no other command in the suggestion can refer to. Leave it out when nothing refers to it. `purpose.id` left out means the journey's existing purpose, or a new one when it has none.
+**Ids you can leave out.** The `id` of the thing a command creates can be a placeholder or left out: `stage.id`, `lane.id`, `element.id`, `link.id`, `outcome.id`, `page.id`, `hardLimit.id`, `purpose.id`, `source.id`, `touchpoint.id` and `member.id`. Left out, it gets a fresh id that no other command in the suggestion can refer to. Leave it out when nothing refers to it. `purpose.id` left out means the journey's existing purpose, or a new one when it has none.
 
 **Positions you can leave out:** `stage.order`, `lane.order`, `element.slot` and the `slot` of `moveElement`. They default to the end (section 4).
 
@@ -172,9 +175,9 @@ A draft command is a command with a few relaxations, so you don't have to make u
 
 **Blueprint commands only.** Evidence and metric commands (`addEvidence`, `removeEvidence`, `addMetric`, `removeMetric`, `setMetricSeries`) and workspace commands (`createService`, `createJourney`) are refused with `NOT_ALLOWED`. To propose a new journey, use `newJourney`.
 
-## 11. All 33 commands
+## 11. All 39 commands
 
-Every command is an object with a `type`, which is the command's name, and the fields in its row. A field ending in `?` can be left out. A field with `{ … }` is an object with the fields shown. `id?` is the placeholder rule of section 10. `freshness` is `{ verifiedAt, verifiedBy }`, an ISO 8601 UTC time and who verified it. You almost always leave it out. `agent` is an agent binding (section 3), `refs` is a list of `{ label, url?, system? }`, and `sources` is a list of sources, each `{ id?, label, url?, system?, freshness? }` (see Sources).
+Every command is an object with a `type`, which is the command's name, and the fields in its row. A field ending in `?` can be left out. A field with `{ … }` is an object with the fields shown. `id?` is the placeholder rule of section 10. `freshness` is `{ verifiedAt, verifiedBy }`, an ISO 8601 UTC time and who verified it. You almost always leave it out. `agent` is an agent binding (section 3), `refs` is a list of `{ label, url?, system? }`, and `sources` is a list of sources, each `{ id?, label, url?, system?, freshness? }` (see Sources). `picture`, `feeling`, `status`, `plannedFor` and `touchpointIds` are described in Pictures and recipes, Feelings and their basis, and Status and touchpoints.
 
 | Command | Fields | What it does |
 | --- | --- | --- |
@@ -185,8 +188,8 @@ Every command is an object with a `type`, which is the command's name, and the f
 | `addLane` | `lane: { id?, kind, name, order? }` | Adds a lane of one of the six kinds. |
 | `moveLane` | `laneId`, `toIndex` | Moves a lane to another position. |
 | `removeLane` | `laneId`, `cascade?` | Removes a lane. `cascade: true` if it holds elements. |
-| `addElement` | `element: { id?, stageId, laneId, slot?, type, title, description?, ownerRole?, freshness?, agent?, childJourneyId?, sources? }` | Adds a step in the cell where a stage meets a lane. |
-| `updateElement` | `elementId`, `patch: { type?, title?, description?, ownerRole? }` | Changes those fields, at least one. `null` clears `description` or `ownerRole`. |
+| `addElement` | `element: { id?, stageId, laneId, slot?, type, title, description?, ownerRole?, freshness?, agent?, childJourneyId?, sources?, picture?, feeling?, status?, plannedFor?, touchpointIds? }` | Adds a step in the cell where a stage meets a lane. |
+| `updateElement` | `elementId`, `patch: { type?, title?, description?, ownerRole?, picture?, feeling?, status?, plannedFor?, touchpointIds? }` | Changes those fields, at least one. `null` clears any of them but `type` and `title`; a `status` of `null` means live. |
 | `moveElement` | `elementId`, `stageId`, `laneId`, `slot?` | Moves a step to another cell, or to another slot in its own. |
 | `removeElement` | `elementId` | Removes a step with its links and detail pages. |
 | `linkElements` | `link: { id?, from, to, kind }` | Links one step to another. |
@@ -211,6 +214,12 @@ Every command is an object with a `type`, which is the command's name, and the f
 | `removeSource` | `sourceId` | Removes a source from its step. |
 | `attachChildJourney` | `elementId`, `childJourneyId` | Makes another existing journey the step's child. |
 | `detachChildJourney` | `elementId` | Removes a step's child journey. |
+| `addTouchpoint` | `touchpoint: { id?, name, kind, description?, ownerRole? }` | Adds a touchpoint to the journey's registry. |
+| `updateTouchpoint` | `touchpointId`, `patch: { name?, kind?, description?, ownerRole? }` | Changes those fields, at least one. `null` clears `description` or `ownerRole`. |
+| `removeTouchpoint` | `touchpointId` | Removes a touchpoint that no step places. |
+| `addCastMember` | `member: { id?, name, role, look? }` | Adds a person to the journey's cast. |
+| `updateCastMember` | `memberId`, `patch: { name?, role?, look? }` | Changes those fields, at least one. |
+| `removeCastMember` | `memberId` | Removes someone from the cast whom no recipe names. |
 
 ## 12. Worked example
 
@@ -430,10 +439,13 @@ A stage brief starts with the stage's name and the journey it is part of, then h
 - `Hard limits`: the rules that must always hold for the stage or its steps.
 - `Hand-offs`: each hand-off link that starts or ends in the stage.
 - `Sources`: the sources of each step in the stage, each with its system and location, and for one not checked for more than 90 days how long it has been (see Sources).
+- `Status`: each step in the stage that is not live, with its status and, for a planned step, when it is planned for (see Status and touchpoints).
+- `Touchpoints`: each step in the stage that places a touchpoint, with the names of its touchpoints (see Status and touchpoints).
+- `Feelings`: each step in the stage with a feeling, with the word, the score, what it rests on and the person's own words if there are any (see Feelings and their basis).
 
-A section with nothing in it says so in one sentence, such as `No hard limits apply here.`, so an empty section can't be mistaken for a missing one. A journey brief gives the purpose, each stage with its intended outcome, the roles, every agent with its stage, and every hard limit with what it applies to. Neither brief has an id in it: take ids from the rest of the result.
+A section with nothing in it says so in one sentence, such as `No hard limits apply here.`, `Every step is live.` for Status, `No touchpoints are recorded.` and `No feelings are recorded.`, so an empty section can't be mistaken for a missing one. A journey brief gives the purpose, each stage with its intended outcome, the roles, every agent with its stage, and every hard limit with what it applies to. Neither brief has an id in it: take ids from the rest of the result.
 
-Every released version of a journey also writes its briefs to files, beside the database: one `SKILL.md` per stage, which is that stage's brief in the Agent Skills format, and one delivery manual per role, which lists every step the role owns or touches, stage by stage, with its escalation, its hard limits, its sources and the detail pages written for that role. They are written once for each version and never changed, and the stage brief you get with `version: "official"` is the body of that stage's `SKILL.md` in the latest version. They are made to be handed to an agent that has no access to journeymapper. You don't write them: they follow from the version.
+Every released version of a journey also writes its briefs to files, beside the database: one `SKILL.md` per stage, which is that stage's brief in the Agent Skills format, and one delivery manual per role, which lists every step the role owns or touches, stage by stage, with its escalation, its hard limits, its sources and the detail pages written for that role, and, where a step has them, its status, its touchpoints, what its picture shows and how the person feels. They are written once for each version and never changed, and the stage brief you get with `version: "official"` is the body of that stage's `SKILL.md` in the latest version. They are made to be handed to an agent that has no access to journeymapper. You don't write them: they follow from the version.
 
 When you work in a stage, follow its brief. Read it first, with a focus on that stage. Keep within the authority it gives each agent, never break a hard limit, and when it says a case escalates, tell the person and leave it to the role it names rather than settling it yourself. A brief only describes the blueprint and gives you no extra rights: changing the blueprint still goes through suggestions, branches and proposals, as the sections above describe.
 
@@ -462,10 +474,90 @@ The audit is lint ranked by what to fix first. It adds no checks of its own: eve
 There are four tiers:
 
 - Tier 1, Agents and hard limits, where an agent or a hard limit may put people at risk: an agent that escalates to no one (`agent-without-escalation`), an agent with delegated or autonomous authority under a hard limit (`agent-free-under-hard-limit`), and a hard limit that applies to nothing (`hard-limit-unattached`).
-- Tier 2, Ownership and hand-offs: a step with no owner role (`element-without-owner`), a hand-off that leads nowhere (`handoff-without-link`) and a decision on weak evidence (`decision-on-weak-evidence`).
+- Tier 2, Ownership and hand-offs: a step with no owner role (`element-without-owner`), a hand-off that leads nowhere (`handoff-without-link`), a decision on weak evidence (`decision-on-weak-evidence`) and a step marked at risk (`step-at-risk`).
 - Tier 3, Freshness: a source not checked for more than 90 days (`source-stale`) and a step not verified for more than 90 days (`element-not-verified`).
 - Tier 4, Tidiness: a stage with no intended outcome (`stage-without-intended-outcome`).
 
-**What you can fix and what you can't.** Fix from what the blueprint says only what it settles: link a hand-off to the step that receives it with `linkElements`, or, when a hard limit's text says what it governs, remove it with `removeHardLimit` and add it again with `appliesTo` set, since no command changes `appliesTo`. Everything else needs something only a person knows: the role that owns a step (`updateElement`), the role an agent escalates to (`bindAgent`), whether an agent's authority is right under a hard limit, whether a source still holds, whether a step is still true, what a stage should achieve. Ask for it. Never guess one of these, never mark a source or a step as checked to clear a finding, and never lower an agent's authority or change a hard limit on your own: say what the options are and let the person choose. A finding can be fixed in more than one way. Put the fixes you can make in one `suggest_changes` call, and tell the person which findings are left for them.
+**What you can fix and what you can't.** Fix from what the blueprint says only what it settles: link a hand-off to the step that receives it with `linkElements`, or, when a hard limit's text says what it governs, remove it with `removeHardLimit` and add it again with `appliesTo` set, since no command changes `appliesTo`. Everything else needs something only a person knows: the role that owns a step (`updateElement`), the role an agent escalates to (`bindAgent`), whether an agent's authority is right under a hard limit, whether a source still holds, whether a step is still true, why a step is at risk, what a stage should achieve. Ask for it. Never guess one of these, never mark a source or a step as checked, or change a step's status, to clear a finding, and never lower an agent's authority or change a hard limit on your own: say what the options are and let the person choose. A finding can be fixed in more than one way. Put the fixes you can make in one `suggest_changes` call, and tell the person which findings are left for them.
 
 The `audit_blueprint` prompt does this for the person: it runs the audit, explains the top findings in plain words, offers the fixes you can make as one suggestion and asks for the rest.
+
+## Pictures and recipes
+
+A step can have a picture: what the step looks like, or what the person sees when it happens. A picture has a `description`, one sentence on what it shows, at most 300 characters, written for someone who cannot see it. It is one of two kinds:
+
+- A **scene**, `{ "kind": "scene", "recipe": { … }, "description": "…" }`, which the journeymapper app draws on the person's own computer from a recipe.
+- An **image**, `{ "kind": "image", "imageId": "…", "description": "…" }`, which a person added in the app and which is named by `imageId`, the hash of its bytes.
+
+**You write scenes. People add images.** Never make up an `imageId`: the server refuses an image it doesn't hold. You can leave an image picture as it is, give it a new description, or remove it.
+
+**The recipe.** A recipe is a JSON object of at most 8,000 characters. `v` is 1. `setting` is `{ kind, … }`, a kind of place and its options. `people` lists who is in the scene, each as `{ who, at, … }`: `who` is the id of a cast member (see The cast), `at` is a seat or floor place that the setting has, and more fields give a pose, an action, what they hold and who they look at. `props` lists objects, each put on, against or at a place. `subject` is the cast id whose step this is, and `framing` is `close` (the default) or `diorama`. The model checks only that shape, and that the people are in the cast. The vocabulary, which settings, places, poses, actions and props there are and what each takes, belongs to the picture kit and grows without this guide changing. **Call `get_picture_kit` and use only what it lists.** It gives every setting with its places and options, the actions and the props, the fields that describe how a cast member looks, and the journey's cast. A JSON Schema for a recipe is in the structured result, not in the text.
+
+**Checked before it is filed.** `suggest_changes`, `record_branch` and `propose_change` check every scene recipe against the kit before they file anything. They check it against the cast of the version the commands are written against, the draft for a suggestion and the official version for a branch or a proposal, and every `addCastMember` in the same call. A recipe that the kit can't draw stops the whole call. You get the kit's own sentences, each saying what is wrong and what the kit knows, in the form of section 13, for example `Command 2 (updateElement), patch.picture.recipe.people[0].at: …`, and nothing is filed. Fix every one and send the whole call again.
+
+**Setting, changing and removing.** Set a picture with `picture` in the `element` of `addElement` or in the `patch` of `updateElement`. A new picture replaces the old one whole, so to change a recipe send the whole recipe again. `picture: null` in a patch removes the picture.
+
+**Drawing is the app's.** You don't draw, and a suggestion draws nothing. The app draws each scene on the person's computer when it first shows it, and keeps the drawing. `get_picture` returns a step's picture as an image with its description, and for a scene its recipe. A scene that nobody has opened yet answers `Not drawn yet. Open journeymapper and it draws the picture.`: tell the person to open the app, and don't ask again until they have. A step whose full-size drawing isn't made but whose thumbnail is comes back as the thumbnail, and the text says so.
+
+**What to draw.** Draw what the blueprint says the step is, and nothing else: its title, description and owner role, in the setting from the kit that fits where it happens. Don't invent places, people, objects or events. A face follows the step's feeling (see Feelings and their basis), so leave `expression` out for the person whose step it is. Start with the steps in person lanes, then the steps the person meets, in frontstage lanes. The `draw_pictures` prompt does this for the person.
+
+**Worked example.** An invented example that carries on from section 12. In the journey "Repeat prescription", the person's step "Ask for a repeat" gets a picture. The cast has no one yet, so the same call adds the person the picture shows.
+
+Don't copy its content. This `suggest_changes` call adds one cast member and a scene recipe that names them.
+
+```json
+{
+  "journeyId": "<the id of the journey, from list_journeys>",
+  "commands": [
+    { "type": "addCastMember", "member": { "id": "$maya", "name": "Maya", "role": "Patient", "look": { "build": "medium", "skin": "#8D5524", "hair": { "style": "bun", "colour": "#2B1D14" }, "top": { "kind": "jumper", "colour": "#9BEBA4" }, "bottom": { "kind": "trousers", "colour": "#3D4A7A" } } } },
+    { "type": "updateElement", "elementId": "<id of the element 'Ask for a repeat'>", "patch": { "picture": { "kind": "scene", "description": "Maya sits at her kitchen table and phones the pharmacy to ask for a repeat.", "recipe": { "v": 1, "subject": "$maya", "setting": { "kind": "kitchen", "light": "morning" }, "people": [ { "who": "$maya", "at": "table.chair-left", "action": "phone", "toward": "table.top" } ], "props": [ { "kind": "mug", "on": "table.top" } ] } } } }
+  ]
+}
+```
+
+What to notice:
+
+- The cast member comes first and has a placeholder, `$maya`, which the recipe uses as `subject` and as `who`. A command can only refer to what an earlier command has made.
+- The recipe uses only what the kit lists: the `kitchen` setting, its place `table.chair-left`, the `phone` action and a `mug` on `table.top`.
+- There is no `expression`. The step's feeling, if it has one, gives Maya her face.
+- The ids in angle brackets are stand-ins for ids that come from `get_blueprint_context`.
+
+## Feelings and their basis
+
+A feeling says how the person served feels at a step: `{ score, word, quote?, basis }`.
+
+- `score` is -2 (very bad), -1 (bad), 0 (neutral), 1 (good) or 2 (very good).
+- `word` is the feeling in a word or two, on one line, at most 40 characters, such as "Anxious".
+- `quote` is the person's own words, at most 280 characters.
+- `basis` says what the feeling rests on, one of the five evidence strengths (see Evidence): `assumption` (something the team believes, which the app shows as assumed), `anecdote` (one person's account), `qualitative` (what several people said, gathered on purpose), `quantitative` (counted or measured) or `tested`.
+
+Set it with `feeling` in the `element` of `addElement` or in the `patch` of `updateElement`. `feeling: null` removes it. The model accepts a feeling on any step, but the app shows it for steps in person lanes.
+
+**Record a feeling only when the text or the person gives you one.** Take the word, the score and the quote from what they said. Never rate the basis higher than its source: one person's account is an `anecdote`, however sure they sound, and what the team believes without checking is an `assumption`. Never invent a quote, and give one only when it is the person's own words. If a text says what happened at a step but not how the person felt, record no feeling.
+
+**A feeling gives the picture its face.** The score gives the recipe's `subject`, or its first person when the recipe has no subject, an expression: -2 upset, -1 worried, 0 neutral, +1 content, +2 happy. A person whose entry in the recipe sets `expression` keeps what it says. So leave `expression` out for the person whose step it is, and the picture follows the feeling, also when the feeling changes later. `get_picture_kit` states the rule.
+
+## Status and touchpoints
+
+**Status.** Every step has a status, which says whether it is in use: `proposed`, `planned`, `built`, `live`, `atRisk` or `retired`. A step with no status is live. Set it with `status` in the `element` of `addElement` or in the `patch` of `updateElement`, and `status: null` makes the step live again. A planned step can say when with `plannedFor`, on one line, at most 40 characters, such as "Q1 2027". `plannedFor` goes only with `planned`: on any other step it is `INVALID_VALUE`, and setting another status removes it. The app can hide the steps that aren't in use.
+
+Set a status only when the text says where the step stands, and never to make a warning go away. A step marked `atRisk` is a lint warning (`step-at-risk`) and a finding in the audit: find out why from the person.
+
+**Touchpoints.** A touchpoint is a channel, system, document, place or device that people use at a step, such as "GP phone line", "Discharge letter" or "Home". The journey has a registry of them, and steps place them.
+
+- `addTouchpoint` adds one to the registry: `touchpoint: { id?, name, kind, description?, ownerRole? }`. `kind` is `channel`, `system`, `document`, `place` or `device`. `name` is on one line, at most 80 characters, and can't repeat another touchpoint's name in the journey, ignoring case (`DUPLICATE_NAME`).
+- A step places touchpoints with `touchpointIds`: ids, or placeholders of `addTouchpoint` commands in the same call, in the order they should show, each once. `touchpointIds: null` takes them all off the step.
+- `updateTouchpoint` changes a touchpoint, and `null` removes its `description` or `ownerRole`. `removeTouchpoint` removes one that no step places (`IN_USE` otherwise): take it off the steps first.
+
+Add a touchpoint only when the text names it, in the text's own words, and place it only on the steps that the text says use it. Read the registry first (`touchpoints` in `get_blueprint_context` from depth 1) and place a touchpoint that is there rather than adding a second one with the same meaning.
+
+In a branch, a different status or different touchpoints on a step count as the work differing from the official version, and can make a gap. A different picture or feeling doesn't.
+
+## The cast
+
+The cast is the people who appear in a journey's pictures: made-up people who stand for roles, such as the older person, their daughter or the community nurse. They are never real people. The journey holds the cast, and a recipe names its people by their ids.
+
+- `addCastMember` adds one: `member: { id?, name, role, look? }`. `name` is on one line, at most 60 characters, a first name or the role. `role` is on one line, at most 100 characters. `look` is how they look, in the kit's appearance fields, which `get_picture_kit` lists under `cast` in its vocabulary, at most 2,000 characters as JSON.
+- `updateCastMember` changes a name, a role or a look. `removeCastMember` removes someone no recipe names (`IN_USE` otherwise).
+
+Read the cast before you draw: `get_picture_kit` gives it with each look, and `get_blueprint_context` gives each person's id, name and role from depth 1. Use who is there, so that one person is drawn the same way in every picture, and add someone only when a picture needs a role that no one in the cast has. A new cast member and the recipes that name them travel in the same call: add them first, with a placeholder as `member.id`, and use that placeholder as `who` and as `subject`. Give a new member only the look their role suggests.

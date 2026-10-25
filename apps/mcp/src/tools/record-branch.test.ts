@@ -808,7 +808,9 @@ describe('record_branch and the MCP rule: Claude records, the author saves and s
       'labelGaps',
       'listBranches',
       'listSuggestions',
+      'picture',
       'recordBranch',
+      'render',
       'setNarrative',
       'state',
     ]);
@@ -1000,7 +1002,7 @@ describe('tools/list', () => {
       properties?: { type?: { const?: string } };
     }[];
 
-    expect(members).toHaveLength(33);
+    expect(members).toHaveLength(39);
     expect(members.map((member) => member.properties?.type?.const)).toStrictEqual(
       BLUEPRINT_COMMAND_TYPES,
     );

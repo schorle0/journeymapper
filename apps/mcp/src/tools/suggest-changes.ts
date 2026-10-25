@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { FileSuggestionRequest } from '../api.js';
 import { apiErrorResult, toolError, toolResult } from '../format.js';
 import type { ToolDefinition } from './index.js';
+import { draftCast, refuseUndrawableScenes } from './recipe-check.js';
 
 // `suggest_changes` (MCP-CONTRACT 7.5): files Claude's draft commands with the local server as
 // one pending suggestion, for a journey's draft or for a whole new journey. Nothing changes until
@@ -186,7 +187,10 @@ export const suggestChangesTool: ToolDefinition<typeof inputSchema> = {
     'every one and send the whole suggestion again. ' +
     "The result has the suggestion's id, one readable line per command as the person will see " +
     'it, the id each placeholder got, the lint warnings the journey would have with every line ' +
-    'accepted, and the link where the person reviews it, which you should give them.',
+    'accepted, and the link where the person reviews it, which you should give them. ' +
+    'A picture is a scene recipe: read get_picture_kit first, and the kit refuses a recipe it ' +
+    'cannot draw before anything is filed. A recipe may name a cast member this call adds with ' +
+    'addCastMember, by the placeholder it gave them.',
   inputSchema,
   advertisedSchema,
   annotations: {
@@ -204,6 +208,15 @@ export const suggestChangesTool: ToolDefinition<typeof inputSchema> = {
     } else {
       // The input check already refuses this; kept so the target is never guessed.
       return toolError(ONE_TARGET_MESSAGE);
+    }
+
+    // The picture kit's check (VISUAL-CONTRACT 6): a scene recipe it can't draw never reaches a
+    // person. A new journey starts with no cast, so a recipe there names someone this draft adds.
+    const refused = await refuseUndrawableScenes(ctx, 'suggestion', commands, (state) =>
+      journeyId === undefined ? { kind: 'cast', cast: [] } : draftCast(state, journeyId),
+    );
+    if (refused !== undefined) {
+      return refused;
     }
 
     const filed = await ctx.api.fileSuggestion({

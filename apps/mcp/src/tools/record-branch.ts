@@ -11,6 +11,7 @@ import { z } from 'zod';
 import type { RecordBranchRequest } from '../api.js';
 import { apiErrorResult, toolError, toolResult } from '../format.js';
 import type { ToolDefinition } from './index.js';
+import { officialCast, refuseUndrawableScenes, versionCast } from './recipe-check.js';
 import { UNKNOWN_JOURNEY_NAME } from './suggest-changes.js';
 
 // `record_branch` (BRANCH-CONTRACT 5): records Claude's draft commands with the local server as a
@@ -205,7 +206,8 @@ export const recordBranchTool: ToolDefinition<typeof inputSchema> = {
     'placeholders as you wrote them: fix every one and send the whole branch again. ' +
     'The result has the branch id, one readable line per command as the author will see it, ' +
     'the id each placeholder got, and the link where the author reviews it, which you should ' +
-    'give them.',
+    'give them. The picture kit checks any scene recipe (get_picture_kit lists what it can draw) ' +
+    'before the branch is recorded.',
   inputSchema,
   advertisedSchema,
   annotations: {
@@ -233,6 +235,23 @@ export const recordBranchTool: ToolDefinition<typeof inputSchema> = {
     } else {
       // The input check already refuses this; kept so the branch is never guessed.
       return toolError(ONE_BRANCH_MESSAGE);
+    }
+
+    // The picture kit's check (VISUAL-CONTRACT 6), against the version the branch starts from: a
+    // scene recipe it can't draw never reaches the author.
+    const refused = await refuseUndrawableScenes(ctx, 'branch', commands, async (state) => {
+      if (branchId === undefined) {
+        return journeyId === undefined ? { kind: 'unknown' } : officialCast(state, journeyId);
+      }
+      const listed = await ctx.api.listBranches();
+      if (!listed.ok) {
+        return { kind: 'error', result: apiErrorResult(listed.error) };
+      }
+      const branch = listed.value.branches.find((found) => found.id === branchId);
+      return branch === undefined ? { kind: 'unknown' } : versionCast(state, branch.baseVersionId);
+    });
+    if (refused !== undefined) {
+      return refused;
     }
 
     const recorded = await ctx.api.recordBranch(body);

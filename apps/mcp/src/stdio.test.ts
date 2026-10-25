@@ -39,7 +39,8 @@ const M4_TOOLS = [
 // types, the `@journeymapper/source` condition loads the model's source, and a small resolve
 // hook maps the source's `.js` imports to their `.ts` files, as TypeScript does. The last test
 // runs the built `dist/index.js` with plain Node, exactly as Claude Desktop does (MCP-CONTRACT 9),
-// building the model and the MCP package first when their `dist` is missing or out of date.
+// building the model, the picture kit and the MCP package first when their `dist` is missing or
+// out of date.
 
 const ENTRY = fileURLToPath(new URL('./index.ts', import.meta.url));
 
@@ -300,6 +301,7 @@ describe('the stdio entry', () => {
 
 const MCP_DIR = fileURLToPath(new URL('..', import.meta.url));
 const MODEL_DIR = fileURLToPath(new URL('../../../packages/model', import.meta.url));
+const SCENES_DIR = fileURLToPath(new URL('../../../packages/scenes', import.meta.url));
 const BUILT_ENTRY = join(MCP_DIR, 'dist', 'index.js');
 const TSC = createRequire(import.meta.url).resolve('typescript/bin/tsc');
 
@@ -323,11 +325,20 @@ function newestSource(packageDir: string): number {
   return walk(join(packageDir, 'src'));
 }
 
-/** Whether a package's `dist/index.js` is missing or older than any of its sources. */
-function isStale(packageDir: string): boolean {
-  const built = join(packageDir, 'dist', 'index.js');
+/**
+ * Whether a package's built entry (`dist/index.js` unless `entry` says otherwise) is missing or
+ * older than any of its sources.
+ */
+function isStale(packageDir: string, entry = 'index.js'): boolean {
+  const built = join(packageDir, 'dist', entry);
   return !existsSync(built) || statSync(built).mtimeMs < newestSource(packageDir);
 }
+
+/**
+ * The picture kit's pure half, which the MCP package imports (`@journeymapper/scenes/recipe`) and
+ * plain Node loads from `dist`. The package has no `dist/index.js`: its entries are the two halves.
+ */
+const SCENES_ENTRY = join('recipe', 'index.js');
 
 /** Builds a package the way `pnpm build` does: `tsc -p tsconfig.build.json` in its folder. */
 function build(packageDir: string): Promise<void> {
@@ -427,19 +438,24 @@ describe('the built entry', () => {
   let local: SeededServer;
 
   beforeAll(async () => {
-    // Plain Node loads the model's `dist`, so the model is built first, then the MCP package,
-    // which reads the model's types. A build that is up to date is left alone.
+    // Plain Node loads the model's and the picture kit's `dist`, so they are built first, then the
+    // MCP package, which reads their types. A build that is up to date is left alone.
     // Under the build lock, so staleness is read after any other run's build has finished.
     await withBuildLock(async () => {
       const modelStale = isStale(MODEL_DIR);
       if (modelStale) {
         await build(MODEL_DIR);
       }
-      if (modelStale || isStale(MCP_DIR)) {
+      const scenesStale = isStale(SCENES_DIR, SCENES_ENTRY);
+      if (scenesStale) {
+        await build(SCENES_DIR);
+      }
+      if (modelStale || scenesStale || isStale(MCP_DIR)) {
         await build(MCP_DIR);
       }
     });
     expect(isStale(MODEL_DIR)).toBe(false);
+    expect(isStale(SCENES_DIR, SCENES_ENTRY)).toBe(false);
     expect(isStale(MCP_DIR)).toBe(false);
     local = await startSeededServer({ now: new Date().toISOString() });
   }, 600_000);

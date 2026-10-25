@@ -2,5 +2,5 @@
   "name": "journeymapper",
   "description": "Connects Claude Code to journeymapper: read your service blueprints and suggest changes, which you review in the journeymapper app on this computer.",
   "author": { "name": "Sebastian Nause-Blüml" },
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

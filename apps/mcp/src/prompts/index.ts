@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type { McpContext } from '../tools/index.js';
 import { auditBlueprintPrompt } from './audit-blueprint.js';
 import { draftProposalPrompt } from './draft-proposal.js';
+import { drawPicturesPrompt } from './draw-pictures.js';
 import { groupGapsPrompt } from './group-gaps.js';
 import { mapDocumentPrompt } from './map-document.js';
 import { structureAccountPrompt } from './structure-account.js';
@@ -38,4 +39,5 @@ export const PROMPTS: readonly PromptDefinition[] = Object.freeze([
   groupGapsPrompt,
   writeBoardSummaryPrompt,
   auditBlueprintPrompt,
+  drawPicturesPrompt,
 ]);

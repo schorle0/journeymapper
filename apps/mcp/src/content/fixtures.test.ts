@@ -17,6 +17,7 @@ import type { Id, JourneySnapshot, ResolveContext } from '@journeymapper/model';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { recipeProblems } from '../tools/recipe-check.js';
 import { SEED_NOW, startSeededServer } from '../testing.js';
 import type { SeededServer } from '../testing.js';
 import { MODELLING_GUIDE } from './guide.js';
@@ -748,5 +749,102 @@ describe("the guide's proposal example", () => {
     const { after, ids } = resolveOk(base, commands);
     expect(checkInvariants(after)).toStrictEqual([]);
     expect(Object.keys(ids)).toStrictEqual(['$call-pharmacy']);
+  });
+});
+
+// --- The guide's picture example ---------------------------------------------------------------
+
+const PictureExampleSchema = z.strictObject({
+  journeyId: z.string(),
+  commands: z.array(z.unknown()),
+});
+
+describe("the guide's picture example", () => {
+  const example = PictureExampleSchema.parse(
+    JSON.parse(guideBlock('## Pictures and recipes', '```json')),
+  );
+
+  /** The journey the worked example of section 12 builds, taken as the one the picture is added to. */
+  function repeatPrescription(): JourneySnapshot {
+    const worked = WorkedExampleSchema.parse(
+      JSON.parse(guideBlock('## 12. Worked example', '```json')),
+    );
+    return resolveOk(newJourneyBase(local.seed.serviceId, worked.newJourney.name), worked.commands)
+      .after;
+  }
+
+  /** The example's commands with real ids for its stand-ins. */
+  function exampleCommands(journey: JourneySnapshot): unknown[] {
+    const commands = withIdsFrom(journey, example.commands);
+    if (!Array.isArray(commands)) {
+      throw new Error('The example has no list of commands.');
+    }
+    return commands;
+  }
+
+  it('is a suggest_changes call on a journey that adds a cast member and then gives a step a scene', () => {
+    expect(Object.keys(example)).toStrictEqual(['journeyId', 'commands']);
+    expect(IdSchema.safeParse(example.journeyId).success).toBe(false);
+    const types = example.commands.map((command) =>
+      typeof command === 'object' && command !== null && 'type' in command ? command.type : '',
+    );
+    expect(types).toStrictEqual(['addCastMember', 'updateElement']);
+  });
+
+  it('is a recipe the picture kit can draw, with the person it names added in the same call and no expression of its own', () => {
+    const journey = repeatPrescription();
+    const commands = exampleCommands(journey);
+    // The cast is empty, so the only person the recipe can name is the one the call adds.
+    expect(journey.cast).toBeUndefined();
+    expect(recipeProblems(commands, [])).toStrictEqual([]);
+    expect(JSON.stringify(commands)).not.toContain('"expression"');
+  });
+
+  it('resolves against the journey it carries on from, with no issues', () => {
+    const journey = repeatPrescription();
+    const result = resolveDraft(journey, exampleCommands(journey), resolveContext(1_000));
+    expect(result.ok).toBe(true);
+    expect('issues' in result).toBe(false);
+    const { after, ids } = resolveOk(journey, exampleCommands(journey), 1_000);
+
+    expect(checkInvariants(after)).toStrictEqual([]);
+    expect(Object.keys(ids)).toStrictEqual(['$maya']);
+    const members = Object.values(after.cast ?? {});
+    expect(members.map((member) => member.name)).toStrictEqual(['Maya']);
+    const step = Object.values(after.elements).find((found) => found.title === 'Ask for a repeat');
+    expect(step?.picture?.kind).toBe('scene');
+    const [maya] = members;
+    if (step?.picture?.kind !== 'scene') {
+      throw new Error('The step has no scene.');
+    }
+    expect(step.picture.recipe.subject).toBe(maya?.id);
+    expect(step.picture.recipe.people.map((person) => person.who)).toStrictEqual([maya?.id]);
+    expect(step.picture.description.length).toBeLessThanOrEqual(300);
+  });
+
+  it('has the summary lines a person would be asked to accept', async () => {
+    const journey = repeatPrescription();
+    const { commands } = resolveOk(journey, exampleCommands(journey), 1_000);
+    await expect(summaryOf(journey, commands)).toMatchFileSnapshot(
+      './__snapshots__/guide-picture-example-summary.txt',
+    );
+  });
+
+  it('would be refused, with the kit’s own words, if the recipe named a place the setting lacks', () => {
+    const journey = repeatPrescription();
+    const commands = structuredClone(exampleCommands(journey)) as {
+      patch?: { picture?: { recipe?: { people?: { at: string }[] } } };
+    }[];
+    const person = commands[1]?.patch?.picture?.recipe?.people?.[0];
+    if (person === undefined) {
+      throw new Error('The example has no person in its recipe.');
+    }
+    person.at = 'the-moon';
+
+    const problems = recipeProblems(commands, []);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]?.message).toContain(
+      'Command 2 (updateElement), patch.picture.recipe.people[0].at: Maya is at "the-moon", which the kitchen setting doesn\'t have',
+    );
   });
 });

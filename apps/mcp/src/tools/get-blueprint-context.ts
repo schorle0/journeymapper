@@ -251,8 +251,9 @@ export const getBlueprintContextTool: ToolDefinition<typeof inputSchema> = {
   description:
     "Reads a journey's blueprint as JSON: its stages across, its lanes down and the elements in " +
     'the cells, with the links between them, all with ids and names. The depth sets how much ' +
-    'comes back: 0 is the overview of every service, 1 the journey as a grid, 2 adds owners, ' +
-    'agents, freshness, outcomes and purpose, 3 adds descriptions, evidence and metrics, and 4 ' +
+    'comes back: 0 is the overview of every service, 1 the journey as a grid with its touchpoints ' +
+    "and cast, 2 adds owners, agents, freshness, outcomes and purpose, and each step's picture, " +
+    'feeling, status and touchpoints, 3 adds descriptions, evidence and metrics, and 4 ' +
     'adds detail pages and child journeys. It reads the draft, or with version official the ' +
     "journey's official version, which is what a branch is written against. " +
     'Get the journey id from list_journeys first. Before you suggest changes to a journey, ' +

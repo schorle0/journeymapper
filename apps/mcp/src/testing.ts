@@ -143,6 +143,8 @@ export function fakeApi(overrides: Partial<LocalApi> = {}): LocalApi {
     setNarrative: overrides.setNarrative ?? unreachable,
     labelGaps: overrides.labelGaps ?? unreachable,
     board: overrides.board ?? unreachable,
+    picture: overrides.picture ?? unreachable,
+    render: overrides.render ?? unreachable,
   };
 }
 
