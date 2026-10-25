@@ -63,11 +63,29 @@ import type {
 // detail of snapshots that also gain and lose detail pages and child journeys.
 
 const RUNS = 200;
+/**
+ * The fewest times a case must come up over `RUNS` runs for the run to count it as covered: one
+ * run in four. The runs are unseeded, so the counts are chance, and the generators lean towards
+ * the cases (`arbSnapshot`, `arbViewPick`) to keep this floor far below them. Measured over 105
+ * repeats of each property under fresh seeds, as (lowest, mean) against the floor of 50:
+ * connectors along a line's gutter (175, 252), the feeling row (88, 116), frames (102, 144),
+ * drops past a hidden step (105, 176). Every other count has a lowest above 120, and the details
+ * laid out (311, 375) clear their own floor of `RUNS`. Taking the 200 runs of each repeat as
+ * independent draws from the per-run counts measured, the chance that any count falls short is
+ * under 1e-7. Without the leaning, connectors along a line (42, 77) fell short about one repeat
+ * in twenty. After a change to a generator or to the router, measure again: repeat the property
+ * 100 times and look at the lowest counts.
+ */
+const COVERAGE_MIN = RUNS / 4;
 const MAX_INTENTS = 40;
 /** Extra intents that only add links, so connectors crowd the gutters. */
 const MAX_LINK_INTENTS = 12;
 /** Link intents get seeds from here, so the ids they make never clash with the others'. */
 const LINK_SEED_OFFSET = 10_000;
+/** Extra intents that only add stages, so a link can run across several columns. */
+const MAX_STAGE_INTENTS = 3;
+/** Stage intents get seeds from here, so the ids they make never clash with the others'. */
+const STAGE_SEED_OFFSET = 20_000;
 const TIMEOUT_MS = 30_000;
 const GRID_LEVELS = [1, 2, 3] as const;
 type GridLevel = (typeof GRID_LEVELS)[number];
@@ -119,10 +137,27 @@ const LAYOUT_TYPES: readonly IntentType[] = [
   'removeCastMember',
 ];
 
+/**
+ * What random snapshots draw from: the above with two more edits. An edit is how a step gets a
+ * picture, a feeling or a status, which the frames, the thumbnails and the feeling row need.
+ */
+const SNAPSHOT_TYPES: readonly IntentType[] = [...LAYOUT_TYPES, 'updateElement', 'updateElement'];
+
 function build(start: JourneySnapshot, intents: readonly Intent[]): JourneySnapshot {
   return runIntents(start, intents, fixedActor).at(-1)?.after ?? start;
 }
 
+/** The intents with new seeds from `offset` on, so the ids they make clash with no other block's. */
+function restamp(intents: readonly Intent[], offset: number): Intent[] {
+  return intents.map((intent, index) => ({ ...intent, seed: offset + index }));
+}
+
+/**
+ * A random valid snapshot: a journey to start from, up to `MAX_STAGE_INTENTS` more stages, up to
+ * `maxIntents` random intents, and up to `MAX_LINK_INTENTS` more links. The extra stages and links
+ * and the extra edits lean the runs towards links across several columns, and towards pictures
+ * and feelings, which the coverage checks below (`COVERAGE_MIN`) count on.
+ */
 function arbSnapshot(maxIntents: number): fc.Arbitrary<JourneySnapshot> {
   return fc
     .tuple(
@@ -132,13 +167,14 @@ function arbSnapshot(maxIntents: number): fc.Arbitrary<JourneySnapshot> {
         richJourneySnapshot,
         visualJourneySnapshot,
       ),
-      arbIntents({ maxLength: maxIntents, types: LAYOUT_TYPES }),
+      arbIntents({ maxLength: MAX_STAGE_INTENTS, types: ['addStage'] }),
+      arbIntents({ maxLength: maxIntents, types: SNAPSHOT_TYPES }),
       arbIntents({ maxLength: MAX_LINK_INTENTS, types: ['linkElements'] }),
     )
-    .map(([start, intents, linkIntents]) =>
+    .map(([start, stageIntents, intents, linkIntents]) =>
       build(
-        build(start, intents),
-        linkIntents.map((intent, index) => ({ ...intent, seed: LINK_SEED_OFFSET + index })),
+        build(build(start, restamp(stageIntents, STAGE_SEED_OFFSET)), intents),
+        restamp(linkIntents, LINK_SEED_OFFSET),
       ),
     );
 }
@@ -161,6 +197,9 @@ const arbViewPick: fc.Arbitrary<ViewPick> = fc.record({
       unknown: fc.boolean(),
       reversed: fc.boolean(),
     }),
+    // Half of the views show every stage (the default is one in six), so more links run across
+    // several columns.
+    { freq: 2 },
   ),
   expanded: fc.option(fc.nat({ max: 99 })),
   hide: fc.option(fc.subarray([...STATUSES])),
@@ -805,8 +844,8 @@ describe('the layout, as a property over random snapshots at levels 1 to 3', () 
         { numRuns: RUNS },
       );
       // The runs reach every new box often enough to mean something.
-      for (const count of Object.values(seen)) {
-        expect(count).toBeGreaterThanOrEqual(RUNS / 4);
+      for (const [box, count] of Object.entries(seen)) {
+        expect(count, `${box} came up ${count} times`).toBeGreaterThanOrEqual(COVERAGE_MIN);
       }
     },
   );
@@ -838,7 +877,9 @@ describe('the layout, as a property over random snapshots at levels 1 to 3', () 
         { numRuns: RUNS },
       );
       // Runs along gutters that hold a line come up often enough to put the rule to the test.
-      expect(alongLines).toBeGreaterThanOrEqual(RUNS / 4);
+      expect(alongLines, `runs along a line came up ${alongLines} times`).toBeGreaterThanOrEqual(
+        COVERAGE_MIN,
+      );
     },
   );
 
@@ -957,7 +998,10 @@ describe('the layout, as a property over random snapshots at levels 1 to 3', () 
         ),
         { numRuns: RUNS },
       );
-      expect(pastHidden).toBeGreaterThanOrEqual(RUNS / 4);
+      expect(
+        pastHidden,
+        `drops past a hidden step came up ${pastHidden} times`,
+      ).toBeGreaterThanOrEqual(COVERAGE_MIN);
     },
   );
 
@@ -1250,8 +1294,8 @@ describe('the detail layout, as a property over random snapshots at level 4', ()
         { numRuns: RUNS },
       );
       // Enough of them lay out, and enough of those with a child journey, to mean something.
-      expect(laidOut).toBeGreaterThanOrEqual(RUNS);
-      expect(withChild).toBeGreaterThanOrEqual(RUNS / 4);
+      expect(laidOut, `${laidOut} details laid out`).toBeGreaterThanOrEqual(RUNS);
+      expect(withChild, `${withChild} with a child journey`).toBeGreaterThanOrEqual(COVERAGE_MIN);
     },
   );
 });
