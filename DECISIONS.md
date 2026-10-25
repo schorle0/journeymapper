@@ -440,3 +440,11 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B97. The design system's grey and red, darkened to pass on the canvas
 
 25 Oct 2026. The design system's muted text (`#737373`) and destructive red (`#DC2626`) are built for white. On journeymapper's `#F5F5F5` canvas they fall just short of WCAG AA for text (4.35:1 and 4.43:1), and the grid puts a lot of both there. They become `#6B6B6B` (4.89:1) and `#C81E1E` (5.26:1), close enough to read as the same colours. Form fields get a `#8F8F8F` border so their boundary meets 3:1; the `#E5E5E5` hairline stays on cards and panels, whose content identifies them. Raised by the builder of M8-14.
+
+### B98. Status and touchpoints make a branch differ; pictures and feelings don't
+
+25 Oct 2026. A staff account that says a step is retired in practice, or runs through a different channel, describes the service differently from its design, so a change to a step's `status` or `touchpointIds` in a branch counts towards a `differs` gap. A picture is illustration, and a feeling belongs to the people the service is for, whose lived journeys are M9's, so neither makes a gap; nor does `plannedFor`. The branch overlay also brings back a removed touchpoint or cast member when a step that comes back names it, marked as removed (BRANCH-CONTRACT 2.5).
+
+### B99. Most of M8's fields suggest a single loop
+
+25 Oct 2026. As with sources (B86), a change that only touches a step's picture, feeling, planned date or touchpoints, or the touchpoint registry or the cast, documents the service rather than changing how it works, so the decision flow suggests a single loop. A change to a step's status changes what is in use and suggests a double loop. Mixed with other changes, the existing rules decide.

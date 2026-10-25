@@ -122,7 +122,7 @@ The new element fields compare deeply: an element whose picture, feeling, status
 
 ### 2.4 Lint and audit
 
-A new lint rule `step-at-risk` warns on every step whose status is `atRisk` (target: the element; message: `"<step>" is at risk`). It joins `LINT_RULES` after the existing rules and the audit's tier 2, with the fix sentence `Find out why, and open an investigation if it needs one.`
+A new lint rule `step-at-risk` warns on every step whose status is `atRisk` (target: the element; message: `"<step>" is at risk.`). It joins `LINT_RULES` after the existing rules and the audit's tier 2, with the fix sentence `Find out why, and open an investigation if it needs one.`
 
 ### 2.5 For Claude, in the brief and in the manual
 

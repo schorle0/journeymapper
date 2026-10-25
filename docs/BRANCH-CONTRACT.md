@@ -132,6 +132,7 @@ function branchOverlay(base: JourneySnapshot, after: JourneySnapshot): Overlay;
 
 - **Removed stages and lanes** go back in at their base position: walking the base order, each removed one is inserted at `min(its base order, current count)`; then every order is renumbered. They're in `removed`.
 - **Removed elements** go back into their base cell (whose stage and lane now exist, as real or ghost): in each cell, the branch's elements in slot order, then each removed element inserted at `min(its base slot, current count)`, walking base slots ascending; slots renumbered. In `removed`.
+- **Removed touchpoints and cast members** (M8, B98) go back when a removed element that comes back names them, so the display still passes the invariants. They're in `removed`.
 - **Moved elements** keep their new place and are in `moved`. Each also gets a **ghost** at its base cell and slot, placed like a removed element, with id `derivedId('ghost:' + id)`, the base element's title, type and lane, no links and no detail, and no agent unless it's an agent task, whose ghost keeps its binding so the display still passes invariant 7. In `ghosts`.
 - **Removed links** go back in when both ends are in `display`; in `removed`.
 - `display.journey.stageIds` and `laneIds` follow the new orders. `display` passes `checkInvariants` except `DUPLICATE_LINK`, which a removed link and an added link with the same ends and kind can break; the canvas doesn't care.
