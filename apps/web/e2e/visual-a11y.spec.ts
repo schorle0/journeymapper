@@ -1,8 +1,17 @@
 import type { Element, JourneySnapshot } from '@journeymapper/model';
 import type { Page } from '@playwright/test';
 
-import { appPath, boxById, centreOf, elementByTitle, openApp, stageIdByName } from './app.js';
-import { expectNoViolations } from './branches.js';
+import {
+  appPath,
+  boxById,
+  cardName,
+  centreOf,
+  elementByTitle,
+  openApp,
+  stageIdByName,
+} from './app.js';
+import { accessibleName, cardsOnCanvas, expectNoViolations } from './branches.js';
+import { auditOnServer, findingsAbout, findingsWords } from './context.js';
 import { detailsPanel } from './depth.js';
 import { expect, test } from './fixtures.js';
 import { cardDomId } from './grid.js';
@@ -29,6 +38,9 @@ import {
 //   the form that adds a touchpoint, and a step with no picture yet;
 // - the journey panel's touchpoint registry and cast, with a look under Advanced;
 // - the phone view at 390 and 320 px: the stage, a step's sheet, the menu and a panel's sheet.
+//
+// And every card's name, as Chromium computes it, is its parts joined by a comma and a space and
+// nothing else (M8-20b): on the grid at levels 1 to 3 and on the phone.
 //
 // Each view is checked once it has settled and its pictures have loaded.
 
@@ -131,6 +143,85 @@ test.describe('Accessibility of the redesigned grid', () => {
       await expect(page.getByRole('menu')).toHaveCount(0);
       await expect(button).toBeFocused();
     }
+  });
+});
+
+test.describe('Card names in Chromium', () => {
+  test('every card’s name is its parts joined by commas alone, at levels 1 to 3', async ({
+    page,
+    server,
+  }) => {
+    const draft = await server.draft();
+    const sameDay = elementByTitle(draft, SAME_DAY);
+    const firstCall = elementByTitle(draft, 'Take the first call');
+    const views = [
+      appPath(server, 1),
+      appPath(server, 2, { stageId: sameDay.stageId }),
+      appPath(server, 3, { stageId: sameDay.stageId, elementId: sameDay.id }),
+    ];
+    for (const [index, path] of views.entries()) {
+      const level = index + 1;
+      await openApp(page, path, level as 1 | 2 | 3);
+      const cards = await cardsOnCanvas(page);
+      expect(cards.length).toBeGreaterThan(0);
+      for (const card of cards) {
+        expect(card.name, `${card.id} at level ${level}`).not.toMatch(/ ,|\s{2}|^\s|\s$/);
+        expect(card.name, `${card.id} at level ${level}`).toMatch(/^[A-Z][\w ]*: /);
+      }
+    }
+
+    // Exactly, at level 1: the type and title, the owner, the status and the audit's findings.
+    await openApp(page, appPath(server, 1), 1);
+    const findings = findingsAbout(await auditOnServer(server), sameDay.id);
+    expect(findings).toBeGreaterThan(0);
+    const card = (id: string) => page.locator(`.jm-canvas__layer--current [id="jm-element-${id}"]`);
+    await expect(card(sameDay.id)).toHaveAccessibleName(
+      cardName([
+        `Action: ${SAME_DAY}`,
+        sameDay.ownerRole ?? '',
+        'At risk',
+        ...findingsWords(findings),
+      ]),
+    );
+    await expect(card(firstCall.id)).toHaveAccessibleName(
+      cardName([`Touchpoint: ${firstCall.title}`, firstCall.ownerRole ?? '']),
+    );
+  });
+});
+
+test.describe('Card names in Chromium, on a phone', () => {
+  test.use(phoneViewport(390, 844));
+
+  test('every card’s name on the phone is its parts joined by commas alone', async ({
+    page,
+    server,
+  }) => {
+    const draft = await server.draft();
+    const sameDay = elementByTitle(draft, SAME_DAY);
+    const ask = elementByTitle(draft, 'Ask for help');
+    for (const stageId of draft.journey.stageIds) {
+      await page.goto(appPath(server, 2, { stageId }));
+      const buttons = page.locator('.jm-phone-card__open');
+      await expect(buttons.first()).toBeVisible();
+      const count = await buttons.count();
+      for (let index = 0; index < count; index += 1) {
+        expect(await accessibleName(buttons.nth(index))).not.toMatch(/ ,|\s{2}|^\s|\s$/);
+      }
+    }
+    const findings = findingsAbout(await auditOnServer(server), sameDay.id);
+    await page.goto(appPath(server, 2, { stageId: sameDay.stageId }));
+    await expect(page.locator(`[id="jm-phone-step-${sameDay.id}"]`)).toHaveAccessibleName(
+      cardName([
+        `Action: ${SAME_DAY}`,
+        sameDay.ownerRole ?? '',
+        'At risk',
+        ...findingsWords(findings),
+      ]),
+    );
+    await page.goto(appPath(server, 2, { stageId: ask.stageId }));
+    await expect(page.locator(`[id="jm-phone-step-${ask.id}"]`)).toHaveAccessibleName(
+      cardName([`Action: ${ask.title}`, ask.feeling?.word ?? '']),
+    );
   });
 });
 

@@ -694,7 +694,7 @@ describe('GridLevel cells', () => {
 });
 
 describe('GridLevel cards at level 1', () => {
-  it('names a card by its content: the type, the title, the owner and its findings', () => {
+  it('names a card by its label: the type, the title, the owner and its findings', () => {
     render(<GridLevel {...propsFor(1)} />);
 
     expect(
@@ -712,14 +712,40 @@ describe('GridLevel cards at level 1', () => {
     );
   });
 
-  it('has no label of its own: a label would have to hold every word it shows', () => {
+  it('is a button named by its label, its parts joined by commas alone, its content hidden', () => {
     render(<GridLevel {...propsFor(1)} />);
 
+    // Built from the words, not read from the content, whose flex items a browser joins with
+    // spaces of its own ("Decide how urgent it is , Duty nurse" in Chromium).
     const card = byEntity(element('Decide how urgent it is'));
     expect(card).toHaveAttribute('role', 'button');
-    expect(card).not.toHaveAttribute('aria-label');
+    expect(card).toHaveAttribute('aria-label', 'Decision: Decide how urgent it is, Duty nurse');
     expect(card).not.toHaveAttribute('aria-labelledby');
+    // The content would only repeat the label, so assistive technology is told to skip it.
+    expect(card.querySelector('.jm-card__content')).toHaveAttribute('aria-hidden', 'true');
+    expect(card.querySelector('.jm-visually-hidden:not(:empty)')).toBeNull();
   });
+
+  it.each([1, 2, 3] as const)(
+    'holds every word a card shows in its label at level %i (WCAG 2.5.3, Label in Name)',
+    (level) => {
+      const { container } = render(<GridLevel {...propsFor(level)} />);
+
+      const cards = [...container.querySelectorAll<HTMLElement>('[data-entity="element"]')];
+      expect(cards.length).toBeGreaterThan(0);
+      for (const item of cards) {
+        const label = item.getAttribute('aria-label') ?? '';
+        expect(label, item.id).not.toBe('');
+        expect(label, item.id).not.toMatch(/ ,/);
+        const shown = item.querySelectorAll(
+          '.jm-card__title, .jm-card__line, .jm-card__owner, .jm-card__status, .jm-card__findings',
+        );
+        for (const part of shown) {
+          expect(label, item.id).toContain(part.textContent.trim());
+        }
+      }
+    },
+  );
 
   it('shows the type’s icon in grey, the title and the owner, as round 4 draws a card', () => {
     render(<GridLevel {...propsFor(1)} />);
@@ -732,7 +758,7 @@ describe('GridLevel cards at level 1', () => {
     expect(card.querySelector('.jm-card__title')).toHaveClass('jm-clamp-1');
     expect(card.querySelector('.jm-card__owner')).toHaveTextContent(/^Care navigator$/);
     // Visible text: the title and the owner, no type word, no freshness.
-    expect(card).toHaveTextContent(/^Touchpoint:\s*Take the first call,\s*Care navigator$/);
+    expect(card).toHaveTextContent(/^Take the first call\s*Care navigator$/);
     expect(card).not.toHaveTextContent('Verified');
   });
 
@@ -773,11 +799,14 @@ describe('GridLevel cards at level 1', () => {
     const two = byEntity(element('Decide if they are ready to go home')).querySelector(
       '.jm-card__findings',
     );
-    expect(two?.querySelector('.jm-card__findings-dot')).toHaveAttribute('aria-hidden', 'true');
-    expect(
-      two?.querySelector('[aria-hidden="true"]:not(.jm-card__findings-dot)'),
-    ).toHaveTextContent(/^2$/);
-    expect(within(two as HTMLElement).getByText('2 findings')).toHaveClass('jm-visually-hidden');
+    // The count shows, with the rest of the content hidden from assistive technology; the name
+    // says it in words.
+    expect(two?.querySelector('.jm-card__findings-dot')).not.toBeNull();
+    expect(two).toHaveTextContent(/^2$/);
+    expect(two?.closest('[aria-hidden="true"]')).toHaveClass('jm-card__content');
+    expect(byEntity(element('Decide if they are ready to go home'))).toHaveAccessibleName(
+      /, 2 findings$/,
+    );
     // No other marker: detail and investigation leave the collapsed card.
     expect(container.querySelector('.jm-detail-tag, .jm-investigation-tag')).toBeNull();
   });
@@ -807,13 +836,15 @@ describe('GridLevel cards at levels 2 and 3', () => {
     expect(card).not.toHaveTextContent('Agent:');
   });
 
-  it('is named by its content, in the order it reads, with no label of its own', () => {
+  it('is named by its label, holding every word it shows in the order it reads', () => {
     render(<GridLevel {...propsFor(2)} />);
 
     const card = byEntity(element('Take the first call'));
     expect(card).toHaveAttribute('role', 'button');
-    // A label would have to hold every word the card shows (WCAG 2.5.3, Label in Name).
-    expect(card).not.toHaveAttribute('aria-label');
+    expect(card).toHaveAttribute(
+      'aria-label',
+      'Touchpoint: Take the first call, Verified 9 days ago by you, Care navigator',
+    );
     expect(card).not.toHaveAttribute('aria-labelledby');
     expect(card).toHaveAccessibleName(
       'Touchpoint: Take the first call, Verified 9 days ago by you, Care navigator',
@@ -878,7 +909,7 @@ describe('GridLevel cards at levels 2 and 3', () => {
 
     const card = byEntity(element('Ask for help'));
     expect(card).toHaveAttribute('role', 'button');
-    expect(card).not.toHaveAttribute('aria-label');
+    expect(card.querySelector('.jm-card__content')).toHaveAttribute('aria-hidden', 'true');
     expect(card).toHaveAccessibleName(
       inOrder('Action: Ask for help', '2 links to other stages', 'Older person'),
     );
@@ -1517,7 +1548,10 @@ describe('GridLevel marks', () => {
   it('ends a full card name with its mark, so the name still starts with its type and title', () => {
     render(<GridLevel {...propsFor(2, { marks })} />);
 
-    expect(card(firstCall)).not.toHaveAttribute('aria-label');
+    expect(card(firstCall)).toHaveAttribute(
+      'aria-label',
+      'Touchpoint: Take the first call, Verified 9 days ago by you, Care navigator, suggested',
+    );
     expect(card(firstCall)).toHaveAccessibleName(
       'Touchpoint: Take the first call, Verified 9 days ago by you, Care navigator, suggested',
     );
@@ -1526,7 +1560,7 @@ describe('GridLevel marks', () => {
     );
     expect(card(askForHelp)).toHaveAccessibleName(/, Older person$/);
     // The words are read, not shown.
-    expect(within(card(firstCall)).getByText(', suggested')).toHaveClass('jm-visually-hidden');
+    expect(card(firstCall)).not.toHaveTextContent('suggested');
   });
 
   it('names the expanded card at level 3 with its mark', () => {
@@ -1564,9 +1598,7 @@ describe('GridLevel marks', () => {
     expect(wordOf(added)).toBe('New');
     expect(added).toHaveTextContent(/^$/);
     expect(added).toHaveAttribute('aria-hidden', 'true');
-    expect(card(firstCall)).toHaveTextContent(
-      /^Touchpoint:\s*Take the first call,\s*Care navigator, suggested$/,
-    );
+    expect(card(firstCall)).toHaveTextContent(/^Take the first call\s*Care navigator$/);
     const changed = tagOf(card(urgent));
     expect(changed).toHaveClass('jm-review-tag--changed');
     expect(wordOf(changed)).toBe('Changed');
@@ -1852,7 +1884,8 @@ describe('GridLevel overlay marks', () => {
         new RegExp(`^Agent task: Draft the call summary, .*${ADDED[context]}$`),
       );
       expect(card(askForHelp.id)).not.toHaveAccessibleName(/(suggested|branch|removed|moved)/);
-      expect(within(card(GHOST)).getByText(', moved from here')).toHaveClass('jm-visually-hidden');
+      expect(card(GHOST)).toHaveAttribute('aria-label', 'Take the first call, moved from here');
+      expect(card(GHOST)).not.toHaveTextContent('moved from here');
       // The expanded card at level 3 is a group named by its label.
       expect(card(urgent.id)).toHaveAccessibleName(
         level === 3
@@ -2037,15 +2070,12 @@ describe('GridLevel investigations', () => {
     );
     expect(card(askForHelp)).toHaveAccessibleName('Action: Ask for help, Older person');
     // The words are read, not shown.
-    expect(within(card(urgent)).getByText(', under investigation')).toHaveClass(
-      'jm-visually-hidden',
-    );
+    expect(card(urgent)).not.toHaveTextContent('investigation');
   });
 
   it('ends the name of a full card with it, after every other word', () => {
     render(<GridLevel {...propsFor(2, { investigations })} />);
 
-    expect(card(urgent)).not.toHaveAttribute('aria-label');
     expect(card(urgent)).toHaveAccessibleName(
       /^Decision: Decide how urgent it is, .*, Duty nurse, under investigation$/,
     );
@@ -2223,7 +2253,8 @@ describe('GridLevel details', () => {
     expect(card(record)).toHaveAccessibleName(
       'System: Open the shared care record, Digital lead, under investigation, has detail',
     );
-    expect(within(card(record)).getByText(', has detail')).toHaveClass('jm-visually-hidden');
+    // The words are read, not shown.
+    expect(card(record)).not.toHaveTextContent('has detail');
   });
 
   it('marks the expanded card at level 3 in its header, and names it with it', () => {

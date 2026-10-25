@@ -7,9 +7,9 @@ import { AUTHORITY_LABELS, ELEMENT_TYPE_LABELS } from '../../labels';
 import { PictureFrame } from '../../pictures';
 import { NO_REVIEW_MARK, reviewMarkAttributes } from '../marks';
 import type { MarksContext, ReviewMark } from '../marks';
-import { DetailName, DetailTag } from './DetailTag';
-import { InvestigationName, InvestigationTag } from './InvestigationTag';
-import { ReviewName, ReviewTag } from './ReviewTag';
+import { DetailTag } from './DetailTag';
+import { InvestigationTag } from './InvestigationTag';
+import { ReviewTag } from './ReviewTag';
 import { classNames } from './roving';
 import type { ItemMarks } from './roving';
 import { TypeIcon } from './TypeIcon';
@@ -69,20 +69,26 @@ export interface CardProps {
   touchpoint?: string | null;
 }
 
-/** Read by a screen reader, not shown: a word in a card's name. */
-function Hidden({ children }: { children: string }) {
-  return <span className="jm-visually-hidden">{children}</span>;
-}
+/**
+ * What stands between two parts a card shows: a space. A flex container draws none, so nothing
+ * moves, but a reader of the card's text finds the words apart: axe's check that a label holds
+ * the words its control shows (WCAG 2.5.3, Label in Name) joins text nodes as they are, and would
+ * otherwise read "Take the first callCare navigator".
+ */
+const SPACE = ' ';
 
 /**
- * A comma between two parts of a card's name, read and not shown. The space after it is a text
- * node of its own: a name trims the space at the end of an element's text, and a flex container
- * draws no space between its items, so the space separates the words for a reader alone.
+ * What stands between two parts of a card's foot: the space, after an empty box out of the flow,
+ * read by nobody. Until M8-20b each box held a comma of the card's name, which is now its
+ * `aria-label`. The box stays because the foot's layout grew up around it: `Card.css` draws the
+ * findings with no margin when they follow the status directly, which with this between them
+ * they never do, so a card with no owner keeps its status where it has always been drawn.
  */
-function Comma() {
+function FootGap() {
   return (
     <>
-      <Hidden>,</Hidden>{' '}
+      <span className="jm-visually-hidden" />
+      {SPACE}
     </>
   );
 }
@@ -92,10 +98,85 @@ function ownerOf(element: Element): string {
   return element.ownerRole?.trim() ?? '';
 }
 
+/** What a card without an owner says at levels 2 and 3. */
+const NO_OWNER_TEXT = 'No owner';
+
+/** What a collapsed card's name is made from: what it shows, and what its marks add. */
+export interface CollapsedCardNameInput {
+  level: 1 | 2 | 3;
+  element: Element;
+  now: string;
+  otherStageLinks: number;
+  review: ReviewMark;
+  marksContext: MarksContext;
+  investigating: boolean;
+  hasDetail: boolean;
+  findings: number;
+  touchpoint: string | null;
+}
+
+/**
+ * A collapsed card's accessible name, which its `aria-label` carries: the parts it shows, in their
+ * order and joined by ", ", then the words its marks add. "Decision: Decide how urgent it is, Duty
+ * nurse, 1 finding". Levels 2 and 3 add the agent, when the step was last checked and its links to
+ * other stages after the title, and "No owner" when it has none; at level 1 a card without an owner
+ * says nothing about one. A ghost stands for a place: its title, then ", moved from here".
+ *
+ * It is built from the words rather than read from the content: a browser joins a card's flex
+ * items with spaces of its own, and Chromium named it "Decide how urgent it is , Duty nurse".
+ */
+export function collapsedCardName({
+  level,
+  element,
+  now,
+  otherStageLinks,
+  review,
+  marksContext,
+  investigating,
+  hasDetail,
+  findings,
+  touchpoint,
+}: CollapsedCardNameInput): string {
+  const ghost = review.mark === 'ghost';
+  const marksText =
+    reviewNameText(review.mark, marksContext) +
+    (investigating ? INVESTIGATION_NAME_TEXT : '') +
+    (ghost || touchpoint === null ? '' : touchpointNameText(touchpoint)) +
+    (!ghost && hasDetail ? DETAIL_NAME_TEXT : '');
+  if (ghost) {
+    return element.title + marksText;
+  }
+  const parts = [`${ELEMENT_TYPE_LABELS[element.type]}: ${element.title}`];
+  if (level !== 1) {
+    const { agent } = element;
+    if (agent !== undefined) {
+      parts.push(`Agent: ${agent.agentName} · ${AUTHORITY_LABELS[agent.authority]}`);
+    }
+    parts.push(freshnessText(element.freshness, now));
+    if (otherStageLinks > 0) {
+      parts.push(otherStageLinksText(otherStageLinks));
+    }
+  }
+  const owner = ownerOf(element);
+  if (owner !== '') {
+    parts.push(owner);
+  } else if (level !== 1) {
+    parts.push(NO_OWNER_TEXT);
+  }
+  const word = statusWord(element);
+  if (word !== null) {
+    parts.push(word.text);
+  }
+  if (findings > 0) {
+    parts.push(findingsText(findings));
+  }
+  return parts.join(', ') + marksText;
+}
+
 /**
  * The foot of a card: the owner at the left, then the status word and the findings marker at the
- * right. Each part is preceded, for a screen reader, by a comma, so the card's name reads as a
- * list: "Action: Visit the same day, Rapid response nurse, At risk, 2 findings".
+ * right. The card's name says them in words (`collapsedCardName`): "Action: Visit the same day,
+ * Rapid response nurse, At risk, 2 findings".
  */
 function Foot({
   element,
@@ -113,19 +194,19 @@ function Foot({
       {owner === '' ? (
         showNoOwner && (
           <>
-            <Comma />
-            <span className="jm-card__owner jm-card__muted">No owner</span>
+            <FootGap />
+            <span className="jm-card__owner jm-card__muted">{NO_OWNER_TEXT}</span>
           </>
         )
       ) : (
         <>
-          <Comma />
+          <FootGap />
           <span className="jm-card__owner">{owner}</span>
         </>
       )}
       {word !== null && (
         <>
-          <Comma />
+          <FootGap />
           <span className={word.fix ? 'jm-card__status jm-card__status--fix' : 'jm-card__status'}>
             {word.text}
           </span>
@@ -133,12 +214,10 @@ function Foot({
       )}
       {findings > 0 && (
         <>
-          <Comma />
+          <FootGap />
           <span className="jm-card__findings">
-            <span className="jm-card__findings-dot" aria-hidden="true" />
-            {/* The count shows; the words are read. */}
-            <span aria-hidden="true">{findings}</span>
-            <Hidden>{findingsText(findings)}</Hidden>
+            <span className="jm-card__findings-dot" />
+            <span>{findings}</span>
           </span>
         </>
       )}
@@ -167,9 +246,11 @@ function Foot({
  * expanded card carries them, and the name says them at every level. While a touchpoint is chosen,
  * a card whose step places it is outlined, and its name ends with ", uses <touchpoint>".
  *
- * Every card is named by its content, which starts with the type: "Decision: Decide how urgent it
- * is, Duty nurse, 1 finding". The expanded card is a group instead, since its body is a focusable
- * region and a button must not hold one; a group takes its name from its label.
+ * Every card's name starts with the type: "Decision: Decide how urgent it is, Duty nurse, 1
+ * finding". A collapsed card is a button named by its label (`collapsedCardName`), which holds the
+ * words it shows, so its content, which would only repeat them, is hidden from assistive
+ * technology. The expanded card is a group instead, since its body is a focusable region and a
+ * button must not hold one; a group takes its name from its label too.
  */
 export function Card({
   level,
@@ -217,7 +298,6 @@ export function Card({
     marks.selected && 'jm-selected',
   );
   const attributes = { ...marks.attributes, ...reviewMarkAttributes(review) };
-  const usesText = ghost || touchpoint === null ? '' : touchpointNameText(touchpoint);
 
   if (box.expanded) {
     const name = ghost
@@ -225,7 +305,7 @@ export function Card({
       : `${typeLabel}: ${element.title}` +
         reviewNameText(review.mark, marksContext) +
         (investigating ? INVESTIGATION_NAME_TEXT : '') +
-        usesText +
+        (touchpoint === null ? '' : touchpointNameText(touchpoint)) +
         (detail ? DETAIL_NAME_TEXT : '');
     return (
       <div {...attributes} className={className} style={style} role="group" aria-label={name}>
@@ -275,9 +355,21 @@ export function Card({
       ? undefined
       : { paddingLeft: 2 * (thumb.rect.x - box.rect.x) + thumb.rect.width - 1 };
   const agent = element.agent;
+  const name = collapsedCardName({
+    level,
+    element,
+    now,
+    otherStageLinks,
+    review,
+    marksContext,
+    investigating,
+    hasDetail,
+    findings,
+    touchpoint,
+  });
 
   return (
-    <div {...attributes} className={className} style={style} role="button">
+    <div {...attributes} className={className} style={style} role="button" aria-label={name}>
       {frame !== undefined && (
         <div className="jm-card__frame" style={{ height: frame.rect.height }}>
           <PictureFrame element={element} snapshot={snapshot} framing="frame" decorative />
@@ -296,15 +388,10 @@ export function Card({
           <PictureFrame element={element} snapshot={snapshot} framing="thumb" decorative />
         </div>
       )}
-      <span className="jm-card__content" style={textStyle}>
+      <span className="jm-card__content" style={textStyle} aria-hidden="true">
         <span className="jm-card__head">
           {!ghost && <TypeIcon type={element.type} />}
           <span className={classNames('jm-card__title', level === 1 ? 'jm-clamp-1' : 'jm-clamp-2')}>
-            {!ghost && (
-              <>
-                <Hidden>{`${typeLabel}:`}</Hidden>{' '}
-              </>
-            )}
             {element.title}
           </span>
         </span>
@@ -312,19 +399,19 @@ export function Card({
           <>
             {agent !== undefined && (
               <>
-                <Comma />
+                {SPACE}
                 <span className="jm-card__line jm-clamp-1">
                   {`Agent: ${agent.agentName} · ${AUTHORITY_LABELS[agent.authority]}`}
                 </span>
               </>
             )}
-            <Comma />
+            {SPACE}
             <span className="jm-card__line jm-card__muted jm-clamp-1">
               {freshnessText(element.freshness, now)}
             </span>
             {otherStageLinks > 0 && (
               <>
-                <Comma />
+                {SPACE}
                 <span className="jm-card__line jm-card__muted jm-clamp-1">
                   {otherStageLinksText(otherStageLinks)}
                 </span>
@@ -334,10 +421,6 @@ export function Card({
         )}
         {!ghost && <Foot element={element} findings={findings} showNoOwner={level !== 1} />}
       </span>
-      <ReviewName mark={review.mark} context={marksContext} />
-      {investigating && <InvestigationName />}
-      {usesText !== '' && <Hidden>{usesText}</Hidden>}
-      {detail && <DetailName />}
       <ReviewTag mark={review.mark} />
     </div>
   );

@@ -63,7 +63,8 @@ import {
 // 5. A feeling set in the panel moves the face and its word in the feeling row, and the step's
 //    picture follows: its render key changes, so a new drawing is made.
 // 6. A touchpoint created on one step and placed on another in a different stage: choosing its
-//    chip opens its panel and outlines exactly those two steps.
+//    chip opens its panel and outlines exactly those two steps, and a step chosen in the panel
+//    leads to it, even the one that was selected when the chip was chosen.
 // 7. A status set in the panel shows on the card, and the toolbar's filter hides the steps it
 //    leaves out, as the model's layout does.
 //
@@ -617,7 +618,18 @@ test.describe('Gate 4: status and its filter; touchpoints placed and highlighted
       );
     }
 
-    // Pressing the chip again lets the touchpoint go.
+    // The second step was the selection when the chip was chosen. Choosing it in the panel
+    // still leads to it: its panel shows, and the touchpoint goes (VISUAL-CONTRACT 5.5).
+    await expect(page.locator(`[id="${cardDomId(second.id)}"]`)).toHaveClass(/jm-selected/);
+    await panel.getByRole('button', { name: new RegExp(`^${second.title}`) }).click();
+    await expect(panel.getByRole('heading', { name: `Element: ${second.title}` })).toBeVisible();
+    await expect(chips.first()).toHaveAttribute('aria-pressed', 'false');
+    await expect(outlined).toHaveCount(0);
+
+    // Chosen again, pressing its chip again lets the touchpoint go.
+    await chips.first().click();
+    await expect(chips.first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(outlined).toHaveCount(2);
     await chips.first().click();
     await expect(chips.first()).toHaveAttribute('aria-pressed', 'false');
     await expect(outlined).toHaveCount(0);

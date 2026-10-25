@@ -388,7 +388,12 @@ describe('PhoneView: the cards', () => {
       [IDS.equipment, 1, 'Action: Fit equipment at home, No owner, Built, 1 finding'],
       [IDS.transport, 0, 'Action: Book transport to the clinic, Transport desk, Retired'],
     ] as const) {
-      expect(document.getElementById(phoneCardId(id))).toHaveAccessibleName(name);
+      const button = document.getElementById(phoneCardId(id));
+      expect(button).toHaveAccessibleName(name);
+      // Named by its label, built from the words: a browser joins the button's flex items with
+      // spaces of its own, which would put one before each comma.
+      expect(button).toHaveAttribute('aria-label', name);
+      expect(button?.querySelector('.jm-visually-hidden')).toBeNull();
       expect(cardName(step(id), draft, count)).toBe(name);
     }
   });

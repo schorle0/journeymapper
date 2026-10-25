@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 
 import {
   boxById,
-  cardNamePattern,
+  cardName,
   centreOf,
   elementByTitle,
   focusInfo,
@@ -124,7 +124,7 @@ test('adjusting a draft by hand: a title changed in the side panel goes to the b
   const card = page.locator(`[id="${cardDomId(target.id)}"]`);
   await expect(card).toHaveAttribute('data-mark', 'changed');
   await expect(card).toHaveAccessibleName(
-    cardNamePattern([`Action: ${newTitle}`, owner, 'changed in this branch']),
+    cardName([`Action: ${newTitle}`, owner, 'changed in this branch']),
   );
 
   // Undo, from the canvas: the edit comes off the branch, and the card is as it was.
@@ -138,7 +138,7 @@ test('adjusting a draft by hand: a title changed in the side panel goes to the b
     })
     .toStrictEqual(draft.commands);
   await expect(card).not.toHaveAttribute('data-mark');
-  await expect(card).toHaveAccessibleName(cardNamePattern([`Action: ${target.title}`, owner]));
+  await expect(card).toHaveAccessibleName(cardName([`Action: ${target.title}`, owner]));
   await expect.poll(async () => idsByMark(await cardsOnCanvas(page))).toStrictEqual(marked);
   expect(await server.state(), 'the draft and version 1 are unchanged').toStrictEqual(before);
 

@@ -244,6 +244,49 @@ describe('Shell: choosing a touchpoint (VISUAL-CONTRACT 5.2, 5.5)', () => {
     expect(within(details()).getByRole('heading', { level: 2 })).toHaveTextContent(STEPS.routines);
   });
 
+  it('leads to a step chosen in its panel, even the step selected when it was chosen', async () => {
+    const user = await renderApp();
+    const chooseInPanel = async (title: string): Promise<void> => {
+      await user.click(within(details()).getByRole('button', { name: new RegExp(`^${title}`) }));
+      await flush();
+    };
+    // The step becomes the selection from the panel; then its chip is chosen again, so choosing
+    // the step again changes nothing the selection knows about. The touchpoint must go all the
+    // same (VISUAL-CONTRACT 5.5).
+    await user.click(chips(RECORD.name)[0] as HTMLElement);
+    await chooseInPanel(STEPS.firstCall);
+    expect(cardOf(STEPS.firstCall)).toHaveAttribute('aria-current', 'true');
+    await user.click(chips(RECORD.name)[0] as HTMLElement);
+    expect(
+      within(details()).getByRole('heading', { name: TOUCHPOINT_HEADING }),
+    ).toBeInTheDocument();
+
+    await chooseInPanel(STEPS.firstCall);
+
+    expect(within(details()).queryByRole('heading', { name: TOUCHPOINT_HEADING })).toBeNull();
+    expect(within(details()).getByRole('heading', { level: 2 })).toHaveTextContent(STEPS.firstCall);
+    expect(outlined()).toStrictEqual([]);
+    expect(chips(RECORD.name).map((chip) => chip.getAttribute('aria-pressed'))).toStrictEqual([
+      'false',
+      'false',
+    ]);
+    expect(cardOf(STEPS.firstCall)).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('leads to another step chosen in its panel', async () => {
+    const user = await renderApp();
+    await user.click(chips(RECORD.name)[0] as HTMLElement);
+
+    await user.click(
+      within(details()).getByRole('button', { name: new RegExp(`^${STEPS.family}`) }),
+    );
+    await flush();
+
+    expect(within(details()).getByRole('heading', { level: 2 })).toHaveTextContent(STEPS.family);
+    expect(outlined()).toStrictEqual([]);
+    expect(cardOf(STEPS.family)).toHaveAttribute('aria-current', 'true');
+  });
+
   it('takes the place of another panel', async () => {
     const user = await renderApp();
     await user.click(within(screen.getByRole('banner')).getByRole('button', { name: /^Audit/ }));

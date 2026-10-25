@@ -612,6 +612,15 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
   const onSelect = (entity: LayoutEntity) => {
     setView((current) => select(current, review.shownState(), entity));
   };
+  // The side panel selects through this. While a touchpoint is chosen the panel is the
+  // touchpoint's, and a step chosen in its list leads to that step (VISUAL-CONTRACT 5.5): the
+  // touchpoint goes even when the step was already the selection, which alone would leave it.
+  const onSelectFromPanel = (entity: LayoutEntity) => {
+    if (touchpointId !== null) {
+      setChosen(null);
+    }
+    onSelect(entity);
+  };
   const [editRequest, setEditRequest] = useState(0);
   // The toolbar's `Add › Step`, which the canvas opens as N does.
   const [addRequest, setAddRequest] = useState(0);
@@ -1041,7 +1050,7 @@ export function Shell({ store, workspace, state, onNavigate, now: clock }: Shell
                   history={selectedHistory}
                   send={panelSend}
                   onRequestDelete={requestDelete}
-                  onSelect={onSelect}
+                  onSelect={onSelectFromPanel}
                   editRequest={editRequest}
                   newId={newId}
                   actor={LOCAL_USER}

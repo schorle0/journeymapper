@@ -53,11 +53,6 @@ export function cardName(element: Element, snapshot: JourneySnapshot, findings: 
   return parts.filter((part) => part !== '').join(', ');
 }
 
-/** Read by a screen reader, not shown. */
-function Hidden({ children }: { children: string }) {
-  return <span className="jm-visually-hidden">{children}</span>;
-}
-
 /**
  * One step as a full-width card on a phone (VISUAL-CONTRACT 7), as the mock-up's fifth screen
  * draws it. A step in a person lane shows its picture across the top (the `frame`), then its title
@@ -66,9 +61,10 @@ function Hidden({ children }: { children: string }) {
  * word when proposed or planned, the word when built, the word in red when at risk, faded and
  * struck through when retired) and the audit's findings as a red dot with the count.
  *
- * The card is one button, at least 44 px tall and stretched over the whole card, whose name reads
- * it as the grid's card does (`cardName`). The pictures, the face and the marks beside the button
- * are decoration: the name says them in words.
+ * The card is one button, at least 44 px tall and stretched over the whole card, named by its
+ * label as the grid's card is (`cardName`): the words are built, not read from the content, since
+ * a browser joins the button's flex items with spaces of its own. The pictures, the face and the
+ * marks beside the button are decoration: the name says them in words.
  */
 export function StepCard({ element, snapshot, findings, buttonId, onOpen }: StepCardProps) {
   const person = isPersonStep(snapshot, element);
@@ -77,7 +73,6 @@ export function StepCard({ element, snapshot, findings, buttonId, onOpen }: Step
   const owner = element.ownerRole?.trim() ?? '';
   const feeling = person ? element.feeling : undefined;
   const picture = element.picture;
-  const marks = cardMarksText(element, snapshot, findings);
   const classes = ['jm-phone-card', person ? 'jm-phone-card--person' : 'jm-phone-card--step'];
   if (status !== 'live') classes.push(`jm-phone-card--status-${status}`);
   if (isDashedStatus(status)) classes.push('jm-phone-card--dashed');
@@ -100,30 +95,23 @@ export function StepCard({ element, snapshot, findings, buttonId, onOpen }: Step
           type="button"
           className="jm-phone-card__open"
           aria-haspopup="dialog"
+          aria-label={cardName(element, snapshot, findings)}
           onClick={onOpen}
         >
-          {/* A name trims the space at the end of an element's text, so each space is a text node
-              of its own; the button lays its lines out as flex items, which draw none of them. */}
-          <Hidden>{`${ELEMENT_TYPE_LABELS[element.type]}:`}</Hidden>{' '}
           <span className="jm-phone-card__title">{element.title}</span>
+          {/* A space the flex container doesn't draw, so a reader of the button's text, such as
+              axe's label-in-name check, finds the title and the owner apart. */}
+          {!person && ' '}
           {!person && (
-            <>
-              <Hidden>,</Hidden>{' '}
-              <span
-                className={
-                  owner === ''
-                    ? 'jm-phone-card__owner jm-phone-card__owner--none'
-                    : 'jm-phone-card__owner'
-                }
-              >
-                {owner === '' ? NO_OWNER_TEXT : owner}
-              </span>
-            </>
-          )}
-          {marks !== '' && (
-            <>
-              <Hidden>,</Hidden> <Hidden>{marks}</Hidden>
-            </>
+            <span
+              className={
+                owner === ''
+                  ? 'jm-phone-card__owner jm-phone-card__owner--none'
+                  : 'jm-phone-card__owner'
+              }
+            >
+              {owner === '' ? NO_OWNER_TEXT : owner}
+            </span>
           )}
         </button>
         {(feeling !== undefined || word !== null || findings > 0) && (

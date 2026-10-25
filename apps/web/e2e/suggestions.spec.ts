@@ -11,7 +11,7 @@ import type { Page } from '@playwright/test';
 import {
   appPath,
   boxById,
-  cardNamePattern,
+  cardName,
   centreOf,
   laneIdByName,
   openApp,
@@ -237,7 +237,7 @@ test.describe('Suggestions filed through MCP', () => {
     const asked = preview.after.elements[idOf(filed, '$ask-matters')];
     expect(asked?.ownerRole).toBe('Ward nurse');
     await expect(card(page, idOf(filed, '$ask-matters'))).toHaveAccessibleName(
-      cardNamePattern(['Touchpoint: Ask what matters most', 'Ward nurse', 'suggested']),
+      cardName(['Touchpoint: Ask what matters most', 'Ward nurse', 'suggested']),
     );
 
     // Hovering a line marks what it touches; moving to another line moves the mark.

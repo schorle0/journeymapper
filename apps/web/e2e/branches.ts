@@ -5,7 +5,7 @@ import { buildFrailtySeed, createSeedContext, seedId } from '@journeymapper/seed
 import type { ExpectedGap, SeedBranch, SeedBranchDiff } from '@journeymapper/seed';
 import type { Locator, Page } from '@playwright/test';
 
-import { escapeRegExp, spokenName } from './app.js';
+import { escapeRegExp } from './app.js';
 import { expect, SEED_NOW, test } from './fixtures.js';
 import type { TestServer } from './fixtures.js';
 import { readMcpFixture, readSummaryLines } from './mcp.js';
@@ -328,7 +328,7 @@ export function branchesPanel(page: Page): Locator {
 export interface CardOnCanvas {
   id: string;
   mark: string | null;
-  /** Its accessible name as a person hears it (`spokenName`). */
+  /** Its accessible name, exactly as Playwright computes it in the browser. */
   name: string;
   cell: string | null;
 }
@@ -339,12 +339,12 @@ export interface CardOnCanvas {
  */
 export async function accessibleName(locator: Locator): Promise<string> {
   const [first = ''] = (await locator.ariaSnapshot()).split('\n');
-  // `- button "Name"`, or in YAML's single quotes when the name needs them (a colon, say):
-  // `- 'button "Type: Name"'`, with a quote in it doubled.
-  let entry = first.replace(/^- /, '').replace(/:$/, '');
-  if (entry.startsWith("'") && entry.endsWith("'")) {
-    entry = entry.slice(1, -1).replace(/''/g, "'");
-  }
+  // `- button "Name"`, or in YAML's single quotes when the name needs them (a colon, say), with a
+  // quote in it doubled: `- 'button "Type: Name"'`. Either may be followed by `:` and, when the
+  // name isn't the text, the text: `- 'button "Type: Name, Owner"': Name`.
+  const line = first.replace(/^- /, '');
+  const quoted = /^'((?:[^']|'')*)'/.exec(line);
+  const entry = quoted?.[1] === undefined ? line : quoted[1].replace(/''/g, "'");
   const match = /^[\w-]+ "((?:[^"\\]|\\.)*)"/.exec(entry);
   if (match?.[1] === undefined) {
     throw new Error(`The ARIA snapshot names nothing: ${first}`);
@@ -367,9 +367,7 @@ export async function cardsOnCanvas(page: Page, prefix = ''): Promise<CardOnCanv
   return Promise.all(
     cards.map(async (card) => ({
       ...card,
-      name: spokenName(
-        await accessibleName(page.locator(`.jm-canvas__layer--current [id="${card.id}"]`)),
-      ),
+      name: await accessibleName(page.locator(`.jm-canvas__layer--current [id="${card.id}"]`)),
     })),
   );
 }
