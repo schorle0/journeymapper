@@ -846,14 +846,15 @@ describe('get_picture against a real seeded server', () => {
   });
 
   it('reads a picture and a drawing the server holds, over HTTP, and changes nothing', async () => {
-    // A person step of the seed, given a scene by the app's route, and the drawing the app makes.
+    // A step of the seed with no picture and no feeling (the seed gives its person steps both),
+    // given a scene by the app's route, and the drawing the app makes.
     const journeyId = local.seed.journeyIds.frailty;
     const draft = journeyId === undefined ? undefined : local.store.getJourney(journeyId)?.draft;
     const step = Object.values(draft?.elements ?? {}).find(
-      (element) => draft?.lanes[element.laneId]?.kind === 'person' && element.feeling === undefined,
+      (element) => element.picture === undefined && element.feeling === undefined,
     );
     if (journeyId === undefined || step === undefined) {
-      throw new Error('The seed has no person step without a feeling.');
+      throw new Error('The seed has no step without a picture and a feeling.');
     }
     const recipe = kitchen(MAYA);
     const applied = await postAsApp(local, '/api/commands', {

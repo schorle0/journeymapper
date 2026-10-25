@@ -4,7 +4,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { TouchpointPanel } from './index';
 import { journeyOf } from './test-kit';
 import { testId, withVisual } from './visual-test-kit';
@@ -19,7 +19,7 @@ const RECORD = testId(60);
 const HOME = testId(61);
 
 const draft = journeyOf(
-  withVisual(seedWorkspace(), FRAILTY, [
+  withVisual(bareSeedWorkspace(), FRAILTY, [
     {
       type: 'addTouchpoint',
       touchpoint: {
@@ -87,7 +87,7 @@ describe('TouchpointPanel', () => {
 
   it('says 1 step, not 1 steps', () => {
     const one = journeyOf(
-      withVisual(seedWorkspace(), FRAILTY, [
+      withVisual(bareSeedWorkspace(), FRAILTY, [
         { type: 'addTouchpoint', touchpoint: { id: HOME, name: 'Home', kind: 'place' } },
         { type: 'updateElement', elementId: ASK, patch: { touchpointIds: [HOME] } },
       ]),

@@ -12,6 +12,7 @@
     "start": "node scripts/preflight.mjs && pnpm build && node --disable-warning=ExperimentalWarning apps/server/dist/main.js --seed",
     "build": "pnpm -r build",
     "seed": "pnpm -r build && node apps/server/dist/seed/cli.js",
+    "seed:renders": "pnpm --filter @journeymapper/seed... build && node scripts/seed-renders.mjs",
     "restore": "pnpm -r build && node --disable-warning=ExperimentalWarning apps/server/dist/restore/cli.js",
     "typecheck": "pnpm -r typecheck",
     "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js . --max-warnings 0",

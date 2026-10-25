@@ -30,9 +30,9 @@ import type { FakeStore } from './test-kit.js';
 // and the read-only modes, which the Audit button closes as the Decisions button does. jsdom does
 // no layout, so the canvas area is given a size.
 //
-// The demo's frailty journey, at the app's clock below, has four findings: a handoff with no link
-// and a decision on anecdote (tier 2), a source not checked for 153 days and a step not verified
-// for 123 days (tier 3). The medicines journey has none.
+// The demo's frailty journey, at the app's clock below, has five findings: a handoff with no link,
+// a decision on anecdote and a step at risk (tier 2), a source not checked for 153 days and a step
+// not verified for 123 days (tier 3). The medicines journey has none.
 
 vi.mock('../api/client.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client.js')>();
@@ -85,7 +85,7 @@ function kitId(n: number): Id {
   return encodeUlid(9_000, random);
 }
 
-/** The commands that give the frailty draft a finding in every tier: nine, five in tiers 1–2. */
+/** The commands that give the frailty draft a finding in every tier: ten, six in tiers 1–2. */
 const EVERY_TIER = everyTierCommands(frailty, { limit: kitId(1), source: kitId(2) });
 const everyTier = withCommands(workspace, FRAILTY, EVERY_TIER);
 
@@ -263,9 +263,9 @@ describe('Shell: the Audit button', () => {
   it('counts the focus journey’s findings in tiers 1 and 2 as a badge, with none at 0', async () => {
     await renderApp();
 
-    expect(auditButton()).toHaveAccessibleName('Audit, 2 to fix first');
-    expect(auditButton()).toHaveTextContent(/^Audit 2$/);
-    expect(auditButton().querySelector('[aria-hidden="true"]')).toHaveTextContent('2');
+    expect(auditButton()).toHaveAccessibleName('Audit, 3 to fix first');
+    expect(auditButton()).toHaveTextContent(/^Audit 3$/);
+    expect(auditButton().querySelector('[aria-hidden="true"]')).toHaveTextContent('3');
 
     cleanup();
     await renderApp({ url: urlAt(1, { journey: MEDICINES }) });
@@ -290,24 +290,24 @@ describe('Shell: the Audit button', () => {
 
     // Tier 1: an agent with no escalation.
     await send(store, FRAILTY, [unescalated]);
-    expect(auditButton()).toHaveAccessibleName('Audit, 3 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 4 to fix first');
     // Tier 1 again: a hard limit that applies to nothing.
     await send(store, FRAILTY, [unattached]);
-    expect(auditButton()).toHaveAccessibleName('Audit, 4 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
     // Tier 2: a step with no owner.
     await send(store, FRAILTY, [unowned]);
-    expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
-    expect(auditButton()).toHaveTextContent(/^Audit 5$/);
+    expect(auditButton()).toHaveAccessibleName('Audit, 6 to fix first');
+    expect(auditButton()).toHaveTextContent(/^Audit 6$/);
 
     // Tiers 3 and 4 aren't counted: a stale source, a stage with no intended outcome.
     await send(store, FRAILTY, [staleSource, noOutcome]);
-    expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 6 to fix first');
 
     // A fix takes one off: the agent escalates again.
     const agent = frailty.elements[SUMMARY]?.agent;
     if (agent === undefined) throw new Error('Expected the agent.');
     await send(store, FRAILTY, [{ type: 'bindAgent', elementId: SUMMARY, binding: agent }]);
-    expect(auditButton()).toHaveAccessibleName('Audit, 4 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
   });
 
   it.each([0, 1, 2, 3] as const)(
@@ -330,7 +330,7 @@ describe('Shell: the Audit button', () => {
     await renderApp({ url: urlAt(4, { stage, element: RECORD }) });
 
     expect(breadcrumbCurrent()).toBe('Detail');
-    expect(auditButton()).toHaveAccessibleName('Audit, 2 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 3 to fix first');
   });
 
   it('opens the panel in the side panel’s place with focus on its heading, and closes it', async () => {
@@ -490,7 +490,7 @@ describe('Shell: the Audit panel', () => {
     const { user } = await renderApp({ state: everyTier });
     await user.click(auditButton());
 
-    expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 6 to fix first');
     expect(tierNames()).toStrictEqual([
       'Agents and hard limits',
       'Ownership and hand-offs',
@@ -506,10 +506,13 @@ describe('Shell: the Audit panel', () => {
     expect(finding('"Decide how urgent it is" has no owner role')).toHaveTextContent(
       /Name the role responsible for this step\.$/,
     );
+    expect(finding('"Visit the same day" is at risk')).toHaveTextContent(
+      /Find out why, and open an investigation if it needs one\.$/,
+    );
     expect(finding('The stage "Access care"')).toHaveTextContent(
       /Say what the stage should achieve\.$/,
     );
-    expect(within(panel()).getAllByRole('button')).toHaveLength(9);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(10);
   });
 
   it('updates live as the draft changes, with the panel open', async () => {
@@ -525,8 +528,8 @@ describe('Shell: the Audit panel', () => {
       'Freshness',
       'Tidiness',
     ]);
-    expect(within(panel()).getAllByRole('button')).toHaveLength(9);
-    expect(auditButton()).toHaveAccessibleName('Audit, 5 to fix first');
+    expect(within(panel()).getAllByRole('button')).toHaveLength(10);
+    expect(auditButton()).toHaveAccessibleName('Audit, 6 to fix first');
   });
 
   it('says there is nothing to fix for a journey with no findings', async () => {
@@ -626,7 +629,7 @@ describe('Shell: the Audit panel at level 0', () => {
     const crumbs = within(screen.getByRole('navigation', { name: 'Zoom levels' }));
     await user.click(crumbs.getAllByRole('button')[0] ?? document.body);
     expect(window.location.search).toBe(urlAt(0));
-    expect(auditButton()).toHaveAccessibleName('Audit, 2 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 3 to fix first');
 
     await user.click(auditButton());
     expect(
@@ -646,7 +649,7 @@ describe('Shell: the journey panel’s Audit line', () => {
   it('opens the Audit panel in its place, with focus on its heading', async () => {
     const { user } = await renderApp();
     const side = details() ?? document.body;
-    const line = within(side).getByRole('button', { name: 'Audit: 4 findings' });
+    const line = within(side).getByRole('button', { name: 'Audit: 5 findings' });
     expect(within(side).queryByText(/doesn't lead to anything/)).not.toBeInTheDocument();
 
     await user.click(line);
@@ -656,7 +659,7 @@ describe('Shell: the journey panel’s Audit line', () => {
     expect(
       within(panel()).getByRole('heading', { level: 2, name: `Audit: ${FRAILTY_NAME}` }),
     ).toHaveFocus();
-    expect(within(panel()).getAllByRole('button')).toHaveLength(4);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(5);
 
     // Escape closes it, and focus goes to the top bar's button, as the Decisions panel's does.
     await user.keyboard('{Escape}');
@@ -698,7 +701,7 @@ describe('Shell: the Audit button in the read-only modes', () => {
     expect(window.location.search).toBe(urlAt(1, { suggestion: draft.id }));
     expect(canvas()).toHaveAttribute('data-readonly', 'true');
     // The badge counts the draft, not the preview.
-    expect(auditButton()).toHaveAccessibleName('Audit, 2 to fix first');
+    expect(auditButton()).toHaveAccessibleName('Audit, 3 to fix first');
 
     await user.click(auditButton());
 
@@ -706,7 +709,7 @@ describe('Shell: the Audit button in the read-only modes', () => {
     expect(screen.queryByText(/^Previewing Claude/)).not.toBeInTheDocument();
     expect(canvas()).not.toHaveAttribute('data-readonly');
     expect(screen.queryByRole('complementary', { name: 'Suggestions' })).not.toBeInTheDocument();
-    expect(within(panel()).getAllByRole('button')).toHaveLength(4);
+    expect(within(panel()).getAllByRole('button')).toHaveLength(5);
   });
 
   it('takes a branch’s overlay, and side by side, off the grid as it opens', async () => {

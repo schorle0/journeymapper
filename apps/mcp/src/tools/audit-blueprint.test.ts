@@ -178,6 +178,7 @@ describe('audit_blueprint on the seed', () => {
     expect(expected.map((finding) => [finding.tier, finding.rule])).toStrictEqual([
       [2, 'handoff-without-link'],
       [2, 'decision-on-weak-evidence'],
+      [2, 'step-at-risk'],
       [3, 'source-stale'],
       [3, 'element-not-verified'],
     ]);
@@ -188,12 +189,13 @@ describe('audit_blueprint on the seed', () => {
     expect(structured).toStrictEqual({
       journeyId,
       version: 'draft',
-      counts: { 1: 0, 2: 2, 3: 2, 4: 0 },
+      counts: { 1: 0, 2: 3, 3: 2, 4: 0 },
       findings: expected.map((finding, index) => ({
         ...finding,
         targetName: [
           '"Hand over to home care" in Return home',
           '"Decide if they are ready to go home" in Return home',
+          '"Visit the same day" in Manage change',
           '"Decide if they are ready to go home" in Return home',
           '"Book transport to the clinic" in Access care',
         ][index],
@@ -208,15 +210,16 @@ describe('audit_blueprint on the seed', () => {
     const { draft } = journeyOf(journeyId);
     const handoff = stepId(draft, 'Hand over to home care');
     const decision = stepId(draft, 'Decide if they are ready to go home');
+    const sameDay = stepId(draft, 'Visit the same day');
     const transport = stepId(draft, 'Book transport to the clinic');
 
     const result = await auditCall({ journeyId });
 
     expect(textOf(result)).toBe(
       [
-        `'${FRAILTY_NAME}' has 4 audit findings: 2 in tier 2, 2 in tier 3.`,
+        `'${FRAILTY_NAME}' has 5 audit findings: 3 in tier 2, 2 in tier 3.`,
         '',
-        'Tier 2: Ownership and hand-offs (2)',
+        'Tier 2: Ownership and hand-offs (3)',
         '',
         '1. The handoff "Hand over to home care" doesn\'t lead to anything. Link it to the element that receives it.',
         `   About: the step "Hand over to home care" in Return home (element ${handoff})`,
@@ -226,13 +229,17 @@ describe('audit_blueprint on the seed', () => {
         `   About: the step "Decide if they are ready to go home" in Return home (element ${decision})`,
         '   Fix: Add stronger evidence, or test the decision.',
         '',
+        '3. "Visit the same day" is at risk.',
+        `   About: the step "Visit the same day" in Manage change (element ${sameDay})`,
+        '   Fix: Find out why, and open an investigation if it needs one.',
+        '',
         'Tier 3: Freshness (2)',
         '',
-        '3. The source "Local hospital discharge policy" on "Decide if they are ready to go home" hasn\'t been checked for 150 days. Check that it still holds, then mark it as checked.',
+        '4. The source "Local hospital discharge policy" on "Decide if they are ready to go home" hasn\'t been checked for 150 days. Check that it still holds, then mark it as checked.',
         `   About: the step "Decide if they are ready to go home" in Return home (element ${decision})`,
         '   Fix: Check the source still holds, then mark it as checked.',
         '',
-        '4. "Book transport to the clinic" hasn\'t been verified for 120 days. Ask its owner to confirm it still holds.',
+        '5. "Book transport to the clinic" hasn\'t been verified for 120 days. Ask its owner to confirm it still holds.',
         `   About: the step "Book transport to the clinic" in Access care (element ${transport})`,
         '   Fix: Ask the owner to confirm the step still holds.',
       ].join('\n'),
@@ -301,7 +308,7 @@ describe('audit_blueprint, the draft and the official version', () => {
 
     expect(structuredOf(fromDraftExplicit)).toStrictEqual(structuredOf(fromDraft));
     expect(structuredOf(fromDraft).version).toBe('draft');
-    expect(structuredOf(fromDraft).counts).toStrictEqual({ 1: 1, 2: 2, 3: 2, 4: 1 });
+    expect(structuredOf(fromDraft).counts).toStrictEqual({ 1: 1, 2: 3, 3: 2, 4: 1 });
     expect(structuredOf(fromDraft).findings.map((finding) => finding.rule)).toStrictEqual(
       audit(moved.draft, moved.records, SEED_NOW).map((finding) => finding.rule),
     );
@@ -318,22 +325,22 @@ describe('audit_blueprint, the draft and the official version', () => {
       targetName: 'Return home',
     });
 
-    // The official version is version 1 as released: the seed's four findings and no more.
+    // The official version is version 1 as released: the seed's five findings and no more.
     expect(official.number).toBe(1);
     expect(structuredOf(fromOfficial)).toStrictEqual({
       journeyId,
       version: 'official',
-      counts: { 1: 0, 2: 2, 3: 2, 4: 0 },
+      counts: { 1: 0, 2: 3, 3: 2, 4: 0 },
       findings: audit(official.snapshot, moved.records, SEED_NOW).map((finding) => ({
         ...finding,
         targetName: targetNameOf(official.snapshot, finding.target),
       })),
     });
     expect(textOf(fromOfficial).split('\n')[0]).toBe(
-      `'${FRAILTY_NAME}', official version 1, has 4 audit findings: 2 in tier 2, 2 in tier 3.`,
+      `'${FRAILTY_NAME}', official version 1, has 5 audit findings: 3 in tier 2, 2 in tier 3.`,
     );
     expect(textOf(fromDraft).split('\n')[0]).toBe(
-      `'${FRAILTY_NAME}' has 6 audit findings: 1 in tier 1, 2 in tier 2, 2 in tier 3, 1 in tier 4.`,
+      `'${FRAILTY_NAME}' has 7 audit findings: 1 in tier 1, 3 in tier 2, 2 in tier 3, 1 in tier 4.`,
     );
   });
 
@@ -409,7 +416,7 @@ describe('audit_blueprint answers in plain words', () => {
       const result = await auditCall({}, single);
 
       expect(structuredOf(result).journeyId).toBe(draft.journey.id);
-      expect(structuredOf(result).counts).toStrictEqual({ 1: 0, 2: 2, 3: 2, 4: 0 });
+      expect(structuredOf(result).counts).toStrictEqual({ 1: 0, 2: 3, 3: 2, 4: 0 });
     } finally {
       await single.close();
     }

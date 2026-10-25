@@ -65,6 +65,8 @@ const PLANNED = 'Check medicines at home';
 const RETIRED = 'Book transport to the clinic';
 const PROPOSED = 'Decide how urgent it is';
 const BUILT = 'Take the first call';
+// The seed's own planned step: the filter that hides planned steps hides it as well.
+const SEED_PLANNED = 'One number to ring, day and night';
 // "Open the shared care record" has a detail page, so it can be the focus at level 4.
 const WITH_DETAIL = 'Open the shared care record';
 const state = withStatuses(seed, {
@@ -150,15 +152,18 @@ describe('shownSnapshot', () => {
   it('is the same snapshot when nothing is hidden', () => {
     expect(shownSnapshot(draft, undefined)).toBe(draft);
     expect(shownSnapshot(draft, 'everything')).toBe(draft);
+    // The seed has a planned step but nothing retired, so 'today' hides it and the other filter
+    // leaves the seed alone.
     const plain = seed.journeys[frailtyId]?.draft as JourneySnapshot;
-    expect(shownSnapshot(plain, 'today')).toBe(plain);
+    expect(shownSnapshot(plain, 'todayAndPlanned')).toBe(plain);
+    expect(shownSnapshot(plain, 'today')).not.toBe(plain);
   });
 
   it('leaves out the hidden steps and the links that touch them, and changes nothing else', () => {
     const before = structuredClone(draft);
     const shown = shownSnapshot(draft, 'today');
 
-    const gone = [PLANNED, RETIRED, PROPOSED].map(idOf);
+    const gone = [PLANNED, RETIRED, PROPOSED, SEED_PLANNED].map(idOf);
     expect(Object.keys(shown.elements).toSorted()).toStrictEqual(
       Object.keys(draft.elements)
         .filter((id) => !gone.includes(id))

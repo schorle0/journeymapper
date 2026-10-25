@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dressed, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
 import { fakePictures, IMAGE_ID, pngBlob } from '../panel/visual-test-kit';
 import { PictureFrame, PictureServicesProvider } from '../pictures';
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { dataUrl, loadPictures, sceneKey, SERVER_PICTURES } from './pictures';
 import type { PictureSource } from './pictures';
 
@@ -15,7 +15,7 @@ import type { PictureSource } from './pictures';
 // frame asks for, read as data URLs, and left out (the muted box) when there is none yet.
 
 const FRAILTY = seedId('journey.frailty');
-const workspace = dressed(seedWorkspace(), FRAILTY);
+const workspace = dressed(bareSeedWorkspace(), FRAILTY);
 const draft = workspace.journeys[FRAILTY]?.draft as JourneySnapshot;
 const layout = layoutGrid(draft, { metrics: LEVEL_METRICS[1] });
 const routines = stepTitled(workspace, FRAILTY, STEPS.routines);

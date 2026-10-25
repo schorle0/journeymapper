@@ -231,8 +231,8 @@ describe('propose_change from the three shared branches behind the pharmacy gap'
         agents: [],
         outcomes: ['People feel safe and looked after in their first weeks back at home.'],
         conflicts: [],
-        // The seed's four warnings: the proposal adds a verified, owned, linked step and no more.
-        checksAfter: 4,
+        // The seed's five warnings: the proposal adds a verified, owned, linked step and no more.
+        checksAfter: 5,
         sourceChanges: [],
       },
       reviewUrl,

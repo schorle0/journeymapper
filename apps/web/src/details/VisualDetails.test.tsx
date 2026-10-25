@@ -15,7 +15,7 @@ import {
   withVisual,
 } from '../panel/visual-test-kit';
 import { PictureServicesProvider } from '../pictures';
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { ExpandedCardBody } from './ExpandedCardBody';
 import {
   BASIS_LABELS,
@@ -45,7 +45,7 @@ const FIRST_CALL = seedId('element.take-the-first-call');
 const RECORD = testId(80);
 const LINE = testId(81);
 
-const state = withVisual(seedWorkspace(), FRAILTY, [
+const state = withVisual(bareSeedWorkspace(), FRAILTY, [
   { type: 'addCastMember', member: GRACE },
   { type: 'addTouchpoint', touchpoint: { id: RECORD, name: 'Shared care record', kind: 'system' } },
   { type: 'addTouchpoint', touchpoint: { id: LINE, name: 'Link worker line', kind: 'channel' } },

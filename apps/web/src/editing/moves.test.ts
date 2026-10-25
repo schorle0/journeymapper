@@ -190,15 +190,15 @@ describe('moveElementBy on the frailty journey', () => {
     });
 
     it('goes to the end of the cell when the previous stage has fewer cards', () => {
-      const after = moveAndApply(frailty, 'Visit at home each week', 'left');
-      expectAt(after, 'Visit at home each week', {
-        stage: 'Access care',
-        lane: 'Frontstage',
+      const after = moveAndApply(frailty, 'Hand over to home care', 'left');
+      expectAt(after, 'Hand over to home care', {
+        stage: 'Manage change',
+        lane: 'Backstage',
         slot: 1,
       });
-      expect(cellTitles(after, 'Access care', 'Frontstage')).toStrictEqual([
-        'Take the first call',
-        'Visit at home each week',
+      expect(cellTitles(after, 'Manage change', 'Backstage')).toStrictEqual([
+        'Hand over to the rapid response team',
+        'Hand over to home care',
       ]);
     });
 

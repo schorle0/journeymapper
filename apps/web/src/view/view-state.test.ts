@@ -677,11 +677,14 @@ describe('goTo', () => {
     const view = viewAt(0);
     const next = goTo(view, state, 1, { journeyId: frailtyId });
     const bounds = layoutOf(next).layout.bounds;
-    expect(bounds).toStrictEqual({ x: 0, y: 0, width: 1304, height: 728 });
-    const scale = Math.min((1280 - margin) / 1304, ROOM_HEIGHT / 728);
+    expect(bounds).toStrictEqual({ x: 0, y: 0, width: 1304, height: 971 });
+    const scale = Math.min((1280 - margin) / 1304, ROOM_HEIGHT / 971);
     expect(next.camera.scale).toBeCloseTo(scale, 12);
-    expect(next.camera.x).toBeCloseTo(FIT_MARGIN, 9);
-    expect(next.camera.y).toBeCloseTo(ROOM_MIDDLE - (728 * scale) / 2, 9);
+    // The journey is taller than the room since it has pictures, the feeling row and the touchpoint
+    // row, so its height binds here and its width is centred; the width binds below.
+    expect(scale).toBe(ROOM_HEIGHT / 971);
+    expect(next.camera.x).toBeCloseTo((1280 - 1304 * scale) / 2, 9);
+    expect(next.camera.y).toBeCloseTo(ROOM_MIDDLE - (971 * scale) / 2, 9);
 
     // 400 px wide: the fitting scale is below level 1's minimum, so it clamps to 0.4.
     const narrow = goTo(setViewport(view, { width: 400, height: 800 }), state, 1, {
@@ -690,7 +693,7 @@ describe('goTo', () => {
     expect(narrow.camera).toStrictEqual({
       scale: 0.4,
       x: FIT_MARGIN,
-      y: ROOM_MIDDLE - (728 * 0.4) / 2,
+      y: ROOM_MIDDLE - (971 * 0.4) / 2,
     });
   });
 

@@ -4,9 +4,12 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFrailtySeed,
   createSeedContext,
+  readSeedRenders,
   SEED_EPOCH_MS,
   SEED_PACKAGE,
+  seedRendersDir,
   seedId,
+  seedRenders,
 } from './index.js';
 
 const NOW = '2026-10-17T12:00:00.000Z';
@@ -22,6 +25,13 @@ describe('@journeymapper/seed', () => {
     expect(plan.service.name).toBe('Frailty pathway (demo)');
     expect(isId(seedId('service.frailty'))).toBe(true);
     expect(SEED_EPOCH_MS).toBe(Date.UTC(2026, 9, 1));
+  });
+
+  it('exports the drawings that ship with the seed, and where they are', async () => {
+    const plan = buildFrailtySeed(createSeedContext(NOW));
+    expect(await seedRenders(plan)).toHaveLength(11);
+    expect(readSeedRenders()).toHaveLength(11);
+    expect(seedRendersDir()).toMatch(/seed[\\/]renders[\\/]?$/);
   });
 });
 

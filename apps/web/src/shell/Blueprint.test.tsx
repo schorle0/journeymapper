@@ -9,7 +9,7 @@ import { App } from '../App';
 import { fetchHistory } from '../api/client';
 import { entityDomId } from '../canvas';
 import { dressed, RECORD, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
-import { SEED_NOW, seedWorkspace } from '../test/seed-state';
+import { SEED_NOW, bareSeedWorkspace } from '../test/seed-state';
 import { createFakeStore } from './test-kit';
 
 // The redesigned grid in the working app (VISUAL-CONTRACT 5.2, 5.3, 5.5) on the frailty demo
@@ -46,7 +46,7 @@ function withoutPictures(state: WorkspaceState): WorkspaceState {
   };
 }
 
-const workspace = withoutPictures(dressed(seedWorkspace(SEED_NOW), FRAILTY));
+const workspace = withoutPictures(dressed(bareSeedWorkspace(SEED_NOW), FRAILTY));
 const SERVICE = Object.keys(workspace.services)[0] ?? '';
 const step = (title: string) => stepTitled(workspace, FRAILTY, title);
 const ACCESS_CARE = step(STEPS.firstCall).stageId;

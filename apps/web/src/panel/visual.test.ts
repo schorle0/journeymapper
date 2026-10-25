@@ -3,7 +3,7 @@ import type { Command, Element, JourneySnapshot } from '@journeymapper/model';
 import { seedId } from '@journeymapper/seed';
 import { describe, expect, it } from 'vitest';
 
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { journeyOf } from './test-kit';
 import {
   castFields,
@@ -59,7 +59,7 @@ const LINE = testId(20);
 const PLAN = testId(21);
 const HOME = testId(22);
 
-const state = withVisual(seedWorkspace(), FRAILTY, [
+const state = withVisual(bareSeedWorkspace(), FRAILTY, [
   { type: 'addCastMember', member: GRACE },
   { type: 'addTouchpoint', touchpoint: { id: LINE, name: 'Link worker line', kind: 'channel' } },
   {

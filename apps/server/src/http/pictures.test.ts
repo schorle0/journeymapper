@@ -41,7 +41,9 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'journeymapper-pictures-route-'));
   path = join(dir, 'blueprint.sqlite');
   store = BlueprintStore.open(path);
-  const loaded = loadSeed(store, { now: NOW });
+  // The seed's own drawings (B96) are left out: these tests read the `renders` table row by row
+  // and start it empty.
+  const loaded = loadSeed(store, { now: NOW, renders: [] });
   if (!loaded.ok) {
     throw new Error(loaded.error.message);
   }

@@ -3,7 +3,7 @@ import type { GridLayout, JourneySnapshot, Touchpoint } from '@journeymapper/mod
 import { seedId } from '@journeymapper/seed';
 import { describe, expect, it } from 'vitest';
 
-import { SEED_NOW, seedWorkspace } from '../../test/seed-state';
+import { SEED_NOW, bareSeedWorkspace } from '../../test/seed-state';
 import {
   CHIP_GAP,
   chipFontSize,
@@ -37,7 +37,7 @@ import { dressed, HOME, PHONE_LINE, PLAN, RECORD, STEPS, stepTitled } from './vi
 // The pure parts of the redesigned grid (VISUAL-CONTRACT 5.2), shared by the grid and the export.
 
 const FRAILTY = seedId('journey.frailty');
-const plain = seedWorkspace();
+const plain = bareSeedWorkspace();
 const workspace = dressed(plain, FRAILTY);
 const journey = workspace.journeys[FRAILTY];
 if (journey === undefined) throw new Error('Expected the frailty journey.');

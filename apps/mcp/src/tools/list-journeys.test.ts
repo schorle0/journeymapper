@@ -280,7 +280,7 @@ describe('list_journeys', () => {
       name: 'Frailty pathway, end to end (demo)',
       stageCount: 5,
       laneCount: 6,
-      elementCount: 27,
+      elementCount: 28,
       pendingSuggestions: 0,
       officialVersion: {
         id: idOf(local.seed.versionIds, 'frailty'),

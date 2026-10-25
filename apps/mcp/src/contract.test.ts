@@ -294,7 +294,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
   },
   get_blueprint_context: {
     valid: () => ({ depth: 2, journeyId: frailtyId() }),
-    sentence: () => `'${FRAILTY_NAME}' at depth 2: 5 stages, 6 lanes, 27 elements.`,
+    sentence: () => `'${FRAILTY_NAME}' at depth 2: 5 stages, 6 lanes, 28 elements.`,
     invalid: { depth: 7 },
     issues: ['depth: must be 0, 1, 2, 3 or 4'],
     refused: () => {
@@ -339,7 +339,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
           ) +
           '[0-9A-Z]{26}' +
           literally(
-            ' If every line were accepted, lint would warn about 3 things; see lintAfter.',
+            ' If every line were accepted, lint would warn about 4 things; see lintAfter.',
           ) +
           '$',
       ),
@@ -356,7 +356,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
   },
   lint_blueprint: {
     valid: () => ({ journeyId: frailtyId() }),
-    sentence: () => `'${FRAILTY_NAME}' has 4 lint warnings.`,
+    sentence: () => `'${FRAILTY_NAME}' has 5 lint warnings.`,
     invalid: { journeyId: 'frailty' },
     issues: ['journeyId: must be a 26-character ULID'],
     refused: () => ({
@@ -548,7 +548,7 @@ const TOOL_CASES: Record<string, ToolCase> = {
   },
   audit_blueprint: {
     valid: () => ({ journeyId: frailtyId() }),
-    sentence: () => `'${FRAILTY_NAME}' has 4 audit findings: 2 in tier 2, 2 in tier 3.`,
+    sentence: () => `'${FRAILTY_NAME}' has 5 audit findings: 3 in tier 2, 2 in tier 3.`,
     // The text block groups the findings by tier, so it is the model's ranking in words, not JSON.
     body: (structured) => {
       const { findings } = structured as unknown as AuditBlueprintResult;
@@ -885,7 +885,7 @@ describe('every tool', () => {
 
     expect(structuredOf(official)).toMatchObject({ depth: 2, version: 'official' });
     expect(textOf(official).split('\n')[0]).toBe(
-      `'${FRAILTY_NAME}' at depth 2, official version 1: 5 stages, 6 lanes, 27 elements.`,
+      `'${FRAILTY_NAME}' at depth 2, official version 1: 5 stages, 6 lanes, 28 elements.`,
     );
 
     // A journey a person has just created has a draft and no version.

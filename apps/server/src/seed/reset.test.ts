@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { exportVersion, slug } from '@journeymapper/exports';
+import { readSeedRenders } from '@journeymapper/seed';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { exportsDirOf } from '../exports/writer.js';
@@ -152,7 +153,9 @@ describe('removeDatabase', () => {
   });
 });
 
-describe('a reseed after a reset', () => {
+// Each test here loads the seed into a file database twice, and most start the server twice, which
+// takes 1 to 2 s on a quiet machine and more than the default 5 s when the whole suite runs at once.
+describe('a reseed after a reset', { timeout: 30_000 }, () => {
   it('writes fresh exports at the next server start, not the old ones', async () => {
     await seedAndStart(FIRST);
     const folder = join(data, 'exports', 'frailty-pathway-end-to-end-demo', 'version-1');
@@ -185,6 +188,39 @@ describe('a reseed after a reset', () => {
             file.text,
           );
         }
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('stores the shipped drawings again, which the reset took away with the database (B96)', () => {
+    const shipped = readSeedRenders();
+    expect(shipped.length).toBeGreaterThan(0);
+    const load = (now: string): void => {
+      const store = BlueprintStore.open(database);
+      try {
+        const loaded = loadSeed(store, { now });
+        if (!loaded.ok) {
+          throw new Error(loaded.error.message);
+        }
+        expect(loaded.value.renders).toBe(shipped.length);
+      } finally {
+        store.close();
+      }
+    };
+    load(FIRST);
+    removeDatabase(database);
+    expect(existsSync(database)).toBe(false);
+
+    load(SECOND);
+
+    const store = BlueprintStore.open(database);
+    try {
+      for (const render of shipped) {
+        const stored = store.getRender(render.key);
+        expect(stored?.createdAt, render.key).toBe(SECOND);
+        expect(Buffer.from(stored?.png ?? []).equals(render.png), render.key).toBe(true);
       }
     } finally {
       store.close();

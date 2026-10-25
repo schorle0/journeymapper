@@ -69,11 +69,11 @@ function textOf(result: CallToolResult): string {
 }
 
 describe('lint_blueprint', () => {
-  it("returns exactly the seed journey's four lint warnings", async () => {
+  it("returns exactly the seed journey's five lint warnings", async () => {
     const journeyId = journeyIdOf('frailty');
     const { draft, records } = journeyOf(journeyId);
     const expected = lint(draft, { evidence: records.evidence, now: SEED_NOW });
-    expect(expected).toHaveLength(4);
+    expect(expected).toHaveLength(5);
 
     const result = await lintCall({ journeyId });
 
@@ -85,7 +85,7 @@ describe('lint_blueprint', () => {
     };
     expect(result.structuredContent).toStrictEqual(structured);
     expect(textOf(result)).toBe(
-      `'${draft.journey.name}' has 4 lint warnings.\n\n${JSON.stringify(structured, null, 2)}`,
+      `'${draft.journey.name}' has 5 lint warnings.\n\n${JSON.stringify(structured, null, 2)}`,
     );
   });
 

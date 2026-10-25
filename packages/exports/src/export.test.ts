@@ -478,7 +478,7 @@ describe('exportVersion: the index', () => {
 describe('exportVersion: the seed', () => {
   const { state, frailty, medicines } = seedState();
 
-  it('exports the frailty journey as an index, a diagram, five skills and nineteen manuals', () => {
+  it('exports the frailty journey as an index, a diagram, five skills and twenty manuals', () => {
     const files = filesOf(state, frailty.id);
     expect(files.filter((file) => file.kind === 'index')).toHaveLength(1);
     expect(files.filter((file) => file.kind === 'diagram')).toHaveLength(1);
@@ -490,7 +490,7 @@ describe('exportVersion: the seed', () => {
       'skills/frailty-pathway-end-to-end-demo-return-home/SKILL.md',
     ]);
     expect(files.filter((file) => file.kind === 'manual').map((file) => file.path)).toHaveLength(
-      19,
+      20,
     );
   });
 

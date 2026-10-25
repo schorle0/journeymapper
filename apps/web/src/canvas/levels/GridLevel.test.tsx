@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
 import { stageOutcomes } from '../../details';
-import { SEED_NOW, seedWorkspace } from '../../test/seed-state';
+import { SEED_NOW, bareSeedWorkspace } from '../../test/seed-state';
 import { elementsWithDetail } from '../detail';
 import { entityDomId } from '../dom-ids';
 import { NO_MARKS } from '../marks';
@@ -32,7 +32,7 @@ import { dressed, HOME, PHONE_LINE, PLAN, RECORD, STEPS, stepTitled } from './vi
 // jsdom loads no CSS, so these tests read the inline boxes and the markup; the stylesheet is
 // checked in a real browser.
 
-const workspace = seedWorkspace();
+const workspace = bareSeedWorkspace();
 const frailty = workspace.journeys[seedId('journey.frailty')];
 if (frailty === undefined) {
   throw new Error('Expected the seed workspace to hold the frailty journey.');

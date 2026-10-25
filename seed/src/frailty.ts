@@ -3,15 +3,20 @@ import type {
   Command,
   ElementType,
   EvidenceStrength,
+  Feeling,
   Id,
   LaneKind,
   Link,
   Outcome,
   RecordCommand,
+  StepStatus,
+  TouchpointKind,
 } from '@journeymapper/model';
 
 import { buildFrailtyBranches } from './branches.js';
 import { buildFrailtyFlow } from './flow.js';
+import { CAST_KEYS, FRAILTY_CAST, FRAILTY_SCENES } from './pictures.js';
+import type { CastIds, SceneSpec } from './pictures.js';
 import type { ExpectedLint, SeedContext, SeedJourney, SeedPlan, SeedVersion } from './plan.js';
 
 // The "Frailty pathway (demo)" seed: one service, the main journey with its purpose, and a small
@@ -21,7 +26,10 @@ import type { ExpectedLint, SeedContext, SeedJourney, SeedPlan, SeedVersion } fr
 //
 // The text comes first, then the code that turns it into commands. The text is written to be read
 // in the app: it keeps the older person at the centre, and the Person lane says what they do and
-// feel.
+// feel. Since M8 the main journey also has a cast, pictures for eight steps, the feelings of the
+// five steps in the Person lane, a registry of touchpoints and where they sit, and two statuses
+// (VISUAL-CONTRACT 8). They belong to the journey's commands, so they are in version 1 and the
+// branches and the proposal that start from it inherit them. Medication reconciliation has none.
 
 // --- What the content says ---------------------------------------------------------------------
 
@@ -45,6 +53,17 @@ interface ElementSpec {
   verifiedDaysAgo: number;
   verifiedByFeed?: true; // verified by the demo data feed rather than by a person
   agent?: AgentBinding;
+  feeling?: Feeling; // how the person feels at this step (Person lane only, in the demo)
+  touchpoints?: readonly string[]; // names from the touchpoint registry, in the order shown
+  status?: StepStatus; // absent means live
+  plannedFor?: string; // only with status 'planned'
+}
+
+interface TouchpointSpec {
+  name: string;
+  kind: TouchpointKind;
+  description?: string;
+  ownerRole?: string;
 }
 
 /** A link between two elements, named by their titles. */
@@ -148,6 +167,25 @@ const FRAILTY_LANES: readonly LaneSpec[] = [
   { kind: 'agent', name: 'AI agents' },
 ];
 
+// The touchpoints of the main journey, in the order the registry shows them: the channels, systems,
+// documents, places and devices that steps run through. Where each is placed is in the steps below.
+const FRAILTY_TOUCHPOINTS: readonly TouchpointSpec[] = [
+  { name: 'Link worker line', kind: 'channel' },
+  { name: 'GP phone line', kind: 'channel' },
+  { name: '111', kind: 'channel' },
+  {
+    name: 'Shared care record',
+    kind: 'system',
+    description:
+      'The record GPs, community teams and the hospital all read. Discharge summaries land here.',
+    ownerRole: 'Digital lead',
+  },
+  { name: 'Care plan', kind: 'document' },
+  { name: 'Alarm pendant', kind: 'device' },
+  { name: 'Discharge letter', kind: 'document' },
+  { name: 'Home', kind: 'place' },
+];
+
 // Listed by stage, then lane, so each element's slot is its place in its cell.
 const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
   // Stay well
@@ -160,6 +198,13 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'The person walks, sees friends and does the things that matter to them, and notices when something feels different.',
     ownerRole: 'Older person',
     verifiedDaysAgo: 14,
+    feeling: {
+      score: 1,
+      word: 'Content',
+      basis: 'qualitative',
+      quote: 'I like doing things for myself.',
+    },
+    touchpoints: ['Home'],
   },
   {
     stage: 'Stay well',
@@ -169,6 +214,7 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
     description: 'A link worker rings regularly to ask how things are and what has changed.',
     ownerRole: 'Community link worker',
     verifiedDaysAgo: 21,
+    touchpoints: ['Link worker line'],
   },
   {
     stage: 'Stay well',
@@ -201,6 +247,12 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'The person, or someone close to them, finally rings for help, often later than they wanted to, and worries about being a burden.',
     ownerRole: 'Older person',
     verifiedDaysAgo: 12,
+    feeling: {
+      score: -2,
+      word: 'Anxious',
+      basis: 'qualitative',
+      quote: 'I didn’t know who to ring, so I rang everyone.',
+    },
   },
   {
     stage: 'Access care',
@@ -211,6 +263,19 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'A person answers, listens and writes down what matters before asking anything else.',
     ownerRole: 'Care navigator',
     verifiedDaysAgo: 9,
+    touchpoints: ['GP phone line', '111'],
+  },
+  {
+    stage: 'Access care',
+    lane: 'frontstage',
+    type: 'touchpoint',
+    title: 'One number to ring, day and night',
+    description:
+      'One phone number, answered by a person at any hour, so nobody has to work out who to ring.',
+    ownerRole: 'Frailty lead',
+    verifiedDaysAgo: 10,
+    status: 'planned',
+    plannedFor: 'Q1 2027',
   },
   {
     stage: 'Access care',
@@ -239,6 +304,7 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
     ownerRole: 'Digital lead',
     verifiedDaysAgo: 6,
     verifiedByFeed: true,
+    touchpoints: ['Shared care record'],
   },
   {
     stage: 'Access care',
@@ -267,6 +333,12 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'The person explains what a good day looks like and what worries them most, and hopes to be listened to.',
     ownerRole: 'Older person',
     verifiedDaysAgo: 40,
+    feeling: {
+      score: 1,
+      word: 'Listened to',
+      basis: 'qualitative',
+      quote: 'They asked what I wanted, not just what was wrong.',
+    },
   },
   {
     stage: 'Cared for',
@@ -305,6 +377,7 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
     description: 'The frailty nurse hands the agreed care plan to the nurse who will visit.',
     ownerRole: 'Frailty nurse',
     verifiedDaysAgo: 52,
+    touchpoints: ['Care plan', 'Shared care record'],
   },
 
   // Manage change
@@ -317,6 +390,12 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'A fall, a bad night or a new worry changes what the person can manage, and they have to find the words to say so.',
     ownerRole: 'Older person',
     verifiedDaysAgo: 33,
+    feeling: {
+      score: -1,
+      word: 'Worried',
+      basis: 'anecdote',
+      quote: 'I don’t want to be a bother.',
+    },
   },
   {
     stage: 'Manage change',
@@ -327,6 +406,7 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'The nurse sits with the person and their family and changes the plan to fit how things are now.',
     ownerRole: 'Frailty nurse',
     verifiedDaysAgo: 20,
+    touchpoints: ['Shared care record'],
   },
   {
     stage: 'Manage change',
@@ -336,6 +416,8 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
     description: 'A nurse comes to the person’s home and checks what has changed.',
     ownerRole: 'Rapid response nurse',
     verifiedDaysAgo: 8,
+    touchpoints: ['Alarm pendant'],
+    status: 'atRisk',
   },
   {
     stage: 'Manage change',
@@ -382,6 +464,12 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
       'The person is back in their own bed and routines, relieved to be home and unsure whether the promised help will turn up.',
     ownerRole: 'Older person',
     verifiedDaysAgo: 30,
+    feeling: {
+      score: 0,
+      word: 'Relieved and unsure',
+      basis: 'assumption',
+      quote: 'Glad to be home. Nobody said when the carers would come.',
+    },
   },
   {
     stage: 'Return home',
@@ -391,6 +479,7 @@ const FRAILTY_ELEMENTS: readonly ElementSpec[] = [
     description: 'A named person tells the family the plan, the date and who to ring.',
     ownerRole: 'Discharge coordinator',
     verifiedDaysAgo: 22,
+    touchpoints: ['Discharge letter', 'Shared care record'],
   },
   {
     stage: 'Return home',
@@ -712,7 +801,7 @@ const FRAILTY_SOURCES: readonly SourceSpec[] = [
   },
 ];
 
-// The four warnings the main journey is meant to produce, and none in the child journey.
+// The five warnings the main journey is meant to produce, and none in the child journey.
 const FRAILTY_EXPECTED_LINT: readonly ExpectedLint[] = [
   {
     journeyKey: 'frailty',
@@ -733,6 +822,11 @@ const FRAILTY_EXPECTED_LINT: readonly ExpectedLint[] = [
     journeyKey: 'frailty',
     rule: 'source-stale',
     targetKey: 'element.decide-if-they-are-ready-to-go-home',
+  },
+  {
+    journeyKey: 'frailty',
+    rule: 'step-at-risk',
+    targetKey: 'element.visit-the-same-day',
   },
 ];
 
@@ -910,16 +1004,62 @@ function laneCommands(scope: Scope, lanes: readonly LaneSpec[]): Command[] {
   }));
 }
 
+/** The cast of the main journey, added before any step names them in a picture. */
+function castCommands(scope: Scope): Command[] {
+  return FRAILTY_CAST.map((member): Command => ({
+    type: 'addCastMember',
+    member: {
+      id: scope.other('cast', member.key),
+      name: member.name,
+      role: member.role,
+      look: structuredClone(member.look),
+    },
+  }));
+}
+
+/** The seed's id for each member of the cast, by key. */
+function castIdsOf(scope: Scope): CastIds {
+  return Object.fromEntries(
+    CAST_KEYS.map((key) => [key, scope.other('cast', key)]),
+  ) as unknown as CastIds;
+}
+
+function touchpointCommands(scope: Scope, touchpoints: readonly TouchpointSpec[]): Command[] {
+  return touchpoints.map((touchpoint): Command => ({
+    type: 'addTouchpoint',
+    touchpoint: {
+      id: scope.other('touchpoint', touchpoint.name),
+      name: touchpoint.name,
+      kind: touchpoint.kind,
+      ...(touchpoint.description === undefined ? {} : { description: touchpoint.description }),
+      ...(touchpoint.ownerRole === undefined ? {} : { ownerRole: touchpoint.ownerRole }),
+    },
+  }));
+}
+
+/**
+ * Adds the steps. A step's scene picture comes from `scenes`, by its title: it is a picture of
+ * the people in `castIds`. Its touchpoints are named in the spec and found in the registry the
+ * journey added first, so the steps come after the cast and the touchpoints.
+ */
 function elementCommands(
   ctx: SeedContext,
   scope: Scope,
   elements: readonly ElementSpec[],
+  scenes: Readonly<Record<string, SceneSpec>> = {},
+  castIds?: CastIds,
 ): Command[] {
+  for (const title of Object.keys(scenes)) {
+    if (!elements.some((spec) => spec.title === title)) {
+      throw new RangeError(`The picture for "${title}" has no step with that title.`);
+    }
+  }
   const elementsInCell = new Map<string, number>();
   return elements.map((spec): Command => {
     const cell = `${spec.stage}/${spec.lane}`;
     const slot = elementsInCell.get(cell) ?? 0;
     elementsInCell.set(cell, slot + 1);
+    const scene = scenes[spec.title];
     return {
       type: 'addElement',
       element: {
@@ -937,6 +1077,21 @@ function elementCommands(
             spec.verifiedByFeed === true ? { kind: 'feed', source: FEED_SOURCE } : { ...ctx.actor },
         },
         ...(spec.agent === undefined ? {} : { agent: { ...spec.agent } }),
+        ...(scene === undefined || castIds === undefined
+          ? {}
+          : {
+              picture: {
+                kind: 'scene',
+                recipe: scene.recipe(castIds),
+                description: scene.description,
+              },
+            }),
+        ...(spec.feeling === undefined ? {} : { feeling: { ...spec.feeling } }),
+        ...(spec.status === undefined ? {} : { status: spec.status }),
+        ...(spec.plannedFor === undefined ? {} : { plannedFor: spec.plannedFor }),
+        ...(spec.touchpoints === undefined
+          ? {}
+          : { touchpointIds: spec.touchpoints.map((name) => scope.other('touchpoint', name)) }),
       },
     };
   });
@@ -1066,7 +1221,9 @@ function buildFrailtyJourney(
     { type: 'setPurpose', purpose: { id: ctx.id('purpose'), ...PURPOSE } },
     ...stageCommands(scope, FRAILTY_STAGES),
     ...laneCommands(scope, FRAILTY_LANES),
-    ...elementCommands(ctx, scope, FRAILTY_ELEMENTS),
+    ...castCommands(scope),
+    ...touchpointCommands(scope, FRAILTY_TOUCHPOINTS),
+    ...elementCommands(ctx, scope, FRAILTY_ELEMENTS, FRAILTY_SCENES, castIdsOf(scope)),
     ...linkCommands(scope, FRAILTY_LINKS),
     ...hardLimitCommands(scope, FRAILTY_HARD_LIMITS),
     ...outcomeCommands(scope, FRAILTY_OUTCOMES),

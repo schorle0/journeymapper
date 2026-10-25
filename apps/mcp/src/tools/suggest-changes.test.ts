@@ -188,7 +188,7 @@ describe('suggest_changes', () => {
     expect(preview.failed).toStrictEqual([]);
     const lintAfter = lint(preview.after, { evidence: records.evidence, now: SEED_NOW });
     // The seed's stale source stays: the suggestion doesn't touch it.
-    expect(lintAfter).toHaveLength(3);
+    expect(lintAfter).toHaveLength(4);
 
     const reviewUrl = `${local.url}/?suggestion=${suggestion.id}`;
     const expected = {
@@ -205,7 +205,7 @@ describe('suggest_changes', () => {
     expect(textOf(result)).toBe(
       `Filed a suggestion with 5 lines for '${FRAILTY_NAME}'. Nothing changes until the person ` +
         `accepts it in the app: ${reviewUrl} If every line were accepted, lint would warn about ` +
-        `3 things; see lintAfter.\n\n${JSON.stringify(expected, null, 2)}`,
+        `4 things; see lintAfter.\n\n${JSON.stringify(expected, null, 2)}`,
     );
     expect(expected.lines[0]).toStrictEqual({
       line: 1,

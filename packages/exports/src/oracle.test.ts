@@ -34,8 +34,9 @@ describe('the Digital lead manual (the oracle of DEPTH-CONTRACT 8)', () => {
   //    to four other steps, so not here. "A person can always ask to speak to a person" applies to
   //    "Take the first call" and to the Access care stage, which this step is in. "Information is
   //    shared only with the people involved in the person’s care" applies to this step itself.
-  //  - The seed gives this step no source (its sources are on other steps), so it ends in
-  //    "Sources: none recorded".
+  //  - The seed gives this step no source (its sources are on other steps), so its Sources line is
+  //    "none recorded". It places one touchpoint, the Shared care record, so that is its
+  //    Touchpoints line; it has no status, so it has no Status line (the step is live).
   //  - Access care's intended outcome ends in a full stop, so it gets no second one.
   const expected = [
     '# Delivery manual: Digital lead',
@@ -54,7 +55,7 @@ describe('the Digital lead manual (the oracle of DEPTH-CONTRACT 8)', () => {
     '- Hard limits: A person can always ask to speak to a person; ' +
       'Information is shared only with the people involved in the person’s care',
     '- Sources: none recorded',
-    '- Touchpoints: none',
+    '- Touchpoints: Shared care record',
     '',
     '#### How the shared care record connects (Technical)',
     'The shared care record gives whoever answers the call one view of notes from the surgery, ' +
@@ -108,6 +109,9 @@ describe('the Duty nurse manual', () => {
   //    "Draft the call summary", and "A person can always ask to speak to a person" names the
   //    Access care stage, so both Access care steps have both, in the purpose's order. Nothing
   //    applies in Manage change.
+  //  - The seed puts "Visit the same day" at risk and places the Alarm pendant on it, so its block
+  //    has a Status line, between Sources and Touchpoints, and names the one touchpoint. The other
+  //    steps are live and place none.
   //  - No detail page is addressed to Duty nurse. "Decide how urgent it is" has one source in the
   //    seed, "Duty nurses’ own triage rules of thumb", with neither a system nor an address, so its
   //    line is the label alone. The other three steps have none, so each says none recorded.
@@ -148,7 +152,8 @@ describe('the Duty nurse manual', () => {
     '- Escalation: none recorded',
     '- Hard limits: none',
     '- Sources: none recorded',
-    '- Touchpoints: none',
+    '- Status: at risk',
+    '- Touchpoints: Alarm pendant',
     '',
     '### Hand over to the rapid response team',
     'Handoff. You own this step. You hand over to "Visit the same day".',
@@ -672,7 +677,7 @@ describe('the visual fixture, written by hand', () => {
 });
 
 describe('the roles and skills of the frailty seed', () => {
-  it('gives a manual to the 19 roles of the journey, with the engineer only a page names', () => {
+  it('gives a manual to the 20 roles of the journey, with the engineer only a page names', () => {
     expect(manualRoles(frailty.snapshot)).toStrictEqual([
       'Care navigator',
       'Carer support worker',
@@ -685,6 +690,7 @@ describe('the roles and skills of the frailty seed', () => {
       'Digital lead',
       'Discharge coordinator',
       'Duty nurse',
+      'Frailty lead',
       'Frailty nurse',
       'Home care worker',
       'Integration engineer',

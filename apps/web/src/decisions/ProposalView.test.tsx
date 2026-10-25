@@ -812,11 +812,11 @@ describe('ProposalView: what it changes', () => {
   it('counts the warnings after it, expandable to the list', async () => {
     const review = reviewOf(state, proposalOf());
     const { user } = renderView();
-    // The step that wasn't verified, the weak decision and the stale source; the new link fixes the
-    // handoff.
-    expect(review.impact.lintAfter).toHaveLength(3);
+    // The step that wasn't verified, the weak decision, the stale source and the step at risk; the
+    // new link fixes the handoff.
+    expect(review.impact.lintAfter).toHaveLength(4);
 
-    const summary = within(section('What it changes')).getByText('Checks after: 3 warnings');
+    const summary = within(section('What it changes')).getByText('Checks after: 4 warnings');
     expect(summary.tagName).toBe('SUMMARY');
     const message = screen.getByText(review.impact.lintAfter[0]?.message ?? '');
     expect(message).not.toBeVisible();
@@ -826,6 +826,7 @@ describe('ProposalView: what it changes', () => {
     expect(message).toBeVisible();
     expect(screen.getByText(review.impact.lintAfter[1]?.message ?? '')).toBeVisible();
     expect(screen.getByText(review.impact.lintAfter[2]?.message ?? '')).toBeVisible();
+    expect(screen.getByText(review.impact.lintAfter[3]?.message ?? '')).toBeVisible();
   });
 
   it('says 1 warning for one', () => {

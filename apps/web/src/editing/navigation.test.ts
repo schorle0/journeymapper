@@ -210,8 +210,8 @@ describe('moveSelection on the frailty journey', () => {
     });
 
     it('moves to the last card when the previous stage has fewer', () => {
-      expect(moveSelection(frailty, f.element('Visit at home each week'), 'left')).toStrictEqual(
-        f.element('Take the first call'),
+      expect(moveSelection(frailty, f.element('Hand over to home care'), 'left')).toStrictEqual(
+        f.element('Hand over to the rapid response team'),
       );
     });
 

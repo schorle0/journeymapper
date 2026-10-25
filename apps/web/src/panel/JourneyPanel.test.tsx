@@ -26,13 +26,14 @@ const frailtyId = seedId('journey.frailty');
 const medicinesId = seedId('journey.medicines');
 const frailty = journeyOf(state, frailtyId);
 
-// The four warnings the frailty demo carries on purpose. The journey panel no longer lists them:
+// The five warnings the frailty demo carries on purpose. The journey panel no longer lists them:
 // the Audit panel does (CONTEXT-CONTRACT 3.4).
 const FRAILTY_WARNINGS = [
   '"Decide if they are ready to go home" is a decision backed only by anecdote. Add stronger evidence or test it.',
   '"Book transport to the clinic" hasn\'t been verified for 120 days. Ask its owner to confirm it still holds.',
   'The handoff "Hand over to home care" doesn\'t lead to anything. Link it to the element that receives it.',
   'The source "Local hospital discharge policy" on "Decide if they are ready to go home" hasn\'t been checked for 150 days. Check that it still holds, then mark it as checked.',
+  '"Visit the same day" is at risk.',
 ];
 
 /** A workspace with one journey that has nothing in it yet. */
@@ -67,7 +68,7 @@ describe('JourneyPanel: the frame', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
       'Journey: Frailty pathway, end to end (demo)',
     );
-    expect(screen.getByText('5 stages · 6 lanes · 27 elements')).toBeInTheDocument();
+    expect(screen.getByText('5 stages · 6 lanes · 28 elements')).toBeInTheDocument();
   });
 
   it('counts a single stage, lane and element in the singular', () => {
@@ -172,11 +173,11 @@ function checks(): HTMLElement {
 }
 
 describe('JourneyPanel: checks, as one line that opens the Audit panel', () => {
-  it('counts the frailty journey’s four findings in one button, and lists none of them', () => {
+  it('counts the frailty journey’s five findings in one button, and lists none of them', () => {
     renderInShell(state, frailtyId);
 
     const section = checks();
-    expect(within(section).getByRole('button', { name: 'Audit: 4 findings' })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Audit: 5 findings' })).toBeInTheDocument();
     // The one line is all there is: no list, and none of the warnings it used to list.
     expect(within(section).queryByRole('list')).not.toBeInTheDocument();
     expect(within(section).queryAllByRole('button')).toHaveLength(1);
@@ -189,7 +190,7 @@ describe('JourneyPanel: checks, as one line that opens the Audit panel', () => {
   it('opens the Audit panel when the line is pressed, by pointer or by keyboard', async () => {
     const user = userEvent.setup();
     const { onOpenAudit } = renderInShell(state, frailtyId);
-    const line = within(checks()).getByRole('button', { name: 'Audit: 4 findings' });
+    const line = within(checks()).getByRole('button', { name: 'Audit: 5 findings' });
 
     await user.click(line);
     expect(onOpenAudit).toHaveBeenCalledOnce();
@@ -237,14 +238,14 @@ describe('JourneyPanel: checks, as one line that opens the Audit panel', () => {
   it('counts the selected journey at level 0, as the panel shows it', () => {
     renderInShell(state, null, { selection: { kind: 'journey', journeyId: frailtyId } });
 
-    expect(within(checks()).getByRole('button', { name: 'Audit: 4 findings' })).toBeInTheDocument();
+    expect(within(checks()).getByRole('button', { name: 'Audit: 5 findings' })).toBeInTheDocument();
   });
 
   it('is plain text, not a button, outside the shell, where there is no Audit panel to open', () => {
     renderPanel(state, frailtyId);
 
     const section = checks();
-    expect(within(section).getByText('Audit: 4 findings')).toBeInTheDocument();
+    expect(within(section).getByText('Audit: 5 findings')).toBeInTheDocument();
     expect(within(section).queryByRole('button')).not.toBeInTheDocument();
     expect(within(section).queryByRole('list')).not.toBeInTheDocument();
   });

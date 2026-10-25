@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import {
   elementEntity,
   idFactory,
@@ -27,7 +27,7 @@ const LINE = testId(40);
 const GP = testId(41);
 const RECORD = testId(42);
 
-const state = withVisual(seedWorkspace(), FRAILTY, [
+const state = withVisual(bareSeedWorkspace(), FRAILTY, [
   { type: 'addTouchpoint', touchpoint: { id: LINE, name: 'Link worker line', kind: 'channel' } },
   { type: 'addTouchpoint', touchpoint: { id: GP, name: 'GP phone line', kind: 'channel' } },
   { type: 'addTouchpoint', touchpoint: { id: RECORD, name: 'Shared care record', kind: 'system' } },

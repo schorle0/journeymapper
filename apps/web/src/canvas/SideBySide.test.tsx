@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'v
 import type { MockInstance } from 'vitest';
 
 import type { ExpandedCardHistory } from '../details';
-import { SEED_NOW, seedWorkspace } from '../test/seed-state';
+import { SEED_NOW, bareSeedWorkspace } from '../test/seed-state';
 import { goTo, initialView } from '../view';
 import type { Camera, Level, ViewState } from '../view';
 import { entityDomId } from './dom-ids';
@@ -27,7 +27,7 @@ import type { SideBySidePane, SideBySideProps } from './SideBySide';
 
 // --- The two states -----------------------------------------------------------------------------
 
-const official = seedWorkspace();
+const official = bareSeedWorkspace();
 const FRAILTY = seedId('journey.frailty');
 const SERVICE = Object.keys(official.services)[0] ?? '';
 const frailty = official.journeys[FRAILTY];

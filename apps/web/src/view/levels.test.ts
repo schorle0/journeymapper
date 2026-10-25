@@ -118,7 +118,7 @@ describe('levelLayout', () => {
     expect(grid.stages).toHaveLength(5);
     expect(grid.lanes).toHaveLength(6);
     expect(grid.cells).toHaveLength(30);
-    expect(grid.cards).toHaveLength(27);
+    expect(grid.cards).toHaveLength(28);
     expect(grid.cards.some((card) => card.expanded)).toBe(false);
   });
 
@@ -129,7 +129,7 @@ describe('levelLayout', () => {
     expect(grid.metrics).toBe(LEVEL_METRICS[2]);
     expect(grid.stages.map((stage) => stage.stageId)).toStrictEqual([accessCare]);
     expect(grid.lanes).toHaveLength(6);
-    expect(grid.cards).toHaveLength(6);
+    expect(grid.cards).toHaveLength(7);
     expect(grid.cards.some((card) => card.expanded)).toBe(false);
   });
 
@@ -251,10 +251,10 @@ describe('levelLayout', () => {
     const next: WorkspaceState = result.state;
     const after = must(levelLayout(next, 1, focus({ journeyId: frailtyId })), 'a layout');
     expect(after).not.toBe(before);
-    expect(gridOf(after).cards).toHaveLength(28);
+    expect(gridOf(after).cards).toHaveLength(29);
     expect(levelLayout(next, 1, focus({ journeyId: frailtyId }))).toBe(after);
     // The old state still gets the old snapshot's layout, not the newer one.
-    expect(gridOf(levelLayout(state, 1, focus({ journeyId: frailtyId }))).cards).toHaveLength(27);
+    expect(gridOf(levelLayout(state, 1, focus({ journeyId: frailtyId }))).cards).toHaveLength(28);
     // The other journey's snapshot didn't change, so its layout is the same object.
     expect(levelLayout(next, 1, focus({ journeyId: medicinesId }))).toBe(
       levelLayout(state, 1, focus({ journeyId: medicinesId })),

@@ -271,7 +271,9 @@ describe('picking', () => {
       .map((link) => link.textContent);
     expect(roles).toContain('Clinical lead');
     expect(roles).toContain('Community nurse');
-    expect(roles).toHaveLength(18);
+    // The seed's planned step in Access care is owned by the Frailty lead, a role of its own.
+    expect(roles).toContain('Frailty lead');
+    expect(roles).toHaveLength(19);
   });
 
   it('goes back and forward through the picks', async () => {

@@ -1,7 +1,7 @@
 import { LOCAL_USER } from '@journeymapper/model';
 import type { AnyCommand, Id } from '@journeymapper/model';
-import { buildFrailtySeed, createSeedContext } from '@journeymapper/seed';
-import type { SeedPlan } from '@journeymapper/seed';
+import { buildFrailtySeed, createSeedContext, readSeedRenders } from '@journeymapper/seed';
+import type { SeedPlan, SeedRenderFile } from '@journeymapper/seed';
 
 import type { BlueprintStore, StoreResult } from '../store/index.js';
 
@@ -10,7 +10,9 @@ import type { BlueprintStore, StoreResult } from '../store/index.js';
 // After the commands it releases version 1 of each journey (a logged command, B47) and inserts
 // the plan's branches, which live in their own table outside the log (B48). Last comes the
 // decision flow's history (DECISION-CONTRACT 7), told through the store's own methods: a past
-// release of the medicines journey, Claude's open proposal and the open investigation.
+// release of the medicines journey, Claude's open proposal and the open investigation. The very
+// last step puts the drawings of the demo's pictures, which ship with the seed (B96), into the
+// `renders` table, so the demo shows its pictures at once instead of drawing them on first open.
 
 export interface LoadedSeed {
   serviceId: Id;
@@ -28,6 +30,21 @@ export interface LoadedSeed {
   entries: number;
   /** What the decision flow made, by the plan's ids as the store reports them back. */
   flow: LoadedFlow;
+  /**
+   * How many drawings of the demo's pictures the load stored in `renders`. They are a cache, not
+   * log entries (B90).
+   */
+  renders: number;
+}
+
+export interface LoadSeedOptions {
+  /** The time every write is made at. */
+  now: string;
+  /**
+   * The drawings to store in `renders`. Without them, the ones that ship with the seed
+   * (`seed/renders`), if the folder is there.
+   */
+  renders?: readonly SeedRenderFile[];
 }
 
 export interface LoadedFlow {
@@ -82,9 +99,9 @@ function stopped(where: string, failure: Failure): Failure {
  * version 2 with the decision; Claude's open proposal; and the open investigation. Stops at the
  * first failure and returns that error, with a message naming the step: the journey and the
  * command's position in it (counted from 1), the version being released, the branch being
- * added, or the proposal, decision or investigation being made.
+ * added, or the proposal, decision or investigation being made, or the drawing being stored.
  */
-export function loadSeed(store: BlueprintStore, options: { now: string }): StoreResult<LoadedSeed> {
+export function loadSeed(store: BlueprintStore, options: LoadSeedOptions): StoreResult<LoadedSeed> {
   let plan: SeedPlan;
   try {
     plan = buildFrailtySeed(createSeedContext(options.now));
@@ -307,6 +324,23 @@ export function loadSeed(store: BlueprintStore, options: { now: string }): Store
     );
   }
 
+  let renders: readonly SeedRenderFile[];
+  try {
+    renders = options.renders ?? readSeedRenders();
+    for (const render of renders) {
+      store.putRender(render.key, render.png, render.kitVersion, options.now);
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_COMMAND',
+        message: `The seed failed while storing the drawings of its pictures: ${reason}`,
+      },
+    };
+  }
+
   return {
     ok: true,
     value: {
@@ -321,6 +355,7 @@ export function loadSeed(store: BlueprintStore, options: { now: string }): Store
         versionId: version.id,
         investigationId: opened.value.id,
       },
+      renders: renders.length,
     },
   };
 }

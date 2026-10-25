@@ -19,7 +19,7 @@ import { feelingCurve, feelingFaces, lineMarks } from '../canvas/levels/visual';
 import { dressed, RECORD, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
 import { TouchpointIcon } from '../details';
 import { LANE_KIND_LABELS } from '../labels';
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import {
   SVG_COLORS,
   TOUCHPOINT_ICON_SHAPES,
@@ -35,7 +35,7 @@ const FRAILTY = seedId('journey.frailty');
 const NOW = '2026-10-17T12:00:00.000Z';
 
 function frailtyDraft(): JourneySnapshot {
-  const journey = seedWorkspace().journeys[FRAILTY];
+  const journey = bareSeedWorkspace().journeys[FRAILTY];
   if (journey === undefined) {
     throw new Error('Expected the seed workspace to hold the frailty journey.');
   }
@@ -44,7 +44,7 @@ function frailtyDraft(): JourneySnapshot {
 
 /** The frailty journey with M8's fields: pictures, feelings, touchpoints and every status. */
 function dressedJourney(): { draft: JourneySnapshot; records: JourneyRecords } {
-  const journey = dressed(seedWorkspace(), FRAILTY).journeys[FRAILTY];
+  const journey = dressed(bareSeedWorkspace(), FRAILTY).journeys[FRAILTY];
   if (journey === undefined) {
     throw new Error('Expected the dressed workspace to hold the frailty journey.');
   }
@@ -635,8 +635,8 @@ describe('buildJourneySvg with M8’s fields (VISUAL-CONTRACT 5.6)', () => {
   });
 
   it('embeds a drawing as a data URL, cut to the frame or the thumbnail', () => {
-    const routines = stepTitled(dressed(seedWorkspace(), FRAILTY), FRAILTY, title('routines'));
-    const checkIn = stepTitled(dressed(seedWorkspace(), FRAILTY), FRAILTY, title('checkIn'));
+    const routines = stepTitled(dressed(bareSeedWorkspace(), FRAILTY), FRAILTY, title('routines'));
+    const checkIn = stepTitled(dressed(bareSeedWorkspace(), FRAILTY), FRAILTY, title('checkIn'));
     const pictures = new Map([
       [routines.id, 'data:image/png;base64,QUJD'],
       [checkIn.id, 'data:image/png;base64,REVG'],

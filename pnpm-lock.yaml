@@ -185,6 +185,9 @@ importers:
       '@journeymapper/model':
         specifier: workspace:*
         version: link:../packages/model
+      '@journeymapper/scenes':
+        specifier: workspace:*
+        version: link:../packages/scenes
 
 packages:
 

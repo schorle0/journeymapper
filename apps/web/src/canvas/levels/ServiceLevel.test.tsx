@@ -189,7 +189,7 @@ describe('ServiceLevel rows', () => {
       expect(button(journeyId)).not.toHaveAttribute('aria-labelledby');
     }
     expect(button(FRAILTY)).toHaveAccessibleName(
-      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements$`),
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 28 elements$`),
     );
     expect(button(MEDICINES)).toHaveAccessibleName(
       new RegExp(
@@ -239,7 +239,7 @@ describe('ServiceLevel rows', () => {
     render(<ServiceLevel {...propsFor()} />);
 
     const name = row(FRAILTY).querySelector('.jm-service-name');
-    expect(name).toHaveTextContent(`${FRAILTY_NAME}5 stages · 27 elements`);
+    expect(name).toHaveTextContent(`${FRAILTY_NAME}5 stages · 28 elements`);
     expect(within(row(FRAILTY)).queryByText(/Blueprints one step of/)).not.toBeInTheDocument();
   });
 
@@ -332,7 +332,7 @@ describe('ServiceLevel counts', () => {
 
     expect(button(FRAILTY)).not.toHaveTextContent(/Gaps|Decisions waiting/);
     expect(button(FRAILTY)).toHaveAccessibleName(
-      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements$`),
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 28 elements$`),
     );
   });
 
@@ -680,7 +680,7 @@ describe('ServiceLevel marks', () => {
 
     expect(button(FRAILTY)).not.toHaveAttribute('aria-label');
     expect(button(FRAILTY)).toHaveAccessibleName(
-      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements, suggested$`),
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 28 elements, suggested$`),
     );
     expect(button(MEDICINES)).toHaveAccessibleName(
       new RegExp(
@@ -715,7 +715,7 @@ describe('ServiceLevel marks', () => {
     const { container } = render(<ServiceLevel {...propsFor()} />);
     expect(container.querySelector('[data-mark], [data-hovered], .jm-review-tag')).toBeNull();
     expect(button(FRAILTY)).toHaveAccessibleName(
-      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements$`),
+      new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 28 elements$`),
     );
   });
 
@@ -783,7 +783,7 @@ describe('ServiceLevel overlay marks', () => {
       render(<ServiceLevel {...propsFor({ marks: overlay, marksContext: context })} />);
 
       expect(button(FRAILTY)).toHaveAccessibleName(
-        new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 27 elements, removed$`),
+        new RegExp(`^${literal(FRAILTY_NAME)}.*5 stages · 28 elements, removed$`),
       );
       expect(button(MEDICINES)).toHaveAccessibleName(
         new RegExp(`^${literal(MEDICINES_NAME)}.*${literal(FRAILTY_NAME)}, moved$`),
@@ -805,7 +805,7 @@ describe('ServiceLevel overlay marks', () => {
       render(<ServiceLevel {...propsFor({ marks, marksContext: context })} />);
 
       expect(button(FRAILTY)).toHaveAccessibleName(
-        new RegExp(`5 stages · 27 elements${literal(ADDED[context])}$`),
+        new RegExp(`5 stages · 28 elements${literal(ADDED[context])}$`),
       );
       expect(button(MEDICINES)).toHaveAccessibleName(
         new RegExp(`${literal(FRAILTY_NAME)}${literal(CHANGED[context])}$`),

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { recipeText } from './visual';
 import {
   fakePictures,
@@ -32,7 +32,7 @@ const ROUTINES = seedId('element.keep-up-daily-routines');
 const ASK = seedId('element.ask-for-help');
 const LINE = testId(70);
 
-const base = withVisual(seedWorkspace(), FRAILTY, [
+const base = withVisual(bareSeedWorkspace(), FRAILTY, [
   { type: 'addCastMember', member: GRACE },
   { type: 'addTouchpoint', touchpoint: { id: LINE, name: 'Link worker line', kind: 'channel' } },
 ]);

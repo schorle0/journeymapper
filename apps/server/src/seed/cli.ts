@@ -19,8 +19,9 @@ import { removeDatabase } from './reset.js';
 // refuses to touch a database that already holds a service, unless `--reset` deletes the file,
 // and what the writer made in the exports folder beside it (B77, B83), first. It prints what it
 // made: the journeys, their lint warnings, the official version of each, the seed's branches, the
-// gaps the shared ones make, and the decision flow's history (the proposal waiting, the past
-// decision and the open investigation). It makes no network calls.
+// gaps the shared ones make, the decision flow's history (the proposal waiting, the past decision
+// and the open investigation) and the drawings of the demo's pictures it stored. It makes no
+// network calls.
 
 const RESET_FLAG = '--reset';
 
@@ -46,6 +47,10 @@ function countElements(count: number): string {
 
 function countChanges(count: number): string {
   return `${count} ${count === 1 ? 'change' : 'changes'}`;
+}
+
+function countDrawings(count: number): string {
+  return `${count} ${count === 1 ? 'drawing' : 'drawings'}`;
 }
 
 /** The gaps the shared branches on a journey's official version make, with their words. */
@@ -172,6 +177,14 @@ function seed(store: BlueprintStore): number {
   for (const line of decisionLines(store)) {
     console.log(`  ${line}`);
   }
+
+  console.log('');
+  console.log('Pictures');
+  console.log(
+    loaded.value.renders === 0
+      ? '  none stored, so each picture is drawn the first time it is shown'
+      : `  ${countDrawings(loaded.value.renders)} stored, so the demo shows its pictures at once`,
+  );
   return 0;
 }
 

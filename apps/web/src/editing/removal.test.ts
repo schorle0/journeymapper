@@ -215,7 +215,7 @@ describe('describeRemoval for a stage', () => {
 
   it('uses the plural for several elements and several outcomes', () => {
     expect(mustDescribe(frailty, stageIn(frailty, 'Access care')).message).toBe(
-      'The stage "Access care" holds 6 elements and 2 outcomes. Deleting it removes them too. You can undo this.',
+      'The stage "Access care" holds 7 elements and 2 outcomes. Deleting it removes them too. You can undo this.',
     );
   });
 

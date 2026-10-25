@@ -25,11 +25,18 @@ import type {
   Proposal,
   Version,
 } from '@journeymapper/model';
-import { buildFrailtySeed, createSeedContext, seedId } from '@journeymapper/seed';
+import {
+  buildFrailtySeed,
+  createSeedContext,
+  readSeedRenders,
+  seedId,
+  seedRenders,
+} from '@journeymapper/seed';
 import type { SeedBranch } from '@journeymapper/seed';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { seedWorkspace } from '../../../web/src/test/seed-state.js';
+import { seedIfEmpty } from '../startup.js';
 import { BlueprintStore } from '../store/index.js';
 import type { StoreResult } from '../store/index.js';
 import { loadSeed } from './load.js';
@@ -111,7 +118,7 @@ describe('loadSeed', () => {
   });
 
   it('gives the lint warnings the plan expects for each journey, and nothing else', () => {
-    expect(plan.expectedLint).toHaveLength(4);
+    expect(plan.expectedLint).toHaveLength(5);
     for (const { key } of plan.journeys) {
       const { draft, records } = journeyOf(store, journeyIdOf(seeded, key));
       const actual = lint(draft, { evidence: records.evidence, now: NOW })
@@ -125,7 +132,7 @@ describe('loadSeed', () => {
     }
     const frailtyIssues = lint(main.draft, { evidence: main.records.evidence, now: NOW });
     const medicinesIssues = lint(child.draft, { evidence: child.records.evidence, now: NOW });
-    expect(frailtyIssues).toHaveLength(4);
+    expect(frailtyIssues).toHaveLength(5);
     expect(medicinesIssues).toStrictEqual([]);
   });
 
@@ -801,6 +808,152 @@ describe('loadSeed decision flow', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('loadSeed M8 content and drawings (M8-23)', () => {
+  // The frailty journey's version 1 holds the cast, the touchpoints, eight scene pictures, five
+  // feelings and two statuses (VISUAL-CONTRACT 8), and the drawings that ship with the seed are
+  // stored in `renders`, outside the command log (B90, B96).
+  const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+  function counts(snapshot: JourneyState['draft']) {
+    const elements = Object.values(snapshot.elements);
+    return {
+      cast: Object.keys(snapshot.cast ?? {}).length,
+      touchpoints: Object.keys(snapshot.touchpoints ?? {}).length,
+      pictures: elements.filter((element) => element.picture !== undefined).length,
+      feelings: elements.filter((element) => element.feeling !== undefined).length,
+      statuses: elements.filter((element) => element.status !== undefined).length,
+      placed: elements.filter((element) => element.touchpointIds !== undefined).length,
+    };
+  }
+
+  it('gives version 1 and the draft of the frailty journey the new content, and the medicines journey none', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const seeded = must(loadSeed(store, { now: NOW }));
+      const expected = {
+        cast: 5,
+        touchpoints: 8,
+        pictures: 8,
+        feelings: 5,
+        statuses: 2,
+        placed: 8,
+      };
+      expect(counts(journeyOf(store, journeyIdOf(seeded, 'frailty')).draft)).toStrictEqual(
+        expected,
+      );
+      expect(counts(versionOf(store, seeded.versionIds.frailty ?? '').snapshot)).toStrictEqual(
+        expected,
+      );
+      expect(counts(journeyOf(store, journeyIdOf(seeded, 'medicines')).draft)).toStrictEqual({
+        cast: 0,
+        touchpoints: 0,
+        pictures: 0,
+        feelings: 0,
+        statuses: 0,
+        placed: 0,
+      });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('stores the drawings that ship with the seed, byte for byte, under the keys the seed needs', async () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const seeded = must(loadSeed(store, { now: NOW }));
+      const files = readSeedRenders();
+      expect(files).toHaveLength(11);
+      expect(seeded.renders).toBe(11);
+      const needed = await seedRenders(plan);
+      expect(needed.map((render) => render.key).toSorted()).toStrictEqual(
+        files.map((file) => file.key),
+      );
+      for (const file of files) {
+        const stored = store.getRender(file.key);
+        expect(stored, file.key).toBeDefined();
+        expect(Buffer.from(stored?.png ?? []).equals(file.png)).toBe(true);
+        expect(stored?.kitVersion).toBe(file.kitVersion);
+        expect(stored?.createdAt).toBe(NOW);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('stores them when the server seeds an empty database at start (pnpm start --seed)', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      expect(seedIfEmpty(store, 'data/blueprint.sqlite', () => undefined)).toBeNull();
+      const files = readSeedRenders();
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        expect(store.getRender(file.key), file.key).toBeDefined();
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('writes no log entry for a drawing: they are a cache', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const withDrawings = must(loadSeed(store, { now: NOW }));
+      const other = BlueprintStore.open(':memory:');
+      try {
+        const without = must(loadSeed(other, { now: NOW, renders: [] }));
+        expect(without.renders).toBe(0);
+        expect(without.entries).toBe(withDrawings.entries);
+        expect(other.readLog()).toStrictEqual(store.readLog());
+      } finally {
+        other.close();
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('stores the drawings it is given instead of the shipped ones', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const png = Uint8Array.from([...PNG_MAGIC, 1, 2, 3]);
+      const key = 'ab'.repeat(32);
+      const seeded = must(
+        loadSeed(store, { now: NOW, renders: [{ key, png, kitVersion: '9.9.9' }] }),
+      );
+      expect(seeded.renders).toBe(1);
+      expect(store.getRender(key)).toStrictEqual({
+        key,
+        png,
+        kitVersion: '9.9.9',
+        createdAt: NOW,
+      });
+      expect(readSeedRenders().every((file) => store.getRender(file.key) === undefined)).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('says which step it stopped at when a drawing cannot be stored, after everything else is in', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      const result = loadSeed(store, {
+        now: NOW,
+        renders: [{ key: 'not-a-key', png: Uint8Array.from(PNG_MAGIC), kitVersion: '1.0.0' }],
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe('INVALID_COMMAND');
+        expect(result.error.message).toMatch(
+          /^The seed failed while storing the drawings of its pictures: .*not-a-key/,
+        );
+      }
+      expect(store.listServices()).toHaveLength(1);
+    } finally {
+      store.close();
     }
   });
 });

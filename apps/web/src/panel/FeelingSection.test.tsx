@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { mouthPath } from '../details';
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { FacePicker, FeelingSection } from './FeelingSection';
 import { elementEntity, journeyOf, pendingSend, recordingSend, rejection } from './test-kit';
 import { fakePictures, renderVisualPanel, withVisual } from './visual-test-kit';
@@ -18,7 +18,7 @@ const ROUTINES = seedId('element.keep-up-daily-routines');
 const ASK = seedId('element.ask-for-help');
 const FIRST_CALL = seedId('element.take-the-first-call');
 
-const felt = withVisual(seedWorkspace(), FRAILTY, [
+const felt = withVisual(bareSeedWorkspace(), FRAILTY, [
   {
     type: 'updateElement',
     elementId: ROUTINES,

@@ -4,7 +4,7 @@ import type { LayoutEntity } from '@journeymapper/model';
 import { describe, expect, it, vi } from 'vitest';
 
 import { dressed, RECORD, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { panelJourneyId } from './SidePanel';
 import {
   elementEntity,
@@ -17,7 +17,7 @@ import {
   stageNamed,
 } from './test-kit';
 
-const state = seedWorkspace();
+const state = bareSeedWorkspace();
 const frailtyId = seedId('journey.frailty');
 const medicinesId = seedId('journey.medicines');
 const { draft } = journeyOf(state, frailtyId);

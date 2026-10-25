@@ -26,7 +26,7 @@ import type { MockInstance } from 'vitest';
 import type { ExpandedCardHistory } from '../details';
 import { moveElementTo } from '../editing/commands';
 import { moveElementBy } from '../editing/moves';
-import { SEED_NOW, seedWorkspace } from '../test/seed-state';
+import { SEED_NOW, bareSeedWorkspace } from '../test/seed-state';
 import {
   endTransition,
   goTo,
@@ -73,7 +73,7 @@ vi.mock('../view', async (importOriginal) => {
 
 // --- The seed --------------------------------------------------------------------------------
 
-const workspace = seedWorkspace();
+const workspace = bareSeedWorkspace();
 const SERVICE = Object.keys(workspace.services)[0] ?? '';
 const FRAILTY = seedId('journey.frailty');
 const MEDICINES = seedId('journey.medicines');

@@ -149,6 +149,9 @@ function warningsFor(journey: SeedJourney): string[] {
     if (element.agent !== undefined && element.agent.escalatesTo.trim() === '') {
       warn('agent-without-escalation', element.id);
     }
+    if (element.status === 'atRisk') {
+      warn('step-at-risk', element.id);
+    }
   }
   for (const { elementId, source } of content.sourceCommands) {
     if (daysBeforeNow(source.freshness.verifiedAt) > NOT_VERIFIED_DAYS) {
@@ -297,9 +300,10 @@ describe('the frailty seed plan', () => {
 // --- The expected lint warnings ----------------------------------------------------------------
 
 describe('the expected lint warnings', () => {
-  it('are exactly four, all in the main journey', () => {
-    expect(plan.expectedLint).toHaveLength(4);
+  it('are exactly five, all in the main journey', () => {
+    expect(plan.expectedLint).toHaveLength(5);
     expect(plan.expectedLint.map((expected) => expected.journeyKey)).toStrictEqual([
+      'frailty',
       'frailty',
       'frailty',
       'frailty',
@@ -310,6 +314,7 @@ describe('the expected lint warnings', () => {
       'element-not-verified',
       'handoff-without-link',
       'source-stale',
+      'step-at-risk',
     ]);
   });
 
@@ -334,6 +339,8 @@ describe('the expected lint warnings', () => {
     };
     expect(target('decision-on-weak-evidence').type).toBe('decision');
     expect(target('handoff-without-link').type).toBe('handoff');
+    expect(target('step-at-risk').title).toBe('Visit the same day');
+    expect(target('step-at-risk').status).toBe('atRisk');
     expect(daysBeforeNow(target('element-not-verified').freshness.verifiedAt)).toBe(120);
     // The stale source sits on a step whose own freshness is recent, so only the source warns.
     const staleSource = must(
@@ -349,7 +356,7 @@ describe('the expected lint warnings', () => {
   it('are the only warnings the contract’s lint rules find in either journey', () => {
     expect(warningsFor(frailty)).toStrictEqual(expectedWarningsFor(plan, 'frailty'));
     expect(warningsFor(medicines)).toStrictEqual([]);
-    expect(warningsFor(frailty)).toHaveLength(4);
+    expect(warningsFor(frailty)).toHaveLength(5);
   });
 
   it('leave the other decisions and handoffs clean', () => {

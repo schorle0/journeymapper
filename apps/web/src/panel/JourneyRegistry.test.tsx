@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { CastSection } from './CastSection';
 import { journeyOf, recordingSend, rejection } from './test-kit';
 import { TouchpointRegistry } from './TouchpointRegistry';
@@ -27,7 +27,7 @@ const FIRST_CALL = seedId('element.take-the-first-call');
 const LINE = testId(50);
 const LETTER = testId(51);
 
-const state = withVisual(seedWorkspace(), FRAILTY, [
+const state = withVisual(bareSeedWorkspace(), FRAILTY, [
   { type: 'addCastMember', member: GRACE },
   { type: 'addCastMember', member: AMARA },
   { type: 'addTouchpoint', touchpoint: { id: LINE, name: 'Link worker line', kind: 'channel' } },
@@ -176,7 +176,7 @@ describe('Journey panel: the touchpoint registry', () => {
   });
 
   it('says there are none yet in a journey without touchpoints', () => {
-    renderVisualPanel(seedWorkspace(), FRAILTY, {}, fakePictures().services);
+    renderVisualPanel(bareSeedWorkspace(), FRAILTY, {}, fakePictures().services);
     expect(within(registry()).getByText(/^No touchpoints yet\./)).toBeInTheDocument();
   });
 
@@ -286,7 +286,7 @@ describe('Journey panel: the cast', () => {
   });
 
   it('says there is no one yet in a journey without a cast', () => {
-    renderVisualPanel(seedWorkspace(), FRAILTY, {}, fakePictures().services);
+    renderVisualPanel(bareSeedWorkspace(), FRAILTY, {}, fakePictures().services);
     expect(within(cast()).getByText(/^No one is in the cast yet\./)).toBeInTheDocument();
   });
 

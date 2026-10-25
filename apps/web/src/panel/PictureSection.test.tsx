@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { PictureServicesProvider } from '../pictures';
-import { seedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace } from '../test/seed-state';
 import { CLAUDE_CAN_DRAW, PictureSection } from './PictureSection';
 import {
   elementEntity,
@@ -40,7 +40,9 @@ const FRAILTY = seedId('journey.frailty');
 const ROUTINES = seedId('element.keep-up-daily-routines');
 const FIRST_CALL = seedId('element.take-the-first-call');
 
-const withCast = withVisual(seedWorkspace(), FRAILTY, [{ type: 'addCastMember', member: GRACE }]);
+const withCast = withVisual(bareSeedWorkspace(), FRAILTY, [
+  { type: 'addCastMember', member: GRACE },
+]);
 const withScene = withVisual(withCast, FRAILTY, [
   {
     type: 'updateElement',

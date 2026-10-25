@@ -202,7 +202,7 @@ describe('get_blueprint_context', () => {
           id: local.seed.serviceId,
           name: 'Frailty pathway (demo)',
           journeys: [
-            { id: journeyId, name: FRAILTY_NAME, stageCount: 5, laneCount: 6, elementCount: 27 },
+            { id: journeyId, name: FRAILTY_NAME, stageCount: 5, laneCount: 6, elementCount: 28 },
             { id: journeyIdOf('medicines'), name: 'Medication reconciliation (demo)' },
           ],
         },
@@ -224,7 +224,7 @@ describe('get_blueprint_context', () => {
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toStrictEqual(expected);
       expect(textOf(result)).toBe(
-        `'${FRAILTY_NAME}' at depth ${depth}: 5 stages, 6 lanes, 27 elements.\n\n${JSON.stringify(expected, null, 2)}`,
+        `'${FRAILTY_NAME}' at depth ${depth}: 5 stages, 6 lanes, 28 elements.\n\n${JSON.stringify(expected, null, 2)}`,
       );
       expect(result.structuredContent).toMatchObject({
         depth,
@@ -290,7 +290,7 @@ describe('get_blueprint_context', () => {
     });
     expect(result.structuredContent).toMatchObject({ depth: 1, version: 'draft' });
     expect(sentenceOf(result)).toBe(
-      `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 27 elements.`,
+      `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 28 elements.`,
     );
     const explicit = await contextCall({ journeyId, version: 'draft', depth: 1 });
     expect(explicit.structuredContent).toStrictEqual(result.structuredContent);
@@ -335,7 +335,7 @@ describe('get_blueprint_context', () => {
 
       expect(result.structuredContent).toStrictEqual(expected);
       expect(sentenceOf(result)).toBe(
-        `'${FRAILTY_NAME}' at depth 2: 5 stages, 6 lanes, 6 elements. Focused on the stage 'Access care'.`,
+        `'${FRAILTY_NAME}' at depth 2: 5 stages, 6 lanes, 7 elements. Focused on the stage 'Access care'.`,
       );
       expect(result.structuredContent).toMatchObject({ focus });
     });
@@ -351,7 +351,7 @@ describe('get_blueprint_context', () => {
         brief: journeyBrief(frailtyDraft()),
       });
       expect(sentenceOf(result)).toBe(
-        `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 8 elements. Focused on the lane 'Frontstage'.`,
+        `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 9 elements. Focused on the lane 'Frontstage'.`,
       );
     });
 
@@ -382,7 +382,7 @@ describe('get_blueprint_context', () => {
         brief: journeyBrief(frailtyDraft()),
       });
       expect(sentenceOf(result)).toBe(
-        `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 27 elements. Focused on the journey '${FRAILTY_NAME}'.`,
+        `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 28 elements. Focused on the journey '${FRAILTY_NAME}'.`,
       );
     });
 
@@ -632,7 +632,7 @@ describe("get_blueprint_context with version 'official'", () => {
       expect(result.isError, textOf(result)).toBeFalsy();
       expect(result.structuredContent).toStrictEqual(expected);
       expect(textOf(result)).toBe(
-        `'${FRAILTY_NAME}' at depth ${depth}, official version 1: 5 stages, 6 lanes, 27 elements.` +
+        `'${FRAILTY_NAME}' at depth ${depth}, official version 1: 5 stages, 6 lanes, 28 elements.` +
           `\n\n${JSON.stringify(expected, null, 2)}`,
       );
       expect(result.structuredContent).toMatchObject({
@@ -650,7 +650,7 @@ describe("get_blueprint_context with version 'official'", () => {
 
     expect(result.structuredContent).toMatchObject({ depth: 1, version: 'official' });
     expect(sentenceOf(result)).toBe(
-      `'${FRAILTY_NAME}' at depth 1, official version 1: 5 stages, 6 lanes, 27 elements.`,
+      `'${FRAILTY_NAME}' at depth 1, official version 1: 5 stages, 6 lanes, 28 elements.`,
     );
   });
 
@@ -1323,10 +1323,10 @@ describe('contextSentence', () => {
   it('names the official version when it is given one', () => {
     const context = modelContext({ depth: 1, journeyId: frailty().journeyId });
     expect(contextSentence(context, undefined, 1)).toBe(
-      `'${FRAILTY_NAME}' at depth 1, official version 1: 5 stages, 6 lanes, 27 elements.`,
+      `'${FRAILTY_NAME}' at depth 1, official version 1: 5 stages, 6 lanes, 28 elements.`,
     );
     expect(contextSentence(context, undefined, 3)).toBe(
-      `'${FRAILTY_NAME}' at depth 1, official version 3: 5 stages, 6 lanes, 27 elements.`,
+      `'${FRAILTY_NAME}' at depth 1, official version 3: 5 stages, 6 lanes, 28 elements.`,
     );
   });
 
@@ -1356,7 +1356,7 @@ describe('contextSentence', () => {
   it("names a focus the context doesn't hold by its kind and id", () => {
     const elsewhere = { kind: 'lane', id: `01J${'Z'.repeat(23)}` } as const;
     expect(contextSentence(depthOne(), elsewhere)).toBe(
-      `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 27 elements. Focused on the lane ${elsewhere.id}.`,
+      `'${FRAILTY_NAME}' at depth 1: 5 stages, 6 lanes, 28 elements. Focused on the lane ${elsewhere.id}.`,
     );
   });
 });
