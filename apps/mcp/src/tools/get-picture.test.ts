@@ -145,10 +145,16 @@ interface Run {
   renders: string[];
 }
 
+/** What `render` gives for a drawing the app hasn't made yet: the server's 204 (B102). */
+const NONE: ApiResult<ImageResponse | null> = { ok: true, value: null };
+
 interface Stubs {
   picture?: ApiResult<ImageResponse>;
-  /** The answer to every request for a drawing, or a function of the key asked for. */
-  render?: ApiResult<ImageResponse> | ((key: string) => ApiResult<ImageResponse>);
+  /**
+   * The answer to every request for a drawing, or a function of the key asked for. Left out, no
+   * drawing is made yet.
+   */
+  render?: ApiResult<ImageResponse | null> | ((key: string) => ApiResult<ImageResponse | null>);
 }
 
 const DRAWN: ApiResult<ImageResponse> = {
@@ -172,7 +178,7 @@ async function run(
     render: (key) => {
       renders.push(key);
       const answer = stubs.render;
-      return Promise.resolve(typeof answer === 'function' ? answer(key) : (answer ?? NOT_FOUND));
+      return Promise.resolve(typeof answer === 'function' ? answer(key) : (answer ?? NONE));
     },
   });
   const connected = await connectClient(createMcpServer({ api, now: () => SEED_NOW }));
@@ -356,7 +362,7 @@ describe('get_picture for a scene', () => {
     expect(structuredOf(result)).not.toHaveProperty('framing');
   });
 
-  it("answers an error that is not 'not found' as an error, not as 'not drawn yet'", async () => {
+  it("answers any error, a 404 included, as an error, and only a 204 as 'not drawn yet' (B102)", async () => {
     const down: ApiResult<ImageResponse> = {
       ok: false,
       error: { status: 0, code: 'NETWORK', message: networkMessage('http://127.0.0.1:4280') },
@@ -369,10 +375,15 @@ describe('get_picture for a scene', () => {
     for (const [render, message] of [
       [down, networkMessage('http://127.0.0.1:4280')],
       [broken, 'The server broke.'],
+      // The key is always well formed, so a 404 means something is wrong, not that nothing is drawn.
+      [NOT_FOUND, 'There is no drawing with that key.'],
     ] as const) {
-      const { result } = await run(workspace(DRAFT), { elementId: ARRIVE }, { render });
+      const { result, renders } = await run(workspace(DRAFT), { elementId: ARRIVE }, { render });
       expect(result.isError).toBe(true);
       expect(textAt(result, 0)).toBe(message);
+      expect(textAt(result, 0)).not.toBe(NOT_DRAWN_MESSAGE);
+      // A failed frame ends the asking.
+      expect(renders).toHaveLength(1);
     }
   });
 
@@ -439,7 +450,7 @@ describe('get_picture and the thumbnail', () => {
 
   /** Stubs that hold only the drawings whose keys are given. */
   function holding(held: Map<string, ApiResult<ImageResponse>>): Stubs {
-    return { render: (key) => held.get(key) ?? NOT_FOUND };
+    return { render: (key) => held.get(key) ?? NONE };
   }
 
   it('asks for the frame first, and a frame that is there ends the asking', async () => {
@@ -546,14 +557,14 @@ describe('get_picture and the thumbnail', () => {
     expect(structuredOf(result)).toMatchObject({ drawn: false, renderKey: frame });
   });
 
-  it('stops at an error that is not "not found": no second request after a failed frame, and the failed thumbnail is an error', async () => {
+  it('stops at an error: no second request after a failed frame, and the failed thumbnail is an error', async () => {
     const thumb = await keyOf(SCENE.recipe, { expression: 'content', framing: 'thumb' });
 
     const failedFrame = await run(workspace(DRAFT), { elementId: ARRIVE }, { render: DOWN });
     const failedThumb = await run(
       workspace(DRAFT),
       { elementId: ARRIVE },
-      { render: (key) => (key === thumb ? DOWN : NOT_FOUND) },
+      { render: (key) => (key === thumb ? DOWN : NONE) },
     );
 
     expect(failedFrame.result.isError).toBe(true);
@@ -562,6 +573,20 @@ describe('get_picture and the thumbnail', () => {
     expect(failedThumb.result.isError).toBe(true);
     expect(textAt(failedThumb.result, 0)).toBe('The server broke.');
     expect(failedThumb.renders).toHaveLength(2);
+  });
+
+  it('answers a 404 on the thumbnail as an error too, though the frame was only not made yet', async () => {
+    const thumb = await keyOf(SCENE.recipe, { expression: 'content', framing: 'thumb' });
+
+    const { result, renders } = await run(
+      workspace(DRAFT),
+      { elementId: ARRIVE },
+      { render: (key) => (key === thumb ? NOT_FOUND : NONE) },
+    );
+
+    expect(renders).toHaveLength(2);
+    expect(result.isError).toBe(true);
+    expect(textAt(result, 0)).toBe('There is no drawing with that key.');
   });
 
   it("asks for no thumbnail for an image, or for a scene the kit can't draw", async () => {

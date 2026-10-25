@@ -647,18 +647,32 @@ describe('GET /api/renders/:key', () => {
     expect(response.bytes).toHaveLength(0);
   });
 
-  it('answers 404 NOT_FOUND, never cached, for a key with no drawing and for what is not a key', async () => {
+  it('answers 204 with no body and no cache for a well-formed key with no drawing, GET and HEAD alike (B102)', async () => {
     store.putRender(KEY, pngBytes(), '1', NOW);
 
-    const missing = await send('GET', `/api/renders/${OTHER_KEY}`);
-    const message = expectError(missing, 404, 'NOT_FOUND');
-    expect(message).toBe(
-      `There is no drawing with the key ${OTHER_KEY}. Check the key and try again.`,
-    );
-    expect(missing.headers['cache-control']).not.toContain('immutable');
+    for (const method of ['GET', 'HEAD']) {
+      const response = await send(method, `/api/renders/${OTHER_KEY}`);
+
+      expect(response.status).toBe(204);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['content-type']).toBeUndefined();
+      expect(response.headers['content-length']).toBeUndefined();
+      expect(response.bytes).toHaveLength(0);
+    }
+    expect(rowsOf('renders').map((row) => row.key)).toStrictEqual([KEY]);
+  });
+
+  it('answers 404 NOT_FOUND, never cached, for what is not a key', async () => {
+    store.putRender(KEY, pngBytes(), '1', NOW);
 
     for (const bad of [KEY.toUpperCase(), KEY.slice(1), `${KEY}0`, 'nope', '%27%20OR%201=1']) {
-      expectError(await send('GET', `/api/renders/${bad}`), 404, 'NOT_FOUND');
+      const response = await send('GET', `/api/renders/${bad}`);
+
+      const message = expectError(response, 404, 'NOT_FOUND');
+      expect(message).toBe(
+        `There is no drawing with the key ${decodeURIComponent(bad)}. Check the key and try again.`,
+      );
+      expect(response.headers['cache-control']).not.toContain('immutable');
     }
   });
 
@@ -667,7 +681,9 @@ describe('GET /api/renders/:key', () => {
     const id = store.putPicture('image/png', png, NOW);
     store.putRender(KEY, png, '1', NOW);
 
-    expectError(await send('GET', `/api/renders/${id}`), 404, 'NOT_FOUND');
+    const asDrawing = await send('GET', `/api/renders/${id}`);
+    expect(asDrawing.status).toBe(204);
+    expect(asDrawing.bytes).toHaveLength(0);
     expectError(await send('GET', `/api/pictures/${KEY}`), 404, 'NOT_FOUND');
   });
 });

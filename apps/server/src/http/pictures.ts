@@ -21,7 +21,7 @@ import { HttpError, sendJson } from './respond.js';
 //   POST /api/pictures       an image of type PNG, JPEG or WebP, at most 5 MiB; answers { id }
 //   GET  /api/pictures/:id   the image
 //   PUT  /api/renders/:key   a PNG drawing of at most 2 MiB, with the kit version in X-Kit-Version
-//   GET  /api/renders/:key   the drawing
+//   GET  /api/renders/:key   the drawing; 204 if none is made yet under a well-formed key (B102)
 //
 // The writes pass the same Host and Origin checks as every other write (`server.ts`). Everything
 // that can be checked without the body is checked before it is read; a body over the limit is
@@ -150,16 +150,26 @@ const putRender: Handler = async (request) => {
   sendJson(res, 200, { key });
 };
 
-/** `GET /api/renders/:key`: the drawing, or `404 NOT_FOUND`. */
+/**
+ * `GET /api/renders/:key`: the drawing. A well-formed key (64 lower-case hex characters) with no
+ * drawing answers `204 No Content` with no body and no cache, since a scene's first showing asks
+ * for a drawing that isn't made yet and a `404` there would read as a fault (B102). A key that
+ * isn't well formed is `404 NOT_FOUND`, as nothing could ever be stored under it.
+ */
 const getRender: Handler = (request) => {
   const key = param(request, 'key');
-  const render = request.context.store.getRender(key);
-  if (render === undefined) {
+  if (!isHash(key)) {
     throw new HttpError(
       404,
       'NOT_FOUND',
       `There is no drawing with the key ${key}. Check the key and try again.`,
     );
+  }
+  const render = request.context.store.getRender(key);
+  if (render === undefined) {
+    request.res.writeHead(204, { 'Cache-Control': 'no-store' });
+    request.res.end();
+    return;
   }
   sendBytes(request.res, 'image/png', render.png);
 };

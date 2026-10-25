@@ -24,7 +24,8 @@ import type {
 // POST /api/journeys/:id/evidence, POST /api/journeys/:id/narrative,
 // POST /api/journeys/:id/gap-labels and GET /api/journeys/:id/board, and from M8 the two reads of
 // pictures, GET /api/pictures/:id and GET /api/renders/:key (VISUAL-CONTRACT 6), which answer
-// image bytes rather than JSON. It sends JSON and never an
+// image bytes rather than JSON; a drawing not made yet answers `204`, which `render` gives back as
+// `null` (B102). It sends JSON and never an
 // `Origin` header, so the server's accept and reject routes for suggestions (5.4), every branch
 // route but recording (save, share, adjust, discard) and every decision route but filing a
 // proposal (edit, decide, investigations, removing the board summary) always refuse it. It never
@@ -277,8 +278,11 @@ export interface LocalApi {
   board(journeyId: Id): Promise<ApiResult<BoardResponse>>;
   /** An image someone added to a step (M8): `GET /api/pictures/:id`. */
   picture(imageId: string): Promise<ApiResult<ImageResponse>>;
-  /** A scene's drawing by its render key (M8): `GET /api/renders/:key`. */
-  render(key: string): Promise<ApiResult<ImageResponse>>;
+  /**
+   * A scene's drawing by its render key (M8): `GET /api/renders/:key`. `null` when there is no
+   * drawing under the key yet, which the server answers with `204` (B102) and is not an error.
+   */
+  render(key: string): Promise<ApiResult<ImageResponse | null>>;
   /** The local server's address, without a trailing slash. */
   readonly baseUrl: string;
 }
@@ -435,9 +439,18 @@ export function createLocalApi(
 
   /**
    * A GET that answers an image. An error comes as the server's JSON, read as `request` reads it;
-   * a good answer must have an image type and at least one byte.
+   * a good answer must have an image type and at least one byte. With `noneOn204`, a `204` is no
+   * image yet and gives `null`; without it, a `204` is an answer that isn't an image.
    */
-  async function requestImage(path: string): Promise<ApiResult<ImageResponse>> {
+  async function requestImage(
+    path: string,
+    noneOn204: true,
+  ): Promise<ApiResult<ImageResponse | null>>;
+  async function requestImage(path: string, noneOn204?: false): Promise<ApiResult<ImageResponse>>;
+  async function requestImage(
+    path: string,
+    noneOn204 = false,
+  ): Promise<ApiResult<ImageResponse | null>> {
     const signal = AbortSignal.timeout(timeoutMs);
     const init: RequestInit = {
       method: 'GET',
@@ -458,6 +471,9 @@ export function createLocalApi(
       return { ok: false, error: { status: 0, code: 'NETWORK', message: networkMessage(baseUrl) } };
     }
 
+    if (noneOn204 && status === 204) {
+      return { ok: true, value: null };
+    }
     if (status < 200 || status > 299) {
       let parsed: unknown;
       try {
@@ -551,6 +567,6 @@ export function createLocalApi(
     board: (journeyId) =>
       request<BoardResponse>('GET', `/api/journeys/${encodeURIComponent(journeyId)}/board`),
     picture: (imageId) => requestImage(`/api/pictures/${encodeURIComponent(imageId)}`),
-    render: (key) => requestImage(`/api/renders/${encodeURIComponent(key)}`),
+    render: (key) => requestImage(`/api/renders/${encodeURIComponent(key)}`, true),
   };
 }

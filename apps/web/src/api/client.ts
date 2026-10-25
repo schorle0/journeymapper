@@ -119,7 +119,7 @@ export interface ExportsApi {
  */
 export interface PicturesApi {
   uploadPicture: (body: Blob, type: PictureMime) => Promise<ApiResult<UploadPictureResponse>>;
-  /** The cached drawing, or `null` when the server has none under that key (`404`). */
+  /** The cached drawing, or `null` when the server has none under that key yet (`204`, B102). */
   fetchRender: (key: string) => Promise<ApiResult<Blob | null>>;
   putRender: (key: string, png: Blob, kitVersion: string) => Promise<ApiResult<void>>;
 }
@@ -652,9 +652,11 @@ function isPngResponse(response: Response): boolean {
 }
 
 /**
- * Sends one request for a drawing: the bytes of a PNG for a `200`, `null` for a `404` (the server
- * has no drawing under that key, which is not a failure), and the same failures as `call` for
- * anything else. A `200` that isn't a PNG is something in between, not the server.
+ * Sends one request for a drawing: the bytes of a PNG for a `200`, `null` for a `204` (the server
+ * has no drawing under that well-formed key yet, which is not a failure, B102), and the same
+ * failures as `call` for anything else, a `404` included: the app's keys are always well formed,
+ * so a `404` means something is wrong. A `200` that isn't a PNG is something in between, not the
+ * server.
  */
 async function callRender(
   doFetch: FetchLike,
@@ -665,6 +667,10 @@ async function callRender(
   let text: string;
   try {
     response = await doFetch(path, init);
+    // `response.ok` is true for a 204 too, so the empty answer is taken before the PNG check.
+    if (response.status === 204) {
+      return { ok: true, value: null };
+    }
     if (response.ok) {
       // A connection that drops mid-body is the same problem as no connection.
       return isPngResponse(response)
@@ -676,9 +682,6 @@ async function callRender(
     return networkFailure();
   }
 
-  if (response.status === 404) {
-    return { ok: true, value: null };
-  }
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -1143,7 +1146,7 @@ export function uploadPicture(
 
 /**
  * `GET /api/renders/:key`: the drawing the app cached under a render key, or `null` when there is
- * none yet (`404`). Whoever draws a picture asks first, so nothing is drawn twice.
+ * none yet (`204`, B102). Whoever draws a picture asks first, so nothing is drawn twice.
  */
 export function fetchRender(key: string): Promise<ApiResult<Blob | null>> {
   return defaultClient.fetchRender(key);

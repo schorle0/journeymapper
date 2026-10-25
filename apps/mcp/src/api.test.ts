@@ -535,6 +535,52 @@ describe('createLocalApi images', () => {
     }
   });
 
+  it('gives null from render for a 204, a drawing not made yet, and does not count it as an error (B102)', async () => {
+    const { fetch, sent } = recordingFetch(
+      () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } }),
+    );
+
+    expect(await createLocalApi(BASE, fetch).render(KEY)).toStrictEqual({ ok: true, value: null });
+    expect(sent.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
+      `GET ${BASE}/api/renders/${KEY}`,
+    ]);
+  });
+
+  it('gives null for a 204 whatever type it carries, but never from picture, whose image must be there', async () => {
+    const answers = () => [
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 204, headers: { 'Content-Type': 'text/html' } }),
+      new Response(null, { status: 204, headers: { 'Content-Type': 'image/png' } }),
+    ];
+    for (const [index, answer] of answers().entries()) {
+      const { fetch } = recordingFetch(() => answer);
+      expect(await createLocalApi(BASE, fetch).render(KEY), `answer ${index}`).toStrictEqual({
+        ok: true,
+        value: null,
+      });
+    }
+    for (const [index, answer] of answers().entries()) {
+      const { fetch } = recordingFetch(() => answer);
+      expect(await createLocalApi(BASE, fetch).picture(IMAGE), `answer ${index}`).toMatchObject({
+        ok: false,
+        error: { status: 204, code: 'BAD_RESPONSE' },
+      });
+    }
+  });
+
+  it('gives BAD_RESPONSE, not null, for any other good answer from render that holds no image', async () => {
+    const answers = [json(200, {}), image('image/png', new Uint8Array()), image('text/html')];
+    const { fetch } = recordingFetch(() => answers.shift() ?? json(500, {}));
+    const api = createLocalApi(BASE, fetch);
+
+    for (let call = 0; call < 3; call += 1) {
+      expect(await api.render(KEY), `answer ${call}`).toMatchObject({
+        ok: false,
+        error: { status: 200, code: 'BAD_RESPONSE' },
+      });
+    }
+  });
+
   it('reads the media type without its parameters and in lower case', async () => {
     const { fetch } = recordingFetch(() => image('Image/PNG; charset=binary'));
     expect(await createLocalApi(BASE, fetch).render(KEY)).toStrictEqual({
@@ -543,7 +589,7 @@ describe('createLocalApi images', () => {
     });
   });
 
-  it("passes the server's own error through with its status, for a missing picture or drawing", async () => {
+  it("passes the server's own error through with its status, a 404 for a drawing included (B102)", async () => {
     const { fetch } = recordingFetch(() =>
       json(404, { error: { code: 'NOT_FOUND', message: 'There is no drawing with the key K.' } }),
     );

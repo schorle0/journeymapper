@@ -2731,29 +2731,52 @@ describe('fetchRender', () => {
     expect(await bytesOf(result.value)).toStrictEqual(Array.from(PNG_BYTES));
   });
 
-  it('gives null for a 404, which is a drawing nobody has made yet, not a failure', async () => {
-    const missing = jsonResponse(
-      { error: { code: 'NOT_FOUND', message: `There is no drawing with the key ${RENDER_KEY}.` } },
-      404,
-    );
+  it('gives null for a 204, which is a drawing nobody has made yet, not a failure (B102)', async () => {
+    const none = new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
-    expect(await createClient(answering(missing)).fetchRender(RENDER_KEY)).toStrictEqual({
+    expect(await createClient(answering(none)).fetchRender(RENDER_KEY)).toStrictEqual({
       ok: true,
       value: null,
     });
   });
 
-  it('gives null for any 404, whatever the body', async () => {
+  it('gives null for a 204 whatever else it carries, such as a type that is not a PNG', async () => {
+    const answers = [
+      new Response(null, { status: 204, headers: { 'Content-Type': 'text/html' } }),
+      new Response(null, { status: 204, headers: { 'Content-Type': 'image/png' } }),
+      new Response(null, { status: 204 }),
+    ];
+    for (const answer of answers) {
+      expect(await createClient(answering(answer)).fetchRender(RENDER_KEY)).toStrictEqual({
+        ok: true,
+        value: null,
+      });
+    }
+  });
+
+  it('is a failure for a 404, in the server’s own words, since the app’s keys are well formed', async () => {
+    const error = {
+      code: 'NOT_FOUND',
+      message: `There is no drawing with the key ${RENDER_KEY}. Check the key and try again.`,
+    };
+
+    const result = await createClient(answering(jsonResponse({ error }, 404))).fetchRender(
+      RENDER_KEY,
+    );
+
+    expect(result).toStrictEqual({ ok: false, error: { status: 404, ...error } });
+  });
+
+  it('is BAD_RESPONSE for a 404 that is not the server’s, whatever the body', async () => {
     const bodies = [
-      jsonResponse({ error: { code: 'NO_ROUTE', message: 'There is no API route.' } }, 404),
+      jsonResponse({ nope: 1 }, 404),
       new Response('<html>Not found</html>', { status: 404 }),
       new Response('', { status: 404 }),
     ];
     for (const body of bodies) {
-      expect(await createClient(answering(body)).fetchRender(RENDER_KEY)).toStrictEqual({
-        ok: true,
-        value: null,
-      });
+      expect(await createClient(answering(body)).fetchRender(RENDER_KEY)).toStrictEqual(
+        unreadable(404),
+      );
     }
   });
 
@@ -2839,7 +2862,7 @@ describe('fetchRender', () => {
   });
 
   it('keeps to its own origin whatever the key holds', async () => {
-    const fake = answering(new Response('', { status: 404 }));
+    const fake = answering(new Response(null, { status: 204 }));
 
     await createClient(fake).fetchRender('../../state');
 

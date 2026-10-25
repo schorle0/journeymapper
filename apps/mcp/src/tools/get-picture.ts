@@ -315,7 +315,12 @@ export const getPictureTool: ToolDefinition<typeof inputSchema> = {
     };
     const frameKey = await renderKey({ ...input, framing: FRAME });
     const frame = await ctx.api.render(frameKey);
-    if (frame.ok) {
+    // A drawing the app hasn't made yet comes back as `null` (the server's 204, B102) and is not
+    // an error; any error, a 404 included, is one.
+    if (!frame.ok) {
+      return apiErrorResult(frame.error);
+    }
+    if (frame.value !== null) {
       return pictureAnswer(
         pictureSentence(element.title, 'scene', picture.description),
         {
@@ -328,14 +333,13 @@ export const getPictureTool: ToolDefinition<typeof inputSchema> = {
         frame.value,
       );
     }
-    // A drawing the app hasn't made yet is not an error; anything else is.
-    if (frame.error.code !== 'NOT_FOUND') {
-      return apiErrorResult(frame.error);
-    }
     // No frame: the thumbnail, which has the same face and people, only smaller.
     const thumbKey = await renderKey({ ...input, framing: THUMB });
     const thumb = await ctx.api.render(thumbKey);
-    if (thumb.ok) {
+    if (!thumb.ok) {
+      return apiErrorResult(thumb.error);
+    }
+    if (thumb.value !== null) {
       return pictureAnswer(
         thumbnailSentence(element.title, picture.description),
         {
@@ -347,9 +351,6 @@ export const getPictureTool: ToolDefinition<typeof inputSchema> = {
         },
         thumb.value,
       );
-    }
-    if (thumb.error.code !== 'NOT_FOUND') {
-      return apiErrorResult(thumb.error);
     }
     return pictureAnswer(NOT_DRAWN_MESSAGE, { ...scene, renderKey: frameKey });
   },
