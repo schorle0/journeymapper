@@ -456,3 +456,7 @@ Waiting for Sebastian's run when the MVP is done (D35, D36), following `docs/BRI
 ### B101. M8's sizes live in the level metrics
 
 25 Oct 2026. The thumbnail's size and the heights of the feeling and touchpoint rows join `GridMetrics`, set per level in `LEVEL_METRICS` (level 1: 32, 56 and 32 px; levels 2 and 3: 48, 96 and 44 px), so the layout and the app's CSS keep one source for every size, as `metrics.ts` promises. The picture frame's height stays derived from the column width (VISUAL-CONTRACT 5.2). Proposed by the builder of M8-11, instead of guessing the level from a card's height.
+
+### B102. A drawing not made yet is `204`, not `404`
+
+25 Oct 2026. Every scene's first showing asks `GET /api/renders/:key` for a drawing that doesn't exist yet, which is the normal path, not a fault. Answered with `404`, the browser logs each one as a console error, which a person reading the console takes for a bug and which the end-to-end console guard counts as a failure. Raised by the builder of M8-21. Instead, a well-formed key with no drawing answers `204 No Content` with `Cache-Control: no-store`, and the app reads it as "none yet". A key that isn't 64 lowercase hex characters still answers `404 NOT_FOUND`, and the app treats that as a failure, since its keys are always well formed. A missing image under `/api/pictures/:id` stays `404`: an image is never expected to be absent. The end-to-end guard stays strict.

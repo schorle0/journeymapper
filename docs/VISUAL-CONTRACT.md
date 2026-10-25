@@ -174,7 +174,7 @@ Validation against every bad recipe the tests collected (34 or more), the vocabu
 | `POST /api/pictures` | stores an image, returns `{ id }` (the same id for the same bytes) | `Content-Type` and magic bytes agree and are PNG, JPEG or WebP; at most 5 MB |
 | `GET /api/pictures/:id` | the image, with its type and `Cache-Control: public, max-age=31536000, immutable` | 404 when absent |
 | `PUT /api/renders/:key` | stores a drawing | the key is 64 hex characters; PNG; at most 2 MB |
-| `GET /api/renders/:key` | the drawing, cached like an image | 404 when absent |
+| `GET /api/renders/:key` | the drawing, cached like an image | `204 No Content` with `Cache-Control: no-store` when there is no drawing under a well-formed key, which is the normal first showing (B102); 404 when the key isn't 64 lowercase hex characters |
 
 Writes follow the existing API's same-origin and host checks. A command naming an `imageId` the `pictures` table doesn't hold is refused with `400` and `UNKNOWN_IMAGE`, wherever commands arrive (the draft, suggestions, branches, proposals). Images are never deleted in M8, since older versions may show them.
 
@@ -264,7 +264,7 @@ Corners 2 px (`--radius: 0.125rem`). Buttons: primary (near-black), default (fro
 
 - **`PictureFrame({ element, snapshot, framing: 'frame' | 'thumb' })`.** It shows the step's picture filling its box (`object-fit: cover`):
   - **an image:** from `/api/pictures/:id`;
-  - **a scene:** it computes the render key, then fetches `/api/renders/:key`. When that's missing, it asks the drawing queue, shows the muted box until the picture is ready, and stores the drawing with `PUT`.
+  - **a scene:** it computes the render key, then fetches `/api/renders/:key`. When the answer is `204` (none yet), it asks the drawing queue, shows the muted box until the picture is ready, and stores the drawing with `PUT`.
   - **a recipe the kit refuses:** the box shows `Can't draw this scene` with the first issue as its title.
 
   `alt` is the picture's description, except inside a card, where the card already reads the step.
