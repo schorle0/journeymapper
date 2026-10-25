@@ -2,6 +2,7 @@ import type { GridLayout, Id, JourneySnapshot } from '@journeymapper/model';
 import { useId } from 'react';
 
 import { FeelingFace } from '../../details';
+import { prefixedDomId } from '../dom-ids';
 import { ROW_ITEM_ATTRIBUTE, useRovingRow } from './row-keys';
 import {
   FEELING_ROW_LABEL,
@@ -23,6 +24,11 @@ export interface FeelingRowProps {
    * journey at level 4, and the fading layer of a cross-fade.
    */
   onSelectStep?: (elementId: Id) => void;
+  /**
+   * Put before the sentence's DOM id, so two canvases side by side never share one; none by
+   * default.
+   */
+  idPrefix?: string;
 }
 
 /**
@@ -36,8 +42,8 @@ export interface FeelingRowProps {
  * select their steps, in a toolbar with one tab stop and the arrows between them. Nothing when the
  * layout has no feeling row.
  */
-export function FeelingRow({ layout, snapshot, onSelectStep }: FeelingRowProps) {
-  const sentenceId = useId();
+export function FeelingRow({ layout, snapshot, onSelectStep, idPrefix = '' }: FeelingRowProps) {
+  const sentenceId = prefixedDomId(idPrefix, useId());
   const faces = feelingFaces(layout, snapshot);
   const roving = useRovingRow(faces.length);
   const row = layout.feelingRow;

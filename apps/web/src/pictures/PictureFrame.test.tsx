@@ -175,6 +175,15 @@ describe('PictureFrame: an image', () => {
     show({ elementId: ASK }, { unsupported: true });
     expect(screen.getByRole('img', { name: 'Grace on the phone.' })).toBeInTheDocument();
   });
+
+  it('is not dragged by the browser, so a press on it can drag its card', () => {
+    show({ elementId: ASK });
+
+    expect(screen.getByRole('img', { name: 'Grace on the phone.' })).toHaveAttribute(
+      'draggable',
+      'false',
+    );
+  });
 });
 
 describe('PictureFrame: a scene the server has drawn', () => {
@@ -206,6 +215,17 @@ describe('PictureFrame: a scene the server has drawn', () => {
     const { fetched } = show({ framing: 'thumb' });
     await flush();
     expect(fetched).toStrictEqual([thumbKey]);
+  });
+
+  it('is not dragged by the browser once it is drawn, so a press on it can drag its card', async () => {
+    const key = await renderKey(routinesInput());
+    show({}, { renders: { [key]: pngBlob('kept') } });
+    await flush();
+
+    expect(screen.getByRole('img', { name: ROUTINES_DESCRIPTION })).toHaveAttribute(
+      'draggable',
+      'false',
+    );
   });
 });
 

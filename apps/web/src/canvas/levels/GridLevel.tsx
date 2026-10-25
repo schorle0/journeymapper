@@ -354,6 +354,7 @@ export function GridLevel({
         layout={layout}
         snapshot={snapshot}
         onSelectStep={focusable ? onSelectStep : undefined}
+        idPrefix={idPrefix}
       />
       <TouchpointRow
         layout={layout}

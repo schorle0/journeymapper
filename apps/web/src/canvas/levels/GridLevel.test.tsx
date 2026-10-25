@@ -1268,6 +1268,41 @@ describe('GridLevel idPrefix', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('puts the prefix before every id and every id reference on a dressed journey with a feeling row', () => {
+    const props = propsFor(
+      1,
+      { idPrefix: 'branch-', onSelectStep: vi.fn() },
+      dressedJourney().draft,
+    );
+    const { container } = render(<GridLevel {...props} />);
+
+    // The feeling row is drawn, and its toolbar names its sentence: that id is checked too.
+    expect(props.layout.feelingRow).toBeDefined();
+    const sentence = screen
+      .getByRole('toolbar', { name: 'Feeling' })
+      .getAttribute('aria-describedby');
+
+    const ids = [...container.querySelectorAll('[id]')].map((item) => item.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).toContain(sentence);
+    for (const id of ids) {
+      expect(id.startsWith('branch-')).toBe(true);
+    }
+
+    const references = [
+      ...container.querySelectorAll('[aria-describedby], [aria-labelledby], [aria-controls]'),
+    ].flatMap((item) =>
+      ['aria-describedby', 'aria-labelledby', 'aria-controls'].flatMap((name) =>
+        (item.getAttribute(name) ?? '').split(/\s+/).filter((token) => token !== ''),
+      ),
+    );
+    expect(references.length).toBeGreaterThan(0);
+    expect(references).toContain(sentence);
+    for (const reference of references) {
+      expect(reference.startsWith('branch-')).toBe(true);
+    }
+  });
+
   it('has no prefix by default, so the ids are the contract’s', () => {
     const { container } = render(<GridLevel {...propsFor(1)} />);
     expect(document.getElementById(`jm-stage-${accessCare.id}`)).not.toBeNull();

@@ -176,6 +176,7 @@ function ImageFrame({
         className="jm-picture__image"
         src={services.pictureUrl(imageId)}
         alt={decorative ? '' : description}
+        draggable={false}
         loading="lazy"
         decoding="async"
         onError={() => {
@@ -327,7 +328,12 @@ function SceneFrame({
           data-state="ready"
           aria-hidden={decorative ? true : undefined}
         >
-          <img className="jm-picture__image" src={view.src} alt={decorative ? '' : description} />
+          <img
+            className="jm-picture__image"
+            src={view.src}
+            alt={decorative ? '' : description}
+            draggable={false}
+          />
         </div>
       );
     case 'drawing':
