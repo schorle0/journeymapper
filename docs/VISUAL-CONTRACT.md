@@ -221,7 +221,7 @@ Corners 2 px (`--radius: 0.125rem`). Buttons: primary (near-black), default (fro
   - **Filter.** An option `hide?: StepStatus[]` leaves those steps out of the layout.
 
   Hit testing and connector routing follow.
-- **Lanes:** no tints. A lane's header is its name, with its kind in grey below. D39 coloured lanes by kind; round 4, which Sebastian approved, dropped the colour to keep one accent per composition (B94).
+- **Lanes:** no tints. A lane's header is its name, with its kind in grey below, unless the name is the kind's word (ignoring case), where the kind line would only repeat it. D39 coloured lanes by kind; round 4, which Sebastian approved, dropped the colour to keep one accent per composition (B94).
 - **Stage header:** the name (600), the health as a 6 px dot and its word (the dot red only when off target), and the intended outcome in Lora, grey, on one line.
 - **Cards:**
   - White with a hairline border, 2 px corners and no tint.

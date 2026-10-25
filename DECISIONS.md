@@ -139,7 +139,7 @@ The grid makes routing simple instead: every column and row has a gutter beside 
 
 ### B28. Fonts are bundled
 
-17 Oct 2026. IBM Plex Sans and Mono come from `@fontsource` packages and are served with the app, never from a font CDN. The font files are under the SIL Open Font License 1.1, which is weak copyleft for the fonts themselves and lets them ship with any software.
+17 Oct 2026. IBM Plex Sans and Mono come from `@fontsource` packages and are served with the app, never from a font CDN. The font files are under the SIL Open Font License 1.1, which is weak copyleft for the fonts themselves and lets them ship with any software. M8 changed the fonts to Libre Franklin, Lora and Geist Mono (B91); the rule stands.
 
 ### B29. End-to-end tests run on the installed Edge
 

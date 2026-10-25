@@ -308,7 +308,7 @@ Four views share one model. Each view is designed around a decision someone make
 - **Decision inbox and decision page** (coordinators, leaders), as described above.
 - **Board page** (leaders), one per journey. Up to three person and three business metrics, each with a traffic light against its threshold. It also shows the top five gaps, open investigations, decisions waiting and the last five decisions. Every item links into the grid. It prints on one A4 page from the browser.
 
-**Look and feel:** calm and grid-first, greys plus one accent used for the official line and for decisions. Start with IBM Plex Sans and Mono. Contrast meets WCAG 2.2 AA, and touch targets in my step are at least 44 px.
+**Look and feel:** calm and grid-first, greys plus one accent used for the official line and for decisions. Start with IBM Plex Sans and Mono (M8 moved to Libre Franklin, Lora and Geist Mono, B91). Contrast meets WCAG 2.2 AA, and touch targets in my step are at least 44 px.
 
 ## Zoom levels and detail
 

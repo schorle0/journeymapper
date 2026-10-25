@@ -50,7 +50,7 @@ Expected new packages in M1. Anything not here needs the orchestrator's agreemen
 | Package | Where | Licence |
 | --- | --- | --- |
 | `react`, `react-dom` | web | MIT |
-| `@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono` | web | OFL-1.1 (fonts), MIT (code) |
+| `@fontsource/libre-franklin`, `@fontsource/lora`, `@fontsource/geist-mono` (from M8, replacing `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono`, B91) | web | OFL-1.1 (fonts), MIT (code) |
 | `vite`, `@vitejs/plugin-react` | web (dev) | MIT |
 | `@types/react`, `@types/react-dom` | web (dev) | MIT |
 | `jsdom` (^29: jsdom 30 needs a newer Node 22 than our 22.13 floor), `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event`, `@testing-library/jest-dom` | web (dev) | MIT; jsdom pulls in two MIT-0 packages |
@@ -356,6 +356,8 @@ export function isStale(freshness: Freshness, now: string, notVerifiedDays?: num
 - `pnpm check` stays what it is (typecheck, lint, format, unit and component tests). `pnpm test:e2e` builds and runs Playwright separately (B29).
 
 ### 6.2 Look and feel
+
+> **Since M8:** the type and the colours below are how M1 started. The current values are in VISUAL-CONTRACT 5.1: Libre Franklin for the interface and headings, Lora for prose, Geist Mono for ids (B91), and the neutral tokens with B97's darker grey and red. Everything else here still holds.
 
 Plain CSS files next to their components, class names prefixed `jm-`, and design tokens as custom properties in `src/styles/tokens.css`. Calm and grid-first: greys plus one accent, used for decisions (and later the official line). Status colours are only for health and errors, and never carry meaning alone: always add a word or an icon. IBM Plex Sans and Mono, bundled from `@fontsource` (weights 400 and 600, latin subset), never from a CDN. Text contrast meets WCAG 2.2 AA (4.5:1, 3:1 for large text and UI parts), with a visible focus ring on everything focusable. `prefers-reduced-motion: reduce` turns off the cross-fade and any transition.
 
