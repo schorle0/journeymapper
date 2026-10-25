@@ -1,0 +1,9 @@
+{
+  // The whole package. The render half draws into a canvas, so the DOM's types.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src"]
+}

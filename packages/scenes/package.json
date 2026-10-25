@@ -1,0 +1,28 @@
+{
+  "name": "@journeymapper/scenes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./recipe": {
+      "@journeymapper/source": "./src/recipe/index.ts",
+      "types": "./dist/recipe/index.d.ts",
+      "default": "./dist/recipe/index.js"
+    },
+    "./render": {
+      "@journeymapper/source": "./src/render/index.ts",
+      "types": "./dist/render/index.d.ts",
+      "default": "./dist/render/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.recipe.json"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.186.0"
+  }
+}

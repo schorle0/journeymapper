@@ -1,0 +1,292 @@
+import { describe, expect, it } from 'vitest';
+import { DEMO_CAST, DEMO_RECIPES, EDITH_CAST, EDITH_RECIPES } from '../fixtures/reference.js';
+import { describeKit } from './describe.js';
+import { KIT_VERSION } from './types.js';
+import { validateRecipe } from './validate.js';
+
+type Schema = true | Record<string, unknown>;
+
+/**
+ * A small JSON Schema subset (type, const, enum, required, properties, additionalProperties,
+ * items, maxItems, pattern, oneOf, allOf with if/then): enough for the recipe schema, without a
+ * dependency.
+ */
+function check(s: Schema, x: unknown, path = '$'): string[] {
+  if (s === true) return [];
+  const errs: string[] = [];
+  const isObject = typeof x === 'object' && x !== null && !Array.isArray(x);
+  if ('const' in s && x !== s['const']) errs.push(`${path}: must be ${JSON.stringify(s['const'])}`);
+  const values = s['enum'] as unknown[] | undefined;
+  if (values && !values.includes(x))
+    errs.push(`${path}: ${JSON.stringify(x)} is not one of the enum`);
+  if (s['type'] === 'object' && !isObject) return [...errs, `${path}: must be an object`];
+  if (s['type'] === 'array' && !Array.isArray(x)) return [...errs, `${path}: must be an array`];
+  if (s['type'] === 'string' && typeof x !== 'string') errs.push(`${path}: must be a string`);
+  const pattern = s['pattern'] as string | undefined;
+  if (pattern && typeof x === 'string' && !new RegExp(pattern).test(x))
+    errs.push(`${path}: does not match ${pattern}`);
+  if (isObject) {
+    const record = x as Record<string, unknown>;
+    for (const r of (s['required'] as string[] | undefined) ?? [])
+      if (!(r in record)) errs.push(`${path}: missing ${r}`);
+    const properties = (s['properties'] as Record<string, Schema> | undefined) ?? {};
+    for (const [k, v] of Object.entries(record)) {
+      const sub = properties[k];
+      if (sub !== undefined) errs.push(...check(sub, v, `${path}.${k}`));
+      else if (s['additionalProperties'] === false) errs.push(`${path}: unexpected ${k}`);
+    }
+  }
+  if (Array.isArray(x)) {
+    const max = s['maxItems'] as number | undefined;
+    if (max !== undefined && x.length > max) errs.push(`${path}: more than ${max} items`);
+    const items = s['items'] as Schema | undefined;
+    if (items !== undefined)
+      (x as unknown[]).forEach((it, i) => errs.push(...check(items, it, `${path}[${i}]`)));
+  }
+  const oneOf = s['oneOf'] as Schema[] | undefined;
+  if (oneOf) {
+    const n = oneOf.filter((o) => check(o, x, path).length === 0).length;
+    if (n !== 1) errs.push(`${path}: must match exactly one of oneOf (matched ${n})`);
+  }
+  for (const a of (s['allOf'] as Record<string, Schema>[] | undefined) ?? []) {
+    const cond = a['if'];
+    const then = a['then'];
+    if (cond !== undefined && then !== undefined && check(cond, x, path).length === 0)
+      errs.push(...check(then, x, path));
+  }
+  return errs;
+}
+
+const kit = describeKit();
+
+describe('describeKit: the vocabulary', () => {
+  it('names the kit version', () => {
+    expect(kit.kit).toBe(KIT_VERSION);
+    expect(KIT_VERSION).toBe('1.2.0');
+  });
+
+  it('lists the settings with their spots, options and the relations each spot allows', () => {
+    expect(Object.keys(kit.settings)).toEqual([
+      'kitchen',
+      'living-room',
+      'doorstep',
+      'office',
+      'bedroom',
+      'bathroom',
+      'ward',
+      'discharge-lounge',
+      'stage',
+    ]);
+    const spots = Object.values(kit.settings).reduce((n, s) => n + Object.keys(s.spots).length, 0);
+    expect(spots).toBe(59);
+    const kitchen = kit.settings['kitchen'];
+    expect(kitchen?.options).toEqual({
+      light: ['morning', 'afternoon', 'evening'],
+      walls: ['cream', 'pink', 'blue', 'green', 'lavender', 'white'],
+      door: ['none', 'closed'],
+    });
+    expect(kitchen?.spots['table.chair-left']).toEqual({
+      type: 'seat',
+      about: "chair on the table's left, facing the table",
+      people: ['sit'],
+      props: ['against'],
+    });
+    expect(kitchen?.spots['window']?.people).toEqual(['stand', 'sit-floor']);
+    expect(kitchen?.spots['window']?.props).toEqual(['on', 'at']);
+    expect(kitchen?.spots['wall']).toMatchObject({ people: false, props: ['on', 'against'] });
+    expect(kitchen?.spots['side-table.top']?.appears).toBe('only when used');
+    expect(kit.settings['doorstep']?.spots['doorway']?.when).toEqual({ door: 'open' });
+    expect(kit.settings['doorstep']?.spots['door']).toMatchObject({
+      type: 'target',
+      people: false,
+      props: [],
+    });
+    expect(kit.settings['ward']?.spots['bed']?.people).toEqual(['sit-up']);
+    expect(kit.settings['bathroom']?.spots['floor.by-bath']?.people).toEqual([
+      'sit-floor',
+      'stand',
+    ]);
+  });
+
+  it('lists the poses, actions and what each brings, props, bubbles and lights', () => {
+    expect(Object.keys(kit.poses)).toEqual(['stand', 'sit', 'sit-up', 'sit-floor']);
+    expect(Object.keys(kit.actions)).toEqual([
+      'none',
+      'phone',
+      'talk',
+      'write',
+      'water',
+      'ring-bell',
+      'reach-out',
+      'point',
+      'hold-head',
+      'welcome',
+    ]);
+    expect(kit.actions['write']?.brings).toEqual(['clipboard', 'pen']);
+    expect(kit.actions['phone']?.options).toEqual({
+      device: ['handset', 'headset'],
+      bubble: ['none', 'dots', 'heart', 'question', 'worry'],
+    });
+    expect(Object.keys(kit.props)).toHaveLength(18);
+    expect(kit.props['walking-stick']).toEqual({
+      about: 'A navy walking stick with a crook handle. On a floor it lies down (dropped).',
+      on: ['floor'],
+      against: ['seat', 'wall'],
+      at: [],
+      held: { grip: 'stick', hand: 'the hand nearer the camera' },
+    });
+    expect(kit.props['overnight-bag']?.held).toEqual({
+      grip: 'carry',
+      hand: 'the hand further from the camera',
+    });
+    expect(kit.props['wall-clock']?.options).toEqual({ time: 'HH:MM, e.g. "18:40"' });
+    expect(Object.keys(kit.bubbles)).toEqual(['dots', 'heart', 'question', 'worry']);
+    expect(Object.keys(kit.lights)).toEqual(['morning', 'afternoon', 'evening']);
+    expect(Object.keys(kit.facing.show)).toEqual(['face', 'profile', 'back']);
+  });
+
+  it('lists the expressions on the five-point scale, the framings and the two outputs', () => {
+    expect(kit.expressions).toMatchObject({
+      upset: { score: -2 },
+      worried: { score: -1 },
+      neutral: { score: 0 },
+      content: { score: 1 },
+      happy: { score: 2 },
+      smile: { alias: 'happy' },
+    });
+    expect(Object.keys(kit.framings)).toEqual(['close', 'diorama']);
+    expect(kit.outputs.frame).toMatchObject({ width: 832, height: 480 });
+    expect(kit.outputs.thumb).toMatchObject({ width: 192, height: 192 });
+    expect(kit.recipe.feeling).toContain('subject');
+    expect(kit.recipe.fields).toHaveProperty('subject');
+    expect(kit.recipe.setting).toHaveProperty('time');
+  });
+
+  it("lists the cast's look fields", () => {
+    expect(Object.keys(kit.cast.fields)).toEqual([
+      'about',
+      'height',
+      'build',
+      'stoop',
+      'skin',
+      'hair',
+      'beard',
+      'glasses',
+      'top',
+      'bottom',
+      'shoes',
+      'coat',
+      'accessories',
+    ]);
+    expect(Object.keys(kit.cast.hair)).toEqual([
+      'short-curly',
+      'long-tied',
+      'bun',
+      'short',
+      'bald',
+      'bob',
+    ]);
+    expect(Object.keys(kit.cast.builds)).toEqual(['slight', 'medium', 'broad']);
+    expect(Object.keys(kit.cast.wearables)).toEqual(['coat', 'pendant-alarm']);
+  });
+
+  it('is a fresh copy on each call', () => {
+    const a = describeKit();
+    a.settings['kitchen']?.options['walls']?.push('tartan');
+    a.schema['title'] = 'changed';
+    const b = describeKit();
+    expect(b.settings['kitchen']?.options['walls']).not.toContain('tartan');
+    expect(b.schema['title']).toBe('Scene recipe v1');
+  });
+
+  it('is JSON', () => {
+    expect(JSON.parse(JSON.stringify(kit))).toEqual(kit);
+  });
+});
+
+describe('describeKit: the JSON Schema', () => {
+  const recipes = [
+    ...Object.entries(DEMO_RECIPES).map(([k, r]) => [`demo ${k}`, r] as const),
+    ...Object.entries(EDITH_RECIPES).map(([k, r]) => [`edith ${k}`, r] as const),
+  ];
+
+  it('is a draft 2020-12 schema for a v1 recipe', () => {
+    expect(kit.schema['$schema']).toBe('https://json-schema.org/draft/2020-12/schema');
+    expect(kit.schema['required']).toEqual(['v', 'setting', 'people']);
+    expect(kit.schema['allOf']).toHaveLength(9);
+  });
+
+  it.each(recipes)('accepts the reference recipe %s', (_name, recipe) => {
+    expect(check(kit.schema, recipe)).toEqual([]);
+  });
+
+  it('accepts a subject and a setting time', () => {
+    expect(
+      check(kit.schema, {
+        ...EDITH_RECIPES['son'],
+        subject: 'edith',
+        setting: { kind: 'office', time: '19:10' },
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a spot from another setting',
+      { v: 1, setting: { kind: 'office' }, people: [{ who: 'sam', at: 'armchair' }] },
+    ],
+    [
+      'a door on the living room',
+      { v: 1, setting: { kind: 'living-room', door: 'open' }, people: [] },
+    ],
+    [
+      'a prop with two relations',
+      {
+        v: 1,
+        setting: { kind: 'kitchen' },
+        people: [],
+        props: [{ kind: 'mug', on: 'table.top', at: 'corner' }],
+      },
+    ],
+    [
+      'a held rug',
+      {
+        v: 1,
+        setting: { kind: 'kitchen' },
+        people: [{ who: 'grace', at: 'window', holds: ['rug'] }],
+      },
+    ],
+    ['a bad time', { v: 1, setting: { kind: 'kitchen', time: '25:00' }, people: [] }],
+    [
+      'four people',
+      {
+        v: 1,
+        setting: { kind: 'stage' },
+        people: ['a', 'b', 'c', 'd'].map((who) => ({ who, at: 'centre' })),
+      },
+    ],
+    ['an unknown field', { v: 1, setting: { kind: 'stage' }, people: [], scene: 'x' }],
+  ])('refuses %s, as validateRecipe does', (_name, recipe) => {
+    expect(check(kit.schema, recipe).length).toBeGreaterThan(0);
+    expect(validateRecipe(recipe, [...DEMO_CAST, ...EDITH_CAST]).length).toBeGreaterThan(0);
+  });
+
+  it('enumerates exactly the vocabulary', () => {
+    const props = kit.schema['properties'] as Record<string, Record<string, unknown>>;
+    const person = (
+      props['people']?.['items'] as Record<string, Record<string, Record<string, unknown>>>
+    )['properties'];
+    expect(person?.['pose']?.['enum']).toEqual(Object.keys(kit.poses));
+    expect(person?.['action']?.['enum']).toEqual(Object.keys(kit.actions));
+    expect(person?.['expression']?.['enum']).toEqual(Object.keys(kit.expressions));
+    expect(person?.['holds']?.['items']).toEqual({
+      enum: Object.keys(kit.props).filter((k) => kit.props[k]?.held),
+    });
+    const setting = (props['setting']?.['properties'] ?? {}) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(setting['kind']?.['enum']).toEqual(Object.keys(kit.settings));
+    expect(setting['door']?.['enum']).toEqual(['none', 'closed', 'open']);
+  });
+});

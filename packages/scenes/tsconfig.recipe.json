@@ -1,0 +1,9 @@
+{
+  // The recipe half as the model, the server and the MCP server compile it: no DOM, no Node.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src/recipe"],
+  "exclude": ["src/**/*.test.ts"]
+}
