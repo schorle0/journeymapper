@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { jpegBytes, pngBytes, webpBytes } from '../http/testing.js';
 import { loadSeed } from '../seed/load.js';
 import { BlueprintStore, restoreBackup } from '../store/index.js';
 import type { Backup, RestoreSummary } from '../store/index.js';
@@ -374,6 +375,87 @@ describe('runRestore: a restore that works', () => {
     expectRestored(db);
   });
 
+  it('restores the pictures in a backup byte for byte, and starts with no drawings', () => {
+    const images = [
+      ['image/png', pngBytes(1500)],
+      ['image/jpeg', jpegBytes(900, 3)],
+      ['image/webp', webpBytes(1200, 5)],
+    ] as const;
+    const withPictures = BlueprintStore.open(':memory:');
+    const key = '0123456789abcdef'.repeat(4);
+    let document: Backup;
+    let ids: string[];
+    try {
+      const loaded = loadSeed(withPictures, { now: NOW });
+      if (!loaded.ok) {
+        throw new Error(loaded.error.message);
+      }
+      ids = images.map(([mime, bytes]) => withPictures.putPicture(mime, bytes, NOW));
+      withPictures.putRender(key, pngBytes(300), '1', NOW);
+      document = withPictures.exportBackup(EXPORTED_AT);
+    } finally {
+      withPictures.close();
+    }
+    const file = saveBackup('pictures.json', document);
+    const db = join(folder, 'pictures.sqlite');
+
+    expect(run(file, '--db', db)).toBe(0);
+
+    expect(complained).toStrictEqual([]);
+    expect(said).toStrictEqual([
+      `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.`,
+    ]);
+    const copy = BlueprintStore.open(db);
+    try {
+      expect(copy.exportBackup(EXPORTED_AT)).toStrictEqual(document);
+      expect(copy.exportBackup(EXPORTED_AT).tables.pictures).toHaveLength(3);
+      for (const [index, [mime, bytes]] of images.entries()) {
+        const got = copy.getPicture(ids[index] ?? '');
+        expect(got?.mime).toBe(mime);
+        expect(Buffer.from(got?.bytes ?? []).equals(bytes)).toBe(true);
+      }
+      expect(copy.getRender(key)).toBeUndefined();
+    } finally {
+      copy.close();
+    }
+  });
+
+  it('restores a backup from before pictures (format 1, schema 4), and migrates it', () => {
+    const older: Backup = structuredClone(backup);
+    const document = {
+      ...older,
+      formatVersion: 1,
+      schemaVersion: 4,
+      tables: {
+        // Format 1 has no pictures table.
+        ...Object.fromEntries(Object.entries(older.tables).filter(([name]) => name !== 'pictures')),
+        meta: older.tables.meta.map((row) =>
+          row.key === 'schema_version' ? { ...row, value: '4' } : row,
+        ),
+      },
+    };
+    const file = saveBackup('format-1.json', document);
+    const db = join(folder, 'older.sqlite');
+
+    expect(run(file, '--db', db)).toBe(0);
+
+    expect(complained).toStrictEqual([]);
+    expect(said).toStrictEqual([
+      `Restored ${SEED_WORDS} into ${db}. Start journeymapper with pnpm start.`,
+    ]);
+    // The seed had no pictures, so the restored database is the seed's backup as it is today.
+    expectRestored(db);
+    const copy = BlueprintStore.open(db);
+    try {
+      expect(copy.exportBackup(EXPORTED_AT).schemaVersion).toBe(5);
+      expect(copy.exportBackup(EXPORTED_AT).formatVersion).toBe(2);
+      expect(copy.exportBackup(EXPORTED_AT).tables.pictures).toStrictEqual([]);
+      expect(copy.getRender('0'.repeat(64))).toBeUndefined();
+    } finally {
+      copy.close();
+    }
+  });
+
   it('restores an empty database and says there was nothing in it', () => {
     const empty = BlueprintStore.open(':memory:');
     const document = empty.exportBackup(EXPORTED_AT);
@@ -662,7 +744,7 @@ describe('runRestore: refusals change nothing', () => {
       ['null.json', null],
       ['empty-object.json', {}],
       ['format.json', { ...backup, format: 'something-else' }],
-      ['newer-format.json', { ...backup, formatVersion: 2 }],
+      ['newer-format.json', { ...backup, formatVersion: 3 }],
       ['newer-schema.json', { ...backup, schemaVersion: backup.schemaVersion + 1 }],
       ['no-tables.json', { ...backup, tables: undefined }],
       ['text-in-a-number.json', { ...backup, schemaVersion: 'three' }],

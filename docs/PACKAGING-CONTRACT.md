@@ -50,7 +50,7 @@ One JSON document holding every row of every table, so it restores to the same d
 ```ts
 interface Backup {
   format: 'journeymapper-backup';
-  formatVersion: 1;
+  formatVersion: 2;               // 2 since M8, which added `pictures`; a version 1 file still restores
   schemaVersion: number;          // the store's SCHEMA_VERSION when it was written
   exportedAt: string;             // ISO datetime
   tables: {
@@ -58,6 +58,7 @@ interface Backup {
     command_log: Row[];  services: Row[];  journeys: Row[];  suggestions: Row[];
     versions: Row[];  branches: Row[];  branch_discards: Row[];  proposals: Row[];
     decisions: Row[];  investigations: Row[];  board_narratives: Row[];  gap_labels: Row[];
+    pictures: Row[];                 // M8 (VISUAL-CONTRACT 4.3, B90): `bytes` as base64; `renders` is never backed up
   };
 }
 type Row = Record<string, string | number | null | JsonValue>;
@@ -71,7 +72,7 @@ type Row = Record<string, string | number | null | JsonValue>;
 
 - `BlueprintStore.exportBackup(at: string): Backup` reads every table inside one read transaction, so a write from another connection can't land halfway.
 - `restoreBackup(backup: unknown, path: string): RestoreResult`, a function beside the store, with a result of its own so the model's error codes don't change: `{ ok: true; value: RestoreSummary } | { ok: false; error: { code: 'BAD_BACKUP' | 'EXISTS'; message: string } }`:
-  - Checks the document first, with plain messages, and writes nothing when it fails: not JSON-shaped as above → `BAD_BACKUP` (`This file isn't a journeymapper backup: <what is wrong>.`); `formatVersion` other than 1 or `schemaVersion` above the store's → `BAD_BACKUP` (`This backup comes from a newer journeymapper (schema <n>). Update journeymapper, then restore it.`).
+  - Checks the document first, with plain messages, and writes nothing when it fails: not JSON-shaped as above → `BAD_BACKUP` (`This file isn't a journeymapper backup: <what is wrong>.`); `formatVersion` above 2 or `schemaVersion` above the store's → `BAD_BACKUP` (`This backup comes from a newer journeymapper (schema <n>). Update journeymapper, then restore it.`).
   - `path` must not exist: else `EXISTS`.
   - Builds the database in `<path>.restoring-<pid>`: creates the schema at the backup's `schemaVersion`, inserts every row in one transaction, then migrates to the current version the way opening an older file does. A backup from an older journeymapper therefore restores too.
   - **Verifies** before it keeps anything: replaying the restored log gives exactly the state the restored tables hold (`rebuild()` deep-equals `state()`, the versions included). If not → `BAD_BACKUP` (`The backup's command log doesn't give the state it holds, so nothing was restored.`).

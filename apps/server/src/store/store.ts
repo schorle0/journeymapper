@@ -90,6 +90,8 @@ import type {
   ProposalFilter,
   ProposalPatch,
 } from './flow.js';
+import { PictureTables } from './pictures.js';
+import type { StoredPicture, StoredRender } from './pictures.js';
 import { BACKUP_FORMAT, BACKUP_FORMAT_VERSION, migrate, SCHEMA_VERSION, TABLES } from './schema.js';
 import type { TableName } from './schema.js';
 
@@ -118,6 +120,10 @@ import type { TableName } from './schema.js';
 //
 // From M6 (PACKAGING-CONTRACT section 3) it writes a JSON backup of every row of every table, in
 // one read transaction (B78). Restoring one into a new file is in backup.ts.
+//
+// From M8 (VISUAL-CONTRACT section 4) it also keeps the images people add and the drawings the app
+// makes of scene recipes, in two tables outside the log (B90). The images go in the backup, with
+// their bytes in base64; the drawings are a cache and stay out of it. They live in pictures.ts.
 
 export type { StoreResult, WriteResult } from './common.js';
 
@@ -421,8 +427,9 @@ function metaRows(db: DatabaseSync): Backup['tables']['meta'] {
 
 /**
  * Every row of a table as the backup holds it (PACKAGING-CONTRACT 3.1): each column by name, the
- * JSON text in it parsed, NULL as null, in primary key order. Throws a plain error naming the row
- * when a JSON column doesn't hold JSON text, or a column holds neither text nor a number.
+ * JSON text in it parsed, the bytes in it as base64 text (VISUAL-CONTRACT 4.3), NULL as null, in
+ * primary key order. Throws a plain error naming the row when a JSON column doesn't hold JSON
+ * text, or a column holds neither text, a number nor bytes where the table has bytes.
  */
 function backupRows(db: DatabaseSync, name: TableName): BackupRow[] {
   const table = TABLES.find((each) => each.name === name);
@@ -438,6 +445,8 @@ function backupRows(db: DatabaseSync, name: TableName): BackupRow[] {
       for (const [column, value] of Object.entries(row)) {
         if (value !== null && own(table.json, column) !== undefined) {
           copy[column] = json(row, column, where) as JsonValue;
+        } else if (value instanceof Uint8Array && table.base64?.includes(column) === true) {
+          copy[column] = Buffer.from(value).toString('base64');
         } else if (value === null || typeof value === 'string' || typeof value === 'number') {
           copy[column] = value;
         } else {
@@ -524,6 +533,8 @@ export class BlueprintStore {
   };
   /** The decision flow's tables, read on every call (B17). */
   readonly #flow: FlowTables;
+  /** The images and drawings, read on every call. */
+  readonly #pictures: PictureTables;
   #state: WorkspaceState;
   /**
    * Each journey's log entries in seq order, as read through the log schema: what undo and redo
@@ -604,6 +615,7 @@ export class BlueprintStore {
       ),
     };
     this.#flow = new FlowTables(db);
+    this.#pictures = new PictureTables(db);
     // Read the version before the data, so a commit in between only causes one more reload.
     this.#dataVersion = this.#readDataVersion();
     this.#state = this.#loadState();
@@ -1402,6 +1414,44 @@ export class BlueprintStore {
     return replayLog(this.readLog());
   }
 
+  // --- Pictures (VISUAL-CONTRACT 4) ------------------------------------------------------------
+
+  /**
+   * Stores an image under the SHA-256 of its bytes and returns that id; the same bytes again
+   * are the same id and one row. Throws a plain error for a type that isn't PNG, JPEG or WebP,
+   * bytes that aren't that type or are over 5 MiB, or a time that isn't an ISO 8601 datetime.
+   */
+  putPicture(mime: string, bytes: Uint8Array, at: string): string {
+    return this.#pictures.putPicture(mime, bytes, at);
+  }
+
+  /** The image with this id, or undefined. */
+  getPicture(id: string): StoredPicture | undefined {
+    return this.#pictures.getPicture(id);
+  }
+
+  /**
+   * Stores a drawing under its render key, replacing the one there. Throws a plain error for a
+   * key that isn't 64 lower-case hex characters, bytes that aren't a PNG of at most 2 MiB, a kit
+   * version that is blank or over 20 characters, or a time that isn't an ISO 8601 datetime.
+   */
+  putRender(key: string, png: Uint8Array, kitVersion: string, at: string): void {
+    this.#pictures.putRender(key, png, kitVersion, at);
+  }
+
+  /** The drawing with this key, or undefined. */
+  getRender(key: string): StoredRender | undefined {
+    return this.#pictures.getRender(key);
+  }
+
+  /**
+   * Throws a plain error for the first picture that isn't what the store wrote: an id that isn't
+   * the SHA-256 of its bytes, or bytes that aren't the type the row says. A restore calls it.
+   */
+  checkPictures(): void {
+    this.#pictures.checkPictures();
+  }
+
   // --- The backup (PACKAGING-CONTRACT 3.2) -----------------------------------------------------
 
   /**
@@ -1432,6 +1482,7 @@ export class BlueprintStore {
         investigations: read('investigations'),
         board_narratives: read('board_narratives'),
         gap_labels: read('gap_labels'),
+        pictures: read('pictures'),
       };
       this.#db.exec('COMMIT');
       return {

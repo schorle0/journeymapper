@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,13 +17,16 @@ import {
 import type { Intent } from '@journeymapper/model/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { pngBytes } from '../http/testing.js';
 import { BlueprintStore, restoreBackup } from './index.js';
 import type { StoreResult, WriteResult } from './index.js';
 
 // Property test for the JSON backup (PACKAGING-CONTRACT 3 and 7): after a random sequence of
 // commands, undos and redos by two actors, and a board summary in any characters at all, the
 // backup's file text restores into a new file whose backup is the same document apart from
-// `exportedAt`, and whose log, state, undo stacks and flow rev are the original's.
+// `exportedAt`, and whose log, state, undo stacks and flow rev are the original's. And for any
+// images (VISUAL-CONTRACT 4.3): after any bytes behind the three magic numbers, the backup
+// restores each image byte for byte, and the drawings cached beside them are left out.
 
 const ACTORS: readonly Actor[] = [fixedActor, { kind: 'assistant', client: 'claude-code' }];
 type ActorIndex = 0 | 1;
@@ -40,6 +44,29 @@ const LATER = '2026-10-22T08:00:00.000Z';
 /** Each run writes and reopens a file, so fewer runs than the replay property's. */
 const NUM_RUNS = 40;
 const PROPERTY_TIMEOUT_MS = 60_000;
+
+/** Any bytes after the magic numbers of a PNG, a JPEG or a WebP file (RIFF, a size, WEBP). */
+const arbImage: fc.Arbitrary<{ mime: string; bytes: Buffer }> = fc.oneof(
+  fc.uint8Array({ maxLength: 3000 }).map((tail) => ({
+    mime: 'image/png',
+    bytes: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), tail]),
+  })),
+  fc.uint8Array({ maxLength: 3000 }).map((tail) => ({
+    mime: 'image/jpeg',
+    bytes: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), tail]),
+  })),
+  fc
+    .tuple(fc.uint8Array({ minLength: 4, maxLength: 4 }), fc.uint8Array({ maxLength: 3000 }))
+    .map(([size, tail]) => ({
+      mime: 'image/webp',
+      bytes: Buffer.concat([Buffer.from('RIFF'), size, Buffer.from('WEBP'), tail]),
+    })),
+);
+
+/** A render key: 64 lower-case hex characters. */
+const arbRenderKey = fc
+  .array(fc.integer({ min: 0, max: 15 }), { minLength: 64, maxLength: 64 })
+  .map((digits) => digits.map((digit) => digit.toString(16)).join(''));
 
 type Step =
   | { kind: 'do'; actor: ActorIndex; intents: Intent[] }
@@ -172,6 +199,7 @@ describe('restoreBackup: round-trip property', () => {
   let dir: string;
   let run = 0;
   let entries = 0;
+  let imageRuns = 0;
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'journeymapper-backup-property-'));
@@ -213,9 +241,61 @@ describe('restoreBackup: round-trip property', () => {
         { numRuns: NUM_RUNS },
       );
       // Every run left exactly its own file: no temporary file, no journal.
-      expect(readdirSync(dir)).toHaveLength(run);
+      expect(readdirSync(dir).filter((name) => !name.startsWith('images-'))).toHaveLength(run);
       // The runs wrote real logs, not only the setup entries.
       expect(entries).toBeGreaterThan(NUM_RUNS * 2 + 50);
+    },
+    PROPERTY_TIMEOUT_MS,
+  );
+
+  it(
+    'restores any images byte for byte, and leaves the cached drawings out',
+    () => {
+      fc.assert(
+        fc.property(
+          fc.array(arbImage, { maxLength: 6 }),
+          fc.array(arbRenderKey, { maxLength: 3 }),
+          (images, keys) => {
+            const store = BlueprintStore.open(':memory:');
+            try {
+              const ids = images.map((image, index) =>
+                store.putPicture(image.mime, image.bytes, time(index)),
+              );
+              for (const key of keys) {
+                store.putRender(key, pngBytes(64), '1', time(100));
+              }
+              const first = store.exportBackup(EXPORTED_AT);
+              const text = `${JSON.stringify(first, null, 2)}\n`;
+              expect(first.tables.pictures).toHaveLength(new Set(ids).size);
+              expect(Object.keys(first.tables)).not.toContain('renders');
+
+              imageRuns += 1;
+              const path = join(dir, `images-${imageRuns}.sqlite`);
+              expect(restoreBackup(JSON.parse(text) as unknown, path).ok).toBe(true);
+              const reopened = BlueprintStore.open(path);
+              try {
+                for (const [index, image] of images.entries()) {
+                  const got = reopened.getPicture(ids[index] ?? '');
+                  expect(got?.id).toBe(createHash('sha256').update(image.bytes).digest('hex'));
+                  expect(got?.mime).toBe(image.mime);
+                  expect(Buffer.from(got?.bytes ?? []).equals(image.bytes)).toBe(true);
+                }
+                for (const key of keys) {
+                  expect(reopened.getRender(key)).toBeUndefined();
+                }
+                expect({ ...reopened.exportBackup(LATER), exportedAt: EXPORTED_AT }).toStrictEqual(
+                  first,
+                );
+              } finally {
+                reopened.close();
+              }
+            } finally {
+              store.close();
+            }
+          },
+        ),
+        { numRuns: NUM_RUNS },
+      );
     },
     PROPERTY_TIMEOUT_MS,
   );

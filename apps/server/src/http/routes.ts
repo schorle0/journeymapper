@@ -12,6 +12,7 @@ import { flowHandlers } from './flow.js';
 import { gapHandlers } from './gaps.js';
 import { investigationHandlers } from './investigations.js';
 import { journeyFlowHandlers } from './journey-flow.js';
+import { pictureHandlers, renderHandlers } from './pictures.js';
 import { proposalHandlers } from './proposals.js';
 import { HttpError, sendJson } from './respond.js';
 import { suggestionHandlers } from './suggestions.js';
@@ -24,7 +25,8 @@ import { versionHandlers } from './versions.js';
 // (BRANCH-CONTRACT 4) are in `versions.ts`, `branches.ts` and `gaps.ts`; the M4 routes for
 // proposals, decisions, investigations, evidence, the board summary, gap labels and the board
 // (DECISION-CONTRACT 4) are in `proposals.ts`, `investigations.ts`, `journey-flow.ts` and
-// `flow.ts`; the M6 JSON backup (PACKAGING-CONTRACT 3.3) is in `backup.ts`.
+// `flow.ts`; the M6 JSON backup (PACKAGING-CONTRACT 3.3) is in `backup.ts`; the M8 routes for
+// stored images and drawings (VISUAL-CONTRACT 4.2) are in `pictures.ts`.
 
 export type { ApiContext, UndoState, WriteResponse } from './api.js';
 
@@ -47,6 +49,7 @@ interface Route {
   segments: readonly string[];
   get?: Handler;
   post?: Handler;
+  put?: Handler;
 }
 
 // --- Handlers ----------------------------------------------------------------------------------
@@ -220,6 +223,9 @@ const ROUTES: readonly Route[] = [
   },
   { segments: ['journeys', ':journeyId', 'gap-labels'], post: journeyFlowHandlers.gapLabels },
   { segments: ['journeys', ':journeyId', 'board'], get: journeyFlowHandlers.board },
+  { segments: ['pictures'], post: pictureHandlers.post },
+  { segments: ['pictures', ':id'], get: pictureHandlers.get },
+  { segments: ['renders', ':key'], get: renderHandlers.get, put: renderHandlers.put },
 ];
 
 // --- Routing -----------------------------------------------------------------------------------
@@ -253,6 +259,7 @@ function allowedMethods(route: Route): string[] {
   return [
     ...(route.get === undefined ? [] : ['GET', 'HEAD']),
     ...(route.post === undefined ? [] : ['POST']),
+    ...(route.put === undefined ? [] : ['PUT']),
   ];
 }
 
@@ -287,6 +294,8 @@ export async function handleApi(
     handler = route.get;
   } else if (method === 'POST') {
     handler = route.post;
+  } else if (method === 'PUT') {
+    handler = route.put;
   }
   if (handler === undefined) {
     const allowed = allowedMethods(route);

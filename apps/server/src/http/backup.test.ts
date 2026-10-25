@@ -11,12 +11,14 @@ import { backupFileName } from './backup.js';
 import type { ErrorBody } from './respond.js';
 import { startServer } from './server.js';
 import type { RunningServer } from './server.js';
-import { rawRequest } from './testing.js';
+import { jpegBytes, pngBytes, rawRequest, webpBytes } from './testing.js';
 
 // `GET /api/backup` (PACKAGING-CONTRACT 3.3, B78) on the seeded store, with a clock the test sets:
 // exactly the text `exportBackup` gives, the headers and the file name from `exportedAt` in UTC,
 // HEAD, the methods it refuses, the same access as the other GETs, no write to the store, and
-// that what a person downloads restores to the database it came from.
+// that what a person downloads restores to the database it came from. Images posted through the
+// picture routes are in the download, in base64, and the drawings put beside them are not
+// (VISUAL-CONTRACT 4.3).
 
 const NOW = '2026-10-17T12:00:00.000Z';
 
@@ -68,7 +70,7 @@ describe('GET /api/backup', () => {
 
     expect(status).toBe(200);
     expect(text).toBe(`${JSON.stringify(store.exportBackup(NOW), null, 2)}\n`);
-    expect(text.startsWith('{\n  "format": "journeymapper-backup",\n  "formatVersion": 1,\n')).toBe(
+    expect(text.startsWith('{\n  "format": "journeymapper-backup",\n  "formatVersion": 2,\n')).toBe(
       true,
     );
     expect(text.endsWith('}\n')).toBe(true);
@@ -234,6 +236,66 @@ describe('GET /api/backup', () => {
       expect(copy.exportBackup(NOW)).toStrictEqual(store.exportBackup(NOW));
       expect(copy.state()).toStrictEqual(store.state());
       expect(copy.readLog()).toStrictEqual(store.readLog());
+    } finally {
+      copy.close();
+    }
+  });
+
+  it('carries the images posted to /api/pictures, in base64, and leaves out the drawings put to /api/renders', async () => {
+    const images = [
+      ['image/png', pngBytes(1500)],
+      ['image/jpeg', jpegBytes(900, 3)],
+      ['image/webp', webpBytes(1200, 5)],
+    ] as const;
+    const key = '0123456789abcdef'.repeat(4);
+    const ids: string[] = [];
+    for (const [mime, bytes] of images) {
+      const posted = await fetch(`${server.url}/api/pictures`, {
+        method: 'POST',
+        headers: { 'Content-Type': mime },
+        body: bytes,
+      });
+      expect(posted.status).toBe(200);
+      ids.push(((await posted.json()) as { id: string }).id);
+    }
+    const drawing = pngBytes(700, 9);
+    const put = await fetch(`${server.url}/api/renders/${key}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png', 'X-Kit-Version': '1' },
+      body: drawing,
+    });
+    expect(put.status).toBe(200);
+
+    const { status, text } = await download();
+
+    expect(status).toBe(200);
+    const backup = JSON.parse(text) as Backup;
+    expect(backup.tables.pictures.map((row) => row.id)).toStrictEqual([...ids].sort());
+    for (const [index, [mime, bytes]] of images.entries()) {
+      expect(backup.tables.pictures.find((row) => row.id === ids[index])).toStrictEqual({
+        id: ids[index],
+        mime,
+        bytes: bytes.toString('base64'),
+        created_at: NOW,
+      });
+    }
+    expect(Object.keys(backup.tables)).not.toContain('renders');
+    expect(text).not.toContain(key);
+    expect(text).not.toContain(drawing.toString('base64'));
+    expect(text).toBe(`${JSON.stringify(store.exportBackup(NOW), null, 2)}\n`);
+
+    // What a person downloads brings the images back and starts with no drawings.
+    const path = join(folder, 'with-pictures.sqlite');
+    expect(restoreBackup(backup, path).ok).toBe(true);
+    const copy = BlueprintStore.open(path);
+    try {
+      for (const [index, [mime, bytes]] of images.entries()) {
+        const got = copy.getPicture(ids[index] ?? '');
+        expect(got?.mime).toBe(mime);
+        expect(Buffer.from(got?.bytes ?? []).equals(bytes)).toBe(true);
+      }
+      expect(copy.getRender(key)).toBeUndefined();
+      expect(store.getRender(key)).toBeDefined();
     } finally {
       copy.close();
     }

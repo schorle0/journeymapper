@@ -21,8 +21,8 @@ import type { LiveUpdates } from './sse.js';
 // they work with, the request they get, the answer to a write, and the small checks on a request
 // body. `routes.ts` holds the route table and the M1 handlers, `suggestions.ts` the suggestion
 // handlers, `versions.ts`, `branches.ts` and `gaps.ts` the M3 ones, `proposals.ts`,
-// `investigations.ts`, `journey-flow.ts` and `flow.ts` the M4 decision flow; all build on this
-// file, so none imports another.
+// `investigations.ts`, `journey-flow.ts` and `flow.ts` the M4 decision flow, `pictures.ts` the M8
+// stored images and drawings; all build on this file, so none imports another.
 
 /** The most characters an assistant's client name may have (MCP contract 5.2). */
 export const MAX_CLIENT_LENGTH = 64;

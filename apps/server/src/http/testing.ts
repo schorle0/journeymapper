@@ -15,6 +15,8 @@ export interface RawResponse {
   status: number;
   headers: IncomingHttpHeaders;
   body: string;
+  /** The body's bytes, for an answer that isn't text. */
+  bytes: Buffer;
 }
 
 /**
@@ -23,7 +25,12 @@ export interface RawResponse {
  */
 export function rawRequest(
   port: number,
-  options: { method?: string; path: string; headers?: OutgoingHttpHeaders; body?: string },
+  options: {
+    method?: string;
+    path: string;
+    headers?: OutgoingHttpHeaders;
+    body?: string | Uint8Array;
+  },
 ): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -41,10 +48,12 @@ export function rawRequest(
           chunks.push(chunk);
         });
         res.on('end', () => {
+          const bytes = Buffer.concat(chunks);
           resolve({
             status: res.statusCode ?? 0,
             headers: res.headers,
-            body: Buffer.concat(chunks).toString('utf8'),
+            body: bytes.toString('utf8'),
+            bytes,
           });
         });
         res.on('error', reject);
@@ -469,4 +478,38 @@ export function releasedMedication(store: BlueprintStore): void {
       throw new Error(`"Medication" failed to build: ${written.error.message}`);
     }
   }
+}
+
+// --- Pictures (VISUAL-CONTRACT 4) --------------------------------------------------------------
+
+/**
+ * Bytes that begin as a PNG file does, then every byte value in turn from `salt`, `length` of them
+ * in all. Another `salt` gives other bytes, so other pictures, of the same size.
+ */
+export function pngBytes(length = 300, salt = 0): Buffer {
+  return withMagic([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], length, salt);
+}
+
+/** Bytes that begin as a JPEG file does, the rest as `pngBytes` makes it. */
+export function jpegBytes(length = 300, salt = 0): Buffer {
+  return withMagic([0xff, 0xd8, 0xff, 0xe0], length, salt);
+}
+
+/** Bytes that begin as a WebP file does (RIFF, a size, WEBP), the rest as `pngBytes` makes it. */
+export function webpBytes(length = 300, salt = 0): Buffer {
+  return withMagic(
+    [0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04, 0x57, 0x45, 0x42, 0x50],
+    length,
+    salt,
+  );
+}
+
+/** The magic bytes, then the byte values 0 to 255 over and over, so no value is left untested. */
+function withMagic(magic: number[], length: number, salt: number): Buffer {
+  const bytes = Buffer.alloc(Math.max(length, magic.length));
+  bytes.set(magic);
+  for (let index = magic.length; index < bytes.length; index += 1) {
+    bytes[index] = (index + salt) % 256;
+  }
+  return bytes;
 }

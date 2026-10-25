@@ -1,4 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +17,7 @@ import type { Actor, AnyCommand, Command, Id, Suggestion } from '@journeymapper/
 import { fixtureId, IDS, smallJourneyCommands } from '@journeymapper/model/testing';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { jpegBytes, pngBytes, webpBytes } from '../http/testing.js';
 import { loadSeed } from '../seed/load.js';
 import type { LoadedSeed } from '../seed/load.js';
 import {
@@ -21,10 +30,12 @@ import {
 import type { Backup, RestoreSummary } from './index.js';
 import { TABLES } from './schema.js';
 
-// Tests for the JSON backup (PACKAGING-CONTRACT 3.1, 3.2 and 7): what `exportBackup` writes,
-// against the rows read by hand; round trips through `restoreBackup` for an empty database, the
-// seed, and the seed after every kind of write; a backup at schema 3 that restores and migrates;
-// and every refusal, each of which leaves no file behind.
+// Tests for the JSON backup (PACKAGING-CONTRACT 3.1, 3.2 and 7, VISUAL-CONTRACT 4.3): what
+// `exportBackup` writes, against the rows read by hand; round trips through `restoreBackup` for
+// an empty database, the seed, and the seed after every kind of write, pictures included; a
+// backup at schema 3 and one at schema 4 (format 1, no pictures) that restore and migrate; the
+// pictures table's bytes as base64 and the drawings left out; and every refusal, each of which
+// leaves no file behind.
 
 const NOW = '2026-10-17T12:00:00.000Z';
 const EXPORTED_AT = '2026-10-21T08:00:00.000Z';
@@ -52,6 +63,7 @@ const CONTRACT_TABLES = [
   'investigations',
   'board_narratives',
   'gap_labels',
+  'pictures',
 ];
 
 /** The columns that hold JSON text, as the contract lists them: these, and every table's `data`. */
@@ -69,6 +81,21 @@ function isJsonColumn(table: string, column: string): boolean {
  * break, a tab, NUL, accents, an emoji and a lone surrogate, which JSON writes as an escape.
  */
 const AWKWARD_TEXT = 'Version 2 is "out" \\ for Zoë\n\tand 🚑, NUL \u0000, half \ud83d.';
+
+/** An independent SHA-256 of the bytes, to name the pictures by hand. */
+function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** The images `busyStore` adds: one of each type, with every byte value among them. */
+const BUSY_PICTURES = [
+  { mime: 'image/png', bytes: pngBytes(2000) },
+  { mime: 'image/jpeg', bytes: jpegBytes(900) },
+  { mime: 'image/webp', bytes: webpBytes(700) },
+] as const;
+
+/** The key of the drawing `busyStore` caches, which no backup holds. */
+const BUSY_RENDER_KEY = '0123456789abcdef'.repeat(4);
 
 /** A distinct, valid time for each step of a test, after everything the seed writes. */
 function time(n: number): string {
@@ -309,6 +336,12 @@ function busyStore(path: string): BlueprintStore {
   must(store.setNarrative(frailty, AWKWARD_TEXT, CLAUDE, time(38)));
   must(store.setNarrative(medicines, 'Nothing new.', CLAUDE, time(39)));
   must(store.clearNarrative(medicines));
+
+  // Pictures: an image of each type, and a drawing, which a backup leaves out.
+  for (const [index, picture] of BUSY_PICTURES.entries()) {
+    store.putPicture(picture.mime, picture.bytes, time(40 + index));
+  }
+  store.putRender(BUSY_RENDER_KEY, pngBytes(500, 9), '1', time(43));
   return store;
 }
 
@@ -329,6 +362,7 @@ function everything(store: BlueprintStore): unknown {
     narratives: store.listNarratives(),
     labels: store.listGapLabels(),
     flowRev: store.flowRev(),
+    pictures: BUSY_PICTURES.map((picture) => store.getPicture(sha256(picture.bytes))),
     undo: Object.keys(state.journeys).map((id) => [
       store.canUndo(id, LOCAL_USER),
       store.canRedo(id, LOCAL_USER),
@@ -352,9 +386,15 @@ function countsOf(store: BlueprintStore): RestoreSummary['counts'] {
 
 /**
  * A backup read by hand from the file at `path`: every table it has, in the contract's order,
- * each row by primary key, with the contract's JSON columns parsed.
+ * each row by primary key, with the contract's JSON columns parsed and the bytes in base64.
+ * `renders` is not a contract table, so it is never read.
  */
-function backupByHand(path: string, schemaVersion: number, exportedAt: string): unknown {
+function backupByHand(
+  path: string,
+  schemaVersion: number,
+  exportedAt: string,
+  formatVersion: number,
+): unknown {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     const present = new Set(
@@ -381,12 +421,14 @@ function backupByHand(path: string, schemaVersion: number, exportedAt: string): 
               column,
               typeof value === 'string' && isJsonColumn(table, column)
                 ? (JSON.parse(value) as unknown)
-                : value,
+                : value instanceof Uint8Array
+                  ? Buffer.from(value).toString('base64')
+                  : value,
             ]),
           ),
         );
     }
-    return { format: 'journeymapper-backup', formatVersion: 1, schemaVersion, exportedAt, tables };
+    return { format: 'journeymapper-backup', formatVersion, schemaVersion, exportedAt, tables };
   } finally {
     db.close();
   }
@@ -405,6 +447,16 @@ function metaOf(path: string): unknown[] {
       .prepare('SELECT key, value FROM meta ORDER BY key')
       .all()
       .map((row) => ({ ...row }));
+  } finally {
+    db.close();
+  }
+}
+
+/** How many rows the table of the file at `path` holds, counted by hand. */
+function countRows(path: string, table: string): number {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return Number(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()?.count);
   } finally {
     db.close();
   }
@@ -433,15 +485,19 @@ describe('BlueprintStore: exportBackup', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
         .all()
         .map((row) => row.name);
-      expect(created).toStrictEqual([...CONTRACT_TABLES].sort());
+      // The drawings' cache is created, but it is not a table of the backup.
+      expect(created).toStrictEqual([...CONTRACT_TABLES, 'renders'].sort());
+      expect(CONTRACT_TABLES).not.toContain('renders');
       // The JSON columns the store reads and writes are the contract's, and they exist.
       for (const table of TABLES) {
-        const columns = db
-          .prepare(`PRAGMA table_info(${table.name})`)
-          .all()
-          .map((column) => String(column.name));
+        const info = db.prepare(`PRAGMA table_info(${table.name})`).all();
+        const columns = info.map((column) => String(column.name));
         expect(Object.keys(table.json).sort(), table.name).toStrictEqual(
           columns.filter((column) => isJsonColumn(table.name, column)).sort(),
+        );
+        // The columns that hold bytes are the ones the backup writes as base64.
+        expect(table.base64 ?? [], table.name).toStrictEqual(
+          info.filter((column) => column.type === 'BLOB').map((column) => String(column.name)),
         );
         expect(columns, table.name).toContain(table.key);
       }
@@ -455,9 +511,12 @@ describe('BlueprintStore: exportBackup', () => {
     const store = busyStore(path);
     try {
       const backup = store.exportBackup(EXPORTED_AT);
-      expect(backup).toStrictEqual(backupByHand(path, SCHEMA_VERSION, EXPORTED_AT));
+      expect(backup).toStrictEqual(
+        backupByHand(path, SCHEMA_VERSION, EXPORTED_AT, BACKUP_FORMAT_VERSION),
+      );
       expect(backup.format).toBe(BACKUP_FORMAT);
       expect(backup.formatVersion).toBe(BACKUP_FORMAT_VERSION);
+      expect(BACKUP_FORMAT_VERSION).toBe(2);
       expect(Object.keys(backup)).toStrictEqual([
         'format',
         'formatVersion',
@@ -632,9 +691,12 @@ function roundTrip(store: BlueprintStore): Backup {
     expect({ ...second, exportedAt: EXPORTED_AT }).toStrictEqual(first);
     expect(everything(restored)).toStrictEqual(everything(store));
     expect(restored.rebuild()).toStrictEqual(restored.state());
+    // The drawings are a cache the backup leaves out, so a restore starts with none.
+    expect(restored.getRender(BUSY_RENDER_KEY)).toBeUndefined();
   } finally {
     restored.close();
   }
+  expect(countRows(path, 'renders')).toBe(0);
   expect(metaOf(path)).toStrictEqual(first.tables.meta);
   return first;
 }
@@ -720,6 +782,195 @@ describe('restoreBackup: round trips', () => {
       } finally {
         restored.close();
       }
+    } finally {
+      store.close();
+    }
+  });
+});
+
+// --- Pictures in the backup (VISUAL-CONTRACT 4.3) ----------------------------------------------
+
+describe('the backup and the pictures', () => {
+  it('holds each image once, in primary key order, with its bytes in base64', () => {
+    const store = busyStore(':memory:');
+    try {
+      const { pictures } = store.exportBackup(EXPORTED_AT).tables;
+      const expected = BUSY_PICTURES.map((picture, index) => ({
+        id: sha256(picture.bytes),
+        mime: picture.mime,
+        bytes: picture.bytes.toString('base64'),
+        created_at: time(40 + index),
+      })).sort((left, right) => (left.id < right.id ? -1 : 1));
+      expect(pictures).toStrictEqual(expected);
+      // The columns are the table's own, in its order, and the id names the bytes.
+      expect(Object.keys(pictures[0] ?? {})).toStrictEqual(['id', 'mime', 'bytes', 'created_at']);
+      for (const row of pictures) {
+        expect(row.id).toBe(sha256(Buffer.from(row.bytes as string, 'base64')));
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('leaves the drawings out, as a table and as text', () => {
+    const store = busyStore(':memory:');
+    try {
+      expect(store.getRender(BUSY_RENDER_KEY)?.kitVersion).toBe('1');
+      const backup = store.exportBackup(EXPORTED_AT);
+      const text = fileText(backup);
+      expect(Object.keys(backup.tables)).not.toContain('renders');
+      expect(text).not.toContain(BUSY_RENDER_KEY);
+      expect(text).not.toContain(pngBytes(500, 9).toString('base64'));
+      expect(text).not.toContain('kit_version');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('has an empty pictures list for a database with none', () => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      expect(store.exportBackup(EXPORTED_AT).tables.pictures).toStrictEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('restores every byte of every image with its type and time, and no drawing', () => {
+    const store = busyStore(':memory:');
+    try {
+      const path = join(dir, 'restored.sqlite');
+      must(restoreBackup(JSON.parse(fileText(store.exportBackup(EXPORTED_AT))) as unknown, path));
+      expect(countRows(path, 'pictures')).toBe(3);
+      expect(countRows(path, 'renders')).toBe(0);
+      const restored = BlueprintStore.open(path);
+      try {
+        for (const [index, picture] of BUSY_PICTURES.entries()) {
+          const got = restored.getPicture(sha256(picture.bytes));
+          expect(got?.mime).toBe(picture.mime);
+          expect(got?.createdAt).toBe(time(40 + index));
+          expect(Buffer.from(got?.bytes ?? []).equals(picture.bytes)).toBe(true);
+        }
+        expect(restored.getRender(BUSY_RENDER_KEY)).toBeUndefined();
+        // The restored store takes a drawing again.
+        restored.putRender(BUSY_RENDER_KEY, pngBytes(500, 9), '1', time(60));
+        expect(restored.getRender(BUSY_RENDER_KEY)?.createdAt).toBe(time(60));
+      } finally {
+        restored.close();
+      }
+    } finally {
+      store.close();
+    }
+  });
+});
+
+// --- A backup from schema 4 --------------------------------------------------------------------
+
+/**
+ * A file as schema 4 left it: the busy store's file without the two tables schema 5 adds, and
+ * at version 4. Schema 5 only adds tables, so what is left is exactly what schema 4 wrote.
+ */
+function writeVersion4File(sourcePath: string, path: string): void {
+  copyFileSync(sourcePath, path);
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('DROP TABLE pictures; DROP TABLE renders;');
+    db.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
+  } finally {
+    db.close();
+  }
+}
+
+describe('restoreBackup: a backup from schema 4 (format 1, no pictures)', () => {
+  it('restores, migrates to the current schema and starts with no pictures and no drawings', () => {
+    const sourcePath = join(dir, 'source.sqlite');
+    busyStore(sourcePath).close();
+    const v4Path = join(dir, 'v4.sqlite');
+    writeVersion4File(sourcePath, v4Path);
+
+    // The schema 4 file backed up by hand, as format 1 wrote it: every table but pictures.
+    const backup = backupByHand(v4Path, 4, EXPORTED_AT, 1) as Backup;
+    expect(backup.formatVersion).toBe(1);
+    expect(backup.schemaVersion).toBe(4);
+    expect(Object.keys(backup.tables)).toStrictEqual(
+      CONTRACT_TABLES.filter((name) => name !== 'pictures'),
+    );
+    expect(backup.tables.meta.find((row) => row.key === 'schema_version')?.value).toBe('4');
+
+    const original = BlueprintStore.open(sourcePath);
+    const path = join(dir, 'restored.sqlite');
+    try {
+      const result = restoreBackup(JSON.parse(fileText(backup)) as unknown, path);
+      expect(result).toStrictEqual({ ok: true, value: { path, counts: countsOf(original) } });
+      expect(readdirSync(dir).sort()).toStrictEqual([
+        'restored.sqlite',
+        'source.sqlite',
+        'v4.sqlite',
+      ]);
+      expect(metaOf(path)).toStrictEqual(
+        backup.tables.meta.map((row) =>
+          row.key === 'schema_version' ? { ...row, value: String(SCHEMA_VERSION) } : row,
+        ),
+      );
+      expect(countRows(path, 'pictures')).toBe(0);
+      expect(countRows(path, 'renders')).toBe(0);
+
+      // Everything the old backup held is back; the pictures the busy store added are not.
+      const restored = BlueprintStore.open(path);
+      try {
+        expect(everything(restored)).toStrictEqual({
+          ...(everything(original) as Record<string, unknown>),
+          pictures: BUSY_PICTURES.map(() => undefined),
+        });
+        const again = restored.exportBackup(LATER);
+        expect(again.formatVersion).toBe(BACKUP_FORMAT_VERSION);
+        expect(again.schemaVersion).toBe(SCHEMA_VERSION);
+        expect(again.tables.pictures).toStrictEqual([]);
+        // The migrated tables work, and the next backup round trips.
+        restored.putPicture('image/png', pngBytes(40), time(70));
+        restored.putRender(BUSY_RENDER_KEY, pngBytes(40), '1', time(71));
+        roundTrip(restored);
+      } finally {
+        restored.close();
+      }
+    } finally {
+      original.close();
+    }
+  });
+
+  it('takes the pictures table listed with no rows, and refuses it with rows', () => {
+    const sourcePath = join(dir, 'source.sqlite');
+    busyStore(sourcePath).close();
+    const v4Path = join(dir, 'v4.sqlite');
+    writeVersion4File(sourcePath, v4Path);
+    const backup = backupByHand(v4Path, 4, EXPORTED_AT, 1) as Backup;
+
+    const listed = { ...backup, tables: { ...backup.tables, pictures: [] } };
+    must(restoreBackup(listed, join(dir, 'listed.sqlite')));
+
+    const withRows = {
+      ...backup,
+      tables: { ...backup.tables, pictures: [{ id: 'x' }] },
+    };
+    const before = readdirSync(dir).sort();
+    expect(restoreBackup(withRows, join(dir, 'refused.sqlite'))).toStrictEqual({
+      ok: false,
+      error: {
+        code: 'BAD_BACKUP',
+        message:
+          "This file isn't a journeymapper backup: tables.pictures has rows, but schema 4 " +
+          'has no pictures.',
+      },
+    });
+    expect(readdirSync(dir).sort()).toStrictEqual(before);
+  });
+
+  it('restores a format 2 backup of the seed, which has no pictures, as the same database', () => {
+    const { store } = seededStore(':memory:');
+    try {
+      const backup = roundTrip(store);
+      expect(backup.formatVersion).toBe(2);
+      expect(backup.tables.pictures).toStrictEqual([]);
     } finally {
       store.close();
     }
@@ -884,7 +1135,7 @@ describe('restoreBackup: a backup from schema 3', () => {
     writeVersion3File(sourcePath, m3Path);
 
     // The schema 3 file backed up by hand: its eight tables and nothing of the decision flow.
-    const backup = backupByHand(m3Path, 3, EXPORTED_AT) as Backup;
+    const backup = backupByHand(m3Path, 3, EXPORTED_AT, 1) as Backup;
     expect(Object.keys(backup.tables)).toStrictEqual(['meta', ...VERSION_3_TABLES]);
     expect(backup.tables.meta).toStrictEqual([{ key: 'schema_version', value: '3' }]);
     expect(backup.tables.branch_discards).toHaveLength(1);
@@ -936,7 +1187,7 @@ describe('restoreBackup: a backup from schema 3', () => {
     m3Store(sourcePath).close();
     const m3Path = join(dir, 'm3.sqlite');
     writeVersion3File(sourcePath, m3Path);
-    const backup = backupByHand(m3Path, 3, EXPORTED_AT) as Backup;
+    const backup = backupByHand(m3Path, 3, EXPORTED_AT, 1) as Backup;
 
     const listed = { ...backup, tables: { ...backup.tables, proposals: [], gap_labels: [] } };
     must(restoreBackup(listed, join(dir, 'listed.sqlite')));
@@ -1026,11 +1277,11 @@ describe('restoreBackup: refusals', () => {
   });
 
   it('refuses a newer format or schema as from a newer journeymapper', () => {
-    refused({ ...copy(), formatVersion: 2 }, 'BAD_BACKUP', newer(SCHEMA_VERSION));
-    refused({ ...copy(), schemaVersion: 5 }, 'BAD_BACKUP', newer(5));
+    refused({ ...copy(), formatVersion: 3 }, 'BAD_BACKUP', newer(SCHEMA_VERSION));
+    refused({ ...copy(), schemaVersion: 6 }, 'BAD_BACKUP', newer(6));
     // A newer format is named as one even when its other fields aren't what this one knows.
     refused(
-      { format: BACKUP_FORMAT, formatVersion: 3, tables: 'elsewhere' },
+      { format: BACKUP_FORMAT, formatVersion: 4, tables: 'elsewhere' },
       'BAD_BACKUP',
       'This backup comes from a newer journeymapper. Update journeymapper, then restore it.',
     );
@@ -1040,7 +1291,12 @@ describe('restoreBackup: refusals', () => {
     refused(
       { ...copy(), formatVersion: '1' },
       'BAD_BACKUP',
-      notABackup('its formatVersion is "1", not 1'),
+      notABackup('its formatVersion is "1", not a whole number from 1'),
+    );
+    refused(
+      { ...copy(), formatVersion: 0 },
+      'BAD_BACKUP',
+      notABackup('its formatVersion is 0, not a whole number from 1'),
     );
     refused(
       { ...copy(), schemaVersion: 0 },
@@ -1134,7 +1390,9 @@ describe('restoreBackup: refusals', () => {
     refused(
       other,
       'BAD_BACKUP',
-      notABackup('tables.meta holds the schema version "3", but its schemaVersion is 4'),
+      notABackup(
+        `tables.meta holds the schema version "3", but its schemaVersion is ${SCHEMA_VERSION}`,
+      ),
     );
   });
 
@@ -1262,5 +1520,198 @@ describe('restoreBackup: refusals', () => {
     writeFileSync(`${stale}-journal`, 'its journal');
     must(restoreBackup(copy(), path));
     expect(readdirSync(dir)).toStrictEqual(['blueprint.sqlite']);
+  });
+});
+
+// --- Refusals about pictures -------------------------------------------------------------------
+
+describe('restoreBackup: refusals about pictures', () => {
+  const PNG = pngBytes(300);
+
+  /** A backup holding one image, made once; each test changes a copy of it. */
+  let withPicture: Backup;
+
+  beforeAll(() => {
+    const store = BlueprintStore.open(':memory:');
+    try {
+      store.putPicture('image/png', PNG, NOW);
+      withPicture = store.exportBackup(EXPORTED_AT);
+    } finally {
+      store.close();
+    }
+  });
+
+  function copy(): Backup {
+    return structuredClone(withPicture);
+  }
+
+  function picture(backup: Backup): Backup['tables']['pictures'][number] {
+    const row = backup.tables.pictures[0];
+    if (row === undefined) {
+      throw new Error('Expected the backup to hold a picture.');
+    }
+    return row;
+  }
+
+  /** Restores `backup`, checks the refusal, and that nothing was left in the folder. */
+  function refused(backup: unknown, message: string): void {
+    const before = readdirSync(dir).sort();
+    expect(restoreBackup(backup, join(dir, 'restored.sqlite'))).toStrictEqual({
+      ok: false,
+      error: { code: 'BAD_BACKUP', message },
+    });
+    expect(readdirSync(dir).sort()).toStrictEqual(before);
+  }
+
+  const notABackup = (what: string): string => `This file isn't a journeymapper backup: ${what}.`;
+
+  it('restores the backup it starts from', () => {
+    must(restoreBackup(copy(), join(dir, 'restored.sqlite')));
+  });
+
+  it('refuses bytes that are not base64 exactly as Buffer writes it', () => {
+    // 301 bytes, so the base64 ends in "==" and holds + and /: each spelling below is a way to
+    // write it that Buffer would still decode, but not the way Buffer writes it.
+    const odd = pngBytes(301);
+    const good = odd.toString('base64');
+    expect(good).toMatch(/==$/);
+    expect(good).toMatch(/\+/);
+    expect(good).toMatch(/\//);
+    const spellings = [
+      'not base64!',
+      `${good}\n`,
+      good.replace(/=+$/, ''),
+      good.replaceAll('+', '-').replaceAll('/', '_'),
+      `${good.slice(0, 40)} ${good.slice(40)}`,
+      `${good}A`,
+    ];
+    for (const bytes of spellings) {
+      const backup = copy();
+      Object.assign(picture(backup), { id: sha256(odd), bytes });
+      refused(backup, notABackup('tables.pictures[0].bytes is not base64 text'));
+    }
+    // The real spelling goes through.
+    const fine = copy();
+    Object.assign(picture(fine), { id: sha256(odd), bytes: good });
+    must(restoreBackup(fine, join(dir, 'fine.sqlite')));
+  });
+
+  it('takes hex digits for what they are, base64 text, and refuses them for their id', () => {
+    const backup = copy();
+    picture(backup).bytes = PNG.toString('hex');
+    refused(
+      backup,
+      notABackup(
+        `its rows can't be read (The pictures row ${sha256(PNG)} is corrupt: ` +
+          'its id is not the SHA-256 of its bytes)',
+      ),
+    );
+  });
+
+  it('refuses a row with bytes that are not text, a missing column or one it does not have', () => {
+    const numbers = copy();
+    picture(numbers).bytes = [...PNG];
+    refused(numbers, notABackup('tables.pictures[0].bytes is not text'));
+
+    const nothing = copy();
+    picture(nothing).bytes = null;
+    refused(nothing, notABackup('tables.pictures[0].bytes is null'));
+
+    const noTime = copy();
+    delete picture(noTime).created_at;
+    refused(noTime, notABackup('tables.pictures[0].created_at is missing'));
+
+    // The columns are snake_case, like every other table's.
+    const camel = copy();
+    picture(camel).createdAt = NOW;
+    refused(
+      camel,
+      notABackup('tables.pictures[0].createdAt is not a column of the pictures table'),
+    );
+  });
+
+  it('refuses an id that is not the SHA-256 of the bytes', () => {
+    const backup = copy();
+    const id = 'f'.repeat(64);
+    picture(backup).id = id;
+    refused(
+      backup,
+      notABackup(
+        `its rows can't be read (The pictures row ${id} is corrupt: ` +
+          'its id is not the SHA-256 of its bytes)',
+      ),
+    );
+  });
+
+  it('refuses bytes that are not the type the row says, or not an image at all', () => {
+    const jpeg = copy();
+    picture(jpeg).mime = 'image/jpeg';
+    refused(
+      jpeg,
+      notABackup(
+        `its rows can't be read (The pictures row ${sha256(PNG)} is corrupt: ` +
+          'its bytes are image/png, not image/jpeg)',
+      ),
+    );
+
+    const empty = copy();
+    Object.assign(picture(empty), { id: sha256(Buffer.alloc(0)), bytes: '' });
+    refused(
+      empty,
+      notABackup(
+        `its rows can't be read (The pictures row ${sha256(Buffer.alloc(0))} is corrupt: ` +
+          'its bytes are not a PNG, JPEG or WebP image, not image/png)',
+      ),
+    );
+  });
+
+  it('refuses an image over 5 MiB', () => {
+    const big = pngBytes(5 * 1024 * 1024 + 1);
+    const backup = copy();
+    Object.assign(picture(backup), { id: sha256(big), bytes: big.toString('base64') });
+    refused(
+      backup,
+      notABackup(
+        `its rows can't be read (The pictures row ${sha256(big)} is corrupt: ` +
+          'it is larger than 5242880 bytes)',
+      ),
+    );
+    // Exactly 5 MiB is fine.
+    const limit = pngBytes(5 * 1024 * 1024);
+    const fine = copy();
+    Object.assign(picture(fine), { id: sha256(limit), bytes: limit.toString('base64') });
+    must(restoreBackup(fine, join(dir, 'limit.sqlite')));
+  });
+
+  it('refuses a type the table does not allow, and an id that appears twice', () => {
+    const gif = copy();
+    picture(gif).mime = 'image/gif';
+    refused(
+      gif,
+      notABackup(
+        "tables.pictures[0] can't be written (CHECK constraint failed: mime IN " +
+          "('image/png', 'image/jpeg', 'image/webp'))",
+      ),
+    );
+
+    const twice = copy();
+    twice.tables.pictures.push({ ...picture(twice) });
+    refused(
+      twice,
+      notABackup("tables.pictures[1] can't be written (UNIQUE constraint failed: pictures.id)"),
+    );
+  });
+
+  it('refuses the drawings: they are not part of a backup', () => {
+    const backup = { ...copy(), tables: { ...copy().tables, renders: [] } };
+    refused(backup, notABackup('tables.renders is not a journeymapper table'));
+  });
+
+  it('refuses a missing pictures table in a backup of the current schema', () => {
+    const backup = copy();
+    const rest = Object.fromEntries(
+      Object.entries(backup.tables).filter(([name]) => name !== 'pictures'),
+    );
+    refused({ ...backup, tables: rest }, notABackup('tables.pictures is missing'));
   });
 });

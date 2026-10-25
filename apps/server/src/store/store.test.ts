@@ -490,7 +490,7 @@ describe('BlueprintStore: persistence', () => {
     expect(second.rebuild()).toStrictEqual(second.state());
   });
 
-  it('writes schema version 4 and opens a file at that version without changing it', () => {
+  it('writes schema version 5 and opens a file at that version without changing it', () => {
     const path = join(dir, 'blueprint.sqlite');
     const store = open(path);
     must(store.execute(null, [createService], A, time(0)));
@@ -499,10 +499,10 @@ describe('BlueprintStore: persistence', () => {
 
     const raw = new DatabaseSync(path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '4',
+      value: '5',
     });
     raw.close();
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(SCHEMA_VERSION).toBe(5);
 
     const again = open(path);
     expect(again.listServices()).toHaveLength(1);
@@ -521,11 +521,11 @@ describe('BlueprintStore: persistence', () => {
     const path = join(dir, 'blueprint.sqlite');
     open(path).close();
     const raw = new DatabaseSync(path);
-    raw.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+    raw.exec("UPDATE meta SET value = '6' WHERE key = 'schema_version'");
     raw.close();
     expect(() => BlueprintStore.open(path)).toThrow(Error);
     expect(() => BlueprintStore.open(path)).toThrow(
-      /schema version "5", but this version of journeymapper knows versions 1 to 4\./,
+      /schema version "6", but this version of journeymapper knows versions 1 to 5\./,
     );
   });
 
@@ -582,7 +582,7 @@ describe('BlueprintStore: persistence', () => {
     // Every M1 row is as it was, and every entry's new source is NULL.
     const raw = new DatabaseSync(m1Path);
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: '4',
+      value: '5',
     });
     // SQLite rows have no prototype; spreading them gives plain objects to compare.
     expect(

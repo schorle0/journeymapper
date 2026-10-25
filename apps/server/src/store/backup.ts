@@ -24,6 +24,10 @@ import { BlueprintStore } from './store.js';
 // creating the schema at the backup's version and migrating it as opening an older file does,
 // and keeps it only when replaying its log gives exactly the state its tables hold. It never
 // overwrites a file, and any failure removes what it built.
+//
+// Format 2 (VISUAL-CONTRACT 4.3) adds the `pictures` table, whose bytes are base64 text in the
+// file. A backup of format 1 has no pictures and still restores. The `renders` table, a cache of
+// drawings, is never in a backup, and a restored database starts with none.
 
 export { BACKUP_FORMAT, BACKUP_FORMAT_VERSION } from './schema.js';
 
@@ -56,6 +60,8 @@ export interface Backup {
     investigations: BackupRow[];
     board_narratives: BackupRow[];
     gap_labels: BackupRow[];
+    /** The images people added; `bytes` is base64 text. Format 2 and schema 5 on. */
+    pictures: BackupRow[];
   };
 }
 
@@ -83,12 +89,13 @@ type RestoreFailure = Extract<RestoreResult, { ok: false }>;
 type Counts = RestoreSummary['counts'];
 
 /** A value as SQLite stores it in these tables. */
-type SqlValue = string | number | null;
+type SqlValue = string | number | null | Uint8Array;
 
 /** A column of a table at some schema version, as SQLite describes it. */
 interface Column {
   name: string;
-  type: 'integer' | 'text';
+  /** A `blob` column holds bytes, which the backup holds as base64 text. */
+  type: 'integer' | 'text' | 'blob';
   /** What the column's JSON text holds, for a column that holds JSON. */
   json: JsonKind | undefined;
   nullable: boolean;
@@ -168,12 +175,16 @@ function isWholeFrom1(value: unknown): value is number {
 
 function columnOf(table: TableSpec, info: Row): Column {
   const { name, type, notnull, pk } = info;
-  if (typeof name !== 'string' || (type !== 'INTEGER' && type !== 'TEXT')) {
+  if (
+    typeof name !== 'string' ||
+    (type !== 'INTEGER' && type !== 'TEXT' && type !== 'BLOB') ||
+    (type === 'BLOB') !== (table.base64?.includes(name) === true)
+  ) {
     throw new Error(`The table ${table.name} has a column the backup can't hold.`);
   }
   return {
     name,
-    type: type === 'INTEGER' ? 'integer' : 'text',
+    type: type === 'INTEGER' ? 'integer' : type === 'BLOB' ? 'blob' : 'text',
     json: own(table.json, name),
     // SQLite lets a text primary key hold NULL; the store never writes one.
     nullable: notnull === 0 && pk === 0,
@@ -205,6 +216,11 @@ function tablesAt(version: number): Map<TableName, Column[]> {
   }
 }
 
+/** Whether the text is base64 exactly as `Buffer` writes it: decoding then encoding gives it back. */
+function isBase64(value: string): boolean {
+  return Buffer.from(value, 'base64').toString('base64') === value;
+}
+
 /** Why a value can't go in a column, or undefined when it can. */
 function cellProblem(column: Column, value: unknown): string | undefined {
   if (value === null) {
@@ -222,16 +238,25 @@ function cellProblem(column: Column, value: unknown): string | undefined {
     }
     return Number.isSafeInteger(value) ? undefined : 'is not a whole number';
   }
-  return typeof value === 'string' ? undefined : 'is not text';
+  if (typeof value !== 'string') {
+    return 'is not text';
+  }
+  return column.type === 'blob' && !isBase64(value) ? 'is not base64 text' : undefined;
 }
 
-/** A checked value as the store writes it: JSON as `JSON.stringify` gives it, the rest as it is. */
+/**
+ * A checked value as the store writes it: JSON as `JSON.stringify` gives it, base64 text as the
+ * bytes it spells, the rest as it is.
+ */
 function sqlValue(column: Column, value: unknown): SqlValue {
   if (value === null) {
     return null;
   }
   if (column.json !== undefined) {
     return JSON.stringify(value);
+  }
+  if (column.type === 'blob' && typeof value === 'string') {
+    return Buffer.from(value, 'base64');
   }
   if (typeof value === 'string' || typeof value === 'number') {
     return value;
@@ -303,7 +328,7 @@ function checkBackup(document: unknown): { ok: true; value: CheckedBackup } | Re
     return notABackup('it has no formatVersion');
   }
   if (!isWholeFrom1(formatVersion)) {
-    return notABackup(`its formatVersion is ${shown(formatVersion)}, not ${BACKUP_FORMAT_VERSION}`);
+    return notABackup(`its formatVersion is ${shown(formatVersion)}, not a whole number from 1`);
   }
   if (formatVersion > BACKUP_FORMAT_VERSION) {
     return newer(isWholeFrom1(schemaVersion) ? schemaVersion : undefined);
@@ -439,11 +464,13 @@ function countsOf(store: BlueprintStore, state: WorkspaceState): Counts {
     decisions: store.listDecisions().length,
     investigations: store.listInvestigations().length,
   };
-  // The rows that aren't counted are read through their schemas too.
+  // The rows that aren't counted are read through their schemas too. A picture is checked
+  // against its id, which is the SHA-256 of its bytes, and the type its bytes say.
   store.discardedBranchesSince(0);
   store.listNarratives();
   store.listGapLabels();
   store.flowRev();
+  store.checkPictures();
   return counts;
 }
 

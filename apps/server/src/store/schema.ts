@@ -6,15 +6,20 @@ import type { DatabaseSync } from 'node:sqlite';
 // from opening. Version 2 (MCP contract 4.1) adds the suggestions table and the log's `source`.
 // Version 3 (BRANCH-CONTRACT 3.1) adds released versions, branches, and the discarded branches'
 // ids and revs. Version 4 (DECISION-CONTRACT 3.1) adds the decision flow: proposals, decisions,
-// investigations, board summaries and gap labels. The JSON backup (PACKAGING-CONTRACT 3) lists
-// the tables in the order of TABLES, and restoring one creates the schema at its version.
+// investigations, board summaries and gap labels. Version 5 (VISUAL-CONTRACT 4.1, B90) adds the
+// pictures people add and the drawings the app caches. The JSON backup (PACKAGING-CONTRACT 3)
+// lists the tables in the order of TABLES, and restoring one creates the schema at its version.
 
 /** The schema version this code reads and writes. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
-/** The JSON backup's format and the version of that format (PACKAGING-CONTRACT 3.1). */
+/**
+ * The JSON backup's format and the version of that format (PACKAGING-CONTRACT 3.1). Format 2
+ * (VISUAL-CONTRACT 4.3) adds the `pictures` table, with its bytes in base64. A backup of format 1
+ * still restores: only a format above this one is refused, as from a newer journeymapper.
+ */
 export const BACKUP_FORMAT = 'journeymapper-backup';
-export const BACKUP_FORMAT_VERSION = 1;
+export const BACKUP_FORMAT_VERSION = 2;
 
 /** A table of the store, by the name SQLite knows it by. */
 export type TableName =
@@ -30,20 +35,25 @@ export type TableName =
   | 'decisions'
   | 'investigations'
   | 'board_narratives'
-  | 'gap_labels';
+  | 'gap_labels'
+  | 'pictures';
 
 /** What a column that holds JSON text holds once it's parsed. */
 export type JsonKind = 'object' | 'array';
 
 /**
  * A table as the JSON backup reads and writes it: its primary key, whose order the rows are in,
- * and each column that holds JSON text with what that JSON is. The columns themselves, their
- * types and the version that added each come from the migrations below.
+ * each column that holds JSON text with what that JSON is, and each column that holds bytes,
+ * which the backup writes as base64 text. The columns themselves, their types and the version
+ * that added each come from the migrations below. The `renders` table is not here: it is a
+ * cache of drawings, left out of the backup (VISUAL-CONTRACT 4.1).
  */
 export interface TableSpec {
   name: TableName;
   key: string;
   json: Readonly<Record<string, JsonKind>>;
+  /** The columns that hold bytes; none when left out. */
+  base64?: readonly string[];
 }
 
 /** Every table, in the order the backup lists them (PACKAGING-CONTRACT 3.1). */
@@ -65,6 +75,7 @@ export const TABLES: readonly TableSpec[] = [
   { name: 'investigations', key: 'id', json: { data: 'object' } },
   { name: 'board_narratives', key: 'journey_id', json: { data: 'object' } },
   { name: 'gap_labels', key: 'gap_id', json: { data: 'object' } },
+  { name: 'pictures', key: 'id', json: {}, base64: ['bytes'] },
 ];
 
 /**
@@ -168,6 +179,25 @@ const MIGRATIONS: readonly string[] = [
     journey_id TEXT NOT NULL,
     rev INTEGER NOT NULL UNIQUE,
     data TEXT NOT NULL             -- JSON GapLabel
+  );
+  `,
+  // Version 5 (VISUAL-CONTRACT 4.1, B90): pictures live in the database, outside the log. An image
+  // someone adds is keyed by the SHA-256 of its bytes, so the same bytes are one row and the
+  // backup carries it. A drawing the app made of a scene recipe is keyed by a hash of everything
+  // that changes it; it is derived, so the backup leaves it out and a restore starts with none.
+  // Every M4 row stays as it was.
+  `
+  CREATE TABLE pictures (
+    id TEXT PRIMARY KEY,           -- the SHA-256 of the bytes: 64 lower-case hex characters
+    mime TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp')),
+    bytes BLOB NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE renders (
+    key TEXT PRIMARY KEY,          -- a render key: 64 lower-case hex characters
+    png BLOB NOT NULL,
+    kit_version TEXT NOT NULL,     -- the picture kit's version that drew it
+    created_at TEXT NOT NULL
   );
   `,
 ];

@@ -2462,7 +2462,7 @@ describe('BlueprintStore: migrating a version 3 file', () => {
     const raw = new DatabaseSync(path);
     try {
       const rows = rowsOf(raw);
-      expect(rows.meta).toStrictEqual([{ key: 'schema_version', value: '4' }]);
+      expect(rows.meta).toStrictEqual([{ key: 'schema_version', value: '5' }]);
       expect({ ...rows, meta: [] }).toStrictEqual({ ...m3Rows, meta: [] });
       for (const table of [
         'proposals',
