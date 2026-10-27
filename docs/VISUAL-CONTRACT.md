@@ -216,7 +216,7 @@ Corners 2 px (`--radius: 0.125rem`). Buttons: primary (near-black), default (fro
     - the line of automation before the first agent lane.
 
     Each is drawn only when lanes stand on both sides of it, and none is stored.
-  - **Feeling row.** `GridLayout.feelingRow?` (`rect`, and each feeling's step id and x) follows the last person lane when any step there has a feeling: 56 px high at level 1, 96 px at levels 2 and 3.
+  - **Feeling row.** `GridLayout.feelingRow?` (`rect`, and each feeling's step id and x) follows the last person lane when any step there has a feeling: about 120 px high at level 1 and about 176 px at levels 2 and 3 (B107; it was 56 and 96), with the faces spread over its whole height by score.
   - **Touchpoint row.** `GridLayout.touchpointRow?` (`rect`, and per stage the ids of every touchpoint placed on any of its steps, in registry order) follows the last frontstage lane, or the person lanes and the feeling row when there is no frontstage lane, whenever any touchpoint is placed: 32 px at level 1, 44 px at levels 2 and 3.
   - **Filter.** An option `hide?: StepStatus[]` leaves those steps out of the layout.
 
