@@ -64,9 +64,11 @@ Each row: stage, lane, type, title, owner role. Pictures and feelings follow bel
 | 5 | Behind the scenes | handoff | Send the visit note to the GP | Clinic doctor |
 | 5 | Records | system | GP record updated | GP practice |
 
-Agents: the **Triage assistant** (assistive: it suggests, the nurse decides) and the **Booking agent** (collaborative: it offers times, the nurse books).
+Agents: the **Triage assistant** (assistive: it suggests, the nurse decides) and the **Booking agent** (collaborative: it offers times, the nurse books). Their two steps are owned by the Call nurse, whom the agents work for, so My step reads "Triage assistant assists the Call nurse".
 
-Links (flow unless noted): notice → find number → call → answer within three minutes → assess → book a time → go to the clinic → examine → explain → settle back; transcribe → assess; look up GP record → assess; offer clinic time → book a time; examine → send the visit note (handoff) → GP record updated; assess → examine (escalation, dashed: when the nurse is worried).
+Links (flow unless noted): notice → find number → call → answer within three minutes → assess → book a time → go to the clinic → examine → explain → settle back; transcribe → assess; look up GP record → assess; offer clinic time → book a time; examine → send the visit note (handoff) → GP record updated; assess → examine (escalation, dashed: when the nurse is worried); answer the nurse's questions → assess.
+
+`Assess the baby by phone` carries evidence (an `addEvidence` record): the helpline's triage protocol for children under five, an internal guideline. So version 1 has no audit findings.
 
 A planned step, to show status: in Call the helpline, frontstage, `Video call with the nurse`, owner Call nurse, `planned`, planned for `Q2 2027`.
 
@@ -119,8 +121,10 @@ Claude reads her account and the blueprint through MCP and records a branch for 
 1. **Adds** in Assessment, frontstage, a decision `Send babies under three months straight to the children's emergency department`, owner Call nurse, linked from Assess the baby by phone. Its description cites the rule as she gave it.
 2. **Changes** `Book a time at the night clinic` to say it applies to babies over three months.
 3. **Changes** `Look up the family's GP record`: status `atRisk`, with the description "Not available at night: the nurse asks the parents everything again."
-4. **Changes** `Offer the next free clinic time`: its escalation says to offer no clinic time for a baby under three months.
+4. **Changes** `Offer the next free clinic time`: its description says it offers no clinic time for a baby under three months, because the nurse sends those babies to children's emergency.
 5. **Changes** the parent's `Go to the clinic at the booked time` to `Go straight to children's emergency`, with the feeling unchanged.
+
+The new step and its link are two commands, so My step lists six lines for these five changes. The new decision has no evidence yet, so the audit flags it: it's a decision for the team to make.
 
 Lene previews it in My step, saves it privately and shares it. On the working grid, the Branches button counts it, and the overlay shows her branch on top of version 1.
 
