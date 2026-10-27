@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { NIGHT_CAST, NIGHT_SCENES } from '../fixtures/night.js';
 import { DEMO_CAST, DEMO_RECIPES, EDITH_CAST, EDITH_RECIPES } from '../fixtures/reference.js';
-import type { CastMember, RecipeIssue } from './types.js';
+import type { CastMember, RecipeIssue, SceneRecipe } from './types.js';
 import { validateRecipe } from './validate.js';
+import { SETTINGS } from './vocabulary.js';
 
 // Everyone the picture tests drew: the demo cast with Edith's own merged over it.
 const CAST: CastMember[] = [...DEMO_CAST, ...EDITH_CAST.filter((m) => m.id !== 'nurse')];
@@ -79,7 +81,7 @@ describe('validateRecipe: the bad recipes the picture tests collected', () => {
     expectIssue(
       issuesFor((r) => ((r['setting'] as Json)['light'] = 'midnight')),
       'setting.light',
-      'must be one of: morning, afternoon, evening (not "midnight")',
+      'must be one of: morning, afternoon, evening, night (not "midnight")',
     );
   });
   it('an unknown prop', () => {
@@ -87,7 +89,7 @@ describe('validateRecipe: the bad recipes the picture tests collected', () => {
       issuesFor((r) => props(r).push({ kind: 'teapot-cosy', on: 'coffee-table.top' })),
       'props[5].kind',
       'Unknown prop "teapot-cosy"',
-      'care-plan, house-number, lamp',
+      'baby, care-plan, cot, house-number, lamp',
     );
   });
   it('a prop with two relations', () => {
@@ -267,7 +269,7 @@ describe('validateRecipe: the bad recipes the picture tests collected', () => {
     expectIssue(
       issuesFor((r) => (person(r, 0)['holds'] = ['rug'])),
       'people[0].holds[0]',
-      `"rug" can't be held. Things that can: walking-stick, mug, overnight-bag, nurse-bag, watering-can, care-plan.`,
+      `"rug" can't be held. Things that can: walking-stick, mug, overnight-bag, nurse-bag, watering-can, care-plan, baby.`,
     );
   });
   it('three things held', () => {
@@ -614,5 +616,128 @@ describe('validateRecipe: undefined is absent, as in JSON', () => {
       props: [{ kind: 'rug', on: 'floor.centre', at: undefined }],
     };
     expect(validateRecipe(recipe, CAST)).toEqual([]);
+  });
+});
+
+// B106: a baby held in one arm or lying on a surface, a cot that brings its mattress, and night.
+describe('validateRecipe: the baby, the cot and night', () => {
+  const maja = (person: Json, props: Json[] = [], setting: Json = { kind: 'bedroom' }) =>
+    validateRecipe({ v: 1, setting, people: [{ who: 'maja', ...person }], props }, NIGHT_CAST);
+
+  it.each(Object.entries(NIGHT_SCENES))('accepts the night call scene %s', (_name, scene) => {
+    expect(validateRecipe(scene.recipe, NIGHT_CAST)).toEqual([]);
+  });
+
+  it('holds a baby in one arm and a phone in the other hand', () => {
+    const at = { at: 'floor.by-bed', holds: ['baby'] };
+    expect(maja({ ...at, action: 'phone', device: 'handset' })).toEqual([]);
+    expect(maja({ ...at, action: 'phone', device: 'headset' })).toEqual([]);
+    expect(maja({ ...at, action: 'talk', bubble: 'worry' })).toEqual([]);
+    expect(maja({ at: 'bed.edge', holds: ['baby'] })).toEqual([]);
+    // a baby and a bag, with nothing else in hand
+    expect(maja({ at: 'floor.by-bed', holds: ['overnight-bag', 'baby'] })).toEqual([]);
+  });
+
+  it('refuses a baby with no free arm for it', () => {
+    expectIssue(
+      maja({ at: 'floor.by-bed', action: 'phone', holds: ['baby', 'mug'] }),
+      'people[0].holds',
+      'Maja has no free hand for "mug" (the action "phone" and other held things use both).',
+    );
+    expectIssue(
+      maja({ at: 'floor.by-bed', action: 'write', holds: ['baby'] }),
+      'people[0].holds',
+      'Maja has no free hand for "baby"',
+    );
+    expectIssue(
+      maja({ at: 'floor.by-bed', holds: ['baby', 'baby', 'mug'] }),
+      'people[0].holds',
+      'Maja holds 3 things; people have two hands.',
+    );
+  });
+
+  it('lays a baby on a surface: a bed, a cot, a table', () => {
+    const baby = (on: string) => ({ kind: 'baby', on });
+    expect(maja({ at: 'bed.edge' }, [baby('bed.top')])).toEqual([]);
+    expect(maja({ at: 'bed.edge' }, [{ kind: 'cot', at: 'cot' }, baby('cot.top')])).toEqual([]);
+    expect(
+      maja({ at: 'bedside.chair' }, [baby('bed.top')], { kind: 'ward', light: 'night' }),
+    ).toEqual([]);
+    // a cot stands at any floor place, and brings cot.top with it
+    expect(
+      maja(
+        { at: 'armchair', toward: 'cot.top' },
+        [{ kind: 'cot', at: 'corner' }, baby('cot.top')],
+        {
+          kind: 'living-room',
+        },
+      ),
+    ).toEqual([]);
+    expect(maja({ at: 'table.chair-left' }, [baby('table.top')], { kind: 'kitchen' })).toEqual([]);
+  });
+
+  it('refuses a baby anywhere but on a surface', () => {
+    expectIssue(
+      maja({ at: 'bed.edge' }, [{ kind: 'baby', at: 'corner' }]),
+      'props[0].at',
+      `Prop "baby" can't be at "corner" (a floor spot). It can be: on a surface.`,
+    );
+    expectIssue(
+      maja({ at: 'bed.edge' }, [{ kind: 'baby', against: 'wall' }]),
+      'props[0].against',
+      `Prop "baby" can't be against "wall" (a wall spot). It can be: on a surface.`,
+    );
+  });
+
+  it('says a cot brings cot.top, when a recipe uses it without one', () => {
+    expectIssue(
+      maja({ at: 'bed.edge' }, [{ kind: 'baby', on: 'cot.top' }]),
+      'props[0].on',
+      'Prop "baby" is on "cot.top", which comes with a cot: add { kind: "cot", at: a floor place } to the props. Floor places here: corner, cot, floor.by-bed, floor.centre.',
+    );
+    expectIssue(
+      maja({ at: 'bed.edge', toward: 'cot.top' }),
+      'people[0].toward',
+      'Maja is toward "cot.top", which comes with a cot',
+    );
+  });
+
+  it('refuses a cot anywhere but at a floor place, a second cot, and a person on the mattress', () => {
+    expectIssue(
+      maja({ at: 'bed.edge' }, [{ kind: 'cot', on: 'bed.top' }]),
+      'props[0].on',
+      `Prop "cot" can't be on "bed.top" (a surface spot). It can be: at a floor.`,
+    );
+    expectIssue(
+      maja({ at: 'bed.edge' }, [
+        { kind: 'cot', at: 'cot' },
+        { kind: 'cot', at: 'corner' },
+      ]),
+      'props[1].kind',
+      'A recipe has one cot at most, so that "cot.top" names one place; this is the second.',
+    );
+    expectIssue(
+      maja({ at: 'cot.top' }, [{ kind: 'cot', at: 'cot' }]),
+      'people[0].at',
+      `Maja can't be at "cot.top" (a surface); people go on seats or floor places.`,
+    );
+    // the mattress is a surface, not a place for a cot of its own
+    expectIssue(
+      maja({ at: 'bed.edge' }, [
+        { kind: 'cot', at: 'cot' },
+        { kind: 'baby', at: 'cot.top' },
+      ]),
+      'props[1].at',
+      `Prop "baby" can't be at "cot.top" (a surface spot). It can be: on a surface.`,
+    );
+  });
+
+  it.each(Object.keys(SETTINGS))('takes night light in the %s', (kind) => {
+    const recipe: SceneRecipe = { v: 1, setting: { kind, light: 'night' }, people: [] };
+    expect(validateRecipe(recipe, NIGHT_CAST)).toEqual([]);
+    // and a clock's time with it, which never gives night by itself
+    expect(
+      validateRecipe({ ...recipe, setting: { kind, light: 'night', time: '02:14' } }, []),
+    ).toEqual([]);
   });
 });

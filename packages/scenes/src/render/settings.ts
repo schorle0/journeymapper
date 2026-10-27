@@ -7,7 +7,19 @@
 // is upper right on screen and the left wall (x = -w/2) upper left.
 import * as THREE from 'three';
 import { ACCENT_NAMES, WALL_NAMES } from '../recipe/vocabulary.js';
-import { P, block, mat, mesh, puckGeo, rboxGeo, shade, sphereGeo, unknown, v3 } from './base.js';
+import {
+  P,
+  block,
+  limb,
+  mat,
+  mesh,
+  puckGeo,
+  rboxGeo,
+  shade,
+  sphereGeo,
+  unknown,
+  v3,
+} from './base.js';
 import {
   armchair,
   bath,
@@ -18,8 +30,10 @@ import {
   counter,
   curtain,
   desk,
+  glowLight,
   hospitalBed,
   interiorDoor,
+  LAMPLIGHT,
   medicalPanel,
   pinboard,
   plainChair,
@@ -133,6 +147,13 @@ const accentColour = (name: string | undefined, fallback: keyof typeof ACCENTS):
 const wallMat = (c: string, k = 0.22) => mat(c, 'matte', { glow: k }, 'wall');
 const floorMat = (c: string) => mat(c, 'soft');
 
+/** At night there is little bounce light, so walls glow less and the room's lamps show. */
+const NIGHT_WALL_GLOW = 0.07;
+const isNight = (ctx: BuildContext): boolean => ctx.light === 'night';
+/** The walls' glow for this light: the daytime default (undefined), or the night's (B106). */
+const wallGlow = (ctx: BuildContext): number | undefined =>
+  isNight(ctx) ? NIGHT_WALL_GLOW : undefined;
+
 function roomShell({
   w,
   d,
@@ -142,6 +163,7 @@ function roomShell({
   wall,
   slabSide,
   skirting = P.light,
+  glow,
 }: {
   w: number;
   d: number;
@@ -151,11 +173,13 @@ function roomShell({
   wall: string;
   slabSide: string;
   skirting?: string;
+  /** The walls' self-glow, when not the daytime default (at night). */
+  glow?: number | undefined;
 }): THREE.Group {
   const g = new THREE.Group();
   g.add(block(w + t, SLAB - 0.035, d + t, 0.045, mat(slabSide, 'soft'), -t / 2, -SLAB, -t / 2));
   g.add(block(w + t, 0.04, d + t, 0.02, floorMat(floor), -t / 2, -0.04, -t / 2));
-  const wm = wallMat(wall);
+  const wm = glow === undefined ? wallMat(wall) : wallMat(wall, glow);
   g.add(block(w + t, h, t, 0.035, wm, -t / 2, -0.005, -d / 2 - t / 2));
   g.add(block(t, h, d, 0.035, wm, -w / 2 - t / 2, -0.005, 0));
   const sk = mat(skirting, 'soft');
@@ -174,6 +198,7 @@ function windowPane({
   light?: string;
 }): THREE.Group {
   // a window centred at its own origin, facing +z; at evening the sky outside is dusk
+  if (light === 'night') return nightWindow(ww, wh);
   const g = new THREE.Group();
   const fm = mat(P.light, 'soft');
   const dusk = light === 'evening';
@@ -192,6 +217,34 @@ function windowPane({
         [1, 1, 0.3],
       ),
     );
+  g.add(mesh(rboxGeo(0.032, wh - 0.09, 0.03, 0.012), fm, [0, 0, 0.04]));
+  g.add(mesh(rboxGeo(ww - 0.09, 0.032, 0.03, 0.012), fm, [0, wh * 0.06, 0.04]));
+  g.add(mesh(rboxGeo(ww + 0.14, 0.05, 0.14, 0.022), fm, [0, -wh / 2 - 0.01, 0.07]));
+  return g;
+}
+
+/** The window at night: a dark sky with a moon and a few stars. */
+function nightWindow(ww: number, wh: number): THREE.Group {
+  const g = new THREE.Group();
+  const fm = mat(P.light, 'soft');
+  g.add(mesh(rboxGeo(ww, wh, 0.05, 0.025), fm, [0, 0, 0.015]));
+  g.add(
+    mesh(
+      rboxGeo(ww - 0.09, wh - 0.09, 0.02, 0.008),
+      mat(shade(P.navy, 0.22, P.blue), 'satin', { glow: 0.12 }),
+      [0, 0, 0.03],
+    ),
+  );
+  const moon = mat(P.cream, 'satin', { glow: 1.1 });
+  g.add(mesh(sphereGeo(0.042, 16, 12), moon, [-ww * 0.2, wh * 0.24, 0.04], null, [1, 1, 0.3]));
+  const star = mat(P.yellow, 'satin', { glow: 1.2 });
+  for (const [x, y] of [
+    [0.2, 0.3],
+    [0.3, -0.14],
+    [-0.28, -0.24],
+  ] as const) {
+    g.add(mesh(sphereGeo(0.011, 8, 6), star, [ww * x, wh * y, 0.04], null, [1, 1, 0.4]));
+  }
   g.add(mesh(rboxGeo(0.032, wh - 0.09, 0.03, 0.012), fm, [0, 0, 0.04]));
   g.add(mesh(rboxGeo(ww - 0.09, 0.032, 0.03, 0.012), fm, [0, wh * 0.06, 0.04]));
   g.add(mesh(rboxGeo(ww + 0.14, 0.05, 0.14, 0.022), fm, [0, -wh / 2 - 0.01, 0.07]));
@@ -365,6 +418,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.paleBlue,
             wall: wallColour(opts['walls'], 'cream'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         if (opts['door'] === 'closed') {
@@ -477,6 +531,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.wood,
             wall: wallColour(opts['walls'], 'pink'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         const sb = sideboard({ w: 0.82 });
@@ -527,7 +582,8 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
         const g = new THREE.Group();
         g.add(block(w, SLAB - 0.035, d + t, 0.045, mat(P.woodDark, 'soft'), 0, -SLAB, -t / 2));
         g.add(block(w, 0.04, d + t, 0.02, floorMat(P.green), 0, -0.04, -t / 2));
-        const wm = wallMat(P.pink);
+        const night = isNight(ctx);
+        const wm = night ? wallMat(P.pink, NIGHT_WALL_GLOW) : wallMat(P.pink);
         const wz = zWall - t / 2;
         g.add(mesh(rboxGeo(dl + w / 2, h, t, 0.035), wm, [(-w / 2 + dl) / 2, h / 2 - 0.005, wz]));
         g.add(mesh(rboxGeo(w / 2 - dr, h, t, 0.035), wm, [(dr + w / 2) / 2, h / 2 - 0.005, wz]));
@@ -607,7 +663,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             hallH,
             0.05,
             0.01,
-            mat(P.yellow, 'matte', { glow: 0.3 }),
+            mat(P.yellow, 'matte', { glow: night ? 0.8 : 0.3 }),
             (hl + hr) / 2,
             0,
             back - hallD,
@@ -619,7 +675,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             hallH,
             hallD,
             0.01,
-            mat(P.cream, 'matte', { glow: 0.2 }),
+            mat(P.cream, 'matte', { glow: night ? 0.6 : 0.2 }),
             hl,
             0,
             back - hallD / 2,
@@ -631,12 +687,39 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             hallH,
             hallD,
             0.01,
-            mat(P.cream, 'matte', { glow: 0.2 }),
+            mat(P.cream, 'matte', { glow: night ? 0.6 : 0.2 }),
             hr,
             0,
             back - hallD / 2,
           ),
         );
+        if (night) {
+          // the hall light and a porch light over the door, on at night
+          if (door === 'open') {
+            const hall = glowLight(LAMPLIGHT, 0.5, 'light:hall');
+            hall.position.set(dr0.x, 1.3, back - hallD / 2);
+            g.add(hall);
+          }
+          g.add(
+            limb(
+              v3(dr0.x, dr0.height + 0.17, zWall + 0.2),
+              v3(dr0.x, dr0.height + 0.1, zWall + 0.2),
+              0.008,
+              0.008,
+              mat(P.navy, 'soft'),
+            ),
+          );
+          g.add(
+            mesh(sphereGeo(0.045, 16, 12), mat(P.cream, 'satin', { glow: 1.3 }), [
+              dr0.x,
+              dr0.height + 0.07,
+              zWall + 0.2,
+            ]),
+          );
+          const porch = glowLight(LAMPLIGHT, 0.8, 'light:porch');
+          porch.position.set(dr0.x, dr0.height - 0.05, zWall + 0.32);
+          g.add(porch);
+        }
         // the front door: a blue leaf hinged on the left, open inward or closed
         const leaf = new THREE.Group();
         const lw = dr0.width - 0.03;
@@ -747,6 +830,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.cream,
             wall: wallColour(opts['walls'], 'blue'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         const dk = desk();
@@ -778,6 +862,16 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
         rest: { kind: 'lap' },
         lean: { side: 0.3, z: 0.05, topY: 0.3 },
       }),
+      // on the duvet toward the foot, beside whoever sits on the edge; a baby's head to the pillow
+      'bed.top': surface(
+        v3(bedPos.x, 0, bedPos.z),
+        0.305,
+        [
+          [0.44, -0.04, Math.PI],
+          [0.12, -0.22, 0.3],
+        ],
+        0,
+      ),
       'bedside.top': surface(
         v3(-0.95, 0, -0.8),
         0.45,
@@ -788,6 +882,8 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
         0,
       ),
       'floor.by-bed': floor(v3(0.35, 0, 0.25), -Math.PI / 4),
+      // past the foot of the bed, under the window: a cot here runs from the window toward the room
+      cot: floor(v3(0.47, 0, -0.42), Math.PI / 2),
       'floor.centre': floor(v3(0.2, 0, 0.5), 0),
       corner: floor(v3(w / 2 - 0.3, 0, -d / 2 + 0.25), 0),
       wall: wall(v3(-0.2, 1.08, -d / 2), v3(0, 0, 1)),
@@ -805,6 +901,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.wood,
             wall: wallColour(opts['walls'], 'lavender'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         const b = bed({ duvet: accentColour(opts['duvet'], 'yellow') });
@@ -847,7 +944,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
     return {
       spots,
       ...room(w, d, h),
-      build() {
+      build(ctx) {
         const g = new THREE.Group();
         g.add(
           roomShell({
@@ -857,6 +954,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.grey,
             wall: wallColour(opts['walls'], 'blue'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         const tile = mat(P.light, 'soft');
@@ -875,7 +973,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
         mirror.add(
           mesh(
             rboxGeo(0.33, 0.35, 0.01, 0.045),
-            mat(shade(P.blue, 0.55, P.light), 'satin', { glow: 0.3 }),
+            mat(shade(P.blue, 0.55, P.light), 'satin', { glow: isNight(ctx) ? 0.1 : 0.3 }),
             [0, 0, 0.03],
           ),
         );
@@ -910,6 +1008,16 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
         rest: { kind: 'lap' },
         lean: { side: 0.42, z: 0.25, topY: 0.45 },
       }),
+      // on the blanket over the bed's foot half, clear of a visitor's chair; a baby's head to the foot
+      'bed.top': surface(
+        v3(bedPos.x, 0, bedPos.z + 0.2),
+        0.59,
+        [
+          [-0.22, 0.3, -Math.PI / 2],
+          [-0.12, -0.12, 0.3],
+        ],
+        0,
+      ),
       bedside: floor(v3(bedPos.x + 0.66, 0, bedPos.z - 0.32), -Math.PI / 2),
       'bedside.chair': seat({
         pos: v3(bedPos.x + 0.75, 0, bedPos.z + 0.62),
@@ -943,6 +1051,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.grey,
             wall: wallColour(opts['walls'], 'green'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         const b = hospitalBed();
@@ -951,6 +1060,19 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
         const panel = medicalPanel();
         panel.position.set(bedPos.x, 1.18, -d / 2);
         g.add(panel);
+        if (isNight(ctx)) {
+          // the bed-head light, on at night
+          g.add(
+            mesh(rboxGeo(0.5, 0.035, 0.05, 0.015), mat(P.cream, 'satin', { glow: 1.2 }), [
+              bedPos.x,
+              1.08,
+              -d / 2 + 0.04,
+            ]),
+          );
+          const lamp = glowLight(LAMPLIGHT, 0.7, 'light:bed-head');
+          lamp.position.set(bedPos.x + 0.1, 1.0, -d / 2 + 0.3);
+          g.add(lamp);
+        }
         const cab = bedsideTable();
         cab.position.set(bedPos.x - 0.62, 0, -d / 2 + 0.22);
         g.add(cab);
@@ -996,6 +1118,7 @@ export const SETTING_DRAW: Readonly<Record<string, (opts: SettingOptions) => Bui
             floor: P.paleBlue,
             wall: wallColour(opts['walls'], 'cream'),
             slabSide: P.woodDark,
+            glow: wallGlow(ctx),
           }),
         );
         const wc = waterCooler();

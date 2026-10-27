@@ -101,6 +101,40 @@ const SPEC: Record<Finish, number> = { matte: 0.5, soft: 0.5, satin: 0.7, gloss:
 // The scene's materials, by colour, finish and surface; `resetShared` (below) starts them afresh.
 let materials = new Map<string, THREE.MeshPhysicalMaterial>();
 
+// How much the materials made now glow in their own colour on top of their own glow: the people
+// at night, so their faces read as they do by day while the room is dark (B106). 0 otherwise.
+let lift = 0;
+
+/**
+ * The lift is light the people catch from the viewer's side, like a soft fill by the camera: full
+ * on what faces the camera, a third of it on what turns away, so faces keep their shape. A
+ * material's own glow stays as it is. (In view space, the orthographic camera looks along -z.)
+ */
+function liftToCamera(m: THREE.MeshPhysicalMaterial, own: number, amount: number): void {
+  const total = own + amount;
+  const facing = new THREE.Vector2((own + amount / 3) / total, (amount * 2) / 3 / total);
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms['liftFacing'] = { value: facing };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform vec2 liftFacing;\nvoid main() {')
+      .replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n totalEmissiveRadiance *= liftFacing.x + liftFacing.y * max(normal.z, 0.0);',
+      );
+  };
+}
+
+/** Make things whose materials all glow `amount` more (the people at night); 0 changes nothing. */
+export function withLift<T>(amount: number, make: () => T): T {
+  const before = lift;
+  lift = amount;
+  try {
+    return make();
+  } finally {
+    lift = before;
+  }
+}
+
 /** The one material constructor. */
 function makeMaterial(rgb: Vec3Tuple, kind: Finish): THREE.MeshPhysicalMaterial {
   // The specular reflection doesn't depend on albedo, so it sets a floor on how dark a colour can
@@ -126,16 +160,18 @@ export function mat(
   extra: { glow?: number } = {},
   surface: Surface = 'flat',
 ): THREE.MeshPhysicalMaterial {
-  const key = `${hex}|${kind}|${surface}|${JSON.stringify(extra)}`;
+  const key = `${hex}|${kind}|${surface}|${JSON.stringify(extra)}${lift ? `|lift ${lift}` : ''}`;
   let m = materials.get(key);
   if (!m) {
     const [r, g, b] = albedo(hex, surface);
     m = makeMaterial([r, g, b], kind);
-    const glow = extra.glow ?? 0;
+    const own = extra.glow ?? 0;
+    const glow = own + lift;
     if (glow) {
       m.emissive.setRGB(r, g, b, THREE.LinearSRGBColorSpace);
       m.emissiveIntensity = glow;
     }
+    if (lift) liftToCamera(m, own, lift);
     materials.set(key, m);
   }
   return m;

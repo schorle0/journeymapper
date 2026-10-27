@@ -583,6 +583,17 @@ const GRIP_DRAW: Readonly<Record<GripKind, (b: Body, side: Side) => HandSpec>> =
     const s = SIDE[side];
     return { hand: v3(s * 0.14, b.shoulderY - 0.2, 0.24), pole: v3(s, -1, -0.3) };
   },
+  cradle(b, side) {
+    // a baby lies across the front of the chest, its head on this side toward the elbow; the hand
+    // is under its bottom, past the middle, and `tip` is where its head goes
+    const s = SIDE[side];
+    const front = 0.8 * b.d.w * 0.172 + 0.07;
+    return {
+      hand: b.C(-s * 0.05, b.d.torso * 0.34, front + 0.05),
+      pole: v3(s, -0.7, -0.15),
+      tip: b.C(s * 0.13, b.d.torso * 0.5, front + 0.04),
+    };
+  },
 };
 
 // ---- clothes, hair and faces --------------------------------------------------------------
@@ -1228,7 +1239,11 @@ export function buildPerson(look: Look, opts: PersonOptions): BuiltPerson {
   if (act.near) hands[near] = act.near;
   if (act.far) hands[far] = act.far;
   const held: Record<string, Side> = {};
-  for (const h of opts.holds) {
+  // a baby is cradled in the far arm whatever the order, so the near hand stays free
+  const holds = opts.holds.some((h) => h.grip === 'cradle')
+    ? [...opts.holds].sort((x, y) => Number(y.grip === 'cradle') - Number(x.grip === 'cradle'))
+    : opts.holds;
+  for (const h of holds) {
     let side = GRIP_META[h.grip].prefers === 'far' ? far : near;
     if (hands[side]) side = other(side);
     if (hands[side]) {

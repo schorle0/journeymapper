@@ -15,15 +15,22 @@
 // each gate run, with `pnpm test:browser` (B105), and does nothing otherwise: `npx vitest run` and
 // `pnpm check` skip it without starting a browser. The Node tests in scene.test.ts guard the same
 // leak in every check, vertex by vertex and with the material order.
+//
+// The file also checks that faces read at night as they do by day (B106): the kit's lightest and
+// darkest skins, drawn in the afternoon and at night, frame and thumb, eight drawings more. Only
+// pixels can say how readable a face is.
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { Mesh, SphereGeometry, Vector3 } from 'three';
+import type { Object3D } from 'three';
 import type * as TypeScript from 'typescript';
 import { afterAll, describe, expect, it } from 'vitest';
 import { DEMO_CAST, DEMO_RECIPES } from '../fixtures/reference.js';
-import type { SceneInput, SceneRecipe } from '../recipe/types.js';
+import type { CastMember, SceneInput, SceneRecipe } from '../recipe/types.js';
+import { buildScene } from './scene.js';
 
 // --- The parts of Playwright used here (it isn't a dependency of the kit) ------------------------
 
@@ -70,6 +77,11 @@ interface KitPage {
   draw(input: SceneInput): Promise<string>;
   /** How many pixels two PNGs differ in: 0 only when their bytes are the same. */
   differing(pngs: readonly [string, string]): Promise<number>;
+  /** A PNG's relative luminances in a disc [x, y, r] (sorted) and its mean in a 7 × 7 patch [x, y]. */
+  luminance(arg: readonly [string, readonly number[], readonly number[]]): Promise<{
+    disc: number[];
+    patch: number;
+  }>;
 }
 
 // --- Finding a browser ---------------------------------------------------------------------------
@@ -169,6 +181,20 @@ globalThis.differing = async ([a, b]) => {
     if (x[i] !== y[i] || x[i + 1] !== y[i + 1] || x[i + 2] !== y[i + 2] || x[i + 3] !== y[i + 3]) count++;
   return Math.max(count, 1);
 };
+globalThis.luminance = async ([png, [cx, cy, r], [px, py]]) => {
+  const data = await pixels(png);
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]));
+  const w = image.width;
+  const lin = (c) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  const at = (x, y) => { const i = (y * w + x) * 4; return 0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2]); };
+  const disc = [];
+  for (let y = Math.ceil(cy - r); y <= cy + r; y++)
+    for (let x = Math.ceil(cx - r); x <= cx + r; x++)
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r && x >= 0 && y >= 0 && x < w && y < image.height) disc.push(at(x, y));
+  let sum = 0;
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) sum += at(Math.round(px) + dx, Math.round(py) + dy);
+  return { disc: disc.sort((a, b) => a - b), patch: sum / 49 };
+};
 globalThis.ready = true;
 </script></body></html>
 `;
@@ -233,6 +259,12 @@ async function openPage(browser: Browser) {
       page.evaluate((arg) => (globalThis as unknown as KitPage).draw(arg), input),
     differing: (a: string, b: string) =>
       page.evaluate((arg) => (globalThis as unknown as KitPage).differing(arg), [a, b] as const),
+    luminance: (png: string, disc: readonly number[], patch: readonly number[]) =>
+      page.evaluate((arg) => (globalThis as unknown as KitPage).luminance(arg), [
+        png,
+        disc,
+        patch,
+      ] as const),
     async close() {
       await page.close();
       // nothing asked for outside the page's own address, and nothing went wrong in it
@@ -298,6 +330,114 @@ describe.skipIf(opened === undefined)(
         expect(differing).toEqual(Object.fromEntries(Object.keys(differing).map((k) => [k, 0])));
       },
       15 * 60_000,
+    );
+  },
+);
+
+// --- Faces at night (B106) ------------------------------------------------------------------------
+
+/** The lightest and darkest skins the kit's casts have (reference.ts: Edith and the ward nurse). */
+const SKINS = { lightest: '#F1C27D', darkest: '#7B4A2A' } as const;
+
+/** Night may take at most this much from a face's contrast, against the same face by day. */
+const NIGHT_FACE_MARGIN = 0.9;
+/** And the room must be at least this much darker at night. */
+const NIGHT_ROOM_DARKER = 0.6;
+
+/**
+ * Someone with this skin standing by the bed, worried, with nothing on their head (so the disc over
+ * the face is skin and features), and where on the picture their face and the back wall are.
+ */
+function faceScene(skin: string, light: string, framing: 'frame' | 'thumb') {
+  const cast: CastMember[] = [
+    {
+      id: 'x',
+      name: 'X',
+      role: 'Someone',
+      look: {
+        skin,
+        hair: { style: 'bald', colour: '#B8B8C4' },
+        glasses: false,
+        top: { kind: 'jumper', colour: '#9A9DAA' },
+      },
+    },
+  ];
+  const recipe: SceneRecipe = {
+    v: 1,
+    setting: { kind: 'bedroom', light },
+    people: [{ who: 'x', at: 'floor.by-bed', expression: 'worried' }],
+    props: [{ kind: 'table-lamp', on: 'bedside.top' }],
+  };
+  const [w, h] = framing === 'thumb' ? [192, 192] : [832, 480];
+  const built = buildScene(recipe, cast, {
+    width: w,
+    height: h,
+    framing: framing === 'thumb' ? 'thumb' : 'close',
+  });
+  built.scene.updateMatrixWorld(true);
+  // the head: the person's one sphere of the head's radius (person.ts dims, headR 0.2)
+  let head: Object3D | undefined;
+  built.scene.getObjectByName('x')?.traverse((o) => {
+    if (o instanceof Mesh && o.geometry instanceof SphereGeometry) {
+      const p = o.geometry.parameters;
+      if (p.radius === 0.2 && p.widthSegments === 44) head = o;
+    }
+  });
+  if (!head) throw new Error('No head found.');
+  const toPixels = (p: Vector3) => {
+    const q = p.clone().project(built.camera);
+    return [((q.x + 1) / 2) * w, ((1 - q.y) / 2) * h] as const;
+  };
+  const centre = new Vector3().setFromMatrixPosition(head.matrixWorld);
+  const [cx, cy] = toPixels(centre);
+  const [ex] = toPixels(
+    centre.clone().add(new Vector3(0.2 * Math.SQRT1_2, 0, -0.2 * Math.SQRT1_2)),
+  );
+  const r = Math.abs(ex - cx);
+  const wall = toPixels(new Vector3(-0.2, 1.25, -0.99));
+  built.dispose();
+  // the face: a disc of 0.6 head radii a little below the head's centre (brows, eyes, mouth)
+  return { input: { recipe, cast, framing }, face: [cx, cy + 0.15 * r, 0.6 * r], wall };
+}
+
+/** A face's contrast: its skin (60th percentile) against its features (3rd), as WCAG reckons it. */
+function contrast(disc: readonly number[]): number {
+  const at = (p: number) => disc[Math.floor(disc.length * p)] ?? 0;
+  return (at(0.6) + 0.05) / (at(0.03) + 0.05);
+}
+
+describe.skipIf(opened === undefined)(
+  `faces at night in Chromium${typeof browser === 'string' ? ` (skipped: ${browser})` : ''}`,
+  () => {
+    it.each(Object.entries(SKINS))(
+      "keeps the %s skin's face as readable at night as by day, and the room darker",
+      async (_name, skin) => {
+        if (!opened) return;
+        const page = await openPage(opened);
+        const seen: Record<string, number> = {};
+        for (const framing of ['frame', 'thumb'] as const) {
+          const measure = async (light: string) => {
+            const scene = faceScene(skin, light, framing);
+            const png = await page.draw(scene.input);
+            return page.luminance(png, scene.face, scene.wall);
+          };
+          const day = await measure('afternoon');
+          const night = await measure('night');
+          seen[`${framing}: night face / day face`] =
+            Math.round((contrast(night.disc) / contrast(day.disc)) * 1000) / 1000;
+          expect(contrast(night.disc) / contrast(day.disc), framing).toBeGreaterThanOrEqual(
+            NIGHT_FACE_MARGIN,
+          );
+          if (framing === 'frame') {
+            seen['frame: night wall / day wall'] =
+              Math.round((night.patch / day.patch) * 1000) / 1000;
+            expect(night.patch / day.patch).toBeLessThanOrEqual(NIGHT_ROOM_DARKER);
+          }
+        }
+        await page.close();
+        console.info(`Faces at night, ${skin}:`, seen);
+      },
+      10 * 60_000,
     );
   },
 );

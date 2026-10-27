@@ -9,10 +9,10 @@ import type { CastMember, Expression, Framing, SceneRecipe } from '../recipe/typ
 import { PROPS, lightForTime, posesAt, spotsFor } from '../recipe/vocabulary.js';
 import type { GripKind } from '../recipe/vocabulary.js';
 import { validateRecipe } from '../recipe/validate.js';
-import { hashString, resetShared, shadowAll, v3 } from './base.js';
+import { hashString, resetShared, shadowAll, v3, withLift } from './base.js';
 import { ACTION_DRAW, bubbleMesh, buildPerson } from './person.js';
 import type { BuiltPerson, Look } from './person.js';
-import { placeHeld, placeProp, slotPosition } from './props.js';
+import { placeHeld, placeProp, slotPosition, withOfferedSpots } from './props.js';
 import { setting } from './settings.js';
 import type { Spot } from './settings.js';
 
@@ -25,6 +25,8 @@ export interface LightRig {
   readonly skyI: number;
   readonly ambient: number;
   readonly ground: string;
+  /** How much the people (and a baby) glow in their own colours, so faces read in a dark room. */
+  readonly people?: number;
 }
 
 export const LIGHT_RIGS: Readonly<Record<string, LightRig>> = {
@@ -51,6 +53,17 @@ export const LIGHT_RIGS: Readonly<Record<string, LightRig>> = {
     skyI: 1.35,
     ambient: 0.8,
     ground: '#FFE0D0',
+  },
+  // dark and cool: moonlight and a dim sky, so the lamps (lit at night) warm the room; the people
+  // glow a little in their own colours (`people`), so faces read as they do by day (B106)
+  night: {
+    key: '#C6D2F5',
+    keyI: 1.5,
+    sky: '#98A6DD',
+    skyI: 1.1,
+    ambient: 0.55,
+    ground: '#56608A',
+    people: 0.58,
   },
 };
 export const EXPOSURE = 1.25;
@@ -194,8 +207,10 @@ export function buildScene(
   const root = new THREE.Group();
   scene.add(root);
   const props = recipe.props ?? [];
+  // the setting's spots, and those props bring with them (a cot's cot.top)
+  const spots = withOfferedSpots(S.spots, props);
   const spotOf = (name: string): Spot | undefined =>
-    Object.hasOwn(S.spots, name) ? S.spots[name] : undefined;
+    Object.hasOwn(spots, name) ? spots[name] : undefined;
 
   // where things on surfaces will go, so people can face or reach them
   const surfaceTarget: Record<string, THREE.Vector3> = {};
@@ -328,27 +343,32 @@ export function buildScene(
   // 4. people, with what they hold
   const spotWorld = (name: string) => spotOf(name)?.pos.clone() ?? null;
   const ctxTime = block.time !== undefined ? { time: block.time } : {};
+  // what props need of the light and the camera: lamps are lit at night, a baby faces the camera
+  const peopleLift = lightRig.people ?? 0;
+  const ctxLight = { light, camDir: camFlat, ...(peopleLift ? { lift: peopleLift } : {}) };
   const held: string[] = [];
   for (const Q of people.values()) {
-    const built = buildPerson(Q.look, {
-      who: Q.who,
-      pose: Q.pose,
-      action: Q.action,
-      options: Q.options,
-      expression: Q.expression,
-      show: Q.show,
-      wears: Q.wears,
-      without: Q.without,
-      seat: Q.spot.type === 'seat' ? Q.spot : null,
-      yaw: Q.yaw,
-      lookAt: Q.lookAt,
-      lookAtBody: Q.lookAtBody,
-      actTarget: Q.actTarget ?? null,
-      origin: Q.pos,
-      camDir: camFlat,
-      holds: Q.holds,
-      spotWorld,
-    });
+    const built = withLift(peopleLift, () =>
+      buildPerson(Q.look, {
+        who: Q.who,
+        pose: Q.pose,
+        action: Q.action,
+        options: Q.options,
+        expression: Q.expression,
+        show: Q.show,
+        wears: Q.wears,
+        without: Q.without,
+        seat: Q.spot.type === 'seat' ? Q.spot : null,
+        yaw: Q.yaw,
+        lookAt: Q.lookAt,
+        lookAtBody: Q.lookAtBody,
+        actTarget: Q.actTarget ?? null,
+        origin: Q.pos,
+        camDir: camFlat,
+        holds: Q.holds,
+        spotWorld,
+      }),
+    );
     built.group.position.copy(Q.pos);
     built.group.rotation.y = Q.yaw;
     root.add(built.group);
@@ -360,13 +380,14 @@ export function buildScene(
       placeHeld(h.kind, built.anchors[side], { group: built.group, yaw: Q.yaw }, root, {
         seed,
         ...ctxTime,
+        ...ctxLight,
       });
       held.push(h.kind);
     }
   }
 
   // 5. props
-  const placeCtx = { spots: S.spots, camDir: camFlat, seed, used: {}, ...ctxTime };
+  const placeCtx = { spots, seed, used: {}, ...ctxTime, ...ctxLight };
   const propObjs = props.map((pr) => ({ pr, obj: placeProp(pr, root, placeCtx) }));
 
   // 6. speech bubbles, above the head and leaning toward whoever is listening
@@ -378,7 +399,8 @@ export function buildScene(
     const toward = Q.lookAt ? Q.lookAt.clone().sub(head).setY(0).normalize() : camFlat.clone();
     const side = v3(camFlat.z, 0, -camFlat.x); // screen right
     const lean = Math.sign(toward.dot(side)) || 1;
-    const b = bubbleMesh(built.emote, lean); // the tail points back to the speaker
+    // the tail points back to the speaker; at night it glows as the people do
+    const b = withLift(peopleLift, () => bubbleMesh(built.emote ?? '', lean));
     b.position
       .copy(head)
       .add(v3(0, 0.44, 0))

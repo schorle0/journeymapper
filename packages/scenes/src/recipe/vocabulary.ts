@@ -5,7 +5,7 @@
 
 export type SpotType = 'seat' | 'surface' | 'floor' | 'wall' | 'target';
 export type Relation = 'on' | 'against' | 'at';
-export type GripKind = 'stick' | 'carry' | 'small';
+export type GripKind = 'stick' | 'carry' | 'small' | 'cradle';
 
 export interface SpotMeta {
   readonly type: SpotType;
@@ -41,6 +41,11 @@ export interface PropMeta {
   readonly at: readonly SpotType[];
   readonly grip?: GripKind;
   readonly options?: Readonly<Partial<Record<'text' | 'time', string>>>;
+  /**
+   * A spot the prop brings into the picture wherever it stands, as an optional seat appears when
+   * used: a cot's mattress is the surface `cot.top`. One prop of the kind per recipe.
+   */
+  readonly offers?: { readonly spot: string; readonly type: 'surface'; readonly about: string };
 }
 
 export const RECIPE_FIELDS = [
@@ -88,6 +93,8 @@ export const LIGHTS: Readonly<Record<string, string>> = {
   morning: 'fresh, slightly cool daylight',
   afternoon: 'warm afternoon light (the reference the colours are calibrated under)',
   evening: 'low, warm evening light',
+  night:
+    'dark, cool blue-grey light and a dark window; the lamps (lamp, table-lamp) are on and light the room warmly, and so does a laptop screen. Faces read as well as by day',
 };
 
 const LIGHT_OPT = Object.keys(LIGHTS);
@@ -193,8 +200,16 @@ export const SETTINGS: Readonly<Record<string, SettingMeta>> = {
     options: { light: LIGHT_OPT, walls: WALL_NAMES, duvet: ACCENT_NAMES },
     spots: {
       'bed.edge': { type: 'seat', about: 'sitting on the edge of the bed, feet on the floor' },
+      'bed.top': {
+        type: 'surface',
+        about: 'on top of the bed, toward its foot (a baby lies here)',
+      },
       'bedside.top': { type: 'surface', about: 'the bedside table by the head of the bed' },
       'floor.by-bed': { type: 'floor', about: 'standing at the foot of the bed' },
+      cot: {
+        type: 'floor',
+        about: 'the floor past the foot of the bed, under the window: room for a cot',
+      },
       'floor.centre': { type: 'floor', about: 'open floor in front of the bed (for a rug)' },
       corner: { type: 'floor', about: 'the back corner by the window' },
       wall: { type: 'wall', about: 'the back wall above the bed (for a clock)' },
@@ -222,6 +237,10 @@ export const SETTINGS: Readonly<Record<string, SettingMeta>> = {
     options: { light: LIGHT_OPT, walls: WALL_NAMES },
     spots: {
       bed: { type: 'seat', about: 'sitting up in the hospital bed', poses: ['sit-up'] },
+      'bed.top': {
+        type: 'surface',
+        about: 'on the hospital bed, on its blanket (a baby lies here to be examined)',
+      },
       bedside: {
         type: 'floor',
         about: "standing at the bedside, by the sitter's shoulder, on the open side of the bed",
@@ -352,11 +371,22 @@ export function handsFor(action: ActionMeta, device: unknown): number {
   return action.options?.device && device === 'headset' ? 0 : action.hands;
 }
 
-/** Which hand the kit gives a held thing: thin things the camera side, bulky things the far side. */
-export const GRIPS: Readonly<Record<GripKind, { readonly prefers: 'near' | 'far' }>> = {
+/**
+ * Which hand the kit gives a held thing: thin things the camera side, bulky things the far side. A
+ * baby is cradled in the far arm, so the camera-side hand stays free (for a phone); `holds` gives
+ * it that arm first, whatever the order.
+ */
+export const GRIPS: Readonly<
+  Record<GripKind, { readonly prefers: 'near' | 'far'; readonly about?: string }>
+> = {
   stick: { prefers: 'near' },
   carry: { prefers: 'far' },
   small: { prefers: 'near' },
+  cradle: {
+    prefers: 'far',
+    about:
+      'cradled in the arm further from the camera, against the chest, head toward the elbow; the other hand stays free (for a phone)',
+  },
 };
 
 export const RELATIONS: Readonly<Record<Relation, string>> = {
@@ -468,7 +498,32 @@ export const PROPS: Readonly<Record<string, PropMeta>> = {
     at: [],
     options: { text: 'digits, e.g. "12"' },
   },
+  baby: {
+    about:
+      "A newborn baby, swaddled in a pale pink blanket, with a knitted hat and a sleeping face. Held, it is cradled in one arm against the chest, leaving the other hand free (for a phone). On a surface, such as bed.top or a cot's cot.top, it lies asleep.",
+    on: ['surface'],
+    against: [],
+    at: [],
+    grip: 'cradle',
+  },
+  cot: {
+    about:
+      'A white wooden baby cot with bars. It stands at a floor place (in the bedroom, cot) and brings its mattress, the surface cot.top, so a baby can sleep in it: { kind: "baby", on: "cot.top" }.',
+    on: [],
+    against: [],
+    at: ['floor'],
+    offers: {
+      spot: 'cot.top',
+      type: 'surface',
+      about: "the cot's mattress (there when the recipe has a cot)",
+    },
+  },
 };
+
+/** The spots props bring with them (`cot.top`), and the prop kind that brings each. */
+export const OFFERED_SPOTS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(PROPS).flatMap(([kind, p]) => (p.offers ? [[p.offers.spot, kind]] : [])),
+);
 
 /** The props that can be held, in the kit's order. */
 export const HOLDABLE: readonly string[] = Object.keys(PROPS).filter((k) => PROPS[k]?.grip);
@@ -584,7 +639,11 @@ export const LOOK_FIELDS: Readonly<Record<string, string>> = {
     .join(', ')}`,
 };
 
-/** The light a time of day gives: morning from 05:00, afternoon from 12:00, evening from 18:00. */
+/**
+ * The light a time of day gives: morning from 05:00, afternoon from 12:00, evening from 18:00. A
+ * time never gives night, so recipes with a late time draw as they always have; a night scene asks
+ * for `light: 'night'`.
+ */
 export function lightForTime(time: string): 'morning' | 'afternoon' | 'evening' {
   const hour = Number(time.split(':')[0]);
   if (hour >= 5 && hour < 12) return 'morning';

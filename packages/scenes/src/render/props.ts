@@ -20,9 +20,10 @@ import {
   torusGeo,
   unknown,
   v3,
+  withLift,
 } from './base.js';
-import { floorLamp, laptop } from './furniture.js';
-import type { SeatSpot, Spot, SurfaceSpot } from './settings.js';
+import { COT, LAMPLIGHT, cot, floorLamp, glowLight, laptop } from './furniture.js';
+import type { FloorSpot, SeatSpot, Spot, SurfaceSpot } from './settings.js';
 
 /** A built prop: the object, plus how far its grip is above its base and a stick's length. */
 export interface PropObject {
@@ -35,7 +36,15 @@ export interface PropContext {
   readonly seed: number;
   /** The setting's time, for clocks without their own. */
   readonly time?: string;
+  /** The scene's light: at night, lamps and screens are on. */
+  readonly light?: string;
+  /** The camera's direction, flat, in world space: a baby's face turns to it. */
+  readonly camDir?: THREE.Vector3;
+  /** How much the people glow at night (the light rig's `people`): a baby glows as they do. */
+  readonly lift?: number;
 }
+
+const night = (ctx: PropContext): boolean => ctx.light === 'night';
 
 // Stroke font for house numbers: polylines in a 0.6 x 1 box.
 type Stroke = readonly (readonly [number, number])[];
@@ -200,7 +209,160 @@ const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 interface PropDraw {
   /** On a floor, lies down (dropped). */
   readonly lies?: boolean;
+  /**
+   * On a surface, rolls a little toward the camera about its own middle, this high above what it
+   * lies on, so its face shows (a baby lying down).
+   */
+  readonly faceUp?: number;
+  /** Drawn like the people: at night it glows as they do, so its face reads (a baby). */
+  readonly person?: boolean;
   build(prop: SceneProp, ctx: PropContext): PropObject;
+}
+
+// ---- the baby ------------------------------------------------------------------------------------
+// A swaddled newborn, built upright (head +y, face +z) and laid down: in its own frame it lies
+// along +x with its face up (+y), its back on y = 0, its middle at x = 0.
+
+const BABY = {
+  skin: '#E0AC69',
+  blanket: P.pink,
+  hat: P.blue,
+  head: 0.072,
+  /** Half the bundle's depth: how high the middle of a lying baby is above what it lies on. */
+  middle: 0.072,
+} as const;
+
+/** The baby upright: the bundle's middle below the origin, its head above, its face toward +z. */
+function babyUpright(): THREE.Group {
+  const g = new THREE.Group();
+  const blanket = mat(BABY.blanket, 'matte');
+  const fold = mat(shade(BABY.blanket, 0.06), 'matte');
+  const skin = mat(BABY.skin, 'soft');
+  const R = BABY.head;
+  // the bundle, a wrapped flap across its front and the blanket's edge round the face
+  g.add(mesh(sphereGeo(1, 32, 20), blanket, [0, -0.07, 0], null, [0.082, 0.13, 0.07]));
+  g.add(
+    mesh(sphereGeo(1, 28, 18), fold, [0.012, -0.075, 0.022], [0, 0, -0.45], [0.07, 0.115, 0.052]),
+  );
+  g.add(mesh(torusGeo(0.06, 0.026, Math.PI * 2, 28), blanket, [0, 0.05, -0.004], [1.3, 0, 0]));
+  // the head, a little round face
+  const head = new THREE.Group();
+  head.position.set(0, 0.112, 0.004);
+  head.add(mesh(sphereGeo(R, 32, 22), skin, [0, 0, 0], null, [1, 0.97, 0.96]));
+  const navy = mat(P.navy, 'satin');
+  for (const s of [1, -1]) {
+    // sleeping eyes: small lids, curved down
+    const dir = v3(s * 0.36, -0.06, 0.93).normalize();
+    const eye = mesh(torusGeo(0.015, 0.0052, Math.PI, 12), navy);
+    eye.position.copy(dir.clone().multiplyScalar(R * 0.975));
+    eye.lookAt(eye.position.clone().add(dir));
+    eye.rotateZ(Math.PI);
+    head.add(eye);
+    const cheekDir = v3(s * 0.52, -0.36, 0.78).normalize();
+    head.add(
+      mesh(
+        sphereGeo(0.018, 12, 10),
+        mat(shade(BABY.skin, 0.45, P.coral), 'soft'),
+        cheekDir
+          .clone()
+          .multiplyScalar(R * 0.93)
+          .toArray(),
+        null,
+        [1, 0.75, 0.5],
+      ),
+    );
+  }
+  const mouthDir = v3(0, -0.42, 0.91).normalize();
+  head.add(
+    mesh(
+      sphereGeo(0.008, 10, 8),
+      mat(shade(BABY.skin, 0.55, P.coral), 'satin'),
+      mouthDir
+        .clone()
+        .multiplyScalar(R * 0.99)
+        .toArray(),
+      null,
+      [1.3, 0.8, 0.6],
+    ),
+  );
+  // a knitted hat: a cap over the crown and the back, a ribbed brim and a bobble
+  const hat = mat(BABY.hat, 'matte');
+  const cap = new THREE.Group();
+  cap.rotation.x = -0.5;
+  cap.add(
+    mesh(
+      cachedGeo(
+        'babyhat',
+        () => new THREE.SphereGeometry(R * 1.08, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      ),
+      hat,
+      [0, 0.004, 0],
+    ),
+  );
+  cap.add(
+    mesh(torusGeo(R * 1.07, 0.014, Math.PI * 2, 32), hat, [0, 0.006, 0], [Math.PI / 2, 0, 0]),
+  );
+  cap.add(mesh(sphereGeo(0.022, 14, 10), hat, [0, R * 1.08 + 0.012, 0]));
+  head.add(cap);
+  g.add(head);
+  return g;
+}
+
+/** Where the baby's head is, in its lying frame (see `babyLying`). */
+const BABY_HEAD = v3(0.092, BABY.middle + 0.004, 0);
+
+/** The baby lying down, in its own frame (see above). */
+function babyLying(): THREE.Group {
+  const g = new THREE.Group();
+  const upright = babyUpright();
+  // upright x (side) -> z, y (head) -> x, z (face) -> y
+  upright.quaternion.setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(v3(0, 0, 1), v3(1, 0, 0), v3(0, 1, 0)),
+  );
+  upright.position.set(-0.02, BABY.middle, 0);
+  g.add(upright);
+  return g;
+}
+
+/** A spot a prop brings with it, wherever it stands (a cot's mattress). */
+const OFFERS: Readonly<Record<string, (at: FloorSpot) => SurfaceSpot>> = {
+  cot: (at) => {
+    const c = Math.cos(at.yaw);
+    const s = Math.sin(at.yaw);
+    const slots = [
+      [0, 0, 0],
+      [-0.2, 0.06, 0.4],
+    ] as const;
+    return {
+      type: 'surface',
+      pos: at.pos.clone(),
+      y: at.pos.y + COT.mattress,
+      yaw: at.yaw,
+      slots: slots.map(([dx, dz, sy]) => [dx * c + dz * s, -dx * s + dz * c, sy + at.yaw] as const),
+    };
+  },
+};
+
+/**
+ * The setting's spots, with those the recipe's props bring (a cot brings `cot.top`, its mattress,
+ * wherever it stands). The same object when no prop brings one.
+ */
+export function withOfferedSpots(
+  spots: Readonly<Record<string, Spot>>,
+  props: readonly SceneProp[],
+): Readonly<Record<string, Spot>> {
+  let out: Record<string, Spot> | null = null;
+  for (const prop of props) {
+    const offers = PROP_META[prop.kind]?.offers;
+    const make = Object.hasOwn(OFFERS, prop.kind) ? OFFERS[prop.kind] : undefined;
+    if (!offers || !make || prop.at === undefined) continue;
+    if (out && Object.hasOwn(out, offers.spot)) continue; // the first one brings it (checked)
+    const at = Object.hasOwn(spots, prop.at) ? spots[prop.at] : undefined;
+    if (at?.type !== 'floor') continue;
+    out ??= { ...spots };
+    out[offers.spot] = make(at);
+  }
+  return out ?? spots;
 }
 
 export const PROP_DRAW: Readonly<Record<string, PropDraw>> = {
@@ -343,8 +505,8 @@ export const PROP_DRAW: Readonly<Record<string, PropDraw>> = {
     },
   },
   lamp: {
-    build() {
-      return { obj: floorLamp() };
+    build(_prop, ctx) {
+      return { obj: night(ctx) ? floorLamp({ lit: true }) : floorLamp() };
     },
   },
   rug: {
@@ -417,8 +579,8 @@ export const PROP_DRAW: Readonly<Record<string, PropDraw>> = {
     },
   },
   laptop: {
-    build() {
-      return { obj: laptop() };
+    build(_prop, ctx) {
+      return { obj: night(ctx) ? laptop({ lit: true }) : laptop() };
     },
   },
   'wall-clock': {
@@ -488,8 +650,9 @@ export const PROP_DRAW: Readonly<Record<string, PropDraw>> = {
     },
   },
   'table-lamp': {
-    build() {
+    build(_prop, ctx) {
       const g = new THREE.Group();
+      const lit = night(ctx);
       g.add(mesh(puckGeo(0.06, 0.025, 0.01, 24), mat(P.navy, 'soft')));
       g.add(limb(v3(0, 0.02, 0), v3(0, 0.17, 0), 0.012, 0.012, mat(P.navy, 'soft')));
       g.add(
@@ -506,10 +669,15 @@ export const PROP_DRAW: Readonly<Record<string, PropDraw>> = {
             ],
             32,
           ),
-          mat(P.yellow, 'matte', { glow: 0.25 }),
+          mat(P.yellow, 'matte', { glow: lit ? 0.9 : 0.25 }),
           [0, 0.13, 0],
         ),
       );
+      if (lit) {
+        const light = glowLight(LAMPLIGHT, 0.5, 'light:table-lamp');
+        light.position.set(0, 0.2, 0);
+        g.add(light);
+      }
       return { obj: g };
     },
   },
@@ -523,6 +691,18 @@ export const PROP_DRAW: Readonly<Record<string, PropDraw>> = {
       t.position.set(0, 0, 0.035);
       g.add(t);
       return { obj: g };
+    },
+  },
+  baby: {
+    faceUp: BABY.middle,
+    person: true,
+    build() {
+      return { obj: babyLying() };
+    },
+  },
+  cot: {
+    build() {
+      return { obj: cot() };
     },
   },
 };
@@ -580,7 +760,9 @@ export function placeProp(prop: SceneProp, root: THREE.Object3D, ctx: PlaceConte
   ) {
     throw new Error(`Prop "${prop.kind}" can't be placed there; check the recipe first.`);
   }
-  const built = def.build(prop, ctx);
+  const built = def.person
+    ? withLift(ctx.lift ?? 0, () => def.build(prop, ctx))
+    : def.build(prop, ctx);
   const obj = built.obj;
   obj.name = `prop:${prop.kind}`;
   root.add(obj);
@@ -593,6 +775,13 @@ export function placeProp(prop: SceneProp, root: THREE.Object3D, ctx: PlaceConte
     obj.position.copy(s.pos);
     obj.rotation.y = s.yaw;
     if (hang) obj.position.y += hang; // bags stand on their base
+    if (def.faceUp !== undefined) {
+      // lying face up, rolled a little toward the camera about its middle so the face shows
+      const side = v3(Math.sin(s.yaw), 0, Math.cos(s.yaw)).dot(ctx.camDir) >= 0 ? 1 : -1;
+      obj.rotateX(side * 0.55);
+      const middle = v3(0, def.faceUp, 0);
+      obj.position.add(middle.clone().sub(middle.clone().applyQuaternion(obj.quaternion)));
+    }
   } else if (spot.type === 'floor') {
     obj.position.copy(spot.pos);
     obj.rotation.y = spot.yaw;
@@ -644,6 +833,27 @@ function leanOnSeat(
   alignAxis(obj, dir, right.clone().multiplyScalar(-side));
 }
 
+/**
+ * Lay a cradled baby across the chest: its head at `head`, its bottom on the hand at `hand` (both in
+ * world space), its back to the arm and its face up and turned to the camera.
+ */
+function cradle(
+  obj: THREE.Object3D,
+  hand: THREE.Vector3,
+  head: THREE.Vector3,
+  yaw: number,
+  camDir: THREE.Vector3 | undefined,
+): void {
+  const along = head.clone().sub(hand).normalize();
+  const forward = camDir ?? v3(Math.sin(yaw), 0, Math.cos(yaw));
+  const want = v3(0, 0.8, 0).addScaledVector(forward, 0.6);
+  const up = want.addScaledVector(along, -want.dot(along)).normalize();
+  const side = along.clone().cross(up);
+  obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, up, side));
+  // the head's centre is BABY_HEAD in the baby's own frame
+  obj.position.copy(head).sub(BABY_HEAD.clone().applyQuaternion(obj.quaternion));
+}
+
 /** A person's hand, in their body frame, for placing what they hold. */
 export interface HandAnchor {
   readonly hand: THREE.Vector3;
@@ -662,7 +872,9 @@ export function placeHeld(
   const def = draw(kind);
   const grip = PROP_META[kind]?.grip;
   if (!grip) throw new Error(`"${kind}" can't be held.`);
-  const built = def.build({ kind }, ctx);
+  const built = def.person
+    ? withLift(ctx.lift ?? 0, () => def.build({ kind }, ctx))
+    : def.build({ kind }, ctx);
   const obj = built.obj;
   obj.name = `held:${kind}`;
   root.add(obj);
@@ -678,6 +890,9 @@ export function placeHeld(
   } else if (grip === 'small') {
     obj.position.copy(H).add(v3(0, -0.05, 0));
     obj.rotation.y = person.yaw;
+  } else if (grip === 'cradle') {
+    const head = toWorld(anchor.tip ?? anchor.hand.clone().sub(anchor.dir));
+    cradle(obj, H, head, person.yaw, ctx.camDir);
   } else {
     obj.position.copy(H);
     obj.rotation.y = person.yaw;

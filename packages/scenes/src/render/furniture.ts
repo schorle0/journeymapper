@@ -292,8 +292,24 @@ export function desk({
   return g;
 }
 
-/** An open laptop, screen toward -z (its back to whoever faces the desk from the front). */
-export function laptop(): THREE.Group {
+/** Warm lamplight, for lamps that are on at night (VISUAL-CONTRACT 3, B106). */
+export const LAMPLIGHT = '#FFC98A';
+/** A laptop screen's cool light at night. */
+export const SCREENLIGHT = '#CFE0FF';
+
+/** A light with no shadow (lamps and screens at night), named so tests can find it. */
+export function glowLight(colour: string, intensity: number, name: string): THREE.PointLight {
+  // a gentler falloff than the physical one, so a lamp by a wall warms it without a white blaze
+  const l = new THREE.PointLight(colour, intensity, 0, 1.2);
+  l.name = name;
+  return l;
+}
+
+/**
+ * An open laptop, screen toward -z (its back to whoever faces the desk from the front). `lit` (at
+ * night) makes the screen brighter and lets it light whoever sits at it.
+ */
+export function laptop({ lit = false }: { lit?: boolean } = {}): THREE.Group {
   const g = new THREE.Group();
   const shell = mat(P.grey, 'satin');
   g.add(mesh(rboxGeo(0.32, 0.018, 0.22, 0.008), shell, [0, 0.009, 0]));
@@ -302,21 +318,27 @@ export function laptop(): THREE.Group {
   lid.add(
     mesh(
       rboxGeo(0.28, 0.17, 0.004, 0.002),
-      mat(P.paleBlue, 'satin', { glow: 0.5 }),
+      mat(P.paleBlue, 'satin', { glow: lit ? 1.1 : 0.5 }),
       [0, 0.105, -0.01],
     ),
   );
+  if (lit) {
+    const light = glowLight(SCREENLIGHT, 0.45, 'light:screen');
+    light.position.set(0, 0.11, -0.2);
+    lid.add(light);
+  }
   lid.position.set(0, 0.018, 0.105);
   lid.rotation.x = 0.28;
   g.add(lid);
   return g;
 }
 
-/** A floor lamp: puck base, thin pole, yellow shade with a warm glow. */
+/** A floor lamp: puck base, thin pole, yellow shade with a warm glow; `lit` at night. */
 export function floorLamp({
   h = 1.2,
   shadeCol = P.yellow,
-}: { h?: number; shadeCol?: string } = {}): THREE.Group {
+  lit = false,
+}: { h?: number; shadeCol?: string; lit?: boolean } = {}): THREE.Group {
   const g = new THREE.Group();
   g.add(mesh(puckGeo(0.14, 0.04, 0.018), mat(P.navy, 'soft'), [0, 0, 0]));
   g.add(limb(v3(0, 0.03, 0), v3(0, h - 0.12, 0), 0.018, 0.016, mat(P.navy, 'soft')));
@@ -334,10 +356,56 @@ export function floorLamp({
         ],
         44,
       ),
-      mat(shadeCol, 'matte', { glow: 0.25 }),
+      mat(shadeCol, 'matte', { glow: lit ? 0.9 : 0.25 }),
       [0, h - 0.2, 0],
     ),
   );
+  if (lit) {
+    const light = glowLight(LAMPLIGHT, 0.9, 'light:lamp');
+    light.position.set(0, h - 0.1, 0);
+    g.add(light);
+  }
+  return g;
+}
+
+/**
+ * A white wooden baby cot with bars, long axis along x, front +z, origin on the floor at its
+ * centre. Its mattress top is at `COT.mattress`.
+ */
+export const COT = { length: 0.8, width: 0.44, rail: 0.6, mattress: 0.33 } as const;
+
+export function cot(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = mat(P.light, 'soft');
+  const { length: L, width: W, rail: H, mattress: M } = COT;
+  const x = L / 2;
+  const z = W / 2;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      g.add(limb(v3(sx * x, 0.0, sz * z), v3(sx * x, H + 0.02, sz * z), 0.026, 0.024, wood));
+      g.add(mesh(sphereGeo(0.034, 16, 12), wood, [sx * x, H + 0.045, sz * z]));
+    }
+  }
+  // rails along both sides and both ends, at the top and under the mattress
+  for (const y of [M - 0.09, H]) {
+    for (const sz of [-1, 1]) g.add(mesh(rboxGeo(L, 0.04, 0.034, 0.016), wood, [0, y, sz * z]));
+    for (const sx of [-1, 1]) g.add(mesh(rboxGeo(0.034, 0.04, W, 0.016), wood, [sx * x, y, 0]));
+  }
+  // bars
+  const sideBars = 9;
+  for (let i = 1; i <= sideBars; i++) {
+    const bx = -x + (L * i) / (sideBars + 1);
+    for (const sz of [-1, 1])
+      g.add(limb(v3(bx, M - 0.09, sz * z), v3(bx, H, sz * z), 0.012, 0.012, wood));
+  }
+  const endBars = 4;
+  for (let i = 1; i <= endBars; i++) {
+    const bz = -z + (W * i) / (endBars + 1);
+    for (const sx of [-1, 1])
+      g.add(limb(v3(sx * x, M - 0.09, bz), v3(sx * x, H, bz), 0.012, 0.012, wood));
+  }
+  // the mattress, in a pale sheet
+  g.add(block(L - 0.05, 0.08, W - 0.05, 0.03, mat(P.paleBlue, 'soft'), 0, M - 0.08, 0));
   return g;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NIGHT_CAST, NIGHT_SCENES } from '../fixtures/night.js';
 import { DEMO_CAST, DEMO_RECIPES, EDITH_CAST, EDITH_RECIPES } from '../fixtures/reference.js';
 import { describeKit } from './describe.js';
 import { KIT_VERSION } from './types.js';
@@ -78,10 +79,11 @@ describe('describeKit: the vocabulary', () => {
       'stage',
     ]);
     const spots = Object.values(kit.settings).reduce((n, s) => n + Object.keys(s.spots).length, 0);
-    expect(spots).toBe(59);
+    // 59, and B106's bed.top and cot in the bedroom and bed.top on the ward
+    expect(spots).toBe(62);
     const kitchen = kit.settings['kitchen'];
     expect(kitchen?.options).toEqual({
-      light: ['morning', 'afternoon', 'evening'],
+      light: ['morning', 'afternoon', 'evening', 'night'],
       walls: ['cream', 'pink', 'blue', 'green', 'lavender', 'white'],
       door: ['none', 'closed'],
     });
@@ -127,7 +129,7 @@ describe('describeKit: the vocabulary', () => {
       device: ['handset', 'headset'],
       bubble: ['none', 'dots', 'heart', 'question', 'worry'],
     });
-    expect(Object.keys(kit.props)).toHaveLength(18);
+    expect(Object.keys(kit.props)).toHaveLength(20);
     expect(kit.props['walking-stick']).toEqual({
       about: 'A navy walking stick with a crook handle. On a floor it lies down (dropped).',
       on: ['floor'],
@@ -141,7 +143,7 @@ describe('describeKit: the vocabulary', () => {
     });
     expect(kit.props['wall-clock']?.options).toEqual({ time: 'HH:MM, e.g. "18:40"' });
     expect(Object.keys(kit.bubbles)).toEqual(['dots', 'heart', 'question', 'worry']);
-    expect(Object.keys(kit.lights)).toEqual(['morning', 'afternoon', 'evening']);
+    expect(Object.keys(kit.lights)).toEqual(['morning', 'afternoon', 'evening', 'night']);
     expect(Object.keys(kit.facing.show)).toEqual(['face', 'profile', 'back']);
   });
 
@@ -204,10 +206,92 @@ describe('describeKit: the vocabulary', () => {
   });
 });
 
+describe('describeKit: the baby, the cot and night (B106)', () => {
+  it('offers night on every setting, and says what it looks like', () => {
+    for (const s of Object.values(kit.settings)) expect(s.options['light']).toContain('night');
+    expect(kit.lights['night']).toBe(
+      'dark, cool blue-grey light and a dark window; the lamps (lamp, table-lamp) are on and light the room warmly, and so does a laptop screen. Faces read as well as by day',
+    );
+    expect(kit.recipe.setting['light']).toBe(
+      'morning, afternoon, evening or night; default afternoon, or the light of the time',
+    );
+    expect(kit.recipe.setting['time']).toContain('A time never gives night');
+  });
+
+  it('describes the baby: held in the cradle, or lying on a surface', () => {
+    expect(kit.props['baby']).toEqual({
+      about:
+        "A newborn baby, swaddled in a pale pink blanket, with a knitted hat and a sleeping face. Held, it is cradled in one arm against the chest, leaving the other hand free (for a phone). On a surface, such as bed.top or a cot's cot.top, it lies asleep.",
+      on: ['surface'],
+      against: [],
+      at: [],
+      held: {
+        grip: 'cradle',
+        hand: 'cradled in the arm further from the camera, against the chest, head toward the elbow; the other hand stays free (for a phone)',
+      },
+    });
+    expect(kit.recipe.person['holds']).toContain(
+      'a baby is cradled in the arm further from the camera',
+    );
+  });
+
+  it('describes the cot and the surface it brings', () => {
+    expect(kit.props['cot']).toEqual({
+      about:
+        'A white wooden baby cot with bars. It stands at a floor place (in the bedroom, cot) and brings its mattress, the surface cot.top, so a baby can sleep in it: { kind: "baby", on: "cot.top" }.',
+      on: [],
+      against: [],
+      at: ['floor'],
+      held: false,
+      offers: {
+        spot: 'cot.top',
+        type: 'surface',
+        about: "the cot's mattress (there when the recipe has a cot)",
+        props: ['on'],
+      },
+    });
+  });
+
+  it('lists the new spots: a bed to lie on, and room for a cot', () => {
+    expect(kit.settings['bedroom']?.spots['bed.top']).toEqual({
+      type: 'surface',
+      about: 'on top of the bed, toward its foot (a baby lies here)',
+      people: false,
+      props: ['on'],
+    });
+    expect(kit.settings['bedroom']?.spots['cot']).toEqual({
+      type: 'floor',
+      about: 'the floor past the foot of the bed, under the window: room for a cot',
+      people: ['stand', 'sit-floor'],
+      props: ['on', 'at'],
+    });
+    expect(kit.settings['ward']?.spots['bed.top']).toMatchObject({
+      type: 'surface',
+      props: ['on'],
+    });
+  });
+
+  it('keeps every existing entry as it was, adding only', () => {
+    // the vocabulary before B106, spot for spot and prop for prop
+    expect(kit.props['walking-stick']?.held).toEqual({
+      grip: 'stick',
+      hand: 'the hand nearer the camera',
+    });
+    expect(kit.props['lamp']).not.toHaveProperty('offers');
+    expect(kit.settings['bedroom']?.spots['bed.edge']).toEqual({
+      type: 'seat',
+      about: 'sitting on the edge of the bed, feet on the floor',
+      people: ['sit'],
+      props: ['against'],
+    });
+  });
+});
+
 describe('describeKit: the JSON Schema', () => {
   const recipes = [
     ...Object.entries(DEMO_RECIPES).map(([k, r]) => [`demo ${k}`, r] as const),
     ...Object.entries(EDITH_RECIPES).map(([k, r]) => [`edith ${k}`, r] as const),
+    ...Object.entries(NIGHT_SCENES).map(([k, s]) => [`night ${k}`, s.recipe] as const),
   ];
 
   it('is a draft 2020-12 schema for a v1 recipe', () => {
@@ -266,9 +350,53 @@ describe('describeKit: the JSON Schema', () => {
       },
     ],
     ['an unknown field', { v: 1, setting: { kind: 'stage' }, people: [], scene: 'x' }],
-  ])('refuses %s, as validateRecipe does', (_name, recipe) => {
-    expect(check(kit.schema, recipe).length).toBeGreaterThan(0);
+    [
+      'a cot on a surface',
+      {
+        v: 1,
+        setting: { kind: 'bedroom' },
+        people: [],
+        props: [{ kind: 'cot', on: 'bed.top' }],
+      },
+    ],
+    [
+      'a baby on a spot the setting lacks',
+      { v: 1, setting: { kind: 'stage' }, people: [], props: [{ kind: 'baby', on: 'bed.top' }] },
+    ],
+  ])('refuses %s, as validateRecipe does', (name, recipe) => {
     expect(validateRecipe(recipe, [...DEMO_CAST, ...EDITH_CAST]).length).toBeGreaterThan(0);
+    // the schema checks names and shapes; that a cot goes at a floor place is the kit's own check
+    if (name !== 'a cot on a surface') expect(check(kit.schema, recipe).length).toBeGreaterThan(0);
+  });
+
+  it('lets a prop go on cot.top in every setting where a cot can stand', () => {
+    for (const [kind, s] of Object.entries(kit.settings)) {
+      const onEnum = (
+        (kit.schema['allOf'] as Record<string, Record<string, unknown>>[]).find(
+          (a) =>
+            (a['if'] as { properties: { setting: { properties: { kind: { const: string } } } } })
+              .properties.setting.properties.kind.const === kind,
+        )?.['then'] as {
+          properties: { props: { items: { properties: { on: { enum: string[] } } } } };
+        }
+      ).properties.props.items.properties.on.enum;
+      const hasFloor = Object.values(s.spots).some((sp) => sp.type === 'floor');
+      expect(onEnum.includes('cot.top'), kind).toBe(hasFloor);
+    }
+    expect(
+      validateRecipe(
+        {
+          v: 1,
+          setting: { kind: 'stage' },
+          people: [],
+          props: [
+            { kind: 'cot', at: 'centre' },
+            { kind: 'baby', on: 'cot.top' },
+          ],
+        },
+        NIGHT_CAST,
+      ),
+    ).toEqual([]);
   });
 
   it('enumerates exactly the vocabulary', () => {

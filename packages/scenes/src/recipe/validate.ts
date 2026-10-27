@@ -17,6 +17,7 @@ import {
   MAX_HELD,
   MAX_PEOPLE,
   MAX_PROPS,
+  OFFERED_SPOTS,
   PERSON_FIELDS,
   POSES,
   PROP_FIELDS,
@@ -169,6 +170,31 @@ export function validateRecipe(recipe: unknown, cast: readonly CastMember[]): Re
       .filter((n) => s[n]?.type === 'seat' || s[n]?.type === 'floor')
       .sort()
       .join(', ');
+
+  // spots that props bring with them (a cot brings cot.top), from the first prop of each kind
+  const offeredBy = new Map<string, number>();
+  props.forEach((pr, i) => {
+    const offers =
+      isRecord(pr) && typeof pr['kind'] === 'string' ? own(PROPS, pr['kind'])?.offers : undefined;
+    if (offers && !offeredBy.has(offers.spot)) offeredBy.set(offers.spot, i);
+  });
+  if (spots && offeredBy.size) {
+    const offered: Record<string, SpotMeta> = {};
+    for (const name of offeredBy.keys()) {
+      const offers = PROPS[OFFERED_SPOTS[name] ?? '']?.offers;
+      if (offers && !own(spots, name)) offered[name] = { type: offers.type, about: offers.about };
+    }
+    spots = { ...spots, ...offered };
+  }
+  /** What to say about a spot that only a prop brings, when the recipe lacks that prop. */
+  const bringIt = (name: string): string | undefined => {
+    const kind = own(OFFERED_SPOTS, name);
+    if (kind === undefined || !spots) return undefined;
+    const floors = placesFor(
+      Object.fromEntries(Object.entries(spots).filter(([, s]) => s.type === 'floor')),
+    );
+    return `"${name}", which comes with a ${kind}: add { kind: "${kind}", at: a floor place } to the props. Floor places here: ${floors || 'none'}.`;
+  };
   const door = isRecord(setting) && typeof setting['door'] === 'string' ? setting['door'] : null;
 
   // --- people, first pass: who, where, how
@@ -390,6 +416,14 @@ export function validateRecipe(recipe: unknown, cast: readonly CastMember[]): Re
         continue;
       }
       if (here.has(t) || !spots || own(spots, t)) continue;
+      const bring = bringIt(t);
+      if (bring !== undefined) {
+        add(
+          `${path}.${field}`,
+          `${label} ${field === 'toward' ? 'is toward' : 'has target'} ${bring}`,
+        );
+        continue;
+      }
       const others = [...here].filter(([w]) => w !== p['who']).map(([w, l]) => `${l} (${w})`);
       add(
         `${path}.${field}`,
@@ -419,6 +453,12 @@ export function validateRecipe(recipe: unknown, cast: readonly CastMember[]): Re
     if (typeof k !== 'string')
       add(`${path}.kind`, `${name} needs kind. The kit knows: ${sortedKeys(PROPS)}.`);
     else if (!def) add(`${path}.kind`, `Unknown prop "${k}". The kit knows: ${sortedKeys(PROPS)}.`);
+    else if (def.offers && offeredBy.get(def.offers.spot) !== i) {
+      add(
+        `${path}.kind`,
+        `A recipe has one ${k} at most, so that "${def.offers.spot}" names one place; this is the second.`,
+      );
+    }
     const relations = RELATION_NAMES.filter((r) => pr[r] !== undefined);
     const relation = relations[0];
     if (relations.length !== 1 || relation === undefined) {
@@ -435,7 +475,10 @@ export function validateRecipe(recipe: unknown, cast: readonly CastMember[]): Re
         );
       } else if (spots) {
         const spot = own(spots, spotName);
-        if (!spot) {
+        const bring = spot ? undefined : bringIt(spotName);
+        if (bring !== undefined) {
+          add(`${path}.${relation}`, `${name} is ${relation} ${bring}`);
+        } else if (!spot) {
           add(
             `${path}.${relation}`,
             `${name} is ${relation} "${spotName}", which this setting doesn't have. Spots here: ${sortedKeys(spots)}.`,

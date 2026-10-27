@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { NIGHT_CAST, NIGHT_SCENES } from '../fixtures/night.js';
 import {
   DEMO_CAST,
   DEMO_RECIPES,
@@ -11,7 +12,8 @@ import { RecipeError } from '../recipe/errors.js';
 import { expressionFor } from '../recipe/expression.js';
 import { sha256Hex } from '../recipe/key.js';
 import type { CastMember, SceneRecipe } from '../recipe/types.js';
-import { buildScene, cameraFraming } from './scene.js';
+import { COT } from './furniture.js';
+import { LIGHT_RIGS, buildScene, cameraFraming } from './scene.js';
 import type { BuildFraming, BuiltScene } from './scene.js';
 
 // What the reference kit (1.2.0, the picture tests' own code) builds for each reference recipe, in
@@ -639,4 +641,293 @@ describe('buildScene: refusing what it cannot draw', () => {
     );
     expect(b.stats.tallestShare).toBeCloseTo(0.64, 3);
   });
+});
+
+// B106: the baby, the cot and night light. Everything above (the reference scenes, their
+// fingerprints and the pairs) stays as it was: the additions draw nothing in a recipe without them.
+describe('buildScene: the baby, the cot and night', () => {
+  const night = (key: string, framing: BuildFraming = 'close'): BuiltScene => {
+    const scene = NIGHT_SCENES[key];
+    if (!scene) throw new Error(key);
+    const size = framing === 'thumb' ? 192 : framing === 'close' ? 832 : 832;
+    return buildScene(scene.recipe, NIGHT_CAST, {
+      width: size,
+      height: framing === 'thumb' ? 192 : 480,
+      framing,
+      ...(scene.expression ? { expression: scene.expression } : {}),
+    });
+  };
+  const maja = (recipe: Partial<SceneRecipe> & Pick<SceneRecipe, 'people'>): BuiltScene =>
+    buildScene({ v: 1, setting: { kind: 'bedroom', light: 'night' }, ...recipe }, NIGHT_CAST, {
+      width: 832,
+      height: 480,
+      framing: 'close',
+    });
+  const box = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o, true);
+  const axis = (o: THREE.Object3D, x: number, y: number, z: number) =>
+    new THREE.Vector3(x, y, z).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));
+  const pointLights = (b: BuiltScene) => {
+    const names: string[] = [];
+    b.scene.traverse((o) => {
+      if (o instanceof THREE.PointLight) names.push(o.name);
+    });
+    return names.sort();
+  };
+
+  it.each(Object.keys(NIGHT_SCENES))(
+    'builds the night call scene %s, with its people, props and held things',
+    (key) => {
+      const recipe = NIGHT_SCENES[key]?.recipe as SceneRecipe;
+      for (const framing of ['close', 'thumb'] as const) {
+        const b = night(key, framing);
+        expect(b.stats.people.map((p) => p.who)).toEqual(recipe.people.map((p) => p.who));
+        expect(b.stats.props).toEqual((recipe.props ?? []).map((p) => p.kind));
+        expect(b.stats.held).toEqual(recipe.people.flatMap((p) => p.holds ?? []));
+        expect(b.stats.light).toBe(recipe.setting.light);
+        for (const kind of b.stats.held)
+          expect(b.scene.getObjectByName(`held:${kind}`)).toBeDefined();
+        if (framing === 'close') expect(b.stats.tallestShare).toBeLessThanOrEqual(0.6401);
+        b.scene.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return;
+          const position = (o.geometry as THREE.BufferGeometry).attributes['position'];
+          expect(Array.from(position?.array ?? []).some(Number.isNaN)).toBe(false);
+        });
+        b.dispose();
+      }
+    },
+  );
+
+  // A baby lies across the front of the chest in the arm away from the camera, its head toward
+  // that elbow, so the camera-side hand is free (for the phone).
+  it.each([
+    ['standing, a phone to the ear', { at: 'floor.by-bed', action: 'phone', holds: ['baby'] }],
+    [
+      'standing, with a headset',
+      { at: 'floor.by-bed', action: 'phone', device: 'headset', holds: ['baby'] },
+    ],
+    ['standing, nothing else in hand', { at: 'floor.by-bed', holds: ['baby'] }],
+    ['sitting on the bed', { at: 'bed.edge', holds: ['baby'] }],
+    ['with a bag held first', { at: 'floor.by-bed', holds: ['overnight-bag', 'baby'] }],
+    ['feeling upset', { at: 'floor.by-bed', holds: ['baby'], expression: 'upset' }],
+  ] as const)('cradles a baby %s', (_name, person) => {
+    const b = maja({ people: [{ who: 'maja', ...person }] });
+    const baby = b.scene.getObjectByName('held:baby');
+    const body = b.scene.getObjectByName('maja');
+    if (!baby || !body) throw new Error('no baby or no Maja');
+    const camFlat = b.rig.camFlat;
+    const head = axis(baby, 1, 0, 0);
+    // its head points to the side away from the camera (the far elbow), across the chest
+    const left = axis(body, 1, 0, 0);
+    const far = left.dot(camFlat) >= 0 ? left.clone().negate() : left;
+    expect(head.dot(far)).toBeGreaterThan(0.6);
+    expect(Math.abs(head.y)).toBeLessThan(0.6);
+    // its face is up and turned to the camera
+    const face = axis(baby, 0, 1, 0);
+    expect(face.y).toBeGreaterThan(0.4);
+    expect(face.dot(camFlat)).toBeGreaterThan(0.2);
+    // at chest height, in front of the body
+    const where = box(baby).getCenter(new THREE.Vector3());
+    const tall = box(body);
+    const share = (where.y - tall.min.y) / (tall.max.y - tall.min.y);
+    expect(share).toBeGreaterThan(0.33);
+    expect(share).toBeLessThan(0.7);
+    const forward = axis(body, 0, 0, 1).setY(0).normalize();
+    expect(where.clone().sub(body.position).setY(0).dot(forward)).toBeGreaterThan(0.12);
+    b.dispose();
+  });
+
+  it('lays a baby on the bed, on the ward bed and in a cot, face up and turned to the camera', () => {
+    const cases = [
+      ['bedroom', [{ kind: 'baby', on: 'bed.top' }], 0.305],
+      ['ward', [{ kind: 'baby', on: 'bed.top' }], 0.59],
+      [
+        'bedroom',
+        [
+          { kind: 'cot', at: 'cot' },
+          { kind: 'baby', on: 'cot.top' },
+        ],
+        COT.mattress,
+      ],
+      [
+        'living-room',
+        [
+          { kind: 'cot', at: 'corner' },
+          { kind: 'baby', on: 'cot.top' },
+        ],
+        COT.mattress,
+      ],
+    ] as const;
+    for (const [kind, props, top] of cases) {
+      const b = maja({ setting: { kind, light: 'night' }, people: [], props: [...props] });
+      const baby = b.scene.getObjectByName('prop:baby');
+      if (!baby) throw new Error(`no baby in the ${kind}`);
+      const lies = box(baby);
+      // resting on the surface, settled into it by under 2 cm (a roll about its back sinks it 2.5)
+      expect(lies.min.y, kind).toBeGreaterThan(top - 0.02);
+      expect(lies.min.y, kind).toBeLessThan(top + 0.02);
+      // longer than it is tall: lying down
+      expect(lies.max.y - lies.min.y).toBeLessThan(0.2);
+      const face = axis(baby, 0, 1, 0);
+      expect(face.y).toBeGreaterThan(0.7);
+      expect(face.dot(b.rig.camFlat)).toBeGreaterThan(0.2);
+      const cot = b.scene.getObjectByName('prop:cot');
+      if (cot) {
+        // inside the cot's bars
+        const bars = box(cot);
+        expect(bars.containsPoint(lies.getCenter(new THREE.Vector3()))).toBe(true);
+        expect(lies.max.y).toBeLessThan(bars.max.y);
+      }
+      b.dispose();
+    }
+  });
+
+  it('lights the lamps, a laptop, the bed-head and the porch at night, and only at night', () => {
+    const lit = {
+      notice: ['light:table-lamp'],
+      answer: ['light:lamp'],
+      assess: ['light:screen'],
+      examine: ['light:bed-head'],
+      clinic: ['light:hall', 'light:porch'],
+    };
+    for (const [key, lights] of Object.entries(lit)) {
+      const b = night(key);
+      expect(pointLights(b), key).toEqual(lights);
+      for (const name of lights) {
+        const light = b.scene.getObjectByName(name);
+        expect(light, name).toBeInstanceOf(THREE.PointLight);
+        expect((light as THREE.PointLight).intensity, name).toBeGreaterThan(0.3);
+        expect((light as THREE.PointLight).castShadow).toBe(false);
+      }
+      b.dispose();
+      // the same scene in the evening has no lamps lit
+      const recipe = NIGHT_SCENES[key]?.recipe as SceneRecipe;
+      const evening = buildScene(
+        { ...recipe, setting: { ...recipe.setting, light: 'evening' } },
+        NIGHT_CAST,
+        { width: 832, height: 480, framing: 'close' },
+      );
+      expect(pointLights(evening), key).toEqual([]);
+      evening.dispose();
+    }
+    // no reference scene has a lamp lit
+    for (const recipe of [...Object.values(DEMO_RECIPES), ...Object.values(EDITH_RECIPES)]) {
+      const b = build(recipe);
+      expect(pointLights(b)).toEqual([]);
+      b.dispose();
+    }
+  });
+
+  it('keeps the night darker than the day, and lifts the people and the baby, not the room', () => {
+    const day = LIGHT_RIGS['afternoon'];
+    const dark = LIGHT_RIGS['night'];
+    if (!day || !dark) throw new Error('no rig');
+    expect(dark.keyI).toBeLessThan(day.keyI * 0.7);
+    expect(dark.skyI).toBeLessThan(day.skyI * 0.75);
+    expect(dark.ambient).toBeLessThan(day.ambient * 0.7);
+    expect(dark.people).toBeGreaterThan(0.5);
+    for (const rig of ['morning', 'afternoon', 'evening']) {
+      expect(LIGHT_RIGS[rig]).not.toHaveProperty('people');
+    }
+    const glowing = (o: THREE.Object3D) => {
+      const glows: number[] = [];
+      o.traverse((m) => {
+        if (!(m instanceof THREE.Mesh)) return;
+        const material = m.material as THREE.MeshPhysicalMaterial;
+        glows.push(
+          material.emissive.equals(new THREE.Color(0, 0, 0)) ? 0 : material.emissiveIntensity,
+        );
+      });
+      return glows;
+    };
+    for (const light of ['night', 'afternoon'] as const) {
+      const recipe = NIGHT_SCENES['examine']?.recipe as SceneRecipe;
+      const b = buildScene({ ...recipe, setting: { ...recipe.setting, light } }, NIGHT_CAST, {
+        width: 832,
+        height: 480,
+        framing: 'close',
+      });
+      for (const who of ['omar', 'maja', 'prop:baby']) {
+        const person = b.scene.getObjectByName(who);
+        if (!person) throw new Error(who);
+        const glows = glowing(person);
+        if (light === 'night')
+          expect(Math.min(...glows), who).toBeGreaterThanOrEqual(dark.people ?? 1);
+        else expect(Math.max(...glows), who).toBeLessThan(0.81); // only eye glints and tears glow
+      }
+      // the room keeps its own glow: no wall glows as the people do
+      const room = b.scene.getObjectByName('setting:ward');
+      if (!room) throw new Error('no ward');
+      const walls = glowing(room).filter((g) => g > 0 && g < 0.5);
+      expect(Math.max(...walls)).toBeLessThan(light === 'night' ? 0.1 : 0.31);
+      b.dispose();
+    }
+  });
+
+  it('brings cot.top only with a cot, wherever the cot stands', async () => {
+    const { withOfferedSpots } = await import('./props.js');
+    const { setting } = await import('./settings.js');
+    const bedroom = setting('bedroom', {});
+    expect(withOfferedSpots(bedroom.spots, [])).toBe(bedroom.spots);
+    expect(withOfferedSpots(bedroom.spots, [{ kind: 'mug', on: 'bed.top' }])).toBe(bedroom.spots);
+    for (const at of ['cot', 'corner', 'floor.centre']) {
+      const spots = withOfferedSpots(bedroom.spots, [{ kind: 'cot', at }]);
+      const top = spots['cot.top'];
+      const floor = bedroom.spots[at];
+      expect(top?.type).toBe('surface');
+      if (top?.type !== 'surface' || floor?.type !== 'floor') throw new Error(at);
+      expect(top.pos.toArray()).toEqual(floor.pos.toArray());
+      expect(top.y).toBeCloseTo(COT.mattress, 6);
+      expect(Object.keys(spots).filter((k) => !(k in bedroom.spots))).toEqual(['cot.top']);
+    }
+  });
+
+  // A night scene leaves nothing behind (its lamps, its lifted materials), and takes nothing from
+  // the scene before it: built in either order in one module, each is as it is built first.
+  it.each([
+    ['call', 'plan'],
+    ['examine', 'ask-for-help'],
+  ] as const)(
+    'builds the night scene %s and %s one after the other as each is built first',
+    async (n, d) => {
+      const fresh = async () => {
+        vi.resetModules();
+        const kit = await import('./scene.js');
+        return (key: string) => {
+          const scene = NIGHT_SCENES[key];
+          return scene
+            ? kit.buildScene(scene.recipe, NIGHT_CAST, {
+                width: 832,
+                height: 480,
+                framing: 'close',
+                ...(scene.expression ? { expression: scene.expression } : {}),
+              })
+            : kit.buildScene(DEMO_RECIPES[key] as SceneRecipe, DEMO_CAST, {
+                width: 832,
+                height: 480,
+                framing: 'close',
+              });
+        };
+      };
+      const first = async (key: string) => {
+        const built = (await fresh())(key);
+        const print = await scenePrint(built);
+        built.dispose();
+        return print;
+      };
+      const expected = { [n]: await first(n), [d]: await first(d) };
+      for (const order of [
+        [n, d, n],
+        [d, n, d],
+      ]) {
+        const inOnePage = await fresh();
+        for (const [i, key] of order.entries()) {
+          const built = inOnePage(key);
+          expect(await scenePrint(built), `${key}, ${i + 1} of ${order.join(', ')}`).toEqual(
+            expected[key],
+          );
+          built.dispose();
+        }
+      }
+    },
+  );
 });

@@ -67,6 +67,8 @@ export interface KitVocabulary {
       at: SpotType[];
       held: false | { grip: string; hand: string };
       options?: Record<string, string>;
+      /** A spot the prop brings with it wherever it stands (a cot's mattress, `cot.top`). */
+      offers?: { spot: string; type: SpotType; about: string; props: Relation[] };
     }
   >;
   relations: Record<Relation, string>;
@@ -90,6 +92,10 @@ export interface KitVocabulary {
 const RELATION_NAMES = Object.keys(RELATIONS) as Relation[];
 const PERSON_PLACES: readonly SpotType[] = ['seat', 'floor'];
 
+/** The relations props can have to a spot of this type. */
+const relationsTo = (type: SpotType): Relation[] =>
+  RELATION_NAMES.filter((r) => Object.values(PROPS).some((p) => p[r].includes(type)));
+
 function settingSpots(kind: string): Record<string, KitSpot> {
   const def = SETTINGS[kind];
   const out: Record<string, KitSpot> = {};
@@ -98,7 +104,7 @@ function settingSpots(kind: string): Record<string, KitSpot> {
       type: s.type,
       about: s.about,
       people: PERSON_PLACES.includes(s.type) ? [...posesAt(s)] : false,
-      props: RELATION_NAMES.filter((r) => Object.values(PROPS).some((p) => p[r].includes(s.type))),
+      props: relationsTo(s.type),
       ...(s.optional ? { appears: 'only when used' as const } : {}),
       ...(s.when ? { when: { door: s.when.door } } : {}),
     };
@@ -122,8 +128,8 @@ const DESCRIPTIONS = {
   },
   setting: {
     kind: 'one of the settings',
-    light: 'morning, afternoon or evening; default afternoon, or the light of the time',
-    time: '"HH:MM": sets the light (05:00 to 11:59 morning, 12:00 to 17:59 afternoon, otherwise evening) unless light is given, and any wall clock without its own time',
+    light: 'morning, afternoon, evening or night; default afternoon, or the light of the time',
+    time: '"HH:MM": sets the light (05:00 to 11:59 morning, 12:00 to 17:59 afternoon, otherwise evening) unless light is given, and any wall clock without its own time. A time never gives night: for a night scene set light to night, and the time for a clock',
   },
   person: {
     who: "a cast member's id",
@@ -141,7 +147,8 @@ const DESCRIPTIONS = {
     pose_note:
       'each spot lists the poses it takes (settings[].spots[].people); the first is the default',
     show: "how the body turns to the camera: face (default), profile or back. With an expression other than neutral, face wins over an action's own facing",
-    holds: 'up to two holdable props; the kit picks the hands',
+    holds:
+      'up to two holdable props; the kit picks the hands (a baby is cradled in the arm further from the camera)',
     expression:
       'how the person feels, on the five-point scale: upset (-2), worried (-1), neutral (0, default), content (+1), happy (+2). smile is an alias of happy',
   },
@@ -173,12 +180,14 @@ export function describeKit(): KitVocabulary {
         ? {
             grip: p.grip,
             hand:
-              GRIPS[p.grip].prefers === 'near'
+              GRIPS[p.grip].about ??
+              (GRIPS[p.grip].prefers === 'near'
                 ? 'the hand nearer the camera'
-                : 'the hand further from the camera',
+                : 'the hand further from the camera'),
           }
         : false,
       ...(p.options ? { options: { ...p.options } } : {}),
+      ...(p.offers ? { offers: { ...p.offers, props: relationsTo(p.offers.type) } } : {}),
     };
   }
   const expressions: KitVocabulary['expressions'] = {};
@@ -299,7 +308,14 @@ function schema(v: Omit<KitVocabulary, 'schema'>): Record<string, unknown> {
   const perSetting = settingKinds.map((kind) => {
     const spots = v.settings[kind]?.spots ?? {};
     const places = Object.keys(spots).filter((n) => spots[n]?.people);
-    const anySpot = Object.keys(spots).filter((n) => spots[n]?.props.length);
+    // and the spots props bring, where the setting has a place for the prop that brings them
+    const offered = Object.values(PROPS).flatMap((p) =>
+      p.offers &&
+      RELATION_NAMES.some((r) => Object.values(spots).some((sp) => p[r].includes(sp.type)))
+        ? [p.offers.spot]
+        : [],
+    );
+    const anySpot = [...Object.keys(spots).filter((n) => spots[n]?.props.length), ...offered];
     const options = Object.fromEntries(
       Object.entries(SETTINGS[kind]?.options ?? {}).map(([k, values]) => [
         k,
