@@ -290,22 +290,15 @@ const RECIPES = {
     frame: 'examine',
     step: 'Examine the baby',
     description:
-      "In the children's ward at night, Omar stands beside the bed and reaches out to examine the baby, who lies on it. Maja sits up on the bed next to her, worried.",
+      "In the children's ward at night, Omar stands beside the bed, turned to Maja, and reaches out to examine the baby, who lies on it. Maja sits on the chair beside the bed, worried.",
     setting: { kind: 'ward', light: 'night' },
+    // As the kit's own fixture draws it (packages/scenes/src/fixtures/night.ts): Omar faces Maja,
+    // and so the camera, while he reaches for the baby on the bed.
     people: [
-      {
-        who: 'omar',
-        at: 'bedside',
-        action: 'reach-out',
-        toward: 'bed.top',
-        expression: 'content',
-      },
-      { who: 'maja', at: 'bed', toward: 'bed.top', expression: 'worried' },
+      { who: 'omar', at: 'bedside', action: 'reach-out', toward: 'maja', target: 'bed.top' },
+      { who: 'maja', at: 'bedside.chair', toward: 'bed.top', expression: 'worried' },
     ],
-    props: [
-      { kind: 'baby', on: 'bed.top' },
-      { kind: 'table-lamp', on: 'cabinet.top' },
-    ],
+    props: [{ kind: 'baby', on: 'bed.top' }],
   },
 };
 

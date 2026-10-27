@@ -8,9 +8,34 @@ journeymapper server. Both talk only to 127.0.0.1 and refuse any other address.
 | `build-example.mjs` | Creates the service, the journey, the cast, touchpoints, steps, links, purpose and hard limits through the server's `POST /api/commands`, adds the evidence on "Assess the baby by phone", then releases version 1 as My step does. Prints the ids as JSON. |
 | `record-branch.mjs` | Claude's part. Starts the built MCP server over stdio, reads the pending account and the official version, and records the nurse's branch with `record_branch`. |
 
+## Capture and render
+
+The whole video, end to end, from the repo root:
+
+```sh
+pnpm build
+node demo/linkedin/capture.mjs --out <dir>
+node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4
+```
+
+- `pnpm build` builds the server, the web app, the MCP server and the picture kit that the other
+  two read from `dist`.
+- `capture.mjs` starts the built server on a new scratch database in `<dir>/work`, runs
+  `build-example.mjs`, and drives the container's Chromium through the story on 127.0.0.1 only:
+  the grid on a 1440 × 1800 screen, My step on a 390 × 844 phone, the account typed in and saved,
+  `record-branch.mjs` for Claude's part, the overlay, then saving and sharing. It writes
+  `<dir>/manifest.json`, `<dir>/claude.json` and the frames as `<dir>/<shot>/NNNN.png`, and logs
+  every request the pages make in `<dir>/work/requests.json`. It stops if a page asks for anything
+  outside 127.0.0.1, and leaves nothing running.
+- `render.mjs` composes the frames into the 60-second video, `<dir>/demo.mp4`, with `cover.png`
+  and `demo.srt` beside it.
+
+Both use the Chromium that Playwright already has; never run `playwright install`. Name another
+with `JOURNEYMAPPER_E2E_CHROMIUM`.
+
 ## Run it
 
-From the repo root. Use a scratch database, and no `--seed`.
+By hand, step by step. From the repo root. Use a scratch database, and no `--seed`.
 
 ```sh
 pnpm build

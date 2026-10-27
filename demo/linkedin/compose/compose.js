@@ -56,7 +56,8 @@ const SCREEN = {
   h: WINDOW.h - WINDOW.bar,
   safe: { x: 0, y: 0, w: WINDOW.w, h: SAFE_BOTTOM - (WINDOW.y + WINDOW.bar) },
   pad: 20,
-  maxScale: 2.2,
+  // The closest the camera goes: the overlay's close-ups, whose frames capture.mjs takes at 3×.
+  maxScale: 3.2,
 };
 
 const PHONE_VIEWPORT = { w: 390, h: 844 };
@@ -97,7 +98,7 @@ const BAND_FADE_START = CAPTIONS[0].end - 0.15;
 /** The opening blueprint fades in from the empty surface. */
 const FIRST_FADE = { at: 0.3, duration: DUR.slowest };
 /** The Claude card's steps, from the start of its scene. */
-const CLAUDE_STEPS = { reads: 0.5, call: 1.4, changes: 2.1, changeEvery: 0.6, answer: 5.4 };
+const CLAUDE_STEPS = { reads: 0.4, call: 1, changes: 1.5, changeEvery: 0.4, answer: 4.1 };
 /** The end card's lockup, after END_CARD.at. */
 const END_STEPS = { mark: 0, name: 0.15, line: 0.35, note: 0.6 };
 /** How each of the microphone badge's bars moves: cycles per second and phase. */

@@ -41,20 +41,20 @@ export const CAPTIONS = [
   {
     beat: 4,
     start: 20,
-    end: 30,
+    end: 32,
     text: 'And says how it really goes.',
     note: "Dictated with the phone's keyboard.",
   },
   {
     beat: 5,
-    start: 30,
-    end: 37,
+    start: 32,
+    end: 38,
     text: 'Claude turns her words into a branch of the blueprint.',
     note: "Through MCP. The official version doesn't change.",
   },
   {
     beat: 6,
-    start: 37,
+    start: 38,
     end: 49,
     text: 'Her branch, on top of the plan.',
     note: "Babies under three months skip the clinic. The GP record isn't there at night.",
@@ -108,7 +108,7 @@ export const SHOTS = {
   },
   dictation: {
     kind: 'phone',
-    what: 'My step, Tell us how it really works: one frame per word or phrase as the account appears, then the settled box.',
+    what: 'My step, Tell us how it really works: one frame per burst of two to four words as the account appears, then the settled box.',
     regions: {
       textbox:
         'The How it really works text box (the microphone badge sits above its top right corner).',
@@ -129,7 +129,9 @@ export const SHOTS = {
   share: {
     kind: 'phone',
     what: 'My step on the phone: the preview, Save privately, then Share. Several frames.',
-    regions: {},
+    regions: {
+      foot: "The lower part of the phone's screen, where My step's preview buttons, its notes and the shared branch sit; the page can't scroll them higher.",
+    },
   },
   branches: {
     kind: 'desktop',
@@ -199,33 +201,36 @@ export const SCENES = [
     id: 'dictate',
     beat: 4,
     start: 20,
-    end: 30,
+    end: 32,
     shot: 'dictation',
-    play: [1.1, 8.6],
+    // The frames' holds are seconds of dictation (capture.mjs), about 12 in all: bursts at five
+    // words a second, then the whole text held for 1.5 s, to the scene's end.
+    play: [0.4, 12],
     mic: true,
     camera: [{ at: 0.3 }, { at: 1.6, region: 'textbox', zoom: 1.35 }],
   },
   {
     id: 'claude',
     beat: 5,
-    start: 30,
-    end: 37,
+    start: 32,
+    end: 38,
     card: 'claude',
   },
   {
     id: 'branch',
     beat: 6,
-    start: 37,
+    start: 38,
     end: 49,
     shot: 'overlay',
+    // Close on the new decision, with the at-risk GP record under it, from 4.6 s (42.6 s).
     camera: [
       { at: 0, region: 'grid' },
-      { at: 1.6, region: 'grid' },
-      { at: 4.4, region: 'assessment' },
-      { at: 5.4, region: 'assessment' },
-      { at: 7.6, region: 'new-step' },
-      { at: 8.6, region: 'new-step' },
-      { at: 10.8, region: 'gp-record' },
+      { at: 1.3, region: 'grid' },
+      { at: 2.8, region: 'assessment' },
+      { at: 3.3, region: 'assessment' },
+      { at: 4.6, region: 'new-step' },
+      { at: 6.8, region: 'new-step' },
+      { at: 8.6, region: 'gp-record' },
     ],
   },
   {
@@ -235,7 +240,8 @@ export const SCENES = [
     end: 52.6,
     shot: 'share',
     play: [0.4, 3.2],
-    camera: [{ at: 0 }],
+    // Raised: the preview's buttons, its notes and the shared branch are at the foot of My step.
+    camera: [{ at: 0, region: 'foot' }],
   },
   {
     id: 'count',
