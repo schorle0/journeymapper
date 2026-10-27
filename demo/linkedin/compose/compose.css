@@ -1,0 +1,565 @@
+/* The LinkedIn video's look, from the design system (docs/design-system) as the app applies it
+   (apps/web/src/styles/tokens.css): neutral surfaces, near-black text, hairlines, navy for the
+   logo mark alone. Libre Franklin stands in for Tablet Gothic (B91) on captions and labels; Lora
+   carries the notes and quotes; Geist Mono the tool call. The fonts are the app's own woff2 files,
+   which render.mjs serves under ../fonts/. Geometry the composer computes is set from
+   compose.js; nothing here animates by itself. */
+
+@font-face {
+  font-family: 'Libre Franklin';
+  font-weight: 400;
+  font-style: normal;
+  src: url('../fonts/libre-franklin/libre-franklin-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Libre Franklin';
+  font-weight: 500;
+  font-style: normal;
+  src: url('../fonts/libre-franklin/libre-franklin-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Libre Franklin';
+  font-weight: 600;
+  font-style: normal;
+  src: url('../fonts/libre-franklin/libre-franklin-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Libre Franklin';
+  font-weight: 700;
+  font-style: normal;
+  src: url('../fonts/libre-franklin/libre-franklin-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Lora';
+  font-weight: 400;
+  font-style: normal;
+  src: url('../fonts/lora/lora-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Lora';
+  font-weight: 400;
+  font-style: italic;
+  src: url('../fonts/lora/lora-latin-400-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-weight: 400;
+  font-style: normal;
+  src: url('../fonts/geist-mono/geist-mono-latin-400-normal.woff2') format('woff2');
+}
+
+:root {
+  --sans: 'Libre Franklin', 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  --prose: 'Lora', Georgia, 'Times New Roman', serif;
+  --mono: 'Geist Mono', 'SF Mono', 'Fira Code', Consolas, monospace;
+
+  --page: #f5f5f5;
+  --surface: #ffffff;
+  --surface-muted: #fafafa;
+  --border: #e5e5e5;
+  --grey-line: #a1a1a1;
+  --ink: #0a0a0a;
+  --primary: #171717;
+  --muted: #6b6b6b;
+  --on-primary: #fafafa;
+  --navy: #0e1233;
+
+  /* shadow-sm, then a softer, wider one so a window lifts off the page in a small video. */
+  --shadow: 0 1px 2px rgba(10, 10, 10, 0.05), 0 16px 40px rgba(10, 10, 10, 0.08);
+  --ring: 0 0 0 1px var(--border);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--page);
+}
+
+.stage {
+  position: relative;
+  width: 1080px;
+  height: 1350px;
+  overflow: hidden;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+:where(.stage) p,
+:where(.stage) blockquote,
+:where(.stage) ol {
+  margin: 0;
+}
+
+/* --- Caption band ------------------------------------------------------------------------- */
+
+.band {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  background: var(--primary);
+}
+
+.caption {
+  position: absolute;
+  left: 64px;
+  width: 952px;
+  z-index: 5;
+}
+
+.caption__text {
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.caption__text.is-inverse {
+  color: var(--on-primary);
+}
+
+.caption__note {
+  margin-top: 16px;
+  font-family: var(--prose);
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+/* A hidden copy of the caption block, for measuring lines before the first frame. */
+.measure {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  width: 952px;
+  visibility: hidden;
+}
+
+/* --- Desktop window ----------------------------------------------------------------------- */
+
+.window {
+  position: absolute;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--ring), var(--shadow);
+  overflow: hidden;
+}
+
+.window__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 20px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.window__dots {
+  display: flex;
+  gap: 8px;
+}
+
+.window__dots i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #d4d4d4;
+}
+
+.window__address {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 320px;
+  padding: 4px 16px;
+  border-radius: 6px;
+  background: var(--page);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.window__screen {
+  display: block;
+}
+
+/* --- Phone -------------------------------------------------------------------------------- */
+
+/* The phone slides under the caption band rather than over it: its wrapper fades it out above. */
+.phone-clip {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 32px);
+}
+
+.phone {
+  position: absolute;
+  transform-origin: top center;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 2px #d4d4d4,
+    var(--shadow);
+}
+
+.phone__screen {
+  position: absolute;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.phone__status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 36px;
+  color: var(--primary);
+}
+
+.phone__time {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.phone__notch {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  width: 132px;
+  height: 36px;
+  border-radius: 18px;
+  transform: translateX(-50%);
+  background: var(--primary);
+}
+
+.phone__icons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.phone__icons svg {
+  fill: currentColor;
+}
+
+.phone__icons .phone__battery {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  opacity: 0.5;
+}
+
+.phone__picture {
+  display: block;
+}
+
+/* --- Dictation badge ---------------------------------------------------------------------- */
+
+.mic {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 20px 0 8px;
+  border-radius: 26px;
+  background: var(--surface);
+  box-shadow: var(--ring), var(--shadow);
+}
+
+.mic__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.mic__bars {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+}
+
+.mic__bars i {
+  display: block;
+  width: 5px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+/* --- Claude card -------------------------------------------------------------------------- */
+
+.claude {
+  position: absolute;
+  left: 64px;
+  width: 952px;
+  display: flex;
+  align-items: flex-start;
+  --u: 1;
+}
+
+.claude__card {
+  width: 100%;
+  padding: calc(40px * var(--u));
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--ring), var(--shadow);
+}
+
+.claude__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: calc(32px * var(--u));
+}
+
+/* A neutral mark: a grey disc with a dark dot. Not Anthropic's logo, not Claude's interface. */
+.claude__mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(48px * var(--u));
+  height: calc(48px * var(--u));
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.claude__mark i {
+  display: block;
+  width: calc(16px * var(--u));
+  height: calc(16px * var(--u));
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.claude__name {
+  font-size: calc(34px * var(--u));
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.claude__row {
+  display: grid;
+  grid-template-columns: calc(112px * var(--u)) 1fr;
+  align-items: baseline;
+  gap: calc(16px * var(--u));
+  margin-bottom: calc(28px * var(--u));
+}
+
+.claude__label {
+  font-size: calc(20px * var(--u));
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.claude__quote {
+  font-family: var(--prose);
+  font-style: italic;
+  font-size: calc(32px * var(--u));
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.claude__tool {
+  justify-self: start;
+  padding: calc(6px * var(--u)) calc(16px * var(--u));
+  border-radius: 4px;
+  background: var(--page);
+  box-shadow: var(--ring);
+  font-family: var(--mono);
+  font-size: calc(28px * var(--u));
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.claude__changes {
+  display: grid;
+  gap: calc(14px * var(--u));
+  padding: 0;
+  margin: 0 0 calc(28px * var(--u));
+  list-style: none;
+}
+
+.claude__changes li {
+  display: grid;
+  grid-template-columns: calc(112px * var(--u)) 1fr;
+  gap: calc(16px * var(--u));
+  align-items: baseline;
+  font-size: calc(27px * var(--u));
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.claude__changes li span:first-child {
+  font-family: var(--mono);
+  font-size: calc(22px * var(--u));
+  font-weight: 400;
+  color: var(--muted);
+  text-align: right;
+  padding-right: calc(4px * var(--u));
+}
+
+.claude__answer {
+  padding-top: calc(24px * var(--u));
+  border-top: 1px solid var(--border);
+  font-family: var(--prose);
+  font-size: calc(30px * var(--u));
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+/* --- End card ----------------------------------------------------------------------------- */
+
+.endcard {
+  position: absolute;
+  left: 64px;
+  width: 952px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.endcard__mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 120px;
+  border-radius: 10px;
+  background: var(--navy);
+  color: var(--on-primary);
+}
+
+.endcard__mark svg {
+  width: 70px;
+  height: 70px;
+}
+
+.endcard__name {
+  margin-top: 36px;
+  font-size: 84px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.endcard__line {
+  margin-top: 24px;
+  max-width: 760px;
+  font-family: var(--prose);
+  font-size: 38px;
+  line-height: 1.4;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.endcard__note {
+  margin-top: 32px;
+  font-family: var(--prose);
+  font-size: 30px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* --- Preview controls (only with ?preview; never in a rendered frame) ---------------------- */
+
+.is-preview body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100dvh;
+  background: #e5e5e5;
+}
+
+.is-preview .stage {
+  transform-origin: top center;
+}
+
+.preview {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-family: var(--sans);
+  font-size: 16px;
+}
+
+.preview[hidden] {
+  display: none;
+}
+
+.preview__play {
+  min-width: 88px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 1px solid var(--primary);
+  border-radius: 2px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.preview__scrub {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+
+.preview__scrub input {
+  flex: 1;
+  min-height: 44px;
+  accent-color: var(--primary);
+}
+
+.preview__play:focus-visible,
+.preview__scrub input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.preview__readout {
+  min-width: 72px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
