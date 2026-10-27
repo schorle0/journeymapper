@@ -112,7 +112,9 @@ Release this as version 1.
 
 Lene picks the journey, then **By role › Call nurse**, reads What good looks like, and dictates into **Tell us how it really works**:
 
-> On paper I book a time at the night clinic. But when a baby under three months has a fever, I don't book anything. I send them straight to the children's emergency department, because that's the rule. And at night I can't open the GP record, so I ask the parents everything again while the baby is crying. The booking agent keeps offering clinic times I can't use for these babies.
+> On paper I book a time at the night clinic. But a baby under three months with a fever goes straight to children's emergency. That's the rule. And at night I can't open the GP record, so I ask the parents everything again. The booking agent keeps offering clinic times I can't use.
+
+It's kept to about 55 words, so it arrives at a dictation pace (about five words a second, in bursts) within its beat.
 
 ## The branch Claude records (through `record_branch`)
 
@@ -137,8 +139,8 @@ Captions are in Sebastian's voice: short, plain, no dashes. The small notes unde
 | 1 | 0 to 4 s | The blueprint fades in, slightly zoomed, dark title band | The blueprint says one thing. The night shift says another. | |
 | 2 | 4 to 14 s | Level 1, then a slow pan along the parent's lane: the pictures, the feeling curve dipping to Scared | This is the plan for a night call about a feverish baby. | Every step, who does it, which systems and AI agents help, and how the parent feels. |
 | 3 | 14 to 20 s | A phone: Lene opens My step, picks her role, reads What good looks like | Lene answers the helpline at night. She opens her step on her phone. | |
-| 4 | 20 to 30 s | The account appears word by word in Tell us how it really works, with a microphone badge | And says how it really goes. | Dictated with the phone's keyboard. |
-| 5 | 30 to 37 s | A clean card: Claude reads the account and the blueprint, the `record_branch` call, the five changes listed | Claude turns her words into a branch of the blueprint. | Through MCP. The official version doesn't change. |
-| 6 | 37 to 49 s | The working grid with her branch overlaid: the new step, the at-risk GP record, the changed steps, zooming into Assessment | Her branch, on top of the plan. | Babies under three months skip the clinic. The GP record isn't there at night. |
+| 4 | 20 to 32 s | The account appears in bursts of a few words in Tell us how it really works, with a microphone badge | And says how it really goes. | Dictated with the phone's keyboard. |
+| 5 | 32 to 38 s | A clean card: Claude reads the account and the blueprint, the `record_branch` call, and the six lines the tool recorded | Claude turns her words into a branch of the blueprint. | Through MCP. The official version doesn't change. |
+| 6 | 38 to 49 s | The working grid with her branch overlaid: the new step, the at-risk GP record, the changed steps, zooming into Assessment | Her branch, on top of the plan. | Babies under three months skip the clinic. The GP record isn't there at night. |
 | 7 | 49 to 55 s | My step: Save privately, then Share; the Branches count goes up | She checks it and shares it with the team. | |
 | 8 | 55 to 60 s | End card on the neutral surface, the logo mark | Now it's a decision to make, not a complaint in someone's inbox. Then: journeymapper. A living service blueprint for people and AI agents. | The blueprint runs on your own computer. |
