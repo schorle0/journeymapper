@@ -1,88 +1,129 @@
-// The LinkedIn video's script: the eight beats of demo/linkedin/STORY.md's storyboard, their
-// captions word for word, and the scenes that show them. Read by the composer in the browser and by
-// render.mjs in Node (for the .srt, the cover and the check that the captions still match
-// STORY.md), so it holds data only.
+// The LinkedIn video's script, version 2: the eight beats of demo/linkedin/STORY.md's storyboard,
+// Sebastian's voiceover word for word (one subtitle per line), and the scenes that show them. Read
+// by the composer in the browser and by render.mjs in Node (for the .srt, the cover and the check
+// that the words still match STORY.md), so it holds data only.
 
 export const WIDTH = 1080;
 export const HEIGHT = 1350;
 export const FPS = 30;
-export const DURATION = 60;
+export const DURATION = 72;
 
-/** The moment LinkedIn shows before play: beat 1, title and blueprint both settled. */
-export const COVER_TIME = 3.2;
+/** The moment LinkedIn shows before play: beat 1, his photo, the first subtitle, the blueprint in. */
+export const COVER_TIME = 1.2;
 
 /**
- * The captions, one per beat, word for word from STORY.md's "Storyboard and captions" table.
- * `start` and `end` are the beat's times in seconds. Beat 8's caption cell goes on, after
- * "Then:", with the end card's name and line, which are in END_CARD.
+ * The beats, word for word from STORY.md's "Storyboard and voiceover" table. `start` and `end` are
+ * the beat's times in seconds; `voiceover` is its Voiceover cell split at "/", one subtitle each;
+ * `note` is its Small note. Beat 8's note is the end card's name and line, in END_CARD.
+ *
+ * The lines share their beat by word count. `extra`, where a beat has it, gives a line that many
+ * seconds more, taken from the beat's other lines by their word counts.
  */
-export const CAPTIONS = [
+export const BEATS = [
   {
     beat: 1,
     start: 0,
-    end: 4,
-    text: 'The blueprint says one thing. The night shift says another.',
+    end: 6.5,
+    voiceover: [
+      'Every service has two versions.',
+      'The one in the blueprint. And the one at two in the morning.',
+    ],
     note: '',
   },
   {
     beat: 2,
-    start: 4,
-    end: 14,
-    text: 'This is the plan for a night call about a feverish baby.',
-    note: 'Every step, who does it, which systems and AI agents help, and how the parent feels.',
+    start: 6.5,
+    end: 21.5,
+    voiceover: [
+      'This is journeymapper, a living service blueprint.',
+      "Here's the plan for a parent calling the night helpline about a feverish baby.",
+      'Every step, who does it, which systems and AI agents help.',
+      'And how the parent feels.',
+    ],
+    // Time for the camera to come close on the feeling curve and pan from Scared to Relieved.
+    extra: [0, 0, 0, 2.5],
+    note: '',
   },
   {
     beat: 3,
-    start: 14,
-    end: 20,
-    text: 'Lene answers the helpline at night. She opens her step on her phone.',
+    start: 21.5,
+    end: 28,
+    voiceover: [
+      'This is Lene. She answers that helpline at night.',
+      'She opens her step on her phone.',
+    ],
     note: '',
   },
   {
     beat: 4,
-    start: 20,
-    end: 32,
-    text: 'And says how it really goes.',
-    note: "Dictated with the phone's keyboard.",
+    start: 28,
+    end: 40,
+    voiceover: [
+      'And says how it really works.',
+      'Babies under three months skip the clinic.',
+      "At night she can't see the GP record.",
+      "She's dictating with her phone's keyboard.",
+    ],
+    note: '',
   },
   {
     beat: 5,
-    start: 32,
-    end: 38,
-    text: 'Claude turns her words into a branch of the blueprint.',
-    note: "Through MCP. The official version doesn't change.",
+    start: 40,
+    end: 46.5,
+    voiceover: [
+      'Claude reads what she said and the blueprint, and drafts a branch.',
+      'Nothing official changes.',
+    ],
+    note: 'Through MCP.',
   },
   {
     beat: 6,
-    start: 38,
-    end: 49,
-    text: 'Her branch, on top of the plan.',
-    note: "Babies under three months skip the clinic. The GP record isn't there at night.",
+    start: 46.5,
+    end: 56,
+    voiceover: [
+      "Here's her branch on top of the plan.",
+      'A new rule for the youngest babies. And a gap: no GP record at night.',
+    ],
+    note: '',
   },
   {
     beat: 7,
-    start: 49,
-    end: 55,
-    text: 'She checks it and shares it with the team.',
+    start: 56,
+    end: 60,
+    voiceover: ['She checks it and shares it with the team.'],
     note: '',
   },
   {
     beat: 8,
-    start: 55,
-    end: 60,
-    text: "Now it's a decision to make, not a complaint in someone's inbox.",
+    start: 60,
+    end: 72,
+    voiceover: [
+      "Now it's a decision to make, not a complaint in someone's inbox.",
+      'The blueprint runs on your own computer.',
+      "It's early, and I'd like to hear what you think.",
+    ],
     note: '',
   },
 ];
 
-/** Beat 8's end card: the logo mark, the name, the line and the small note. */
+/** The quiet between two subtitles, in seconds. */
+export const SUBTITLE_GAP = 0.25;
+
+/**
+ * The presenter: Sebastian, his photo (demo/linkedin/assets, cropped from his portfolio's
+ * about-smile.jpg) and his name, which shows once, small, during beat 1.
+ */
+export const PRESENTER = { name: 'Sebastian Nause-Blüml', photo: 'sebastian.jpg' };
+
+/**
+ * Beat 8's end card: his photo comes down from the top band to sit above the logo lockup as the
+ * beat begins, and the lockup (the mark, the name and the line) rises in at `at`.
+ */
 export const END_CARD = {
   beat: 8,
-  /** When the lockup rises in, after the caption has had time to be read. */
-  at: 57,
+  at: 60.6,
   name: 'journeymapper',
   line: 'A living service blueprint for people and AI agents.',
-  note: 'The blueprint runs on your own computer.',
 };
 
 /**
@@ -99,6 +140,8 @@ export const SHOTS = {
       grid: 'The whole grid: stage headers and every lane.',
       'parent-lane':
         "The Parent lane and the feeling row under it, across all five stages, with the lane's label.",
+      'feeling-row':
+        'The Feeling row: the band under the Parent lane across the grid, with its label, the faces and the curve.',
     },
   },
   'mystep-open': {
@@ -166,42 +209,54 @@ export const SCENES = [
     id: 'opening',
     beat: 1,
     start: 0,
-    end: 4,
+    end: 6.5,
     shot: 'blueprint-l1',
     enter: 'first',
     camera: [
       { at: 0, region: 'grid', zoom: 1 },
-      { at: 4, region: 'grid', zoom: 1.05 },
+      { at: 6.5, region: 'grid', zoom: 1.05 },
     ],
   },
   {
     id: 'plan',
     beat: 2,
-    start: 4,
-    end: 14,
+    start: 6.5,
+    end: 21.5,
     shot: 'blueprint-l1',
     enter: 'none',
+    // With the subtitles' times (beat 2's `extra`), from the beat's start:
+    // - "This is journeymapper" (0 s): the whole grid.
+    // - "Here's the plan for a parent" (2.4 s): in to the parent's pictures, and a pan along her
+    //   lane, about 1.8 times.
+    // - "Every step, who does it, which systems and AI agents help" (7.1 s): back out to the
+    //   whole grid, every lane in view.
+    // - "And how the parent feels" (10.8 s): down to the feeling curve at the left, its label and
+    //   Scared, about 2.1 times, then a pan along it to Relieved by the beat's end.
     camera: [
       { at: 0, region: 'grid', zoom: 1.05 },
-      { at: 1.2, region: 'grid', zoom: 1.05 },
-      { at: 3.8, region: 'parent-lane', crop: [0, 0, 0.42, 1] },
-      { at: 9.4, region: 'parent-lane', crop: [0.58, 0, 1, 1] },
+      { at: 2.5, region: 'grid', zoom: 1.05 },
+      { at: 3.6, region: 'parent-lane', crop: [0, 0, 0.5, 1] },
+      { at: 7, region: 'parent-lane', crop: [0.5, 0, 1, 1] },
+      { at: 8.3, region: 'grid', zoom: 1.05 },
+      { at: 10.4, region: 'grid', zoom: 1.05 },
+      { at: 11.3, region: 'feeling-row', crop: [0, 0, 0.42, 1] },
+      { at: 14.8, region: 'feeling-row', crop: [0.58, 0, 1, 1] },
     ],
   },
   {
     id: 'open-step',
     beat: 3,
-    start: 14,
-    end: 20,
+    start: 21.5,
+    end: 28,
     shot: 'mystep-open',
-    play: [0.6, 5.4],
+    play: [0.6, 5.9],
     camera: [{ at: 0 }],
   },
   {
     id: 'dictate',
     beat: 4,
-    start: 20,
-    end: 32,
+    start: 28,
+    end: 40,
     shot: 'dictation',
     // The frames' holds are seconds of dictation (capture.mjs), about 12 in all: bursts at five
     // words a second, then the whole text held for 1.5 s, to the scene's end.
@@ -212,52 +267,53 @@ export const SCENES = [
   {
     id: 'claude',
     beat: 5,
-    start: 32,
-    end: 38,
+    start: 40,
+    end: 46.5,
     card: 'claude',
   },
   {
     id: 'branch',
     beat: 6,
-    start: 38,
-    end: 49,
+    start: 46.5,
+    end: 56,
     shot: 'overlay',
-    // Close on the new decision, with the at-risk GP record under it, from 4.6 s (42.6 s).
+    // The new decision with "A new rule for the youngest babies" (3.3 s in, 49.8 s), then the
+    // at-risk GP record with "And a gap: no GP record at night" (about 6.5 s in).
     camera: [
       { at: 0, region: 'grid' },
-      { at: 1.3, region: 'grid' },
-      { at: 2.8, region: 'assessment' },
-      { at: 3.3, region: 'assessment' },
-      { at: 4.6, region: 'new-step' },
-      { at: 6.8, region: 'new-step' },
-      { at: 8.6, region: 'gp-record' },
+      { at: 1, region: 'grid' },
+      { at: 2.2, region: 'assessment' },
+      { at: 2.6, region: 'assessment' },
+      { at: 3.7, region: 'new-step' },
+      { at: 5.9, region: 'new-step' },
+      { at: 7.4, region: 'gp-record' },
     ],
   },
   {
     id: 'share',
     beat: 7,
-    start: 49,
-    end: 52.6,
+    start: 56,
+    end: 58.4,
     shot: 'share',
-    play: [0.4, 3.2],
+    play: [0.3, 2.2],
     // Raised: the preview's buttons, its notes and the shared branch are at the foot of My step.
     camera: [{ at: 0, region: 'foot' }],
   },
   {
     id: 'count',
     beat: 7,
-    start: 52.6,
-    end: 55,
+    start: 58.4,
+    end: 60,
     shot: 'branches',
-    play: [0.5, 1.4],
+    play: [0.7, 0.9],
     camera: [{ at: 0, region: 'branches-button' }],
-    highlight: { region: 'branches-button', at: 0.6 },
+    highlight: { region: 'branches-button', at: 0.85 },
   },
   {
     id: 'end',
     beat: 8,
-    start: 55,
-    end: 60,
+    start: 60,
+    end: 72,
     card: 'end',
   },
 ];

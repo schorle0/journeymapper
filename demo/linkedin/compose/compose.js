@@ -3,9 +3,14 @@
 // window.renderAt(t) for every frame and screenshots the page; with ?preview the page plays itself
 // with a scrubber, and with ?t=12.5 it draws that one moment.
 //
-// A frame depends on t alone: everything below is computed from t, the timeline and the frames,
-// with the design system's easings as plain functions. Nothing reads a clock while drawing, and
-// nothing animates by itself.
+// Version 2 is Sebastian presenting: his photo in a circle at the top left, the line he's saying
+// beside it as a subtitle, and a soft ring round the photo that moves with his voice. The voice's
+// timing comes from render.mjs (../voice/voice.json: the subtitles' times, the video's length and,
+// with a recording, its loudness), or else from the timeline.
+//
+// A frame depends on t alone: everything below is computed from t, the timeline, the voice and the
+// frames, with the design system's easings as plain functions. Nothing reads a clock while
+// drawing, and nothing animates by itself.
 
 import {
   along,
@@ -17,18 +22,21 @@ import {
   phoneState,
   placement,
 } from './camera.js';
-import { DUR, EASE, SLIDE, clamp, fadeOutBy, progress, riseIn } from './motion.js';
+import { DUR, EASE, SLIDE, clamp, fadeOutBy, lerp, progress, riseIn } from './motion.js';
 import {
-  CAPTIONS,
+  BEATS,
   COVER_TIME,
   DURATION,
   END_CARD,
   FPS,
   HEIGHT,
+  PRESENTER,
   SCENES,
   SHOTS,
+  SUBTITLE_GAP,
   WIDTH,
 } from './timeline.js';
+import { levelAt, smoothEnvelope, subtitlesFromBeats, textEnvelope } from './voice.js';
 
 // --- Layout (video pixels) -------------------------------------------------------------------
 
@@ -37,18 +45,28 @@ const CONTENT_W = WIDTH - 2 * MARGIN;
 /** LinkedIn's player controls cover the bottom 140 px: nothing that matters goes below this. */
 const SAFE_BOTTOM = HEIGHT - 140;
 
-const CAPTION_TOP = MARGIN;
-const CAPTION_LINE = 1.12;
-const CAPTION_SIZES = [58, 57, 56, 55, 54, 53, 52, 51, 50];
-const NOTE_SIZES = [34, 33, 32, 31, 30, 29, 28];
-const NOTE_LINE = 1.4;
-const MAX_LINES = 2;
-
 /**
- * Where the app's window, phone and cards start: under two lines of caption and two of note at
- * their largest sizes, and 32 px more.
+ * The presenter band: his photo at the top left, `photo` across, with `edge` to the frame's sides
+ * and top, and the subtitle beside it, `gap` from the photo, to the right edge. A two-line
+ * subtitle sits level with the photo's middle. In beat 1 his name sits above the subtitle,
+ * level with the photo's top. A beat's small note goes under two lines of subtitle.
  */
-const AREA_TOP = 340;
+const BAND = { edge: 52, photo: 128, gap: 28, nameRoom: 34, noteGap: 14 };
+const TEXT_X = BAND.edge + BAND.photo + BAND.gap;
+const TEXT_W = WIDTH - BAND.edge - TEXT_X;
+const SUBTITLE_LINE = 1.15;
+/** The subtitle's size: the largest at which every subtitle takes two lines at most. */
+const SUBTITLE_SIZES = [54, 53, 52, 51, 50, 49, 48, 47, 46];
+const SUBTITLE_LINES = 2;
+const NOTE_SIZES = [32, 31, 30, 29, 28];
+const NOTE_LINE = 1.4;
+const NOTE_LINES = 1;
+
+/** Where the app's window, phone and cards start: under the band, its note and 32 px more. */
+const AREA_TOP = 256;
+
+/** The ring round the photo: its gap and stroke as shares of the photo, and how far it swells. */
+const RING = { gap: 0.07, width: 0.022, swell: 0.07, haloSwell: 0.22 };
 
 const WINDOW = { x: MARGIN, y: AREA_TOP, w: CONTENT_W, h: HEIGHT - MARGIN - AREA_TOP, bar: 48 };
 const SCREEN = {
@@ -90,17 +108,26 @@ const TRANSITION = DUR.slow;
  */
 const DIP = { out: DUR.normal, inAt: 0.2, in: SLIDE.duration };
 const DIP_END = DIP.inAt + DIP.in;
-/** A caption rises in this long after its beat starts, and its note this long after it. */
-const CAPTION_DELAY = 0.15;
-const NOTE_DELAY = 0.3;
-/** Beat 1's dark band gives way to the light surface as beat 2 begins. */
-const BAND_FADE_START = CAPTIONS[0].end - 0.15;
-/** The opening blueprint fades in from the empty surface. */
+/** A beat's small note rises in this long after the beat starts. */
+const NOTE_DELAY = 0.45;
+/** The opening blueprint fades in from the empty surface; his photo fades in at once. */
 const FIRST_FADE = { at: 0.3, duration: DUR.slowest };
+const PHOTO_FADE = DUR.normal;
+/**
+ * As beat 8 begins, his photo moves from the band to above the end card's lockup: down first, then
+ * across, so it passes under beat 8's first subtitle rather than through it, growing as it goes.
+ */
+const PHOTO_MOVE = {
+  at: BEATS[BEATS.length - 1].start,
+  down: [0, 0.55],
+  across: [0.3, 0.6],
+  grow: [0.15, 0.75],
+  size: 176,
+};
 /** The Claude card's steps, from the start of its scene. */
 const CLAUDE_STEPS = { reads: 0.4, call: 1, changes: 1.5, changeEvery: 0.4, answer: 4.1 };
 /** The end card's lockup, after END_CARD.at. */
-const END_STEPS = { mark: 0, name: 0.15, line: 0.35, note: 0.6 };
+const END_STEPS = { mark: 0, name: 0.15, line: 0.35 };
 /** How each of the microphone badge's bars moves: cycles per second and phase. */
 const BAR_MOTION = [
   [1.7, 0.0, 0.62],
@@ -120,10 +147,14 @@ const $ = (id) => {
 
 const el = {
   stage: $('stage'),
-  band: $('band'),
-  caption: $('caption'),
-  captionText: $('caption-text'),
-  captionNote: $('caption-note'),
+  presenter: $('presenter'),
+  presenterRing: $('presenter-ring'),
+  presenterHalo: $('presenter-halo'),
+  presenterPhoto: $('presenter-photo'),
+  subtitle: $('subtitle'),
+  subtitleName: $('subtitle-name'),
+  subtitleText: $('subtitle-text'),
+  note: $('note'),
   window: $('window'),
   windowScreen: $('window-screen'),
   phoneClip: $('phone-clip'),
@@ -138,6 +169,7 @@ const el = {
   claudeChanges: $('claude-changes'),
   claudeAnswer: $('claude-answer'),
   endcard: $('endcard'),
+  endcardPresenter: $('endcard-presenter'),
 };
 
 const params = new URLSearchParams(location.search);
@@ -170,12 +202,34 @@ const report = {
   missingRegions: [],
   missingFiles: [],
   missingFonts: [],
-  captionSize: 0,
+  missingPhoto: false,
+  voice: 'timeline',
+  loudness: 'text',
+  duration: DURATION,
+  subtitles: 0,
+  subtitleSize: 0,
   noteSize: 0,
-  captionOverflow: [],
+  subtitleOverflow: [],
   noteOverflow: [],
+  bandBottom: 0,
+  bandOverflow: false,
   cardScale: 1,
   cardOverflow: false,
+};
+
+/**
+ * The voice: how long the video runs, the subtitles with their times, and the smoothed loudness
+ * that moves the ring, sampled at ENVELOPE_RATE.
+ */
+let track = { duration: DURATION, subtitles: [], levels: new Float32Array(1) };
+/** Where his name shows: from the first subtitle of beat 1 to the end of its last. */
+let nameSpan = { start: 0, end: 0 };
+/** Where the subtitle and the note sit, once the subtitle's size is known. */
+const band = { textTop: 0, noteTop: 0 };
+/** His photo's box in the band and on the end card: left, top, diameter. */
+const photoBox = {
+  band: { x: BAND.edge, y: BAND.edge, d: BAND.photo },
+  end: { x: (WIDTH - PHOTO_MOVE.size) / 2, y: AREA_TOP, d: PHOTO_MOVE.size },
 };
 
 /** The manifest's shots by id, with stand-ins for any the manifest lacks. */
@@ -198,7 +252,6 @@ function setBox(node, box) {
 }
 
 function layOut() {
-  setBox(el.caption, { top: CAPTION_TOP });
   setBox(el.window, { left: WINDOW.x, top: WINDOW.y, width: WINDOW.w, height: WINDOW.h });
   el.windowScreen.width = SCREEN.w;
   el.windowScreen.height = SCREEN.h;
@@ -299,20 +352,23 @@ function linesOf(node, size, lineHeight) {
   return Math.round(node.getBoundingClientRect().height / (size * lineHeight));
 }
 
-/** The largest size at which every text takes at most two lines, and which ones don't fit. */
-function fitSize(className, texts, sizes, lineHeight) {
+/** The largest size at which every text takes at most `maxLines` lines, and which ones don't fit. */
+function fitSize(className, texts, sizes, lineHeight, width, maxLines) {
   const box = document.createElement('div');
   box.className = 'measure';
+  box.style.left = `${TEXT_X}px`;
+  box.style.width = `${width}px`;
   const node = document.createElement('p');
   node.className = className;
-  node.style.marginTop = '0';
+  node.style.margin = '0';
+  node.style.position = 'static';
   box.append(node);
   el.stage.append(box);
   let chosen = sizes[sizes.length - 1];
   for (const size of sizes) {
     const fits = texts.every((text) => {
       node.textContent = smart(text);
-      return linesOf(node, size, lineHeight) <= MAX_LINES;
+      return linesOf(node, size, lineHeight) <= maxLines;
     });
     if (fits) {
       chosen = size;
@@ -321,36 +377,99 @@ function fitSize(className, texts, sizes, lineHeight) {
   }
   const overflow = texts.filter((text) => {
     node.textContent = smart(text);
-    return linesOf(node, chosen, lineHeight) > MAX_LINES;
+    return linesOf(node, chosen, lineHeight) > maxLines;
   });
   box.remove();
   return { size: chosen, overflow };
 }
 
-function fitCaptions() {
-  const captions = fitSize(
-    'caption__text',
-    CAPTIONS.map((c) => c.text),
-    CAPTION_SIZES,
-    CAPTION_LINE,
+/** Sizes the subtitles and the notes, and places them beside his photo. */
+function fitBand() {
+  const subtitles = fitSize(
+    'subtitle__text',
+    track.subtitles.map((s) => s.text),
+    SUBTITLE_SIZES,
+    SUBTITLE_LINE,
+    TEXT_W,
+    SUBTITLE_LINES,
   );
   const notes = fitSize(
-    'caption__note',
-    CAPTIONS.map((c) => c.note).filter((n) => n !== ''),
+    'note',
+    BEATS.map((b) => b.note).filter((n) => n !== ''),
     NOTE_SIZES,
     NOTE_LINE,
+    TEXT_W,
+    NOTE_LINES,
   );
-  report.captionSize = captions.size;
+  report.subtitleSize = subtitles.size;
   report.noteSize = notes.size;
-  report.captionOverflow = captions.overflow;
+  report.subtitleOverflow = subtitles.overflow;
   report.noteOverflow = notes.overflow;
-  el.captionText.style.fontSize = `${captions.size}px`;
-  el.captionNote.style.fontSize = `${notes.size}px`;
+  el.subtitleText.style.fontSize = `${subtitles.size}px`;
+  el.note.style.fontSize = `${notes.size}px`;
 
-  // Beat 1's dark band holds its caption with the same space below as above.
-  el.captionText.textContent = smart(CAPTIONS[0].text);
-  const height = el.captionText.getBoundingClientRect().height;
-  el.band.style.height = `${Math.round(CAPTION_TOP * 2 + height)}px`;
+  const twoLines = SUBTITLE_LINES * subtitles.size * SUBTITLE_LINE;
+  band.textTop = Math.round(BAND.edge + BAND.photo / 2 - twoLines / 2);
+  band.noteTop = Math.round(band.textTop + twoLines + BAND.noteGap);
+  setBox(el.note, { left: TEXT_X, top: band.noteTop, width: TEXT_W });
+  el.subtitleName.textContent = PRESENTER.name;
+
+  // The band's lowest point: the note, beat 1's name and two lines, or the photo's ring.
+  const ring = BAND.photo * (RING.gap + RING.haloSwell / 2);
+  report.bandBottom = Math.round(
+    Math.max(
+      band.noteTop + NOTE_LINES * notes.size * NOTE_LINE,
+      BAND.edge + BAND.nameRoom + twoLines,
+      BAND.edge + BAND.photo + ring,
+    ),
+  );
+  report.bandOverflow = report.bandBottom > AREA_TOP - 16;
+}
+
+/** The voice from render.mjs, or else the timeline's subtitles and their text's envelope. */
+async function loadVoice() {
+  let data = null;
+  try {
+    const response = await fetch(new URL('../voice/voice.json', location.href));
+    if (response.ok) data = await response.json();
+  } catch {
+    data = null;
+  }
+  const duration = Number(data?.duration) >= DURATION ? Number(data.duration) : DURATION;
+  const subtitles = Array.isArray(data?.subtitles)
+    ? data.subtitles.map((s) => ({
+        beat: Number(s.beat),
+        start: Number(s.start),
+        end: Number(s.end),
+        text: String(s.text),
+      }))
+    : subtitlesFromBeats(BEATS, SUBTITLE_GAP, duration);
+  const raw = Array.isArray(data?.levels)
+    ? Float32Array.from(data.levels)
+    : textEnvelope(subtitles, duration);
+  track = { duration, subtitles, levels: smoothEnvelope(raw) };
+  report.voice = data?.source === 'cues' ? 'cues' : 'timeline';
+  report.loudness = Array.isArray(data?.levels) ? 'audio' : 'text';
+  report.duration = duration;
+  report.subtitles = subtitles.length;
+  const first = subtitles.filter((s) => s.beat === BEATS[0].beat);
+  nameSpan =
+    first.length === 0
+      ? { start: 0, end: 0 }
+      : { start: first[0].start, end: first[first.length - 1].end };
+}
+
+/** His photo, from demo/linkedin/assets. */
+async function loadPhoto() {
+  const img = el.presenterPhoto;
+  img.alt = PRESENTER.name;
+  img.src = new URL(`../assets/${PRESENTER.photo}`, location.href).href;
+  try {
+    await img.decode();
+  } catch {
+    report.missingPhoto = true;
+    report.missingFiles.push(img.src);
+  }
 }
 
 function buildClaude(data) {
@@ -391,7 +510,13 @@ function buildClaude(data) {
 function buildEndCard() {
   $('endcard-name').textContent = END_CARD.name;
   $('endcard-line').textContent = smart(END_CARD.line);
-  $('endcard-note').textContent = smart(END_CARD.note);
+  // The space his photo comes down into, above the mark; offsets ignore the preview's scaling.
+  setBox(el.endcardPresenter, { width: PHOTO_MOVE.size, height: PHOTO_MOVE.size });
+  photoBox.end = {
+    x: el.endcard.offsetLeft + el.endcardPresenter.offsetLeft,
+    y: el.endcard.offsetTop + el.endcardPresenter.offsetTop,
+    d: PHOTO_MOVE.size,
+  };
 }
 
 async function init() {
@@ -400,9 +525,11 @@ async function init() {
     loadJson('manifest.json'),
     loadJson('claude.json'),
     loadFonts(),
+    loadVoice(),
+    loadPhoto(),
   ]);
   indexShots(manifest);
-  fitCaptions();
+  fitBand();
   buildClaude(claudeData);
   buildEndCard();
   const micBox = el.mic.getBoundingClientRect();
@@ -518,24 +645,96 @@ function show(node, opacity, y = 0) {
   node.style.transform = y === 0 ? '' : `translateY(${y.toFixed(2)}px)`;
 }
 
-let shownCaption = null;
+let shownSubtitle = null;
 
-function drawCaption(t) {
-  const caption = CAPTIONS.find((c) => t >= c.start && t < c.end) ?? CAPTIONS[CAPTIONS.length - 1];
-  if (caption !== shownCaption) {
-    shownCaption = caption;
-    el.captionText.textContent = smart(caption.text);
-    el.captionNote.textContent = smart(caption.note);
-    el.captionNote.style.display = caption.note === '' ? 'none' : '';
-    el.captionText.classList.toggle('is-inverse', caption === CAPTIONS[0]);
+/** The subtitle at t: the last to have started (the first before any has). */
+function subtitleAt(t) {
+  let current = track.subtitles[0];
+  for (const subtitle of track.subtitles) {
+    if (t < subtitle.start) break;
+    current = subtitle;
   }
-  const last = caption === CAPTIONS[CAPTIONS.length - 1];
-  const out = last ? 1 : fadeOutBy(t, caption.end);
-  const text = riseIn(t, caption.start + CAPTION_DELAY);
-  const note = riseIn(t, caption.start + CAPTION_DELAY + NOTE_DELAY);
-  show(el.captionText, text.opacity * out, text.y);
-  show(el.captionNote, note.opacity * out, note.y);
-  show(el.band, 1 - EASE.inOut(progress(t, BAND_FADE_START, DUR.slow)));
+  return current;
+}
+
+/**
+ * The line he's saying, beside his photo: it rises in at its time and fades out just before the
+ * next. In beat 1 his name sits above it; in beat 8, with his photo on the end card, it's centred
+ * across the top.
+ */
+function drawSubtitle(t) {
+  const subtitle = subtitleAt(t);
+  if (subtitle === undefined) {
+    show(el.subtitle, 0);
+    return;
+  }
+  show(el.subtitle, 1);
+  const named = subtitle.beat === BEATS[0].beat;
+  if (subtitle !== shownSubtitle) {
+    shownSubtitle = subtitle;
+    const centred = subtitle.beat === END_CARD.beat;
+    el.subtitleText.textContent = smart(subtitle.text);
+    el.subtitle.classList.toggle('is-centred', centred);
+    el.subtitleName.style.display = named ? '' : 'none';
+    setBox(el.subtitle, {
+      left: centred ? BAND.edge : TEXT_X,
+      top: named ? BAND.edge : band.textTop,
+      width: centred ? WIDTH - 2 * BAND.edge : TEXT_W,
+    });
+  }
+  const last = subtitle === track.subtitles[track.subtitles.length - 1];
+  const text = riseIn(t, subtitle.start);
+  show(el.subtitleText, text.opacity * (last ? 1 : fadeOutBy(t, subtitle.end)), text.y);
+  if (named) {
+    const name = riseIn(t, nameSpan.start);
+    show(el.subtitleName, name.opacity * fadeOutBy(t, nameSpan.end), name.y);
+  }
+}
+
+let shownNote = null;
+
+/** A beat's small note, under the subtitle, through its beat. */
+function drawNote(t) {
+  const beat = BEATS.find((b) => t >= b.start && t < b.end) ?? BEATS[BEATS.length - 1];
+  if (beat.note === '') {
+    show(el.note, 0);
+    return;
+  }
+  if (beat !== shownNote) {
+    shownNote = beat;
+    el.note.textContent = smart(beat.note);
+  }
+  const rise = riseIn(t, beat.start + NOTE_DELAY);
+  show(el.note, rise.opacity * fadeOutBy(t, beat.end), rise.y);
+}
+
+/**
+ * His photo: in the band, then, as beat 8 begins, moving to above the end card's lockup. The ring
+ * round it swells and darkens with his voice, and the halo behind it glows a little.
+ */
+function drawPresenter(t) {
+  const move = PHOTO_MOVE;
+  const part = ([from, duration]) => EASE.inOut(progress(t, move.at + from, duration));
+  const down = part(move.down);
+  const across = part(move.across);
+  const grow = part(move.grow);
+  const from = photoBox.band;
+  const to = photoBox.end;
+  const d = lerp(from.d, to.d, grow);
+  setBox(el.presenter, {
+    left: lerp(from.x, to.x, across),
+    top: lerp(from.y, to.y, down),
+    width: d,
+    height: d,
+  });
+  show(el.presenter, EASE.out(progress(t, 0, PHOTO_FADE)));
+  const level = clamp(levelAt(track.levels, t), 0, 1);
+  const style = el.presenter.style;
+  style.setProperty('--level', level.toFixed(4));
+  style.setProperty('--ring-gap', `${(d * RING.gap).toFixed(2)}px`);
+  style.setProperty('--ring-width', `${Math.max(2, d * RING.width).toFixed(2)}px`);
+  el.presenterRing.style.transform = `scale(${(1 + RING.swell * level).toFixed(4)})`;
+  el.presenterHalo.style.transform = `scale(${(1 + RING.haloSwell * level).toFixed(4)})`;
 }
 
 function drawMissing(ctx, width, height, view) {
@@ -691,7 +890,7 @@ function drawEndCard(t) {
 // --- The API render.mjs uses -----------------------------------------------------------------
 
 const ready = init();
-window.DURATION = DURATION;
+Object.defineProperty(window, 'DURATION', { get: () => track.duration });
 window.FPS = FPS;
 window.COVER_TIME = COVER_TIME;
 window.composerReady = ready;
@@ -701,13 +900,15 @@ window.composerReport = report;
 /** Draws the frame for time t (seconds) and resolves once it's fully drawn. */
 window.renderAt = async (time) => {
   await ready;
-  const t = clamp(Number(time), 0, DURATION);
+  const t = clamp(Number(time), 0, track.duration);
   const plan = planAt(t);
   const urls = [...plan.layers.desktop, ...plan.layers.phone]
     .map(({ view }) => view.url)
     .filter((url) => url !== null);
   const loaded = new Map(await Promise.all(urls.map(async (url) => [url, await image(url)])));
-  drawCaption(t);
+  drawSubtitle(t);
+  drawNote(t);
+  drawPresenter(t);
   drawWindow(plan, loaded);
   drawPhone(plan, loaded);
   drawMic(plan, t);
@@ -725,7 +926,7 @@ function preview() {
   const range = $('preview-time');
   const readout = $('preview-readout');
   bar.hidden = false;
-  range.max = String(DURATION);
+  range.max = String(track.duration);
   const fit = () => {
     const scale = Math.min(1, (window.innerHeight - 88) / HEIGHT, window.innerWidth / WIDTH);
     el.stage.style.transform = `scale(${scale})`;
@@ -740,8 +941,8 @@ function preview() {
     await window.renderAt(t);
   };
   const play = async () => {
-    let t = Number(range.value) >= DURATION ? 0 : Number(range.value);
-    while (playing && t <= DURATION) {
+    let t = Number(range.value) >= track.duration ? 0 : Number(range.value);
+    while (playing && t <= track.duration) {
       await Promise.all([draw(t), new Promise((done) => setTimeout(done, 1000 / FPS))]);
       t += 1 / FPS;
     }

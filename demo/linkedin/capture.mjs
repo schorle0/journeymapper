@@ -360,6 +360,8 @@ async function captureBlueprint(page, out, ids) {
     ],
     8,
   );
+  // The Feeling row's band across the grid, for the camera's move down to the curve in beat 2.
+  shot.regions['feeling-row'] = await unionBox(page, [`${CURRENT} .jm-feeling-row`], 8);
   return shot;
 }
 

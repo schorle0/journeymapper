@@ -4,19 +4,19 @@
     <meta charset="utf-8" />
     <title>LinkedIn video composer</title>
     <!-- One frame of the LinkedIn video at 1080 × 1350, drawn for a time t by window.renderAt(t).
-         render.mjs serves this folder, the fonts and the frames from 127.0.0.1 and nothing else. -->
+         render.mjs serves this folder, the fonts, the frames, Sebastian's photo and the voice's
+         timing from 127.0.0.1 and nothing else. -->
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="compose.css" />
     <script type="module" src="compose.js"></script>
   </head>
   <body>
     <div class="stage" id="stage">
-      <div class="band" id="band"></div>
-
-      <div class="caption" id="caption">
-        <p class="caption__text" id="caption-text"></p>
-        <p class="caption__note" id="caption-note"></p>
+      <div class="subtitle" id="subtitle">
+        <p class="subtitle__name" id="subtitle-name"></p>
+        <p class="subtitle__text" id="subtitle-text"></p>
       </div>
+      <p class="note" id="note"></p>
 
       <div class="window" id="window" aria-hidden="true">
         <div class="window__bar">
@@ -90,6 +90,7 @@
       </section>
 
       <section class="endcard" id="endcard" aria-label="journeymapper">
+        <span class="endcard__presenter" id="endcard-presenter"></span>
         <span class="endcard__mark" data-step="mark">
           <svg
             viewBox="0 0 18 18"
@@ -103,8 +104,15 @@
         </span>
         <p class="endcard__name" id="endcard-name" data-step="name"></p>
         <p class="endcard__line" id="endcard-line" data-step="line"></p>
-        <p class="endcard__note" id="endcard-note" data-step="note"></p>
       </section>
+
+      <!-- Sebastian, presenting: his photo in the top band, with a ring that moves while he speaks.
+           In beat 8 it comes down to sit above the end card's lockup. -->
+      <div class="presenter" id="presenter">
+        <span class="presenter__halo" id="presenter-halo" aria-hidden="true"></span>
+        <span class="presenter__ring" id="presenter-ring" aria-hidden="true"></span>
+        <img class="presenter__photo" id="presenter-photo" alt="" />
+      </div>
     </div>
 
     <div class="preview" id="preview" hidden>

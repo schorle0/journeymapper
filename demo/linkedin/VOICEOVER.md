@@ -5,11 +5,11 @@ For Sebastian to record over the LinkedIn demo (version 2). About 175 words in 7
 | From | Say | On screen |
 | --- | --- | --- |
 | 0:00 | Every service has two versions. | The blueprint fades in |
-| 0:03 | The one in the blueprint. And the one at two in the morning. | |
+| 0:02 | The one in the blueprint. And the one at two in the morning. | |
 | 0:06 | This is journeymapper, a living service blueprint. | The whole grid |
-| 0:10 | Here's the plan for a parent calling the night helpline about a feverish baby. | The parent's lane and pictures |
-| 0:15 | Every step, who does it, which systems and AI agents help. | |
-| 0:19 | And how the parent feels. | The feeling curve drops to Scared |
+| 0:09 | Here's the plan for a parent calling the night helpline about a feverish baby. | The parent's lane and pictures |
+| 0:14 | Every step, who does it, which systems and AI agents help. | |
+| 0:17 | And how the parent feels. | The feeling curve drops to Scared |
 | 0:21 | This is Lene. She answers that helpline at night. | A phone: My step |
 | 0:25 | She opens her step on her phone. | |
 | 0:28 | And says how it really works. | Her words appear |
@@ -17,7 +17,7 @@ For Sebastian to record over the LinkedIn demo (version 2). About 175 words in 7
 | 0:34 | At night she can't see the GP record. | |
 | 0:37 | She's dictating with her phone's keyboard. | |
 | 0:40 | Claude reads what she said and the blueprint, and drafts a branch. | The Claude card |
-| 0:44 | Nothing official changes. | |
+| 0:45 | Nothing official changes. | |
 | 0:46 | Here's her branch on top of the plan. | Her branch on the grid |
 | 0:50 | A new rule for the youngest babies. And a gap: no GP record at night. | The new step, the GP record at risk |
 | 0:56 | She checks it and shares it with the team. | She shares it |

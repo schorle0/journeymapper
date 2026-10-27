@@ -1,9 +1,9 @@
 /* The LinkedIn video's look, from the design system (docs/design-system) as the app applies it
    (apps/web/src/styles/tokens.css): neutral surfaces, near-black text, hairlines, navy for the
-   logo mark alone. Libre Franklin stands in for Tablet Gothic (B91) on captions and labels; Lora
-   carries the notes and quotes; Geist Mono the tool call. The fonts are the app's own woff2 files,
-   which render.mjs serves under ../fonts/. Geometry the composer computes is set from
-   compose.js; nothing here animates by itself. */
+   logo mark and the ring round Sebastian's photo. Libre Franklin stands in for Tablet Gothic (B91)
+   on the subtitles and labels; Lora carries the notes and quotes; Geist Mono the tool call. The
+   fonts are the app's own woff2 files, which render.mjs serves under ../fonts/. Geometry the
+   composer computes is set from compose.js; nothing here animates by itself. */
 
 @font-face {
   font-family: 'Libre Franklin';
@@ -97,50 +97,84 @@ body {
   margin: 0;
 }
 
-/* --- Caption band ------------------------------------------------------------------------- */
+/* --- Presenter band ---------------------------------------------------------------------- */
 
-.band {
+/* Sebastian's photo in a circle, a hairline round it at rest, and a soft navy ring and halo that
+   swell with his voice. compose.js sets the box, --level (0 to 1) and the two transforms. */
+.presenter {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  background: var(--primary);
+  z-index: 6;
+  --level: 0;
 }
 
-.caption {
+.presenter__photo {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.presenter__ring,
+.presenter__halo {
   position: absolute;
-  left: 64px;
-  width: 952px;
+  inset: calc(var(--ring-gap) * -1);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* At rest the ring is a faint hairline; as he speaks it darkens and grows a little. */
+.presenter__ring {
+  border: var(--ring-width) solid var(--navy);
+  opacity: calc(0.12 + 0.68 * var(--level));
+}
+
+.presenter__halo {
+  background: var(--navy);
+  opacity: calc(0.1 * var(--level));
+}
+
+.subtitle {
+  position: absolute;
   z-index: 5;
 }
 
-.caption__text {
-  font-weight: 700;
-  line-height: 1.12;
+.subtitle__name {
+  margin-bottom: 10px;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.005em;
+  color: var(--muted);
+}
+
+.subtitle__text {
+  font-weight: 600;
+  line-height: 1.15;
   letter-spacing: -0.015em;
   text-wrap: balance;
   color: var(--ink);
 }
 
-.caption__text.is-inverse {
-  color: var(--on-primary);
+.subtitle.is-centred {
+  text-align: center;
 }
 
-.caption__note {
-  margin-top: 16px;
+.note {
+  position: absolute;
+  z-index: 5;
   font-family: var(--prose);
   font-weight: 400;
   line-height: 1.4;
   color: var(--muted);
-  text-wrap: pretty;
 }
 
-/* A hidden copy of the caption block, for measuring lines before the first frame. */
+/* A hidden copy of a subtitle or note, for measuring lines before the first frame. */
 .measure {
   position: absolute;
-  left: 64px;
   top: 0;
-  width: 952px;
   visibility: hidden;
 }
 
@@ -450,6 +484,13 @@ body {
   text-align: center;
 }
 
+/* Where Sebastian's photo comes to rest in beat 8; the photo itself is .presenter's. */
+.endcard__presenter {
+  display: block;
+  flex: none;
+  margin-bottom: 72px;
+}
+
 .endcard__mark {
   display: flex;
   align-items: center;
@@ -483,14 +524,6 @@ body {
   line-height: 1.4;
   color: var(--ink);
   text-wrap: balance;
-}
-
-.endcard__note {
-  margin-top: 32px;
-  font-family: var(--prose);
-  font-size: 30px;
-  line-height: 1.4;
-  color: var(--muted);
 }
 
 /* --- Preview controls (only with ?preview; never in a rendered frame) ---------------------- */

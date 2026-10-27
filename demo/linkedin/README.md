@@ -27,11 +27,47 @@ node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4
   `<dir>/manifest.json`, `<dir>/claude.json` and the frames as `<dir>/<shot>/NNNN.png`, and logs
   every request the pages make in `<dir>/work/requests.json`. It stops if a page asks for anything
   outside 127.0.0.1, and leaves nothing running.
-- `render.mjs` composes the frames into the 60-second video, `<dir>/demo.mp4`, with `cover.png`
-  and `demo.srt` beside it.
+- `render.mjs` composes the frames into the 72-second video, `<dir>/demo.mp4`, with `cover.png`
+  and `demo.srt` beside it. Before it draws anything it checks the timeline against STORY.md's
+  storyboard, word for word, and stops on any difference.
 
 Both use the Chromium that Playwright already has; never run `playwright install`. Name another
 with `JOURNEYMAPPER_E2E_CHROMIUM`.
+
+## Version 2: voiceover
+
+Version 2 is Sebastian presenting the demo: his photo in a circle at the top, the line he's saying
+beside it as a subtitle, and a soft ring round the photo that moves while he speaks. The words are
+STORY.md's "Storyboard and voiceover" table, one subtitle per `/`; VOICEOVER.md is the read-along
+script. The photo is `assets/sebastian.jpg`, a 512 × 512 square crop of `about-smile.jpg` from his
+portfolio, otherwise unedited.
+
+Silent, as now: each subtitle's time is its share of its beat by word count, and the ring follows a
+speech envelope built from the words (a pulse per syllable, pauses at commas and full stops).
+
+```sh
+node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4
+```
+
+With his recording (a phone voice memo is fine: m4a, mp3, wav or anything ffmpeg reads):
+
+```sh
+node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4 \
+  --audio voice.m4a --cues cues.json
+```
+
+- `--audio` adds the recording as AAC at 48 kHz, starting with the video, and the ring follows its
+  real loudness, measured with ffmpeg. If it runs past 72 seconds, the end card holds until it
+  ends.
+- `--cues` is optional: a JSON list with one `{ "at": <seconds>, "text": "<the line>" }` per
+  subtitle, in order, for when his pace differs from the timeline's. Each subtitle then shows from
+  its `at` until just before the next. Without it, the subtitles keep the timeline's times. If a
+  cue's words differ from STORY.md's, the script says so and the subtitle says what he said;
+  update STORY.md to match before posting.
+- `demo.srt` has one cue per subtitle, at its time, for LinkedIn's caption upload.
+
+To add his recording: listen through once and note when each line starts (the table in
+VOICEOVER.md gives the order), write those times into `cues.json`, then render with both options.
 
 ## Run it
 
