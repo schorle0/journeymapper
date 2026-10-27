@@ -1,5 +1,5 @@
-// What the camera sees at a time: which frame of a shot, and where the shot sits in its window or
-// phone. Pure functions of the shot, the scene and the time.
+// What the camera sees at a time: where a shot sits in its window or phone (frames.js says which
+// of its frames show). Pure functions of the shot, the scene and the time.
 
 import { EASE, clamp, lerp, progress } from './motion.js';
 
@@ -122,29 +122,4 @@ export function phoneState(shot, key, phone, onMissing) {
 /** Two phone states blended: the top moves straight, the scale evenly in ratio. */
 export function mixPhone(a, b, p) {
   return { top: lerp(a.top, b.top, p), z: Math.exp(lerp(Math.log(a.z), Math.log(b.z), p)) };
-}
-
-// --- Frames ----------------------------------------------------------------------------------
-
-/**
- * Which of a shot's frames shows at `localT`: the frames share the `play` window by their hold
- * weights, the first showing before it and the last after. Also gives `settledAt`, the local time
- * the last frame comes in, which ends the dictation's level meter.
- */
-export function frameAt(shot, play, localT) {
-  const frames = shot.frames;
-  const [from, to] = play;
-  const weights = frames.map((f) => Math.max(0, Number.isFinite(f.hold) ? f.hold : 1));
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  const lastWeight = weights[weights.length - 1] ?? 0;
-  const settledAt = total > 0 ? from + ((to - from) * (total - lastWeight)) / total : from;
-  if (frames.length <= 1 || total <= 0 || localT <= from) return { index: 0, settledAt };
-  if (localT >= to) return { index: frames.length - 1, settledAt };
-  const x = ((localT - from) / (to - from)) * total;
-  let sum = 0;
-  for (let i = 0; i < frames.length; i += 1) {
-    sum += weights[i];
-    if (x < sum) return { index: i, settledAt };
-  }
-  return { index: frames.length - 1, settledAt };
 }

@@ -1,6 +1,7 @@
-// Renders the LinkedIn video (demo/linkedin/STORY.md), version 2: Sebastian presenting a 72-second,
+// Renders the LinkedIn video (demo/linkedin/STORY.md), version 3: Sebastian presenting an 89-second,
 // 4:5 vertical MP4 at 1080 × 1350 and 30 fps, drawn by the composer in compose/ from still frames
-// of the real app, his photo and his words as subtitles. Silent, until his recording is added.
+// of the real app (with the pointer the capture used, and the phone's pages taken whole so they
+// scroll), his photo and his words as subtitles. Silent, until his recording is added.
 //
 //   node demo/linkedin/render.mjs --frames <dir> --out <file.mp4>
 //   node demo/linkedin/render.mjs --frames <dir> --out <file.mp4> --audio <voice.m4a> [--cues <cues.json>]
@@ -234,6 +235,28 @@ function checkFrames(dir) {
       const file = typeof frame.file === 'string' ? resolve(dir, frame.file) : '';
       if (file === '' || !file.startsWith(resolve(dir) + sep) || !existsSync(file)) {
         problems.push(`${name}: frame ${String(frame.file)} isn't in the frames folder.`);
+      }
+      const pointer = frame.pointer;
+      if (
+        pointer !== undefined &&
+        !(
+          Number.isFinite(pointer.x) &&
+          Number.isFinite(pointer.y) &&
+          ['move', 'click', 'tap'].includes(pointer.action)
+        )
+      ) {
+        problems.push(
+          `${name}: frame ${String(frame.file)} has a pointer without x, y and action.`,
+        );
+      }
+      const scroll = frame.scroll;
+      if (
+        scroll !== undefined &&
+        !(Number(scroll.y) >= 0 && Number(scroll.pageHeight) >= Number(shot.cssHeight))
+      ) {
+        problems.push(
+          `${name}: frame ${String(frame.file)} has a scroll without y and pageHeight.`,
+        );
       }
     }
   }
@@ -661,11 +684,18 @@ function judge(report) {
       `Regions not in the manifest, so the camera shows the whole shot: ${report.missingRegions.join('; ')}.`,
     );
   }
+  if (report.untimed.length > 0) {
+    say(
+      `Scenes whose times don't match their frames, so the frames share the scene by their holds: ` +
+        `${report.untimed.join('; ')}.`,
+    );
+  }
   say(
     `${report.subtitles} subtitles (times from ${report.voice === 'cues' ? 'the cues' : 'the timeline'}, ` +
       `the ring from ${report.loudness === 'audio' ? 'the recording' : 'the words'}) at ` +
       `${report.subtitleSize} px, notes at ${report.noteSize} px, the band down to ` +
-      `${report.bandBottom} px; the Claude card at ${Math.round(report.cardScale * 100)}%.`,
+      `${report.bandBottom} px, the intro's stage to ${report.stageBottom} px; the Claude card at ` +
+      `${Math.round(report.cardScale * 100)}%.`,
   );
   const problems = [];
   if (report.missingFonts.length > 0)
@@ -677,7 +707,9 @@ function judge(report) {
     );
   for (const text of report.noteOverflow)
     problems.push(`This note takes more than one line: "${text}"`);
-  if (report.bandOverflow) problems.push('The presenter band runs into the app below it.');
+  if (report.bandOverflow) {
+    problems.push("The presenter band runs into the app below it, or the intro's stage too low.");
+  }
   if (report.cardOverflow) problems.push("The Claude card doesn't fit above LinkedIn's controls.");
   if (problems.length > 0) {
     stop(

@@ -13,21 +13,94 @@
   <body>
     <div class="stage" id="stage">
       <div class="subtitle" id="subtitle">
-        <p class="subtitle__name" id="subtitle-name"></p>
         <p class="subtitle__text" id="subtitle-text"></p>
       </div>
       <p class="note" id="note"></p>
 
+      <!-- Under his large photo through the intro: his name and his role. -->
+      <div class="stage-name" id="stage-name">
+        <p class="stage-name__name"></p>
+        <p class="stage-name__role"></p>
+      </div>
+
+      <!-- A generic browser window: a tab strip with one tab, a toolbar with back, forward,
+           reload and the address, then the app's screen. -->
       <div class="window" id="window" aria-hidden="true">
-        <div class="window__bar">
+        <div class="window__tabs">
           <span class="window__dots"><i></i><i></i><i></i></span>
-          <span class="window__address">127.0.0.1:4280</span>
+          <span class="window__tab">
+            <span class="window__favicon">
+              <svg
+                viewBox="0 0 18 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              >
+                <path d="M2 5h5M11 5h5M2 9h3M8 9h8M2 13h9M14 13h2" />
+              </svg>
+            </span>
+            <span class="window__title">journeymapper</span>
+          </span>
+        </div>
+        <div class="window__toolbar">
+          <span class="window__nav">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M19 12H5M11 6l-6 6 6 6" />
+            </svg>
+            <svg
+              class="is-off"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" />
+            </svg>
+          </span>
+          <span class="window__address">
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="7" width="10" height="7" rx="1.5" />
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+            </svg>
+            <span>127.0.0.1:4280</span>
+          </span>
         </div>
         <canvas class="window__screen" id="window-screen"></canvas>
       </div>
 
       <div class="phone-clip" id="phone-clip" aria-hidden="true">
         <div class="phone" id="phone">
+          <i class="phone__key phone__key--action"></i>
+          <i class="phone__key phone__key--up"></i>
+          <i class="phone__key phone__key--down"></i>
+          <i class="phone__key phone__key--side"></i>
           <div class="phone__screen">
             <div class="phone__status">
               <span class="phone__time">02:14</span>
@@ -47,6 +120,7 @@
               </span>
             </div>
             <canvas class="phone__picture" id="phone-screen"></canvas>
+            <div class="phone__home"><i></i></div>
           </div>
         </div>
       </div>

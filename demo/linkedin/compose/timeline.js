@@ -1,4 +1,4 @@
-// The LinkedIn video's script, version 2: the eight beats of demo/linkedin/STORY.md's storyboard,
+// The LinkedIn video's script, version 3: the nine beats of demo/linkedin/STORY.md's storyboard,
 // Sebastian's voiceover word for word (one subtitle per line), and the scenes that show them. Read
 // by the composer in the browser and by render.mjs in Node (for the .srt, the cover and the check
 // that the words still match STORY.md), so it holds data only.
@@ -6,15 +6,18 @@
 export const WIDTH = 1080;
 export const HEIGHT = 1350;
 export const FPS = 30;
-export const DURATION = 72;
+export const DURATION = 89;
 
-/** The moment LinkedIn shows before play: beat 1, his photo, the first subtitle, the blueprint in. */
+/**
+ * The moment LinkedIn shows before play: beat 1, his photo large with his name and role, the
+ * first subtitle, and the blueprint faint behind.
+ */
 export const COVER_TIME = 1.2;
 
 /**
  * The beats, word for word from STORY.md's "Storyboard and voiceover" table. `start` and `end` are
  * the beat's times in seconds; `voiceover` is its Voiceover cell split at "/", one subtitle each;
- * `note` is its Small note. Beat 8's note is the end card's name and line, in END_CARD.
+ * `note` is its Small note. Beat 9's note is the end card's name and line, in END_CARD.
  *
  * The lines share their beat by word count. `extra`, where a beat has it, gives a line that many
  * seconds more, taken from the beat's other lines by their word counts.
@@ -35,19 +38,32 @@ export const BEATS = [
     start: 6.5,
     end: 21.5,
     voiceover: [
-      'This is journeymapper, a living service blueprint.',
-      "Here's the plan for a parent calling the night helpline about a feverish baby.",
-      'Every step, who does it, which systems and AI agents help.',
-      'And how the parent feels.',
+      "I'm Sebastian, a service designer. I'm building journeymapper.",
+      'A living service blueprint that people and AI agents work from.',
+      'Most blueprints go stale in a slide deck. This one stays open to the people doing the work.',
+      "Here's the MVP.",
     ],
-    // Time for the camera to come close on the feeling curve and pan from Scared to Relieved.
-    extra: [0, 0, 0, 2.5],
+    // Time for his photo to settle into the corner as the working grid comes forward.
+    extra: [0, 0, 0, 1],
     note: '',
   },
   {
     beat: 3,
     start: 21.5,
-    end: 28,
+    end: 34,
+    voiceover: [
+      "Here's the plan for a parent calling the night helpline about a feverish baby.",
+      'Every step, who does it, which systems and AI agents help.',
+      'And how the parent feels.',
+    ],
+    // Time for the camera to come close on the feeling curve and pan from Scared to Relieved.
+    extra: [0, 0, 2],
+    note: '',
+  },
+  {
+    beat: 4,
+    start: 34,
+    end: 41,
     voiceover: [
       'This is Lene. She answers that helpline at night.',
       'She opens her step on her phone.',
@@ -55,9 +71,9 @@ export const BEATS = [
     note: '',
   },
   {
-    beat: 4,
-    start: 28,
-    end: 40,
+    beat: 5,
+    start: 41,
+    end: 53,
     voiceover: [
       'And says how it really works.',
       'Babies under three months skip the clinic.',
@@ -67,9 +83,9 @@ export const BEATS = [
     note: '',
   },
   {
-    beat: 5,
-    start: 40,
-    end: 46.5,
+    beat: 6,
+    start: 53,
+    end: 59.5,
     voiceover: [
       'Claude reads what she said and the blueprint, and drafts a branch.',
       'Nothing official changes.',
@@ -77,26 +93,26 @@ export const BEATS = [
     note: 'Through MCP.',
   },
   {
-    beat: 6,
-    start: 46.5,
-    end: 56,
-    voiceover: [
-      "Here's her branch on top of the plan.",
-      'A new rule for the youngest babies. And a gap: no GP record at night.',
-    ],
-    note: '',
-  },
-  {
     beat: 7,
-    start: 56,
-    end: 60,
+    start: 59.5,
+    end: 65,
     voiceover: ['She checks it and shares it with the team.'],
     note: '',
   },
   {
     beat: 8,
-    start: 60,
-    end: 72,
+    start: 65,
+    end: 77,
+    voiceover: [
+      "On the team's screen, her branch sits on top of the plan.",
+      'A new rule for the youngest babies. And a gap: no GP record at night.',
+    ],
+    note: '',
+  },
+  {
+    beat: 9,
+    start: 77,
+    end: 89,
     voiceover: [
       "Now it's a decision to make, not a complaint in someone's inbox.",
       'The blueprint runs on your own computer.',
@@ -111,31 +127,42 @@ export const SUBTITLE_GAP = 0.25;
 
 /**
  * The presenter: Sebastian, his photo (demo/linkedin/assets, cropped from his portfolio's
- * about-smile.jpg) and his name, which shows once, small, during beat 1.
+ * about-smile.jpg), his name and his role, which show under his photo while it's large.
  */
-export const PRESENTER = { name: 'Sebastian Nause-Blüml', photo: 'sebastian.jpg' };
+export const PRESENTER = {
+  name: 'Sebastian Nause-Blüml',
+  role: 'Service designer',
+  photo: 'sebastian.jpg',
+};
 
 /**
- * Beat 8's end card: his photo comes down from the top band to sit above the logo lockup as the
- * beat begins, and the lockup (the mark, the name and the line) rises in at `at`.
+ * His photo's three places. Through beats 1 and 2 it's large and centred, his name and role under
+ * it, the blueprint faint behind; as beat 2's last line ("Here's the MVP.") starts, it settles
+ * into the top corner while the working grid comes forward; as beat 9 starts, it comes down to sit
+ * above the end card's lockup.
  */
+export const INTRO = { beat: 2, settle: 1 };
+
+/** The last beat's end card: the logo lockup rises in at `at`. */
 export const END_CARD = {
-  beat: 8,
-  at: 60.6,
+  beat: 9,
+  at: 77.6,
   name: 'journeymapper',
   line: 'A living service blueprint for people and AI agents.',
 };
 
 /**
- * The shots the scenes use, with the named regions their cameras move to. LI-03's manifest
- * provides these; a missing region falls back to the whole shot, and render.mjs says so.
- * Desktop shots are captured at 1440 × 1800 CSS pixels; phone shots at the phone's viewport,
- * 390 × 844.
+ * The shots the scenes use, with the named regions their cameras move to. capture.mjs provides
+ * these; a missing region falls back to the whole shot, and render.mjs says so. Desktop shots are
+ * captured at 1440 × 1800 CSS pixels; phone shots at the phone's viewport, 390 × 844. A frame may
+ * say where the pointer acted to bring it (`pointer`) and, for a page taken whole, its scroll
+ * position (`scroll`).
  */
 export const SHOTS = {
   'blueprint-l1': {
     kind: 'desktop',
-    what: 'Version 1, the official blueprint, at level 1: the working grid with the parent lane, its pictures and the feeling curve.',
+    what: 'Version 1 at level 1, then a frame per hover as the pointer drifts over the parent’s five steps, a system, an agent, and the faces for Scared, Calmer and Relieved.',
+    frames: 11,
     regions: {
       grid: 'The whole grid: stage headers and every lane.',
       'parent-lane':
@@ -146,41 +173,41 @@ export const SHOTS = {
   },
   'mystep-open': {
     kind: 'phone',
-    what: 'My step on the phone: Lene picks the journey, then By role › Call nurse, then reads What good looks like. Several frames.',
+    what: 'My step on the phone: the journeys, then a tap each on the journey, By role and Call nurse, then her step taken whole, scrolled to What good looks like and on to Tell us how it really works.',
+    frames: 6,
     regions: {},
   },
   dictation: {
     kind: 'phone',
-    what: 'My step, Tell us how it really works: one frame per burst of two to four words as the account appears, then the settled box.',
+    what: 'My step, Tell us how it really works: the box, her tap in it, then one frame per burst of two to four words as the account appears, then the settled box.',
     regions: {
       textbox:
         'The How it really works text box (the microphone badge sits above its top right corner).',
     },
   },
-  overlay: {
+  share: {
+    kind: 'phone',
+    what: 'Her draft’s preview taken whole: What changes, a scroll to its buttons, a tap on Save privately, a tap on Share, a tap on Share branch in the question, and her branch, now Shared.',
+    frames: 5,
+    regions: {
+      foot: "The lower part of the phone's screen, where My step's preview buttons, its notes and the shared branch sit; the page can't scroll them higher.",
+    },
+  },
+  team: {
     kind: 'desktop',
-    what: "The working grid with Lene's branch overlaid on version 1, at level 1.",
+    what: 'The team’s working grid with Branches showing 1; the pointer hovers Branches, clicks it, clicks her branch in the panel (her branch shows over version 1), then points at Overlay.',
+    frames: 5,
     regions: {
       grid: 'The whole grid.',
+      'branches-button': 'The Branches button with its count.',
+      'panel-top': 'The Branches button and the top of the open panel, down to her branch.',
+      'her-branch': 'Her branch in the panel, under Yours.',
+      banner: 'The banner over the grid, Showing Call nurse’s branch over version 1, with Overlay.',
       assessment:
         'The Assessment stage from its header down to the Behind the scenes lane, so the new decision and the GP record are both in it.',
       'new-step':
         "The new decision, Send babies under three months straight to the children's emergency department.",
       'gp-record': "Look up the family's GP record, at risk.",
-    },
-  },
-  share: {
-    kind: 'phone',
-    what: 'My step on the phone: the preview, Save privately, then Share. Several frames.',
-    regions: {
-      foot: "The lower part of the phone's screen, where My step's preview buttons, its notes and the shared branch sit; the page can't scroll them higher.",
-    },
-  },
-  branches: {
-    kind: 'desktop',
-    what: "The working grid's top bar, before and after: the Branches count goes up. Two frames or more.",
-    regions: {
-      'branches-button': 'The Branches button with its count.',
     },
   },
 };
@@ -189,8 +216,12 @@ export const SHOTS = {
  * The scenes, in order and back to back. Each shows a shot (or a card) during [start, end):
  *
  * - `shot`: a shot id from SHOTS, or `card`: 'claude' or 'end'.
- * - `play`: [from, to] in seconds from the scene's start; the shot's frames play over it by
- *   their hold weights, showing the first before and the last after. Default: the whole scene.
+ * - `still`: one frame of the shot, shown throughout.
+ * - `at`: when each frame after the first comes, in seconds from the scene's start: a hover lands
+ *   then, a click or tap happens then (its frame dissolves in just after), a scroll starts then.
+ *   It needs one time per frame after the first (SHOTS' `frames`); otherwise, or without it,
+ *   `play`: [from, to] in seconds, which the frames share by their hold weights.
+ * - `pointerFrom`: where the desktop's pointer is as the scene starts, in the shot's CSS pixels.
  * - `camera`: keys `{ at, region, crop, zoom }`, `at` in seconds from the scene's start. The
  *   camera eases (in_out) from key to key and holds before the first and after the last.
  *   `region` names one of the shot's regions (default: the whole shot); `crop` is
@@ -201,7 +232,7 @@ export const SHOTS = {
  *   the same device the screens dissolve; otherwise the old one fades out as the new one rises
  *   in. 'none' continues the same shot without a transition. 'first' fades in from the empty
  *   surface.
- * - `mic`: the dictation badge, its level meter moving while the frames advance.
+ * - `mic`: the dictation badge, its level meter moving while the words come in.
  * - `highlight`: `{ region, at }`, a ring drawn round a region from `at` seconds in.
  */
 export const SCENES = [
@@ -211,109 +242,123 @@ export const SCENES = [
     start: 0,
     end: 6.5,
     shot: 'blueprint-l1',
+    still: 0,
     enter: 'first',
     camera: [
       { at: 0, region: 'grid', zoom: 1 },
-      { at: 6.5, region: 'grid', zoom: 1.05 },
+      { at: 6.5, region: 'grid', zoom: 1.03 },
     ],
   },
   {
-    id: 'plan',
+    id: 'intro',
     beat: 2,
     start: 6.5,
     end: 21.5,
     shot: 'blueprint-l1',
+    still: 0,
     enter: 'none',
-    // With the subtitles' times (beat 2's `extra`), from the beat's start:
-    // - "This is journeymapper" (0 s): the whole grid.
-    // - "Here's the plan for a parent" (2.4 s): in to the parent's pictures, and a pan along her
-    //   lane, about 1.8 times.
-    // - "Every step, who does it, which systems and AI agents help" (7.1 s): back out to the
-    //   whole grid, every lane in view.
-    // - "And how the parent feels" (10.8 s): down to the feeling curve at the left, its label and
-    //   Scared, about 2.1 times, then a pan along it to Relieved by the beat's end.
+    // As "Here's the MVP." starts (13 s in), the grid comes forward at its own size.
     camera: [
-      { at: 0, region: 'grid', zoom: 1.05 },
-      { at: 2.5, region: 'grid', zoom: 1.05 },
-      { at: 3.6, region: 'parent-lane', crop: [0, 0, 0.5, 1] },
-      { at: 7, region: 'parent-lane', crop: [0.5, 0, 1, 1] },
-      { at: 8.3, region: 'grid', zoom: 1.05 },
-      { at: 10.4, region: 'grid', zoom: 1.05 },
-      { at: 11.3, region: 'feeling-row', crop: [0, 0, 0.42, 1] },
-      { at: 14.8, region: 'feeling-row', crop: [0.58, 0, 1, 1] },
+      { at: 0, region: 'grid', zoom: 1.03 },
+      { at: 12.9, region: 'grid', zoom: 1.03 },
+      { at: 14, region: 'grid', zoom: 1 },
+    ],
+  },
+  {
+    id: 'plan',
+    beat: 3,
+    start: 21.5,
+    end: 34,
+    shot: 'blueprint-l1',
+    enter: 'none',
+    // The pointer drifts over the parent's five pictures as the camera pans her lane with "Here's
+    // the plan…"; over a system and an agent with the whole grid for "Every step… which systems
+    // and AI agents help" (4.9 s in); then over Scared, Calmer and Relieved as the camera comes
+    // close on the feeling curve and pans along it with "And how the parent feels." (8.75 s in).
+    at: [1.5, 2.25, 3, 3.75, 4.5, 6.2, 7.1, 9.3, 10.7, 12],
+    pointerFrom: [540, 1010],
+    camera: [
+      { at: 0, region: 'grid' },
+      { at: 0.5, region: 'grid' },
+      { at: 1.4, region: 'parent-lane', crop: [0, 0, 0.5, 1] },
+      { at: 4.6, region: 'parent-lane', crop: [0.5, 0, 1, 1] },
+      { at: 5.9, region: 'grid' },
+      { at: 8.3, region: 'grid' },
+      { at: 9.2, region: 'feeling-row', crop: [0, 0, 0.42, 1] },
+      { at: 12.3, region: 'feeling-row', crop: [0.58, 0, 1, 1] },
     ],
   },
   {
     id: 'open-step',
-    beat: 3,
-    start: 21.5,
-    end: 28,
+    beat: 4,
+    start: 34,
+    end: 41,
     shot: 'mystep-open',
-    play: [0.6, 5.9],
+    // Taps on the journey, By role and Call nurse; then scrolls through her step.
+    at: [1.1, 1.9, 2.7, 3.5, 4.9],
     camera: [{ at: 0 }],
   },
   {
     id: 'dictate',
-    beat: 4,
-    start: 28,
-    end: 40,
+    beat: 5,
+    start: 41,
+    end: 53,
     shot: 'dictation',
-    // The frames' holds are seconds of dictation (capture.mjs), about 12 in all: bursts at five
-    // words a second, then the whole text held for 1.5 s, to the scene's end.
-    play: [0.4, 12],
+    // The box, her tap, then the bursts: their holds are seconds of dictation (capture.mjs),
+    // about 12 in all, at five words a second, the whole text held for 1.5 s to the scene's end.
+    play: [0.3, 12],
     mic: true,
-    camera: [{ at: 0.3 }, { at: 1.6, region: 'textbox', zoom: 1.35 }],
+    camera: [{ at: 1 }, { at: 2.2, region: 'textbox', zoom: 1.35 }],
   },
   {
     id: 'claude',
-    beat: 5,
-    start: 40,
-    end: 46.5,
-    card: 'claude',
-  },
-  {
-    id: 'branch',
     beat: 6,
-    start: 46.5,
-    end: 56,
-    shot: 'overlay',
-    // The new decision with "A new rule for the youngest babies" (3.3 s in, 49.8 s), then the
-    // at-risk GP record with "And a gap: no GP record at night" (about 6.5 s in).
-    camera: [
-      { at: 0, region: 'grid' },
-      { at: 1, region: 'grid' },
-      { at: 2.2, region: 'assessment' },
-      { at: 2.6, region: 'assessment' },
-      { at: 3.7, region: 'new-step' },
-      { at: 5.9, region: 'new-step' },
-      { at: 7.4, region: 'gp-record' },
-    ],
+    start: 53,
+    end: 59.5,
+    card: 'claude',
   },
   {
     id: 'share',
     beat: 7,
-    start: 56,
-    end: 58.4,
+    start: 59.5,
+    end: 65,
     shot: 'share',
-    play: [0.3, 2.2],
+    // A scroll to the buttons, then taps on Save privately, Share and Share branch.
+    at: [0.9, 2, 2.9, 3.8],
     // Raised: the preview's buttons, its notes and the shared branch are at the foot of My step.
     camera: [{ at: 0, region: 'foot' }],
   },
   {
-    id: 'count',
-    beat: 7,
-    start: 58.4,
-    end: 60,
-    shot: 'branches',
-    play: [0.7, 0.9],
-    camera: [{ at: 0, region: 'branches-button' }],
-    highlight: { region: 'branches-button', at: 0.85 },
+    id: 'team',
+    beat: 8,
+    start: 65,
+    end: 77,
+    shot: 'team',
+    // The pointer hovers Branches, clicks it and her branch as the camera comes close on the
+    // panel; then points at Overlay as the camera opens out on her branch over the grid; then
+    // into Assessment with "A new rule for the youngest babies" (5.3 s in) and the GP record.
+    at: [1.2, 1.65, 2.75, 3.6],
+    pointerFrom: [700, 900],
+    camera: [
+      { at: 0, crop: [0, 0, 1, 0.7] },
+      { at: 0.5, crop: [0, 0, 1, 0.7] },
+      { at: 1.5, region: 'panel-top', zoom: 0.75 },
+      { at: 2.95, region: 'panel-top', zoom: 0.75 },
+      // Her branch over the grid at about 0.8×: the banner down to the GP record's row, so New,
+      // Changed and At risk register before the camera comes close.
+      { at: 3.9, crop: [0.01, 0.051, 0.74, 0.663] },
+      { at: 5.2, crop: [0.01, 0.051, 0.74, 0.663] },
+      { at: 6.2, region: 'assessment' },
+      { at: 7, region: 'new-step' },
+      { at: 8.5, region: 'new-step' },
+      { at: 9.7, region: 'gp-record' },
+    ],
   },
   {
     id: 'end',
-    beat: 8,
-    start: 60,
-    end: 72,
+    beat: 9,
+    start: 77,
+    end: 89,
     card: 'end',
   },
 ];

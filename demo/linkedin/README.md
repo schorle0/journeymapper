@@ -22,12 +22,13 @@ node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4
   two read from `dist`.
 - `capture.mjs` starts the built server on a new scratch database in `<dir>/work`, runs
   `build-example.mjs`, and drives the container's Chromium through the story on 127.0.0.1 only:
-  the grid on a 1440 × 1800 screen, My step on a 390 × 844 phone, the account typed in and saved,
-  `record-branch.mjs` for Claude's part, the overlay, then saving and sharing. It writes
+  the grid on a 1440 × 1800 screen with the pointer drifting over it, My step on a 390 × 844 phone,
+  the account typed in and saved, `record-branch.mjs` for Claude's part, saving and sharing on the
+  phone, then the team opening her branch over the grid. It writes
   `<dir>/manifest.json`, `<dir>/claude.json` and the frames as `<dir>/<shot>/NNNN.png`, and logs
   every request the pages make in `<dir>/work/requests.json`. It stops if a page asks for anything
   outside 127.0.0.1, and leaves nothing running.
-- `render.mjs` composes the frames into the 72-second video, `<dir>/demo.mp4`, with `cover.png`
+- `render.mjs` composes the frames into the 89-second video, `<dir>/demo.mp4`, with `cover.png`
   and `demo.srt` beside it. Before it draws anything it checks the timeline against STORY.md's
   storyboard, word for word, and stops on any difference.
 
@@ -57,7 +58,7 @@ node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4 \
 ```
 
 - `--audio` adds the recording as AAC at 48 kHz, starting with the video, and the ring follows its
-  real loudness, measured with ffmpeg. If it runs past 72 seconds, the end card holds until it
+  real loudness, measured with ffmpeg. If it runs past 89 seconds, the end card holds until it
   ends.
 - `--cues` is optional: a JSON list with one `{ "at": <seconds>, "text": "<the line>" }` per
   subtitle, in order, for when his pace differs from the timeline's. Each subtitle then shows from
@@ -68,6 +69,35 @@ node demo/linkedin/render.mjs --frames <dir> --out <dir>/demo.mp4 \
 
 To add his recording: listen through once and note when each line starts (the table in
 VOICEOVER.md gives the order), write those times into `cues.json`, then render with both options.
+
+## Version 3: an introduction, a pointer, natural movement
+
+Version 3 (89 seconds) adds Sebastian's introduction and drives the app the way a person does.
+
+- **The intro.** Through the first two beats his photo is large and centred, with his name and
+  "Service designer" under it and the blueprint faint behind. As he says "Here's the MVP." the
+  photo settles into the top corner on an eased path, his line moves with it, and the working grid
+  comes forward. One continuous move. The cover is beat 1: his face large, his name, the first line.
+- **The pointer comes from the capture.** For every hover, click and tap, `capture.mjs` records
+  where it happened, in CSS pixels of that shot, on the frame it led to:
+  `pointer: { x, y, action }`, with `action` being `move`, `click` or `tap`. Phone screens that
+  scroll are taken whole, with `scroll: { y, pageHeight }`.
+- **The composer turns that into movement** (`compose/pointer.js` and `compose/frames.js`):
+  - On the desktop, a classic arrow glides to each target on a gentle eased arc in 0.35 to 0.8 s
+    by distance. It pauses 0.2 s over a target, and clicks with a slight press and a soft ripple.
+  - On the phone, a soft tap circle presses and fades.
+  - Each response dissolves in over 0.12 to 0.16 s, and pages scroll with an ease.
+  - The camera follows on eased moves and comes close around the clicks.
+  - The dictation's bursts still cut, as typing does.
+- **Frame times.** A scene's `at` in `compose/timeline.js` gives each frame its time: when a hover
+  lands, a click or tap happens, or a scroll starts. If the capture's frame count differs, the
+  frames share the scene by their holds, and `render.mjs` says so.
+- **The devices.** The browser is generic: a tab with the logo mark, back, forward and reload, and
+  the address with a lock. So is the phone: a dark bezel, a camera pill, the status bar, a home
+  indicator under the app, and faint side keys. Both are drawn outside the app's pixels.
+- **The order.** Lene shares her branch on her phone first. Then the team opens Branches, her
+  branch and Overlay on the working grid. Overlay is how a branch opens, already pressed, so the
+  pointer points at it rather than clicking it again.
 
 ## Run it
 

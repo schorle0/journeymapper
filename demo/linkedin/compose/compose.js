@@ -3,10 +3,15 @@
 // window.renderAt(t) for every frame and screenshots the page; with ?preview the page plays itself
 // with a scrubber, and with ?t=12.5 it draws that one moment.
 //
-// Version 2 is Sebastian presenting: his photo in a circle at the top left, the line he's saying
-// beside it as a subtitle, and a soft ring round the photo that moves with his voice. The voice's
-// timing comes from render.mjs (../voice/voice.json: the subtitles' times, the video's length and,
-// with a recording, its loudness), or else from the timeline.
+// Version 3 is Sebastian presenting. Through the first two beats his photo is large and centred,
+// his name and role under it, the blueprint faint behind; as he says "Here's the MVP." the photo
+// settles into the top corner and the working grid comes forward. From then on the line he's saying
+// sits beside his photo as a subtitle, and a soft ring round the photo moves with his voice. The
+// app moves as a person drives it: a pointer glides to each real click or hover the capture made,
+// the camera follows with eased moves and comes close around clicks, each response dissolves in,
+// and the phone's pages scroll smoothly. The voice's timing comes from render.mjs
+// (../voice/voice.json: the subtitles' times, the video's length and, with a recording, its
+// loudness), or else from the timeline.
 //
 // A frame depends on t alone: everything below is computed from t, the timeline, the voice and the
 // frames, with the design system's easings as plain functions. Nothing reads a clock while
@@ -15,14 +20,15 @@
 import {
   along,
   desktopState,
-  frameAt,
   keyRect,
   mixDesktop,
   mixPhone,
   phoneState,
   placement,
 } from './camera.js';
+import { frameLayers, frameTimes } from './frames.js';
 import { DUR, EASE, SLIDE, clamp, fadeOutBy, lerp, progress, riseIn } from './motion.js';
+import { drawArrow, drawRipple, drawTap, pointerAt, pointerSchedule, tapsAt } from './pointer.js';
 import {
   BEATS,
   COVER_TIME,
@@ -30,6 +36,7 @@ import {
   END_CARD,
   FPS,
   HEIGHT,
+  INTRO,
   PRESENTER,
   SCENES,
   SHOTS,
@@ -48,12 +55,18 @@ const SAFE_BOTTOM = HEIGHT - 140;
 /**
  * The presenter band: his photo at the top left, `photo` across, with `edge` to the frame's sides
  * and top, and the subtitle beside it, `gap` from the photo, to the right edge. A two-line
- * subtitle sits level with the photo's middle. In beat 1 his name sits above the subtitle,
- * level with the photo's top. A beat's small note goes under two lines of subtitle.
+ * subtitle sits level with the photo's middle; a beat's small note goes under two lines.
  */
-const BAND = { edge: 52, photo: 128, gap: 28, nameRoom: 34, noteGap: 14 };
+const BAND = { edge: 52, photo: 128, gap: 28, noteGap: 14 };
 const TEXT_X = BAND.edge + BAND.photo + BAND.gap;
 const TEXT_W = WIDTH - BAND.edge - TEXT_X;
+/** Centred lines (the intro's, the end card's) run across the frame inside the band's edges. */
+const WIDE_W = WIDTH - 2 * BAND.edge;
+/**
+ * The intro's stage: his photo `photo` across, centred, its top at `top`; his name and role
+ * `nameGap` under it; the subtitle `textGap` under them.
+ */
+const STAGE = { photo: 300, top: 292, nameGap: 30, textGap: 40 };
 const SUBTITLE_LINE = 1.15;
 /** The subtitle's size: the largest at which every subtitle takes two lines at most. */
 const SUBTITLE_SIZES = [54, 53, 52, 51, 50, 49, 48, 47, 46];
@@ -68,24 +81,36 @@ const AREA_TOP = 256;
 /** The ring round the photo: its gap and stroke as shares of the photo, and how far it swells. */
 const RING = { gap: 0.07, width: 0.022, swell: 0.07, haloSwell: 0.22 };
 
-const WINDOW = { x: MARGIN, y: AREA_TOP, w: CONTENT_W, h: HEIGHT - MARGIN - AREA_TOP, bar: 48 };
+/** The browser's top bar: its tab strip and its toolbar (compose.css draws them). */
+const BROWSER = { tabs: 40, toolbar: 48 };
+const WINDOW = {
+  x: MARGIN,
+  y: AREA_TOP,
+  w: CONTENT_W,
+  h: HEIGHT - MARGIN - AREA_TOP,
+  bar: BROWSER.tabs + BROWSER.toolbar,
+};
 const SCREEN = {
   w: WINDOW.w,
   h: WINDOW.h - WINDOW.bar,
   safe: { x: 0, y: 0, w: WINDOW.w, h: SAFE_BOTTOM - (WINDOW.y + WINDOW.bar) },
   pad: 20,
-  // The closest the camera goes: the overlay's close-ups, whose frames capture.mjs takes at 3×.
+  // The closest the camera goes: the team's close-ups, whose frames capture.mjs takes at 3×.
   maxScale: 3.2,
 };
+/** Through the intro the window is held back, faint and a little small, until it comes forward. */
+const HELD_BACK = { opacity: 0.2, scale: 0.955 };
 
 const PHONE_VIEWPORT = { w: 390, h: 844 };
 const PHONE_SCREEN_W = 540;
-const PHONE_BEZEL = 14;
+const PHONE_BEZEL = 16;
 const PHONE_STATUS = 60;
+/** The strip under the picture with the home indicator, so the bar never covers the app. */
+const PHONE_HOME = 34;
 const PHONE_K = PHONE_SCREEN_W / PHONE_VIEWPORT.w;
 const PHONE_PICTURE_H = Math.round(PHONE_VIEWPORT.h * PHONE_K);
 const PHONE_W = PHONE_SCREEN_W + 2 * PHONE_BEZEL;
-const PHONE_H = PHONE_PICTURE_H + PHONE_STATUS + 2 * PHONE_BEZEL;
+const PHONE_H = PHONE_PICTURE_H + PHONE_STATUS + PHONE_HOME + 2 * PHONE_BEZEL;
 const PHONE_CLIP_TOP = AREA_TOP - 48;
 const PHONE = {
   x: (WIDTH - PHONE_W) / 2,
@@ -97,6 +122,12 @@ const PHONE = {
   viewTop: AREA_TOP + 24,
   viewBottom: SAFE_BOTTOM - 24,
 };
+
+/**
+ * The pointer's size in video pixels, from the overview to the closest zoom (a real cursor grows
+ * a little with the screen's zoom), its ripple's reach, and a tap circle's radius in CSS pixels.
+ */
+const CURSOR = { small: 28, large: 38, from: 0.66, to: 2.2, ripple: 26, tap: 21 };
 
 // --- Timing (seconds) ------------------------------------------------------------------------
 
@@ -113,9 +144,21 @@ const NOTE_DELAY = 0.45;
 /** The opening blueprint fades in from the empty surface; his photo fades in at once. */
 const FIRST_FADE = { at: 0.3, duration: DUR.slowest };
 const PHOTO_FADE = DUR.normal;
+/** His name and role rise in just after his photo, and fade as the photo starts to settle. */
+const NAME_IN = 0.2;
 /**
- * As beat 8 begins, his photo moves from the band to above the end card's lockup: down first, then
- * across, so it passes under beat 8's first subtitle rather than through it, growing as it goes.
+ * The settle, in shares of INTRO.settle. The intro's last line shows in its place beside the
+ * corner from the start, above the window, and the photo comes to it: across and smaller first
+ * (`across`), then up into the corner (`up`), so it's clear of the line before it reaches the
+ * line's height. The window comes forward meanwhile.
+ */
+const SETTLE = { across: [0, 0.5], up: [0.25, 0.5], window: [0.3, 0.7] };
+/** A scene's pointer fades in as the scene starts. */
+const POINTER_IN = DUR.normal;
+/**
+ * As the last beat begins, his photo moves from the band to above the end card's lockup: down
+ * first, then across, so it passes under that beat's first subtitle rather than through it,
+ * growing as it goes.
  */
 const PHOTO_MOVE = {
   at: BEATS[BEATS.length - 1].start,
@@ -151,8 +194,8 @@ const el = {
   presenterRing: $('presenter-ring'),
   presenterHalo: $('presenter-halo'),
   presenterPhoto: $('presenter-photo'),
+  stageName: $('stage-name'),
   subtitle: $('subtitle'),
-  subtitleName: $('subtitle-name'),
   subtitleText: $('subtitle-text'),
   note: $('note'),
   window: $('window'),
@@ -203,6 +246,7 @@ const report = {
   missingFiles: [],
   missingFonts: [],
   missingPhoto: false,
+  untimed: [],
   voice: 'timeline',
   loudness: 'text',
   duration: DURATION,
@@ -213,6 +257,7 @@ const report = {
   noteOverflow: [],
   bandBottom: 0,
   bandOverflow: false,
+  stageBottom: 0,
   cardScale: 1,
   cardOverflow: false,
 };
@@ -222,18 +267,21 @@ const report = {
  * that moves the ring, sampled at ENVELOPE_RATE.
  */
 let track = { duration: DURATION, subtitles: [], levels: new Float32Array(1) };
-/** Where his name shows: from the first subtitle of beat 1 to the end of its last. */
-let nameSpan = { start: 0, end: 0 };
-/** Where the subtitle and the note sit, once the subtitle's size is known. */
-const band = { textTop: 0, noteTop: 0 };
-/** His photo's box in the band and on the end card: left, top, diameter. */
+/** When his photo starts to settle into the corner: as the intro's last line starts. */
+let settleAt = BEATS[INTRO.beat - 1].end - INTRO.settle;
+/** Where the subtitles and the note sit, once the subtitle's size is known. */
+const band = { textTop: 0, noteTop: 0, stageTextTop: 0 };
+/** His photo's box on the intro's stage, in the band and on the end card: left, top, diameter. */
 const photoBox = {
+  stage: { x: (WIDTH - STAGE.photo) / 2, y: STAGE.top, d: STAGE.photo },
   band: { x: BAND.edge, y: BAND.edge, d: BAND.photo },
   end: { x: (WIDTH - PHOTO_MOVE.size) / 2, y: AREA_TOP, d: PHOTO_MOVE.size },
 };
 
 /** The manifest's shots by id, with stand-ins for any the manifest lacks. */
 const shots = new Map();
+/** Each scene's frame times and pointer, worked out once the manifest is in. */
+const sceneData = new Map();
 let claude = { tool: 'record_branch', account: '', changes: [], answer: '' };
 
 let windowCtx = null;
@@ -253,21 +301,24 @@ function setBox(node, box) {
 
 function layOut() {
   setBox(el.window, { left: WINDOW.x, top: WINDOW.y, width: WINDOW.w, height: WINDOW.h });
+  setBox(el.window.querySelector('.window__tabs'), { height: BROWSER.tabs });
+  setBox(el.window.querySelector('.window__toolbar'), { height: BROWSER.toolbar });
   el.windowScreen.width = SCREEN.w;
   el.windowScreen.height = SCREEN.h;
 
   setBox(el.phoneClip, { top: PHONE_CLIP_TOP, height: HEIGHT - PHONE_CLIP_TOP });
-  setBox(el.phone, { left: PHONE.x, width: PHONE_W, height: PHONE_H, borderRadius: 76 });
+  setBox(el.phone, { left: PHONE.x, width: PHONE_W, height: PHONE_H, borderRadius: 78 });
   const screen = el.phone.querySelector('.phone__screen');
   setBox(screen, {
     left: PHONE_BEZEL,
     top: PHONE_BEZEL,
     width: PHONE_SCREEN_W,
-    height: PHONE_STATUS + PHONE_PICTURE_H,
+    height: PHONE_STATUS + PHONE_PICTURE_H + PHONE_HOME,
     borderRadius: 62,
   });
   setBox(el.phone.querySelector('.phone__status'), { height: PHONE_STATUS });
   setBox(el.phoneScreen, { width: PHONE_SCREEN_W, height: PHONE_PICTURE_H });
+  setBox(el.phone.querySelector('.phone__home'), { height: PHONE_HOME });
 
   for (const node of [el.claude, el.endcard]) {
     setBox(node, { top: AREA_TOP, height: SAFE_BOTTOM - AREA_TOP });
@@ -313,12 +364,23 @@ function indexShots(manifest) {
     });
     if (!report.missingShots.includes(scene.shot)) report.missingShots.push(scene.shot);
   }
-  // Every region a camera or the badge names, checked once.
+  // Every region a camera or the badge names, checked once; and each scene's frame times.
   const missing = new Set();
   for (const scene of SCENES) {
     if (scene.shot === undefined) continue;
     const shot = shots.get(scene.shot);
+    const times = frameTimes(shot, scene);
+    const from = Array.isArray(scene.pointerFrom)
+      ? { x: scene.pointerFrom[0], y: scene.pointerFrom[1] }
+      : undefined;
+    const schedule = scene.still === undefined ? pointerSchedule(shot, times, from) : null;
+    sceneData.set(scene, { times, schedule });
     if (shot.missing === true) continue;
+    if (Array.isArray(scene.at) && scene.at.length !== shot.frames.length - 1) {
+      report.untimed.push(
+        `${scene.id} (${scene.at.length + 1} times for ${shot.frames.length} frames)`,
+      );
+    }
     const keys = [...(scene.camera ?? [])];
     if (scene.mic === true) keys.push({ region: 'textbox' });
     if (scene.highlight !== undefined) keys.push({ region: scene.highlight.region });
@@ -352,53 +414,60 @@ function linesOf(node, size, lineHeight) {
   return Math.round(node.getBoundingClientRect().height / (size * lineHeight));
 }
 
-/** The largest size at which every text takes at most `maxLines` lines, and which ones don't fit. */
-function fitSize(className, texts, sizes, lineHeight, width, maxLines) {
+/**
+ * The largest size at which every text takes at most `maxLines` lines in the width it shows at
+ * (`texts` are `{ text, width }`), and which ones don't fit.
+ */
+function fitSize(className, texts, sizes, lineHeight, maxLines) {
   const box = document.createElement('div');
   box.className = 'measure';
-  box.style.left = `${TEXT_X}px`;
-  box.style.width = `${width}px`;
   const node = document.createElement('p');
   node.className = className;
   node.style.margin = '0';
   node.style.position = 'static';
   box.append(node);
   el.stage.append(box);
+  const lines = (item, size) => {
+    box.style.width = `${item.width}px`;
+    node.textContent = smart(item.text);
+    return linesOf(node, size, lineHeight);
+  };
   let chosen = sizes[sizes.length - 1];
   for (const size of sizes) {
-    const fits = texts.every((text) => {
-      node.textContent = smart(text);
-      return linesOf(node, size, lineHeight) <= maxLines;
-    });
-    if (fits) {
+    if (texts.every((item) => lines(item, size) <= maxLines)) {
       chosen = size;
       break;
     }
   }
-  const overflow = texts.filter((text) => {
-    node.textContent = smart(text);
-    return linesOf(node, chosen, lineHeight) > maxLines;
-  });
+  const overflow = texts.filter((item) => lines(item, chosen) > maxLines).map((item) => item.text);
   box.remove();
   return { size: chosen, overflow };
 }
 
-/** Sizes the subtitles and the notes, and places them beside his photo. */
+/** Where a subtitle shows: centred on the intro's stage or the end card, or beside his photo. */
+function widthOf(subtitle) {
+  if (subtitle.beat === END_CARD.beat) return WIDE_W;
+  if (subtitle.beat <= INTRO.beat && subtitle.start < settleAt - 0.01) return WIDE_W;
+  return TEXT_W;
+}
+
+/**
+ * Sizes the subtitles and the notes; places them beside his photo, and the intro's on the stage
+ * under his name and role; and measures each line's width on one line.
+ */
 function fitBand() {
   const subtitles = fitSize(
     'subtitle__text',
-    track.subtitles.map((s) => s.text),
+    track.subtitles.map((s) => ({ text: s.text, width: widthOf(s) })),
     SUBTITLE_SIZES,
     SUBTITLE_LINE,
-    TEXT_W,
     SUBTITLE_LINES,
   );
   const notes = fitSize(
     'note',
-    BEATS.map((b) => b.note).filter((n) => n !== ''),
+    BEATS.filter((b) => b.note !== '').map((b) => ({ text: b.note, width: TEXT_W })),
     NOTE_SIZES,
     NOTE_LINE,
-    TEXT_W,
     NOTE_LINES,
   );
   report.subtitleSize = subtitles.size;
@@ -412,18 +481,23 @@ function fitBand() {
   band.textTop = Math.round(BAND.edge + BAND.photo / 2 - twoLines / 2);
   band.noteTop = Math.round(band.textTop + twoLines + BAND.noteGap);
   setBox(el.note, { left: TEXT_X, top: band.noteTop, width: TEXT_W });
-  el.subtitleName.textContent = PRESENTER.name;
 
-  // The band's lowest point: the note, beat 1's name and two lines, or the photo's ring.
+  // The stage: his name and role under the large photo, then the subtitle.
+  el.stageName.querySelector('.stage-name__name').textContent = PRESENTER.name;
+  el.stageName.querySelector('.stage-name__role').textContent = PRESENTER.role;
+  const nameTop = STAGE.top + STAGE.photo + STAGE.nameGap;
+  setBox(el.stageName, { left: BAND.edge, top: nameTop, width: WIDE_W });
+  band.stageTextTop = Math.round(
+    nameTop + el.stageName.getBoundingClientRect().height + STAGE.textGap,
+  );
+  report.stageBottom = Math.round(band.stageTextTop + twoLines);
+
+  // The band's lowest point: the note, or the photo's ring.
   const ring = BAND.photo * (RING.gap + RING.haloSwell / 2);
   report.bandBottom = Math.round(
-    Math.max(
-      band.noteTop + NOTE_LINES * notes.size * NOTE_LINE,
-      BAND.edge + BAND.nameRoom + twoLines,
-      BAND.edge + BAND.photo + ring,
-    ),
+    Math.max(band.noteTop + NOTE_LINES * notes.size * NOTE_LINE, BAND.edge + BAND.photo + ring),
   );
-  report.bandOverflow = report.bandBottom > AREA_TOP - 16;
+  report.bandOverflow = report.bandBottom > AREA_TOP - 16 || report.stageBottom > SAFE_BOTTOM - 40;
 }
 
 /** The voice from render.mjs, or else the timeline's subtitles and their text's envelope. */
@@ -452,11 +526,9 @@ async function loadVoice() {
   report.loudness = Array.isArray(data?.levels) ? 'audio' : 'text';
   report.duration = duration;
   report.subtitles = subtitles.length;
-  const first = subtitles.filter((s) => s.beat === BEATS[0].beat);
-  nameSpan =
-    first.length === 0
-      ? { start: 0, end: 0 }
-      : { start: first[0].start, end: first[first.length - 1].end };
+  // His photo settles as the intro's last line starts ("Here's the MVP.").
+  const intro = subtitles.filter((s) => s.beat === INTRO.beat);
+  if (intro.length > 0) settleAt = intro[intro.length - 1].start;
 }
 
 /** His photo, from demo/linkedin/assets. */
@@ -539,7 +611,7 @@ async function init() {
 
 // --- Images ----------------------------------------------------------------------------------
 
-const IMAGE_CACHE_SIZE = 48;
+const IMAGE_CACHE_SIZE = 32;
 /** Decoded frames by URL, most recently used last. */
 const images = new Map();
 
@@ -572,21 +644,28 @@ function sceneIndexAt(t) {
   return i;
 }
 
-/** A scene as it looks at t (which may be past its end while it fades out). */
+/**
+ * A scene as it looks at t (which may be past its end while it fades out): the frames showing,
+ * each with its opacity and scroll, where the camera puts them, and the pointer.
+ */
 function viewOf(scene, t) {
   const local = t - scene.start;
   if (scene.card !== undefined) return { container: scene.card, scene, local };
   const shot = shots.get(scene.shot);
-  const play = scene.play ?? [0, scene.end - scene.start];
-  const { index, settledAt } = frameAt(shot, play, local);
-  const frame = shot.frames[index];
-  const url = frame === undefined ? null : new URL(frame.file, framesBase).href;
+  const data = sceneData.get(scene);
+  const layers = shot.frames.length === 0 ? [] : frameLayers(shot, scene, data.times, local);
+  const pictures = layers.map((layer) => ({
+    url: new URL(shot.frames[layer.index].file, framesBase).href,
+    alpha: layer.alpha,
+    scroll: layer.scroll,
+  }));
+  const view = { scene, shot, local, pictures, times: data.times, schedule: data.schedule };
   if (shot.kind === 'phone') {
     const phone = along(scene.camera, local, (key) => phoneState(shot, key, PHONE), mixPhone);
-    return { container: 'phone', scene, shot, local, url, phone, play, settledAt };
+    return { ...view, container: 'phone', phone };
   }
   const state = along(scene.camera, local, (key) => desktopState(shot, key, SCREEN), mixDesktop);
-  return { container: 'desktop', scene, shot, local, url, place: placement(shot, state, SCREEN) };
+  return { ...view, container: 'desktop', place: placement(shot, state, SCREEN) };
 }
 
 /** Everything that shows at t: each container's opacity and rise, and the layers in each. */
@@ -637,7 +716,7 @@ function planAt(t) {
   return plan;
 }
 
-// --- Drawing ---------------------------------------------------------------------------------
+// --- The presenter ---------------------------------------------------------------------------
 
 function show(node, opacity, y = 0) {
   node.style.opacity = String(opacity);
@@ -645,7 +724,11 @@ function show(node, opacity, y = 0) {
   node.style.transform = y === 0 ? '' : `translateY(${y.toFixed(2)}px)`;
 }
 
-let shownSubtitle = null;
+/** How far the photo, its line or the window has settled from the intro's stage, eased: 0 to 1. */
+function settled(t, which) {
+  const [from, length] = SETTLE[which];
+  return EASE.inOut(progress(t, settleAt + from * INTRO.settle, length * INTRO.settle));
+}
 
 /** The subtitle at t: the last to have started (the first before any has). */
 function subtitleAt(t) {
@@ -658,10 +741,23 @@ function subtitleAt(t) {
 }
 
 /**
- * The line he's saying, beside his photo: it rises in at its time and fades out just before the
- * next. In beat 1 his name sits above it; in beat 8, with his photo on the end card, it's centred
- * across the top.
+ * Where a subtitle sits: centred on the intro's stage under his name, beside his photo in the
+ * band, or centred across the top on the end card. The intro's last line, which starts as his
+ * photo settles, shows beside the corner the photo is settling into: it never crosses the window.
  */
+function placeOf(subtitle) {
+  const stage = { left: BAND.edge, top: band.stageTextTop, width: WIDE_W, centred: true };
+  const beside = { left: TEXT_X, top: band.textTop, width: TEXT_W, centred: false };
+  if (subtitle.beat === END_CARD.beat) {
+    return { left: BAND.edge, top: band.textTop, width: WIDE_W, centred: true };
+  }
+  if (subtitle.beat > INTRO.beat) return beside;
+  return subtitle.start < settleAt - 0.01 ? stage : beside;
+}
+
+let shownSubtitle = null;
+
+/** The line he's saying: it rises in at its time and fades out just before the next. */
 function drawSubtitle(t) {
   const subtitle = subtitleAt(t);
   if (subtitle === undefined) {
@@ -669,26 +765,16 @@ function drawSubtitle(t) {
     return;
   }
   show(el.subtitle, 1);
-  const named = subtitle.beat === BEATS[0].beat;
   if (subtitle !== shownSubtitle) {
     shownSubtitle = subtitle;
-    const centred = subtitle.beat === END_CARD.beat;
     el.subtitleText.textContent = smart(subtitle.text);
-    el.subtitle.classList.toggle('is-centred', centred);
-    el.subtitleName.style.display = named ? '' : 'none';
-    setBox(el.subtitle, {
-      left: centred ? BAND.edge : TEXT_X,
-      top: named ? BAND.edge : band.textTop,
-      width: centred ? WIDTH - 2 * BAND.edge : TEXT_W,
-    });
   }
+  const place = placeOf(subtitle);
+  el.subtitle.classList.toggle('is-centred', place.centred);
+  setBox(el.subtitle, { left: place.left, top: place.top, width: place.width });
   const last = subtitle === track.subtitles[track.subtitles.length - 1];
   const text = riseIn(t, subtitle.start);
   show(el.subtitleText, text.opacity * (last ? 1 : fadeOutBy(t, subtitle.end)), text.y);
-  if (named) {
-    const name = riseIn(t, nameSpan.start);
-    show(el.subtitleName, name.opacity * fadeOutBy(t, nameSpan.end), name.y);
-  }
 }
 
 let shownNote = null;
@@ -709,33 +795,44 @@ function drawNote(t) {
 }
 
 /**
- * His photo: in the band, then, as beat 8 begins, moving to above the end card's lockup. The ring
- * round it swells and darkens with his voice, and the halo behind it glows a little.
+ * His photo: large on the intro's stage, settling into the band's corner as the intro's last line
+ * starts (across and smaller, then up), then, as the last beat begins, moving to above the end
+ * card's lockup (down, then across, growing). The ring round it
+ * swells and darkens with his voice, and the halo behind it glows a little. His name and role sit
+ * under it on the stage and fade as it starts to settle.
  */
 function drawPresenter(t) {
-  const move = PHOTO_MOVE;
-  const part = ([from, duration]) => EASE.inOut(progress(t, move.at + from, duration));
-  const down = part(move.down);
-  const across = part(move.across);
-  const grow = part(move.grow);
-  const from = photoBox.band;
-  const to = photoBox.end;
-  const d = lerp(from.d, to.d, grow);
-  setBox(el.presenter, {
-    left: lerp(from.x, to.x, across),
-    top: lerp(from.y, to.y, down),
-    width: d,
-    height: d,
-  });
+  const { stage, band: corner, end } = photoBox;
+  const across = settled(t, 'across');
+  let box = {
+    x: lerp(stage.x, corner.x, across),
+    y: lerp(stage.y, corner.y, settled(t, 'up')),
+    d: lerp(stage.d, corner.d, across),
+  };
+  if (t >= PHOTO_MOVE.at) {
+    const move = PHOTO_MOVE;
+    const part = ([from, duration]) => EASE.inOut(progress(t, move.at + from, duration));
+    box = {
+      x: lerp(corner.x, end.x, part(move.across)),
+      y: lerp(corner.y, end.y, part(move.down)),
+      d: lerp(corner.d, end.d, part(move.grow)),
+    };
+  }
+  setBox(el.presenter, { left: box.x, top: box.y, width: box.d, height: box.d });
   show(el.presenter, EASE.out(progress(t, 0, PHOTO_FADE)));
   const level = clamp(levelAt(track.levels, t), 0, 1);
   const style = el.presenter.style;
   style.setProperty('--level', level.toFixed(4));
-  style.setProperty('--ring-gap', `${(d * RING.gap).toFixed(2)}px`);
-  style.setProperty('--ring-width', `${Math.max(2, d * RING.width).toFixed(2)}px`);
+  style.setProperty('--ring-gap', `${(box.d * RING.gap).toFixed(2)}px`);
+  style.setProperty('--ring-width', `${Math.max(2, box.d * RING.width).toFixed(2)}px`);
   el.presenterRing.style.transform = `scale(${(1 + RING.swell * level).toFixed(4)})`;
   el.presenterHalo.style.transform = `scale(${(1 + RING.haloSwell * level).toFixed(4)})`;
+
+  const name = riseIn(t, NAME_IN);
+  show(el.stageName, name.opacity * (1 - EASE.in(progress(t, settleAt, DUR.normal))), name.y);
 }
+
+// --- The app's screens -----------------------------------------------------------------------
 
 function drawMissing(ctx, width, height, view) {
   ctx.fillStyle = '#fafafa';
@@ -746,24 +843,44 @@ function drawMissing(ctx, width, height, view) {
   ctx.fillText(`Shot ${view.shot.id}: no frame`, width / 2, height / 2);
 }
 
-function drawWindow(plan, loaded) {
-  show(el.window, plan.opacity.desktop, plan.rise.desktop);
-  if (plan.opacity.desktop <= 0) return;
+/**
+ * The window: held back through the intro (faint and a little small), coming forward as his photo
+ * settles; its screen draws the camera's view of the frames, then the pointer over them.
+ */
+function drawWindow(plan, loaded, t) {
+  const forward = settled(t, 'window');
+  const opacity = plan.opacity.desktop * lerp(HELD_BACK.opacity, 1, forward);
+  const scale = lerp(HELD_BACK.scale, 1, forward);
+  el.window.style.opacity = String(opacity);
+  el.window.style.visibility = opacity > 0.001 ? 'visible' : 'hidden';
+  const rise = plan.rise.desktop;
+  el.window.style.transform =
+    rise === 0 && scale === 1 ? '' : `translateY(${rise.toFixed(2)}px) scale(${scale.toFixed(5)})`;
+  if (opacity <= 0) return;
   const ctx = windowCtx;
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, SCREEN.w, SCREEN.h);
   for (const { view, alpha } of plan.layers.desktop) {
     if (alpha <= 0) continue;
-    ctx.globalAlpha = alpha;
-    const img = view.url === null ? null : loaded.get(view.url);
-    if (img === null || img === undefined) {
+    if (view.pictures.length === 0) {
+      ctx.globalAlpha = alpha;
       drawMissing(ctx, SCREEN.w, SCREEN.h, view);
       continue;
     }
     const { s, tx, ty } = view.place;
-    ctx.drawImage(img, tx, ty, view.shot.cssWidth * s, view.shot.cssHeight * s);
+    for (const picture of view.pictures) {
+      const img = loaded.get(picture.url);
+      ctx.globalAlpha = alpha * picture.alpha;
+      if (img === null || img === undefined) {
+        drawMissing(ctx, SCREEN.w, SCREEN.h, view);
+        continue;
+      }
+      ctx.drawImage(img, tx, ty, view.shot.cssWidth * s, view.shot.cssHeight * s);
+    }
+    ctx.globalAlpha = alpha;
     drawHighlight(ctx, view, alpha);
+    drawPointer(ctx, view, alpha);
   }
   ctx.globalAlpha = 1;
 }
@@ -792,6 +909,27 @@ function drawHighlight(ctx, view, alpha) {
   ctx.globalAlpha = alpha;
 }
 
+/** The desktop's pointer over the screen: the arrow where the capture's was, and its ripples. */
+function drawPointer(ctx, view, alpha) {
+  const schedule = view.schedule;
+  if (schedule === null || schedule.events.length === 0) return;
+  const state = pointerAt(schedule, view.local);
+  if (state === null) return;
+  const { s, tx, ty } = view.place;
+  const shown = alpha * EASE.out(progress(view.local, 0, POINTER_IN));
+  if (shown <= 0) return;
+  const zoom = clamp((s - CURSOR.from) / (CURSOR.to - CURSOR.from), 0, 1);
+  const size = lerp(CURSOR.small, CURSOR.large, zoom);
+  for (const ripple of state.ripples) {
+    drawRipple(ctx, tx + ripple.x * s, ty + ripple.y * s, ripple.p, CURSOR.ripple, shown);
+  }
+  drawArrow(ctx, tx + state.x * s, ty + state.y * s, size, state.press, shown);
+}
+
+/**
+ * The phone: raised or pushed in by the camera; its screen draws the frames (a page taken whole at
+ * its scroll position), then her taps over them.
+ */
 function drawPhone(plan, loaded) {
   show(el.phoneClip, plan.opacity.phone);
   if (plan.opacity.phone <= 0) return;
@@ -802,18 +940,35 @@ function drawPhone(plan, loaded) {
   const ctx = phoneCtx;
   const width = el.phoneScreen.width;
   const height = el.phoneScreen.height;
+  const k = width / PHONE_VIEWPORT.w;
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
   for (const { view, alpha } of plan.layers.phone) {
     if (alpha <= 0) continue;
-    ctx.globalAlpha = alpha;
-    const img = view.url === null ? null : loaded.get(view.url);
-    if (img === null || img === undefined) {
+    if (view.pictures.length === 0) {
+      ctx.globalAlpha = alpha;
       drawMissing(ctx, width, height, view);
       continue;
     }
-    ctx.drawImage(img, 0, 0, width, (width * img.naturalHeight) / img.naturalWidth);
+    for (const picture of view.pictures) {
+      const img = loaded.get(picture.url);
+      ctx.globalAlpha = alpha * picture.alpha;
+      if (img === null || img === undefined) {
+        drawMissing(ctx, width, height, view);
+        continue;
+      }
+      // The frame's pixels per CSS pixel; a page taken whole shows from its scroll position.
+      const density = img.naturalWidth / PHONE_VIEWPORT.w;
+      const sy = clamp((picture.scroll ?? 0) * density, 0, img.naturalHeight - 1);
+      const sh = Math.min(img.naturalHeight - sy, PHONE_VIEWPORT.h * density);
+      ctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, width, sh * (width / img.naturalWidth));
+    }
+    if (view.schedule !== null) {
+      for (const tap of tapsAt(view.schedule, view.local)) {
+        drawTap(ctx, tap.x * k, tap.y * k, CURSOR.tap * k, tap.alpha * alpha, tap.scale);
+      }
+    }
   }
   ctx.globalAlpha = 1;
 }
@@ -824,9 +979,13 @@ function drawMic(plan, t) {
     show(el.mic, 0);
     return;
   }
-  const [from] = view.play;
-  const appear = riseIn(view.local, from - 0.5);
-  const gone = EASE.in(progress(view.local, view.settledAt + 1, DUR.normal));
+  // After her tap (frame 1) the words come (frame 2 on); the last frame is the settled box.
+  const times = view.times;
+  const tapped = times[1] ?? 0;
+  const words = times[2] ?? tapped;
+  const settledAt = times[times.length - 1] ?? words;
+  const appear = riseIn(view.local, tapped + 0.15);
+  const gone = EASE.in(progress(view.local, settledAt + 1, DUR.normal));
   const opacity = plan.opacity.phone * appear.opacity * (1 - gone);
   show(el.mic, opacity, appear.y + plan.rise.phone);
   if (opacity <= 0) return;
@@ -847,8 +1006,8 @@ function drawMic(plan, t) {
 
   // The level meter: busy while the words come in, settling once they stop.
   const speaking =
-    EASE.out(progress(view.local, from, DUR.normal)) *
-    (1 - EASE.inOut(progress(view.local, view.settledAt, DUR.slower)));
+    EASE.out(progress(view.local, words, DUR.normal)) *
+    (1 - EASE.inOut(progress(view.local, settledAt, DUR.slower)));
   const bars = el.micBars.children;
   for (let i = 0; i < bars.length; i += 1) {
     const [rate, phase, shape] = BAR_MOTION[i];
@@ -902,14 +1061,14 @@ window.renderAt = async (time) => {
   await ready;
   const t = clamp(Number(time), 0, track.duration);
   const plan = planAt(t);
-  const urls = [...plan.layers.desktop, ...plan.layers.phone]
-    .map(({ view }) => view.url)
-    .filter((url) => url !== null);
+  const urls = [...plan.layers.desktop, ...plan.layers.phone].flatMap(({ view }) =>
+    view.pictures.map((picture) => picture.url),
+  );
   const loaded = new Map(await Promise.all(urls.map(async (url) => [url, await image(url)])));
   drawSubtitle(t);
   drawNote(t);
   drawPresenter(t);
-  drawWindow(plan, loaded);
+  drawWindow(plan, loaded, t);
   drawPhone(plan, loaded);
   drawMic(plan, t);
   drawClaude(plan);

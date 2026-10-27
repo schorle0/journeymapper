@@ -275,6 +275,32 @@ export async function unionBox(page, selectors, pad = 0) {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/**
+ * Where a pointer acts on an element: a spot inside its box (`spot`, fractions of its width and
+ * height; its centre by default), in the viewport's CSS pixels, with the box itself. Stops if the
+ * element has no box, or the spot isn't on the screen.
+ */
+export async function pointAt(page, locator, what, spot = [0.5, 0.5]) {
+  const box = await locator.boundingBox();
+  if (box === null) return stop(`${what} has no box on the screen.`);
+  const x = Math.round(box.x + box.width * spot[0]);
+  const y = Math.round(box.y + box.height * spot[1]);
+  const view = page.viewportSize();
+  if (x < 0 || y < 0 || x >= view.width || y >= view.height) {
+    stop(`${what} is off the screen, at ${x}, ${y}.`);
+  }
+  return {
+    x,
+    y,
+    box: {
+      x: Math.floor(box.x),
+      y: Math.floor(box.y),
+      w: Math.ceil(box.width),
+      h: Math.ceil(box.height),
+    },
+  };
+}
+
 /** Two boxes' union. */
 export function joinBoxes(a, b) {
   const x = Math.min(a.x, b.x);
@@ -332,6 +358,14 @@ export function scrollToHeading(page, heading, gap = 12) {
 
 // --- Shots ----------------------------------------------------------------------------------------
 
+/** The page's scroll position and height, in CSS pixels. */
+function scrollState(page) {
+  return page.evaluate(() => ({
+    y: Math.round(window.scrollY),
+    pageHeight: Math.ceil(document.documentElement.scrollHeight),
+  }));
+}
+
 /**
  * One shot: a series of frames of one device, written as `<out>/<id>/NNNN.png` at the device's
  * pixel density, and the regions the composer's camera moves to, in the shot's CSS pixels.
@@ -347,12 +381,31 @@ export class Shot {
     mkdirSync(join(out, id), { recursive: true });
   }
 
-  /** Waits for a settled screen, then writes a frame that holds for `hold` (a relative weight). */
-  async frame(page, hold, what) {
+  /**
+   * Waits for a settled screen, then writes a frame that holds for `hold` (a relative weight).
+   *
+   * - `pointer`: `{ x, y, action }`, where the click, tap or hover that led to this frame
+   *   happened, in the viewport's CSS pixels, and which it was: 'move', 'click' or 'tap'.
+   * - `fullPage`: the whole page rather than the viewport, with `scroll: { y, pageHeight }`, the
+   *   page's scroll position and height in CSS pixels, so the composer can scroll it smoothly.
+   */
+  async frame(page, hold, what, { pointer, fullPage = false } = {}) {
     await settle(page, `${this.id}, ${what}`);
     const file = `${this.id}/${String(this.frames.length).padStart(4, '0')}.png`;
-    await page.screenshot({ path: join(this.out, file), type: 'png', caret: 'hide' });
-    this.frames.push({ file, hold });
+    const before = fullPage ? await scrollState(page) : null;
+    await page.screenshot({ path: join(this.out, file), type: 'png', caret: 'hide', fullPage });
+    if (before !== null) {
+      const after = await scrollState(page);
+      if (after.y !== before.y) {
+        await page.evaluate((y) => window.scrollTo(0, y), before.y);
+      }
+    }
+    this.frames.push({
+      file,
+      hold,
+      ...(pointer === undefined ? {} : { pointer }),
+      ...(before === null ? {} : { scroll: before }),
+    });
   }
 
   entry() {

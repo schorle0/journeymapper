@@ -1,6 +1,6 @@
-// Sebastian's voice in the LinkedIn video (version 2): when each subtitle shows, and how loud he
-// is at each moment, which moves the ring round his photo. Pure functions of the timeline, read by
-// the composer in the browser and by render.mjs in Node (the .srt, --cues and --audio).
+// Sebastian's voice in the LinkedIn video (since version 2): when each subtitle shows, and how
+// loud he is at each moment, which moves the ring round his photo. Pure functions of the timeline,
+// read by the composer in the browser and by render.mjs in Node (the .srt, --cues and --audio).
 //
 // Without a recording, the loudness is a speech envelope built from the subtitles' words: a soft
 // pulse for each syllable, with pauses at commas and full stops. With one, render.mjs measures the
