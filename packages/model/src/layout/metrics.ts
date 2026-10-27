@@ -2,8 +2,8 @@ import type { DetailMetrics, GridMetrics, ServiceMetrics } from './types.js';
 
 // The metrics of each zoom level (docs/APP-CONTRACT.md section 4.5, level 4 from
 // docs/DEPTH-CONTRACT.md section 2.2, and M8's thumbnail and rows from docs/VISUAL-CONTRACT.md
-// section 5.2, B101): the one source for card sizes. The web app's CSS sizes
-// come from these numbers. Frozen, so no caller can change them.
+// section 5.2, B101, with the feeling row's height from B107): the one source for card sizes.
+// The web app's CSS sizes come from these numbers. Frozen, so no caller can change them.
 
 /**
  * Level 0 lays out the service; levels 1 to 3 lay out the grid; level 4 lays out a step's detail.
@@ -34,7 +34,8 @@ export const LEVEL_METRICS: {
     cardGap: 8,
     expandedCardHeight: 48,
     thumbSize: 32,
-    feelingRowHeight: 56,
+    // Tall enough for a face's score to swing over the whole row (B107; it was 56).
+    feelingRowHeight: 120,
     touchpointRowHeight: 32,
   }),
   2: Object.freeze({
@@ -47,7 +48,8 @@ export const LEVEL_METRICS: {
     cardGap: 12,
     expandedCardHeight: 136,
     thumbSize: 48,
-    feelingRowHeight: 96,
+    // Tall enough for a face's score to swing over the whole row (B107; it was 96).
+    feelingRowHeight: 176,
     touchpointRowHeight: 44,
   }),
   3: Object.freeze({
@@ -60,7 +62,8 @@ export const LEVEL_METRICS: {
     cardGap: 12,
     expandedCardHeight: 560,
     thumbSize: 48,
-    feelingRowHeight: 96,
+    // As at level 2 (B107; it was 96).
+    feelingRowHeight: 176,
     touchpointRowHeight: 44,
   }),
   4: Object.freeze({

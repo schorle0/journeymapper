@@ -292,7 +292,7 @@ So every card lies inside its cell, every cell inside the bounds, and no two car
 | Level 2 | 200 | 168 | 400 | 32 | 12 | 136 | 12 | 136 |
 | Level 3 | 200 | 168 | 680 | 32 | 12 | 136 | 12 | 560 |
 
-Since M8 (B101): `thumbSize`, `feelingRowHeight` and `touchpointRowHeight` are 32, 56 and 32 at level 1, and 48, 96 and 44 at levels 2 and 3.
+Since M8 (B101, B107): `thumbSize`, `feelingRowHeight` and `touchpointRowHeight` are 32, 120 and 32 at level 1, and 48, 176 and 44 at levels 2 and 3.
 
 Level 0: `padding 32, nameWidth 280, segmentWidth 104, summaryWidth 280, rowHeight 72, rowGap 16`.
 

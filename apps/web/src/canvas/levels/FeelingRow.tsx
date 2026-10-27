@@ -33,9 +33,10 @@ export interface FeelingRowProps {
 
 /**
  * The feeling row (VISUAL-CONTRACT 5.2): under the person lane, a face for each step with a
- * feeling, at its card's x and high or low by its score (filled unless assumed, red at -1 and
- * below), its word beside it, and a smooth curve through the faces in reading order. The label at
- * the left is `Feeling`, with `How <lane> feels` in grey.
+ * feeling, at its card's x and high or low by its score over the row's whole height (B107; filled
+ * unless assumed, red at -1 and below), its word beside it, and a smooth curve through the faces in
+ * reading order, level behind each word. The label at the left is `Feeling`, with
+ * `How <lane> feels` in grey.
  *
  * For a screen reader the row reads as one sentence, its description: `How Older person feels:
  * Content at "Keep up daily routines", then Anxious at "Ask for help".` The faces are buttons that
@@ -54,7 +55,9 @@ export function FeelingRow({ layout, snapshot, onSelectStep, idPrefix = '' }: Fe
   const { rect } = row;
   const laneName = snapshot.lanes[row.laneId]?.name ?? '';
   const size = faceSize(layout.metrics);
-  const curve = feelingCurve(faces.map((face) => ({ x: face.x, y: face.y - rect.y })));
+  const curve = feelingCurve(
+    faces.map((face) => ({ x: face.x, y: face.y - rect.y, reach: face.reach })),
+  );
   const left = layout.metrics.laneHeaderWidth + layout.metrics.gutter;
   const interactive = onSelectStep !== undefined;
   return (
@@ -129,6 +132,7 @@ export function FeelingRow({ layout, snapshot, onSelectStep, idPrefix = '' }: Fe
             data-element-id={face.elementId}
             data-score={face.feeling.score}
             data-word-side={face.wordSide}
+            data-word-level={face.wordLevel}
             {...{ [ROW_ITEM_ATTRIBUTE]: '' }}
             tabIndex={roving.tabIndexOf(index)}
             aria-label={faceName(face)}
@@ -149,6 +153,7 @@ export function FeelingRow({ layout, snapshot, onSelectStep, idPrefix = '' }: Fe
             data-element-id={face.elementId}
             data-score={face.feeling.score}
             data-word-side={face.wordSide}
+            data-word-level={face.wordLevel}
           >
             {parts}
           </span>

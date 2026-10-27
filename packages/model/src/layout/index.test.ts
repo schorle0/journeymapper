@@ -70,7 +70,7 @@ describe('the layout API', () => {
         cardGap: 8,
         expandedCardHeight: 48,
         thumbSize: 32,
-        feelingRowHeight: 56,
+        feelingRowHeight: 120,
         touchpointRowHeight: 32,
       },
       2: {
@@ -83,7 +83,7 @@ describe('the layout API', () => {
         cardGap: 12,
         expandedCardHeight: 136,
         thumbSize: 48,
-        feelingRowHeight: 96,
+        feelingRowHeight: 176,
         touchpointRowHeight: 44,
       },
       3: {
@@ -96,7 +96,7 @@ describe('the layout API', () => {
         cardGap: 12,
         expandedCardHeight: 560,
         thumbSize: 48,
-        feelingRowHeight: 96,
+        feelingRowHeight: 176,
         touchpointRowHeight: 44,
       },
       4: {

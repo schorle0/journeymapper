@@ -210,6 +210,19 @@ export interface FaceMark {
    * run past the grid's right edge there.
    */
   wordSide: 'right' | 'left';
+  /**
+   * Where the word sits against the curve's level at the face (B107). A word on the right sits on
+   * it, and the curve runs behind it. A word on the left sits just above it, or just below it when
+   * the face before is higher, so the curve, which only climbs or falls from the face before,
+   * arrives under or over it; the first face's word sits on it, since nothing arrives.
+   */
+  wordLevel: 'on' | 'above' | 'below';
+  /**
+   * How far the face, and its word when that sits on the curve's level, reach along the row, in
+   * world pixels: from the face's left edge (or its word's start) to its right edge (or its word's
+   * end). The curve runs level between the two, behind them, so it never cuts across a word.
+   */
+  reach: { left: number; right: number };
 }
 
 /** How wide a run of text is, roughly: 0.6 em a character. Text is never measured. */
@@ -222,15 +235,34 @@ export function wordSize(metrics: Pick<GridMetrics, 'feelingRowHeight'>): number
   return faceSize(metrics) <= 24 ? 12 : 14;
 }
 
-/** A face's width and height for the row's height: 24 px at level 1, 32 at levels 2 and 3. */
-export function faceSize(metrics: Pick<GridMetrics, 'feelingRowHeight'>): number {
-  return Math.min(32, Math.round((metrics.feelingRowHeight * 3) / 7));
+/** The gap between a face and its word, as the grid (`--jm-space-1`) and the export draw it. */
+export const FACE_WORD_GAP = 4;
+
+/** How far a word above or below the curve's level keeps off it, as the grid and export draw it. */
+export const WORD_LIFT = 3;
+
+/** How wide a face's word is with its padding, 3 px a side. */
+export function faceWordWidth(word: string, fontSize: number): number {
+  return textWidth(word, fontSize) + 6;
 }
 
-/** How far a face moves up or down for each step of the score, so +2 and -2 stay in the row. */
+/**
+ * A face's width and height: a fifth of the row's height, at most 32 px, so 24 px at level 1 and
+ * 32 at levels 2 and 3. At most a fifth leaves four fifths of the row for the score's swing (B107).
+ */
+export function faceSize(metrics: Pick<GridMetrics, 'feelingRowHeight'>): number {
+  return Math.min(32, Math.floor(metrics.feelingRowHeight / 5));
+}
+
+/**
+ * How far a face moves up or down for each point of its score, in whole pixels: a quarter of what
+ * the row holds besides a face, so a +2 face's top meets the row's top and a -2 face's bottom
+ * meets its bottom (B107). 24 px a point at level 1 and 36 at levels 2 and 3, so Scared and
+ * Relieved are 96 and 144 px apart: 80% and 82% of the row.
+ */
 export function scoreStep(metrics: Pick<GridMetrics, 'feelingRowHeight'>): number {
-  const room = metrics.feelingRowHeight / 2 - faceSize(metrics) / 2 - 2;
-  return Math.max(0, Math.floor(room / 2));
+  const room = metrics.feelingRowHeight - faceSize(metrics);
+  return Math.max(0, Math.floor(room / 4));
 }
 
 /**
@@ -255,23 +287,38 @@ export function feelingFaces(layout: GridLayout, snapshot: JourneySnapshot): Fac
   const spread = Math.min(metrics.columnWidth / 2, 160);
   const size = faceSize(metrics);
   const fontSize = wordSize(metrics);
-  return found.map(({ point, element, feeling }) => {
+  const ys = found.map(({ feeling }) => middle - feeling.score * step);
+  return found.map(({ point, element, feeling }, at) => {
     const sharing = found.filter((other) => other.point.x === point.x);
     const index = sharing.findIndex((other) => other.point === point);
     const count = sharing.length;
     const offset = count === 1 ? 0 : (index / (count - 1) - 0.5) * spread;
     const x = point.x + offset;
+    const y = ys[at] ?? middle;
     // The word, with its padding, after the face and a 4 px gap.
-    const room = layout.bounds.width - (x + size / 2 + 4);
+    const word = faceWordWidth(feeling.word, fontSize);
+    const room = layout.bounds.width - (x + size / 2 + FACE_WORD_GAP);
+    const wordSide = word > room ? 'left' : 'right';
+    const before = ys[at - 1];
+    const wordLevel =
+      wordSide === 'right' || before === undefined ? 'on' : before < y ? 'below' : 'above';
+    const face = { left: x - size / 2, right: x + size / 2 };
     return {
       elementId: element.id,
       title: element.title,
       feeling,
       x,
-      y: middle - feeling.score * step,
+      y,
       filled: feeling.basis !== 'assumption',
       low: feeling.score <= -1,
-      wordSide: textWidth(feeling.word, fontSize) + 6 > room ? 'left' : 'right',
+      wordSide,
+      wordLevel,
+      reach:
+        wordLevel !== 'on'
+          ? face
+          : wordSide === 'right'
+            ? { left: face.left, right: face.right + FACE_WORD_GAP + word }
+            : { left: face.left - FACE_WORD_GAP - word, right: face.right },
     };
   });
 }
@@ -286,25 +333,59 @@ function num(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
+/** A point the feeling curve passes through: a face's centre, and how far the face reaches. */
+export interface CurvePoint extends Point {
+  /**
+   * Where the curve arrives at the point and leaves it: it runs level from `left` to `right`, behind
+   * the face and its word. Without it the curve arrives and leaves at the point's x.
+   */
+  reach?: { left: number; right: number };
+}
+
 /**
- * A smooth curve through the faces in order: each piece a cubic whose ends leave and arrive
- * level, as the mock-up draws it. Empty for no face, and a single point for one.
+ * A smooth curve through the faces in order, as the mock-up draws it: level behind each face and
+ * its word, and between two faces a cubic that leaves the first's reach and arrives at the next's
+ * level, halfway across, so it never cuts across a word (B107). Where two reaches meet or overlap,
+ * that piece runs from centre to centre instead.
+ *
+ * It never overshoots: a cubic whose control points sit at its ends' heights stays between them,
+ * so the curve stays between the highest face and the lowest, inside the row. Empty for no face,
+ * and a single point for one.
  */
-export function feelingCurve(points: readonly Point[]): string {
-  const [first, ...rest] = points;
+export function feelingCurve(points: readonly CurvePoint[]): string {
+  const [first] = points;
   if (first === undefined) {
     return '';
   }
-  let d = `M${num(first.x)} ${num(first.y)}`;
-  let previous = first;
-  for (const point of rest) {
-    const half = (point.x - previous.x) / 2;
+  // Whether the piece after each point runs between the reaches, or centre to centre.
+  const clear = points.map((point, index) => {
+    const next = points[index + 1];
+    return next !== undefined && (point.reach?.right ?? point.x) < (next.reach?.left ?? next.x);
+  });
+  const arrives = points.map((point, index) =>
+    clear[index - 1] === true ? (point.reach?.left ?? point.x) : point.x,
+  );
+  const leaves = points.map((point, index) =>
+    clear[index] === true ? (point.reach?.right ?? point.x) : point.x,
+  );
+  const level = (index: number, y: number): string => {
+    const from = arrives[index] ?? 0;
+    const to = leaves[index] ?? 0;
+    return to > from ? ` L${num(to)} ${num(y)}` : '';
+  };
+  let d = `M${num(first.x)} ${num(first.y)}${level(0, first.y)}`;
+  points.slice(1).forEach((point, at) => {
+    const index = at + 1;
+    const previous = points[at] ?? point;
+    const start = leaves[at] ?? previous.x;
+    const end = arrives[index] ?? point.x;
+    const half = (end - start) / 2;
     d +=
-      ` C${num(previous.x + half)} ${num(previous.y)}` +
-      ` ${num(point.x - half)} ${num(point.y)}` +
-      ` ${num(point.x)} ${num(point.y)}`;
-    previous = point;
-  }
+      ` C${num(start + half)} ${num(previous.y)}` +
+      ` ${num(end - half)} ${num(point.y)}` +
+      ` ${num(end)} ${num(point.y)}` +
+      level(index, point.y);
+  });
   return d;
 }
 

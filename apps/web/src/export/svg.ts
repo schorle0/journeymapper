@@ -19,7 +19,9 @@ import {
   chipWidth,
   COMPACT_CHIP_WIDTH,
   CHIP_GAP,
+  FACE_WORD_GAP,
   faceSize,
+  faceWordWidth,
   feelingBaseline,
   feelingCaption,
   feelingCurve,
@@ -35,6 +37,7 @@ import {
   textWidth,
   TOUCHPOINT_ROW_LABEL,
   touchpointCells,
+  WORD_LIFT,
   wordSize,
 } from '../canvas/levels/visual';
 import { HEALTH_WORDS, mouthPath } from '../details';
@@ -435,10 +438,18 @@ function feelingRow(snapshot: JourneySnapshot, layout: GridLayout): string[] {
     const colour = face.low ? SVG_COLORS.fix : SVG_COLORS.text;
     const ink = face.filled ? SVG_COLORS.surface : colour;
     const head = face.filled ? colour : SVG_COLORS.surface;
-    const wordWidth = textWidth(face.feeling.word, fontSize) + 6;
-    // After the face, or before it at the right edge, ending 4 px from it.
+    const wordWidth = faceWordWidth(face.feeling.word, fontSize);
+    // After the face, or before it at the right edge, 4 px from it. The curve runs level behind a
+    // word on its level, the face's reach, so it never cuts across one.
     const right = face.wordSide === 'right';
-    const wordX = right ? face.x + size / 2 + 4 : face.x - size / 2 - 4 - wordWidth;
+    const wordX = right
+      ? face.x + size / 2 + FACE_WORD_GAP
+      : face.x - size / 2 - FACE_WORD_GAP - wordWidth;
+    // On the curve's level, or just above or below it (B107), as the grid draws it.
+    const wordY =
+      face.wordLevel === 'on'
+        ? face.y
+        : face.y + (face.wordLevel === 'above' ? -1 : 1) * (WORD_LIFT + fontSize * 0.75);
     parts.push(
       group('jm-face-mark', [
         `<title>${escapeXml(`${face.feeling.word}, at ${face.title}`)}</title>`,
@@ -448,11 +459,11 @@ function feelingRow(snapshot: JourneySnapshot, layout: GridLayout): string[] {
         `<circle cx="6" cy="-4" r="2.2" fill="${ink}"/>`,
         `<path d="${mouthPath(face.feeling.score)}" fill="none" stroke="${ink}" stroke-width="2.2" stroke-linecap="round"/>`,
         '</g>',
-        `<rect class="jm-face-word-box" x="${num(wordX)}" y="${num(face.y - fontSize * 0.75)}" width="${num(wordWidth)}" height="${num(fontSize * 1.5)}"/>`,
+        `<rect class="jm-face-word-box" x="${num(wordX)}" y="${num(wordY - fontSize * 0.75)}" width="${num(wordWidth)}" height="${num(fontSize * 1.5)}"/>`,
         text(
           `jm-face-word${face.low ? ' jm-low' : ''}`,
           right ? wordX + 3 : wordX + wordWidth - 3,
-          face.y + fontSize * 0.36,
+          wordY + fontSize * 0.36,
           face.feeling.word,
           ` font-size="${fontSize}"${right ? '' : ' text-anchor="end"'}`,
         ),

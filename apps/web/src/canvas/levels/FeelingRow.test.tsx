@@ -4,7 +4,7 @@ import { seedId } from '@journeymapper/seed';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { bareSeedWorkspace } from '../../test/seed-state';
+import { bareSeedWorkspace, seedWorkspace } from '../../test/seed-state';
 import { FeelingRow } from './FeelingRow';
 import { dressed } from './visual-fixture';
 
@@ -51,5 +51,30 @@ describe('FeelingRow sentence id', () => {
     expect(branchId).not.toBe(officialId);
     expect(official?.querySelector('p')).toHaveAttribute('id', officialId);
     expect(branch?.querySelector('p')).toHaveAttribute('id', branchId);
+  });
+});
+
+describe('FeelingRow words (B107)', () => {
+  it('marks where each word sits against the curve: on it, or above it at the right edge', () => {
+    // The seed's frailty journey ends on "Relieved and unsure", too long for the room at the right,
+    // after "Worried", lower: the curve climbs to it, so its word sits above the curve's level.
+    const snapshot = seedWorkspace().journeys[FRAILTY_ID]?.draft;
+    if (snapshot === undefined) throw new Error('Expected the frailty journey.');
+    const layout = layoutGrid(snapshot, { metrics: LEVEL_METRICS[1] });
+    render(<FeelingRow layout={layout} snapshot={snapshot} onSelectStep={vi.fn()} />);
+    const faces = screen.getAllByRole('button');
+    expect(
+      faces.map((face) => [
+        face.textContent,
+        face.getAttribute('data-word-side'),
+        face.getAttribute('data-word-level'),
+      ]),
+    ).toStrictEqual([
+      ['Content', 'right', 'on'],
+      ['Anxious', 'right', 'on'],
+      ['Listened to', 'right', 'on'],
+      ['Worried', 'right', 'on'],
+      ['Relieved and unsure', 'left', 'above'],
+    ]);
   });
 });

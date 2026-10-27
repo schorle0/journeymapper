@@ -216,7 +216,7 @@ Corners 2 px (`--radius: 0.125rem`). Buttons: primary (near-black), default (fro
     - the line of automation before the first agent lane.
 
     Each is drawn only when lanes stand on both sides of it, and none is stored.
-  - **Feeling row.** `GridLayout.feelingRow?` (`rect`, and each feeling's step id and x) follows the last person lane when any step there has a feeling: about 120 px high at level 1 and about 176 px at levels 2 and 3 (B107; it was 56 and 96), with the faces spread over its whole height by score.
+  - **Feeling row.** `GridLayout.feelingRow?` (`rect`, and each feeling's step id and x) follows the last person lane when any step there has a feeling: 120 px high at level 1 and 176 px at levels 2 and 3 (B107; it was 56 and 96), with the faces spread over its whole height by score: a +2 face's top meets the row's top and a −2 face's bottom meets its bottom.
   - **Touchpoint row.** `GridLayout.touchpointRow?` (`rect`, and per stage the ids of every touchpoint placed on any of its steps, in registry order) follows the last frontstage lane, or the person lanes and the feeling row when there is no frontstage lane, whenever any touchpoint is placed: 32 px at level 1, 44 px at levels 2 and 3.
   - **Filter.** An option `hide?: StepStatus[]` leaves those steps out of the layout.
 
@@ -238,7 +238,7 @@ Corners 2 px (`--radius: 0.125rem`). Buttons: primary (near-black), default (fro
 - **The feeling row:**
   - A face for each step with a feeling, at its card's x, high or low by its score. Filled when its basis isn't `assumption`, hollow when it is; red at `-1` and below. The mouth turns up or down with the score.
   - The word beside each face.
-  - A smooth curve through the faces in reading order (stage, then slot).
+  - A curve through the faces in reading order (stage, then slot). It runs level behind each face and its word and turns smoothly between them, never past the faces it joins (B107). A word goes on the face's right, or on its left at the grid's right edge, where it sits just above or below the curve so the curve never crosses it.
   - The row's label is `Feeling`, with `How <lane name> feels` in grey.
   - A screen reader reads it as one sentence: the steps and their words.
 - **The touchpoint row:** a chip for each touchpoint, with an icon by kind and its name. Choosing one opens its panel (5.5) and outlines every step that places it, in every stage.

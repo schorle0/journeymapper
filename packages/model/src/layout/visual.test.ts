@@ -42,14 +42,14 @@ import type { GridLayout, GridLayoutOptions, GridMetrics, Rect } from './types.j
 //
 //   y   0– 64  stage headers
 //   y  88–259  Patient: "Arrive on the ward" and "Leave the ward", both with frames (155 tall)
-//   y 283–339  the feeling row (56): Welcomed, Anxious
-//   y 363–483  Ward staff: "Admission check"; "Ready to go home?" (thumbnail), "Book transport"
-//   y 507–539  the touchpoint row (32)
-//   y 563–627  Agents: "Draft the discharge letter"
-//   y 627–651  the last gutter
+//   y 283–403  the feeling row (120): Welcomed, Anxious
+//   y 427–547  Ward staff: "Admission check"; "Ready to go home?" (thumbnail), "Book transport"
+//   y 571–603  the touchpoint row (32)
+//   y 627–691  Agents: "Draft the discharge letter"
+//   y 691–715  the last gutter
 //
-// The lines sit in the gutters above Ward staff (interaction, y 351) and above Agents
-// (visibility and automation together, y 551).
+// The lines sit in the gutters above Ward staff (interaction, y 415) and above Agents
+// (visibility and automation together, y 615).
 
 const L1 = LEVEL_METRICS[1];
 const L2 = LEVEL_METRICS[2];
@@ -187,9 +187,9 @@ describe('layoutGrid on the visual journey at level 1', () => {
       stageId: S.assess,
       laneId: L.ward,
       slot: 0,
-      rect: { x: 416, y: 371, width: 184, height: 48 },
+      rect: { x: 416, y: 435, width: 184, height: 48 },
       expanded: false,
-      picture: { kind: 'thumb', rect: { x: 424, y: 379, width: 32, height: 32 } },
+      picture: { kind: 'thumb', rect: { x: 424, y: 443, width: 32, height: 32 } },
     });
   });
 
@@ -208,31 +208,31 @@ describe('layoutGrid on the visual journey at level 1', () => {
         { x: 184, y: 88, width: 648, height: 171 },
       ],
       [
-        { x: 0, y: 363, width: 160, height: 120 },
-        { x: 184, y: 363, width: 648, height: 120 },
+        { x: 0, y: 427, width: 160, height: 120 },
+        { x: 184, y: 427, width: 648, height: 120 },
       ],
       [
-        { x: 0, y: 563, width: 160, height: 64 },
-        { x: 184, y: 563, width: 648, height: 64 },
+        { x: 0, y: 627, width: 160, height: 64 },
+        { x: 184, y: 627, width: 648, height: 64 },
       ],
     ]);
     expect(layout.cards.map((card) => [card.elementId, card.rect.y])).toStrictEqual([
       [E.arriveOnWard, 96],
-      [E.admissionCheck, 371],
-      [E.assessFrailty, 371],
-      [E.bookTransport, 427],
-      [E.draftLetter, 571],
+      [E.admissionCheck, 435],
+      [E.assessFrailty, 435],
+      [E.bookTransport, 491],
+      [E.draftLetter, 635],
       [E.leaveWard, 96],
     ]);
-    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 856, height: 651 });
+    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 856, height: 715 });
   });
 
   it('keeps gutter j just above lane row j, and the last below everything', () => {
     expect(layout.horizontalGutters).toStrictEqual([
       { index: 0, start: 64, size: 24 },
-      { index: 1, start: 339, size: 24 },
-      { index: 2, start: 539, size: 24 },
-      { index: 3, start: 627, size: 24 },
+      { index: 1, start: 403, size: 24 },
+      { index: 2, start: 603, size: 24 },
+      { index: 3, start: 691, size: 24 },
     ]);
     expect(layout.verticalGutters.map((gutter) => gutter.start)).toStrictEqual([
       160, 384, 608, 832,
@@ -241,16 +241,16 @@ describe('layoutGrid on the visual journey at level 1', () => {
 
   it('runs each stage column through every row, the feeling and touchpoint rows included', () => {
     expect(layout.stages.map((stage) => stage.column)).toStrictEqual([
-      { x: 184, y: 88, width: 200, height: 539 },
-      { x: 408, y: 88, width: 200, height: 539 },
-      { x: 632, y: 88, width: 200, height: 539 },
+      { x: 184, y: 88, width: 200, height: 603 },
+      { x: 408, y: 88, width: 200, height: 603 },
+      { x: 632, y: 88, width: 200, height: 603 },
     ]);
   });
 
-  it('places the feeling row after the person lane, 56 tall, with each feeling at its card’s centre', () => {
+  it('places the feeling row after the person lane, 120 tall, with each feeling at its card’s centre', () => {
     // "Admission check" has a feeling too (B95), but it is a staff step, so it isn't shown.
     expect(layout.feelingRow).toStrictEqual({
-      rect: { x: 0, y: 283, width: 832, height: 56 },
+      rect: { x: 0, y: 283, width: 832, height: 120 },
       laneId: L.patient,
       points: [
         { elementId: E.arriveOnWard, x: 284 },
@@ -262,21 +262,21 @@ describe('layoutGrid on the visual journey at level 1', () => {
   it('places the touchpoint row after the frontstage lane, 32 tall, a cell per stage in registry order', () => {
     // Go home's "Leave the ward" places the letter, then the phone; the registry has the phone first.
     expect(layout.touchpointRow).toStrictEqual({
-      rect: { x: 0, y: 507, width: 832, height: 32 },
+      rect: { x: 0, y: 571, width: 832, height: 32 },
       cells: [
         {
           stageId: S.arrive,
-          rect: { x: 184, y: 507, width: 200, height: 32 },
+          rect: { x: 184, y: 571, width: 200, height: 32 },
           touchpointIds: [T.wardPhone],
         },
         {
           stageId: S.assess,
-          rect: { x: 408, y: 507, width: 200, height: 32 },
+          rect: { x: 408, y: 571, width: 200, height: 32 },
           touchpointIds: [T.record],
         },
         {
           stageId: S.goHome,
-          rect: { x: 632, y: 507, width: 200, height: 32 },
+          rect: { x: 632, y: 571, width: 200, height: 32 },
           touchpointIds: [T.wardPhone, T.letter],
         },
       ],
@@ -287,9 +287,9 @@ describe('layoutGrid on the visual journey at level 1', () => {
     // Interaction after Patient and its feeling row; visibility after Ward staff and the
     // touchpoint row, which is also before the first agent lane, so automation shares its gutter.
     expect(layout.lines).toStrictEqual([
-      line('interaction', 351, 856),
-      line('visibility', 551, 856),
-      line('automation', 551, 856),
+      line('interaction', 415, 856),
+      line('visibility', 615, 856),
+      line('automation', 615, 856),
     ]);
   });
 
@@ -299,7 +299,7 @@ describe('layoutGrid on the visual journey at level 1', () => {
 });
 
 describe('layoutGrid on the visual journey at levels 2 and 3', () => {
-  it('frames "Leave the ward" 219 px high at level 2, with 96 and 44 px rows', () => {
+  it('frames "Leave the ward" 219 px high at level 2, with 176 and 44 px rows', () => {
     const layout = layoutGrid(visualJourneySnapshot, options(L2, { stageIds: [S.goHome] }));
     expect(cardOf(layout, E.leaveWard)).toStrictEqual({
       elementId: E.leaveWard,
@@ -310,37 +310,37 @@ describe('layoutGrid on the visual journey at levels 2 and 3', () => {
       expanded: false,
       picture: { kind: 'frame', rect: { x: 244, y: 212, width: 376, height: 219 } },
     });
-    // Patient: 12 + 355 + 12 = 379, from 200 to 579. Feeling row 611–707, Ward 739–899,
-    // touchpoint row 931–975, Agents 1007–1167, and the last gutter to 1199.
+    // Patient: 12 + 355 + 12 = 379, from 200 to 579. Feeling row 611–787, Ward 819–979,
+    // touchpoint row 1011–1055, Agents 1087–1247, and the last gutter to 1279.
     expect(layout.lanes.map((lane) => [lane.row.y, lane.row.height])).toStrictEqual([
       [200, 379],
-      [739, 160],
-      [1007, 160],
+      [819, 160],
+      [1087, 160],
     ]);
     expect(layout.feelingRow).toStrictEqual({
-      rect: { x: 0, y: 611, width: 632, height: 96 },
+      rect: { x: 0, y: 611, width: 632, height: 176 },
       laneId: L.patient,
       points: [{ elementId: E.leaveWard, x: 432 }],
     });
     expect(layout.touchpointRow).toStrictEqual({
-      rect: { x: 0, y: 931, width: 632, height: 44 },
+      rect: { x: 0, y: 1011, width: 632, height: 44 },
       cells: [
         {
           stageId: S.goHome,
-          rect: { x: 232, y: 931, width: 400, height: 44 },
+          rect: { x: 232, y: 1011, width: 400, height: 44 },
           touchpointIds: [T.wardPhone, T.letter],
         },
       ],
     });
     expect(layout.horizontalGutters.map((gutter) => gutter.start)).toStrictEqual([
-      168, 707, 975, 1167,
+      168, 787, 1055, 1247,
     ]);
     expect(layout.lines).toStrictEqual([
-      line('interaction', 723, 664),
-      line('visibility', 991, 664),
-      line('automation', 991, 664),
+      line('interaction', 803, 664),
+      line('visibility', 1071, 664),
+      line('automation', 1071, 664),
     ]);
-    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 664, height: 1199 });
+    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 664, height: 1279 });
   });
 
   it('puts a 48 px thumbnail 44 px down and 12 px in at level 2, and no feeling row without a feeling', () => {
@@ -387,22 +387,22 @@ describe('layoutGrid on the visual journey at levels 2 and 3', () => {
       kind: 'frame',
       rect: { x: 244, y: 212, width: 656, height: 383 },
     });
-    // Patient 200–743, feeling row 775–871, Ward 903–1063, touchpoint row 1095–1139, Agents
-    // 1171–1331, and the last gutter to 1363.
-    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 775, width: 912, height: 96 });
+    // Patient 200–743, feeling row 775–951, Ward 983–1143, touchpoint row 1175–1219, Agents
+    // 1251–1411, and the last gutter to 1443.
+    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 775, width: 912, height: 176 });
     expect(layout.feelingRow?.points).toStrictEqual([{ elementId: E.leaveWard, x: 572 }]);
-    expect(layout.touchpointRow?.rect).toStrictEqual({ x: 0, y: 1095, width: 912, height: 44 });
+    expect(layout.touchpointRow?.rect).toStrictEqual({ x: 0, y: 1175, width: 912, height: 44 });
     expect(layout.lanes.map((lane) => [lane.row.y, lane.row.height])).toStrictEqual([
       [200, 543],
-      [903, 160],
-      [1171, 160],
+      [983, 160],
+      [1251, 160],
     ]);
     expect(layout.lines.map((l) => [l.kind, l.y])).toStrictEqual([
-      ['interaction', 887],
-      ['visibility', 1155],
-      ['automation', 1155],
+      ['interaction', 967],
+      ['visibility', 1235],
+      ['automation', 1235],
     ]);
-    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 944, height: 1363 });
+    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 944, height: 1443 });
   });
 
   it('gives the expanded card no picture box: it is expandedCardHeight tall and shows it in its body', () => {
@@ -420,8 +420,8 @@ describe('layoutGrid on the visual journey at levels 2 and 3', () => {
     });
     // Patient: 12 + 560 + 12 = 584. The feeling row still shows the step's feeling.
     expect(layout.lanes[0]?.row).toStrictEqual({ x: 232, y: 200, width: 680, height: 584 });
-    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 816, width: 912, height: 96 });
-    expect(layout.bounds.height).toBe(1404);
+    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 816, width: 912, height: 176 });
+    expect(layout.bounds.height).toBe(1484);
 
     const thumb = layoutGrid(
       visualJourneySnapshot,
@@ -628,7 +628,7 @@ describe('the lines', () => {
   });
 
   it('puts the line of interaction below the feeling row and the touchpoint row when there is no frontstage', () => {
-    // Person 88–152, feeling row 176–232, touchpoint row 256–288, Backstage 312–376.
+    // Person 88–152, feeling row 176–296, touchpoint row 320–352, Backstage 376–440.
     const layout = layoutGrid(
       journey(
         1,
@@ -641,14 +641,14 @@ describe('the lines', () => {
       ),
       options(L1),
     );
-    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 176, width: 384, height: 56 });
-    expect(layout.touchpointRow?.rect).toStrictEqual({ x: 0, y: 256, width: 384, height: 32 });
+    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 176, width: 384, height: 120 });
+    expect(layout.touchpointRow?.rect).toStrictEqual({ x: 0, y: 320, width: 384, height: 32 });
     expect(layout.lanes.map((lane) => [lane.row.y, lane.row.height])).toStrictEqual([
       [88, 64],
-      [312, 64],
+      [376, 64],
     ]);
-    expect(layout.lines).toStrictEqual([line('interaction', 300, 408)]);
-    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 408, height: 400 });
+    expect(layout.lines).toStrictEqual([line('interaction', 364, 408)]);
+    expect(layout.bounds).toStrictEqual({ x: 0, y: 0, width: 408, height: 464 });
   });
 });
 
@@ -684,9 +684,9 @@ describe('the feeling row', () => {
     );
     const layout = layoutGrid(snapshot, options(L1));
     // Person 0 is 8 + 48 + 8 + 48 + 8 = 120 tall (88–208); Frontstage 232–296; Person 2 320–384;
-    // the feeling row after it, 408–464; the last gutter to 488.
+    // the feeling row after it, 408–528; the last gutter to 552.
     expect(layout.feelingRow).toStrictEqual({
-      rect: { x: 0, y: 408, width: 608, height: 56 },
+      rect: { x: 0, y: 408, width: 608, height: 120 },
       laneId: laneId(2),
       points: [
         { elementId: elementId(2), x: 284 },
@@ -695,14 +695,14 @@ describe('the feeling row', () => {
         { elementId: elementId(0), x: 508 },
       ],
     });
-    expect(layout.bounds.height).toBe(488);
+    expect(layout.bounds.height).toBe(552);
     // The line of visibility sits between Frontstage and Person 2; interaction would follow the
     // last lane, so it isn't drawn.
     expect(layout.lines).toStrictEqual([line('visibility', 308, 632)]);
   });
 
   it('places the touchpoint row after the frontstage lane even when that comes before the person lane', () => {
-    // Frontstage 88–152, touchpoint row 176–208, Person 232–296, feeling row 320–376.
+    // Frontstage 88–152, touchpoint row 176–208, Person 232–296, feeling row 320–440.
     const snapshot = journey(
       1,
       ['frontstage', 'person'],
@@ -714,10 +714,10 @@ describe('the feeling row', () => {
     );
     const layout = layoutGrid(snapshot, options(L1));
     expect(layout.touchpointRow?.rect).toStrictEqual({ x: 0, y: 176, width: 384, height: 32 });
-    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 320, width: 384, height: 56 });
-    expect(layout.horizontalGutters.map((gutter) => gutter.start)).toStrictEqual([64, 208, 376]);
+    expect(layout.feelingRow?.rect).toStrictEqual({ x: 0, y: 320, width: 384, height: 120 });
+    expect(layout.horizontalGutters.map((gutter) => gutter.start)).toStrictEqual([64, 208, 440]);
     expect(layout.lines).toStrictEqual([line('visibility', 220, 408)]);
-    expect(layout.stages[0]?.column).toStrictEqual({ x: 184, y: 88, width: 200, height: 288 });
+    expect(layout.stages[0]?.column).toStrictEqual({ x: 184, y: 88, width: 200, height: 352 });
   });
 
   it('leaves out the feelings of steps in stages that aren’t shown', () => {
@@ -845,14 +845,14 @@ describe('the status filter', () => {
     );
     expect(today.cards.map((card) => [card.elementId, card.slot, card.rect.y])).toStrictEqual([
       [E.arriveOnWard, 0, 96],
-      [E.admissionCheck, 0, 371],
+      [E.admissionCheck, 0, 435],
       // Slot 1 in the journey; the first card of its cell on screen.
-      [E.bookTransport, 1, 371],
-      [E.draftLetter, 0, 515],
+      [E.bookTransport, 1, 435],
+      [E.draftLetter, 0, 579],
     ]);
-    // Ward staff is one card tall now: 363–427, the touchpoint row 451–483, Agents 507–571.
-    expect(today.touchpointRow?.rect).toStrictEqual({ x: 0, y: 451, width: 832, height: 32 });
-    expect(today.bounds.height).toBe(595);
+    // Ward staff is one card tall now: 427–491, the touchpoint row 515–547, Agents 571–635.
+    expect(today.touchpointRow?.rect).toStrictEqual({ x: 0, y: 515, width: 832, height: 32 });
+    expect(today.bounds.height).toBe(659);
 
     const noFeelings = layoutGrid(
       visualJourneySnapshot,

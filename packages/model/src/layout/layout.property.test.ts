@@ -108,9 +108,9 @@ const VISUAL_SIZES: Record<
   GridLevel,
   { frame: number; thumbnail: number; feelingRow: number; touchpointRow: number }
 > = {
-  1: { frame: 107, thumbnail: 32, feelingRow: 56, touchpointRow: 32 },
-  2: { frame: 219, thumbnail: 48, feelingRow: 96, touchpointRow: 44 },
-  3: { frame: 383, thumbnail: 48, feelingRow: 96, touchpointRow: 44 },
+  1: { frame: 107, thumbnail: 32, feelingRow: 120, touchpointRow: 32 },
+  2: { frame: 219, thumbnail: 48, feelingRow: 176, touchpointRow: 44 },
+  3: { frame: 383, thumbnail: 48, feelingRow: 176, touchpointRow: 44 },
 };
 
 /** The commands that change what the grid shows, with M8's registry and cast, and edits twice. */

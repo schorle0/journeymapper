@@ -412,14 +412,14 @@ describe('routeConnectors: which links get a connector', () => {
 
 describe('routeConnectors around the feeling and touchpoint rows (M8)', () => {
   it('crosses the rows only in a vertical gutter, on the visual journey', () => {
-    // The visual journey at level 1 (visual.test.ts): the feeling row 283–339 and the touchpoint
-    // row 507–539. "Leave the ward" is 155 tall with its frame, so its one port is at
+    // The visual journey at level 1 (visual.test.ts): the feeling row 283–403 and the touchpoint
+    // row 571–603. "Leave the ward" is 155 tall with its frame, so its one port is at
     // 96 + 155 / 2 = 173.5. Vertical gutter 2 (608–632, centre 620) carries two connectors, on
     // tracks 617 and 623; both cross both rows there and nowhere else.
     expect(routes(visualJourneySnapshot)).toStrictEqual({
-      [IDS.links.checkToAssess]: pts([376, 395], [416, 395]),
-      [IDS.links.transportToLeave]: pts([600, 451], [617, 451], [617, 173.5], [640, 173.5]),
-      [IDS.links.letterToAssess]: pts([600, 595], [623, 595], [623, 395], [600, 395]),
+      [IDS.links.checkToAssess]: pts([376, 459], [416, 459]),
+      [IDS.links.transportToLeave]: pts([600, 515], [617, 515], [617, 173.5], [640, 173.5]),
+      [IDS.links.letterToAssess]: pts([600, 659], [623, 659], [623, 459], [600, 459]),
     });
   });
 

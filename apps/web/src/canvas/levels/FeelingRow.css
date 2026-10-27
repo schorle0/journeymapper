@@ -73,6 +73,16 @@ span.jm-face-mark {
   flex-direction: row-reverse;
 }
 
+/* There it sits just off the curve's level, 3 px (WORD_LIFT in visual.ts), on the side the curve
+   doesn't arrive from, so the curve passes under or over it (B107). */
+.jm-face-mark[data-word-level='above'] .jm-face-mark__word {
+  transform: translateY(calc(-50% - 3px));
+}
+
+.jm-face-mark[data-word-level='below'] .jm-face-mark__word {
+  transform: translateY(calc(50% + 3px));
+}
+
 .jm-face-mark__word {
   padding: 1px 3px;
   background: var(--jm-color-canvas);

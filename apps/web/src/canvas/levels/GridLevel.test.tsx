@@ -2556,12 +2556,23 @@ describe('GridLevel feeling row (VISUAL-CONTRACT 5.2)', () => {
     const rect = layout.feelingRow?.rect;
     if (rect === undefined) throw new Error('Expected a feeling row.');
 
-    for (const face of feelingFaces(layout, dressedDraft)) {
+    const faces = feelingFaces(layout, dressedDraft);
+    for (const face of faces) {
       const button = document.querySelector<HTMLElement>(
         `.jm-face-mark[data-element-id="${face.elementId}"]`,
       );
       expect(button).toHaveStyle({ left: `${face.x - 12}px`, top: `${face.y - rect.y - 12}px` });
+      expect(button).toHaveAttribute('data-word-level', 'on');
     }
+    // Over the row's whole height (B107): 120 px, 24 px a point from its middle, so Anxious (-2)
+    // touches the row's bottom, and +1 sits a point above the middle.
+    expect(rect.height).toBe(120);
+    expect(faces.map((face) => [face.feeling.score, face.y - rect.y - 12])).toStrictEqual([
+      [1, 24],
+      [-2, 96],
+      [1, 24],
+      [-1, 72],
+    ]);
   });
 
   it('draws the dashed baseline and a curve through the faces in order', () => {
@@ -2572,10 +2583,14 @@ describe('GridLevel feeling row (VISUAL-CONTRACT 5.2)', () => {
     if (rect === undefined) throw new Error('Expected a feeling row.');
 
     const faces = feelingFaces(layout, dressedDraft);
-    expect(container.querySelector('.jm-feeling-row__path')).toHaveAttribute(
-      'd',
-      feelingCurve(faces.map((face) => ({ x: face.x, y: face.y - rect.y }))),
+    const d = feelingCurve(
+      faces.map((face) => ({ x: face.x, y: face.y - rect.y, reach: face.reach })),
     );
+    expect(container.querySelector('.jm-feeling-row__path')).toHaveAttribute('d', d);
+    // Level behind each word, to its end, before it turns to the next face (B107).
+    for (const face of faces.slice(0, -1)) {
+      expect(d).toContain(` L${Math.round(face.reach.right * 100) / 100} ${face.y - rect.y} C`);
+    }
     const baseline = container.querySelector('.jm-feeling-row__baseline');
     expect(baseline).toHaveAttribute('y1', String(rect.height / 2));
     expect(baseline).toHaveAttribute(

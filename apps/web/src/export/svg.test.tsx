@@ -19,7 +19,7 @@ import { feelingCurve, feelingFaces, lineMarks } from '../canvas/levels/visual';
 import { dressed, RECORD, STEPS, stepTitled } from '../canvas/levels/visual-fixture';
 import { TouchpointIcon } from '../details';
 import { LANE_KIND_LABELS } from '../labels';
-import { bareSeedWorkspace } from '../test/seed-state';
+import { bareSeedWorkspace, seedWorkspace } from '../test/seed-state';
 import {
   SVG_COLORS,
   TOUCHPOINT_ICON_SHAPES,
@@ -538,10 +538,65 @@ describe('buildJourneySvg with M8’s fields (VISUAL-CONTRACT 5.6)', () => {
     ]);
   });
 
-  it('joins the faces with the grid’s curve, in reading order', () => {
+  it('joins the faces with the grid’s curve, in reading order, level behind each word', () => {
     const curve = byClass(doc, 'jm-feeling-curve')[0];
     expect(curve?.getAttribute('d')).toBe(feelingCurve(feelingFaces(layout, draft)));
-    expect(curve?.getAttribute('d')).toMatch(/^M[\d.]+ [\d.]+( C[\d. ]+){3}$/);
+    // From the first face's centre, level to its word's end, then a cubic to each next face's
+    // edge and level across it and its word (B107).
+    expect(curve?.getAttribute('d')).toMatch(
+      /^M[\d.]+ [\d.]+ L[\d.]+ [\d.]+( C[\d. ]+ L[\d.]+ [\d.]+){3}$/,
+    );
+  });
+
+  it('draws the faces over the row’s whole height, as the grid does (B107)', () => {
+    const row = layout.feelingRow?.rect;
+    if (row === undefined) throw new Error('Expected a feeling row.');
+    const middle = row.y + row.height / 2;
+    const marks = byClass(byClass(doc, 'jm-feeling-row')[0] ?? doc, 'jm-face-mark');
+    // 24 px faces (scale 0.6 of 40), 24 px a point: Content +1, Anxious -2, Listened to +1,
+    // Worried -1. Anxious, at -2, touches the row's bottom.
+    expect(row.height).toBe(120);
+    expect(marks.map((mark) => mark.querySelector('g')?.getAttribute('transform'))).toStrictEqual(
+      feelingFaces(layout, draft).map(
+        (face) => `translate(${round2(face.x)} ${round2(face.y)}) scale(0.6)`,
+      ),
+    );
+    expect(feelingFaces(layout, draft).map((face) => face.y - middle)).toStrictEqual([
+      -24, 48, -24, 24,
+    ]);
+    expect(middle + 48 + 12).toBe(row.y + row.height);
+    // Each word's box starts 4 px after its face, on the face's level, and ends where the curve
+    // leaves the face's reach.
+    const faces = feelingFaces(layout, draft);
+    marks.forEach((mark, index) => {
+      const face = faces[index];
+      if (face === undefined) throw new Error('Expected a face.');
+      const box = rectOf(mark.querySelector('[class~="jm-face-word-box"]') as Element);
+      expect(box.x).toBe(round2(face.x + 12 + 4));
+      expect(round2(box.x + box.width)).toBe(round2(face.reach.right));
+      expect(box.y + box.height / 2).toBe(round2(face.y));
+    });
+  });
+
+  it('lifts a word at the right edge off the curve, as the grid does (B107)', () => {
+    // The seed's frailty journey ends on "Relieved and unsure", too long for the room at the
+    // right, after "Worried", lower: its word goes on the left, above the curve's level.
+    const seed = seedWorkspace().journeys[FRAILTY]?.draft;
+    if (seed === undefined) throw new Error('Expected the frailty journey.');
+    const drawn = draw(seed);
+    const faces = feelingFaces(drawn.layout, seed);
+    const last = faces.at(-1);
+    if (last === undefined) throw new Error('Expected a face.');
+    expect([last.feeling.word, last.wordSide, last.wordLevel]).toStrictEqual([
+      'Relieved and unsure',
+      'left',
+      'above',
+    ]);
+    const marks = byClass(parse(drawn.svg), 'jm-face-mark');
+    const box = rectOf(marks.at(-1)?.querySelector('[class~="jm-face-word-box"]') as Element);
+    // Its box ends 4 px before the face and 3 px above the face's centre.
+    expect(round2(box.x + box.width)).toBe(round2(last.x - 12 - 4));
+    expect(round2(box.y + box.height)).toBe(round2(last.y - 3));
   });
 
   it('draws the touchpoint row: a chip for each placed touchpoint in each stage', () => {
