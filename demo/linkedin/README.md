@@ -1,0 +1,85 @@
+# LinkedIn demo: scripts
+
+The example for the LinkedIn video is in [STORY.md](STORY.md). Two scripts build it on a scratch
+journeymapper server. Both talk only to 127.0.0.1 and refuse any other address.
+
+| Script | Does |
+| --- | --- |
+| `build-example.mjs` | Creates the service, the journey, the cast, touchpoints, steps, links, purpose and hard limits through the server's `POST /api/commands`, adds the evidence on "Assess the baby by phone", then releases version 1 as My step does. Prints the ids as JSON. |
+| `record-branch.mjs` | Claude's part. Starts the built MCP server over stdio, reads the pending account and the official version, and records the nurse's branch with `record_branch`. |
+
+## Run it
+
+From the repo root. Use a scratch database, and no `--seed`.
+
+```sh
+pnpm build
+
+node --disable-warning=ExperimentalWarning apps/server/dist/main.js \
+  --db /path/to/scratch/demo.sqlite --port 4610
+```
+
+In a second terminal:
+
+```sh
+node demo/linkedin/build-example.mjs --server http://127.0.0.1:4610 --out ids.json
+```
+
+Open http://127.0.0.1:4610/my-step and save the nurse's account (the text is in STORY.md, under
+"The nurse's account"):
+
+1. Pick the journey "A night call about a feverish baby".
+2. Choose By role, then Call nurse.
+3. Paste the account into "How it really works".
+4. Select Save my account.
+
+Then let Claude's part run:
+
+```sh
+node demo/linkedin/record-branch.mjs --server http://127.0.0.1:4610 --out branch.json
+```
+
+My step now shows the branch as a draft (`/my-step?branch=<id>`, the link the script prints). Saving
+it privately and sharing it are done there, in the app.
+
+To start over, stop the server, delete the database file and start it again. The build script stops if
+the database already holds a service.
+
+## Output
+
+`build-example.mjs` writes progress to stderr and this JSON to stdout, or to `--out`:
+
+```json
+{
+  "server": "http://127.0.0.1:4610",
+  "serviceId": "...",
+  "journeyId": "...",
+  "versionId": "...",
+  "stages": { "<stage name>": "<id>" },
+  "lanes": { "<lane name>": "<id>" },
+  "elements": { "<step title>": "<id>" },
+  "cast": { "<name>": "<id>" },
+  "touchpoints": { "<name>": "<id>" },
+  "links": [{ "id": "...", "kind": "flow", "from": "<step title>", "to": "<step title>" }]
+}
+```
+
+Ids come from a seeded generator, so a rerun on an empty database gives the same ids. Only
+`versionId` differs, because the server makes it.
+
+`record-branch.mjs` prints the answer of `record_branch` to stdout: a sentence and the result with
+`branchId`, `lines`, `ids` and `reviewUrl`. `--out` writes that result alone. Without `--branch` it
+takes the first pending account; with it, the account saved as that branch. It stops if the account
+isn't the call nurse's. It also checks that the journey's draft, version 1 and the command log are
+the same before and after.
+
+## Content STORY.md doesn't give
+
+`build-example.mjs` adds, so it is on record: the service audience, a one-line description for every step, the picture descriptions, the agents' accountable role (Clinical lead), what each hard limit applies to, the cast's colours, empty purpose `intent` and `operations`, and one piece of evidence (a `qualitative` internal guideline, the helpline's triage protocol for children under five) on "Assess the baby by phone".
+
+## Checks
+
+- Before it sends anything, `build-example.mjs` checks every picture recipe with the built picture
+  kit (`validateRecipe`) and stops with the kit's message if one fails. The recipes use the kit's
+  `baby`, `cot` and `night` light (B106), so the kit must have them.
+- Run `pnpm build` again after changing the kit: the scripts read the built packages in `dist`.
