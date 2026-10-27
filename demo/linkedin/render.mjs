@@ -216,8 +216,12 @@ function checkFrames(dir) {
     !claude.changes.every((line) => typeof line === 'string' && line !== '')
   ) {
     problems.push('claude.json should list the changes as one to six lines of text.');
-  } else if (claude.changes.length !== 5) {
-    say(`claude.json lists ${claude.changes.length} changes; the storyboard shows five.`);
+  } else {
+    // The card lists the tool's own lines, so its answer ("…with 6 changes…") should count them.
+    const counted = /\bwith (\d+) changes?\b/.exec(String(claude.answer));
+    if (counted !== null && Number(counted[1]) !== claude.changes.length) {
+      say(`claude.json lists ${claude.changes.length} changes, but its answer says ${counted[1]}.`);
+    }
   }
   if (problems.length > 0) stop(`The frames folder has problems:\n  ${problems.join('\n  ')}`);
   const have = new Set(manifest.shots.map((s) => s.id));

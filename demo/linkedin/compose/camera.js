@@ -47,7 +47,8 @@ export function along(keys, localT, stateOf, mix) {
 //
 // A view is the window's screen: `w` × `h` video pixels, with `safe`, the part where what matters
 // must sit (above LinkedIn's player controls), `pad` around a region, and `maxScale`, the closest
-// the camera goes (CSS pixels to video pixels; frames are captured at twice that density).
+// the camera goes (CSS pixels to video pixels): 3.2, for the close-ups of the `overlay` and
+// `branches` shots, which capture.mjs takes at 3×; the other desktop shots are taken at 2×.
 // A state is `{ s, fx, fy }`: the scale, and the shot's point (CSS pixels) at the safe part's centre.
 
 /** Where the shot's image goes for a state: its scale and offset, always covering the screen. */

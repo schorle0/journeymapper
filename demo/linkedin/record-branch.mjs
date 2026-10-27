@@ -50,8 +50,8 @@ const ACCOUNT_MARK = 'under three months';
 const NEW_DECISION = {
   title: "Send babies under three months straight to the children's emergency department",
   description:
-    "When a baby under three months has a fever, the nurse doesn't book anything. She sends them " +
-    'straight to the children\'s emergency department, "because that\'s the rule."',
+    "A baby under three months with a fever goes straight to the children's emergency " +
+    'department, not to the night clinic. As the call nurse put it: "That\'s the rule."',
 };
 const BOOK_NOTE = 'Applies to babies over three months.';
 const GP_NOTE = 'Not available at night: the nurse asks the parents everything again.';
