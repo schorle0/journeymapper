@@ -130,21 +130,31 @@ The new step and its link are two commands, so My step lists six lines for these
 
 Lene previews it in My step, saves it privately and shares it. On the working grid, the Branches button counts it, and the overlay shows her branch on top of version 1.
 
-## Storyboard and voiceover (version 2: 72 seconds, 1080 × 1350, 30 fps)
+## Storyboard and voiceover (version 3: 89 seconds, 1080 × 1350, 30 fps)
 
-Version 1 (60 seconds, headline captions) went to Sebastian on 27 Oct 2026. Version 2 is Sebastian presenting the demo: his photo in a small circle at the top (from his portfolio, `about-smile.jpg`), with a soft ring that moves while he speaks, and his words beside it as subtitles. His words replace the headlines. The video is silent until he records the script (`VOICEOVER.md`); then his voice is added and the subtitles follow it.
+Version 1 (60 seconds, headline captions) and version 2 (72 seconds, Sebastian presenting with subtitles) went to Sebastian on 27 Oct 2026. Version 3, asked for the same day, adds:
 
-The voiceover is in Sebastian's voice: short, plain, no dashes. Each line is one subtitle, shown from its time until the next. The small notes are the honest footnotes and stay only where they matter.
+- **An introduction:** Sebastian saying who he is and what he's building. His photo starts large and centred, then settles into the top corner as the app appears.
+- **A visible pointer:**
+  - **Desktop:** the real clicks the capture makes, drawn as a cursor that glides to each target and clicks.
+  - **Phone:** a soft tap circle.
+- **Natural movement:**
+  - the camera follows the pointer with eased moves and zooms in around clicks;
+  - phone screens scroll smoothly instead of cutting;
+  - each click gets a short ripple and a quick dissolve as the app responds.
+
+The order changes so the story follows the app: Lene shares her branch on her phone, and then the team sees it on the working grid (Branches › her branch › Overlay). Everything else is as in version 2: his photo, his words as subtitles, the small notes only where they matter, silent until he records `VOICEOVER.md`.
 
 | # | Time | What's on screen | Voiceover | Small note |
 | --- | --- | --- | --- | --- |
-| 1 | 0 to 6.5 s | The blueprint fades in, slightly zoomed | Every service has two versions. / The one in the blueprint. And the one at two in the morning. | |
-| 2 | 6.5 to 21.5 s | Level 1, then a slow pan along the parent's lane: the pictures, then down to the feeling curve as it drops to Scared and climbs to Relieved | This is journeymapper, a living service blueprint. / Here's the plan for a parent calling the night helpline about a feverish baby. / Every step, who does it, which systems and AI agents help. / And how the parent feels. | |
-| 3 | 21.5 to 28 s | A phone: Lene opens My step, picks her role, reads What good looks like | This is Lene. She answers that helpline at night. / She opens her step on her phone. | |
-| 4 | 28 to 40 s | The account appears in bursts in Tell us how it really works, with a microphone badge | And says how it really works. / Babies under three months skip the clinic. / At night she can't see the GP record. / She's dictating with her phone's keyboard. | |
-| 5 | 40 to 46.5 s | A clean card: Claude reads the account and the blueprint, the `record_branch` call, and the six lines the tool recorded | Claude reads what she said and the blueprint, and drafts a branch. / Nothing official changes. | Through MCP. |
-| 6 | 46.5 to 56 s | The working grid with her branch overlaid: the new step, the at-risk GP record, the changed steps, zooming into Assessment | Here's her branch on top of the plan. / A new rule for the youngest babies. And a gap: no GP record at night. | |
-| 7 | 56 to 60 s | My step: Save privately, then Share; the Branches count goes up | She checks it and shares it with the team. | |
-| 8 | 60 to 72 s | End card on the neutral surface, the logo mark | Now it's a decision to make, not a complaint in someone's inbox. / The blueprint runs on your own computer. / It's early, and I'd like to hear what you think. | journeymapper. A living service blueprint for people and AI agents. |
+| 1 | 0 to 6.5 s | The blueprint fades in, slightly zoomed; his photo large and centred over it | Every service has two versions. / The one in the blueprint. And the one at two in the morning. | |
+| 2 | 6.5 to 21.5 s | His photo, his name and "Service designer", then the photo settles into the corner as the app's working grid comes forward | I'm Sebastian, a service designer. I'm building journeymapper. / A living service blueprint that people and AI agents work from. / Most blueprints go stale in a slide deck. This one stays open to the people doing the work. / Here's the MVP. | |
+| 3 | 21.5 to 34 s | Level 1, the pointer drifting along the parent's lane as the camera pans the pictures, then down and close along the feeling curve from Scared to Relieved | Here's the plan for a parent calling the night helpline about a feverish baby. / Every step, who does it, which systems and AI agents help. / And how the parent feels. | |
+| 4 | 34 to 41 s | A phone: Lene opens My step, taps By role and Call nurse, and scrolls through What good looks like | This is Lene. She answers that helpline at night. / She opens her step on her phone. | |
+| 5 | 41 to 53 s | She taps Tell us how it really works; her account appears in bursts, with a microphone badge | And says how it really works. / Babies under three months skip the clinic. / At night she can't see the GP record. / She's dictating with her phone's keyboard. | |
+| 6 | 53 to 59.5 s | A clean card: Claude reads the account and the blueprint, the `record_branch` call, and the six lines the tool recorded | Claude reads what she said and the blueprint, and drafts a branch. / Nothing official changes. | Through MCP. |
+| 7 | 59.5 to 65 s | My step on her phone: she scrolls to her draft, taps Save privately, then Share | She checks it and shares it with the team. | |
+| 8 | 65 to 77 s | The working grid: Branches now shows 1; the pointer opens Branches, her branch and Overlay; the camera follows into Assessment: the new step, the at-risk GP record | On the team's screen, her branch sits on top of the plan. / A new rule for the youngest babies. And a gap: no GP record at night. | |
+| 9 | 77 to 89 s | End card on the neutral surface, the logo mark, his photo above it | Now it's a decision to make, not a complaint in someone's inbox. / The blueprint runs on your own computer. / It's early, and I'd like to hear what you think. | journeymapper. A living service blueprint for people and AI agents. |
 
 A `/` separates subtitles within a beat; each subtitle's time is shared out within its beat by its length, unless the recorded voice gives real times.
