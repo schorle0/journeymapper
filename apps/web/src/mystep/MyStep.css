@@ -388,6 +388,65 @@ a.jm-mystep-choice:hover {
   font-weight: 600;
 }
 
+/* --- Dictating the account (D47) -------------------------------------------------------------- */
+
+/* The microphone, its note and what went wrong, under the account's box. The button is 44 px
+   tall like every control here and wraps with its note on a narrow screen. */
+.jm-mystep-dictate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jm-space-2);
+  margin-top: var(--jm-space-2);
+}
+
+.jm-mystep-dictate__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jm-space-2) var(--jm-space-3);
+}
+
+.jm-mystep-dictate__button {
+  gap: var(--jm-space-2);
+}
+
+/* While listening the button is outlined in the accent as well as saying Stop, so it never rests
+   on colour alone. */
+.jm-mystep-dictate__button[aria-pressed='true'] {
+  border-color: var(--jm-color-accent);
+  background: var(--jm-color-accent-soft);
+}
+
+.jm-mystep-dictate__icon {
+  flex: none;
+}
+
+/* A dot that says the microphone is on: still, unless the person welcomes motion. */
+.jm-mystep-dictate__live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jm-color-accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jm-mystep-dictate__live {
+    animation: jm-mystep-listening 1.6s var(--jm-ease) infinite;
+  }
+}
+
+@keyframes jm-mystep-listening {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.3;
+  }
+}
+
 /* --- Messages: the note tone and the error tone, as in the shell's status area ---------------- */
 
 /* The regions stay in the page while empty, taking no room, so what arrives in them is read out. */

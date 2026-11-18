@@ -144,6 +144,37 @@ export function textTooLongText(length: number, max: number): string {
 export const SAVED_ACCOUNT_TEXT =
   'Saved. Ask Claude to structure it: in Claude Code or Claude Desktop, say "Structure my pending accounts".';
 
+// --- Dictating the account (D47) ---------------------------------------------------------------
+
+/** The microphone button's words. Its name says what a press does, so it changes with the state. */
+export const DICTATE_LABEL = 'Dictate';
+export const DICTATING_LABEL = 'Stop';
+export const DICTATE_NAME = 'Dictate';
+export const DICTATING_NAME = 'Stop dictating';
+
+/** Under the button, always: where the audio goes (D47). */
+export const DICTATE_NOTE =
+  'Your browser turns speech into text using its speech service (Microsoft in Edge, Google in Chrome), only while the microphone is on.';
+
+/** Read out politely as dictation starts and stops. */
+export const LISTENING_ANNOUNCEMENT = 'Listening';
+export const STOPPED_ANNOUNCEMENT = 'Stopped';
+
+/** What went wrong with the microphone, by the browser's error, and what to do about it. */
+export const DICTATION_ERRORS: Readonly<Record<string, string>> = {
+  'not-allowed':
+    "The microphone isn't allowed for this page. Allow it in the browser's address bar, or type instead.",
+  'no-speech':
+    'No speech was heard, so dictation stopped. Press Dictate and speak, or type instead.',
+  network:
+    "The browser's speech service can't be reached, so dictation stopped. Check your connection and try again, or type instead.",
+  'audio-capture':
+    'No microphone was found. Check one is plugged in and no other app is using it, or type instead.',
+};
+
+/** Any other error the browser reports. */
+export const DICTATION_ERROR_FALLBACK = 'Dictation stopped. Try again, or type instead.';
+
 // --- My branches ---------------------------------------------------------------------------------
 
 export const BRANCHES_HEADING = 'My branches';
