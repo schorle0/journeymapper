@@ -1,0 +1,4 @@
+# Written by build.mjs; the orchestrator publishes it with the Artifact tool.
+dist/
+# The browser test's screenshots and request log, when no --shots folder is given.
+test-results/

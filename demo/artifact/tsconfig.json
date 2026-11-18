@@ -1,0 +1,16 @@
+{
+  // The hosted demo's page, as it runs in the browser: DOM types, bundler resolution, and the
+  // model's and the app's TypeScript source compiled straight in (no build step for either).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "types": [],
+    "paths": {
+      "@journeymapper/model": ["../../packages/model/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

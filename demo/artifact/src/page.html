@@ -1,0 +1,214 @@
+<title>Night Helpline Blueprint</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Libre+Franklin:wght@400;500;600;700&family=Lora:ital,wght@0,400;1,400&display=swap"
+/>
+<style>
+  /*STYLE*/
+</style>
+
+<div class="page">
+  <header class="site">
+    <div class="site__brand">
+      <span class="mark" aria-hidden="true">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 18 18"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          focusable="false"
+        >
+          <path d="M2 5h5M11 5h5M2 9h3M8 9h8M2 13h9M14 13h2" />
+        </svg>
+      </span>
+      <h1 class="site__name">journeymapper</h1>
+      <span class="site__tag">Hosted demo</span>
+    </div>
+    <p class="site__lead">
+      Pick a role on the phone and say how the work really goes. Claude turns it into a branch of
+      the team's blueprint, checked by journeymapper's own model. Nothing official changes.
+    </p>
+  </header>
+
+  <main class="stage">
+    <section class="window" aria-labelledby="bp-title">
+      <div class="window__chrome" aria-hidden="true">
+        <span class="window__dots"><i></i><i></i><i></i></span>
+        <span class="window__address">journeymapper · Working grid</span>
+      </div>
+      <div class="appbar">
+        <div class="appbar__where">
+          <span class="mark" aria-hidden="true">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 18 18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              focusable="false"
+            >
+              <path d="M2 5h5M11 5h5M2 9h3M8 9h8M2 13h9M14 13h2" />
+            </svg>
+          </span>
+          <span class="appbar__crumb" id="bp-service"></span>
+          <span class="appbar__slash" aria-hidden="true">/</span>
+          <h2 class="appbar__title" id="bp-title"></h2>
+          <span class="appbar__tag" id="bp-version"></span>
+        </div>
+        <div class="appbar__tools">
+          <div class="segmented" role="group" aria-label="What the blueprint shows">
+            <button type="button" class="segmented__option" id="view-plan" aria-pressed="true">
+              Plan
+            </button>
+            <button
+              type="button"
+              class="segmented__option"
+              id="view-branch"
+              aria-pressed="false"
+              disabled
+            >
+              With your branch
+            </button>
+          </div>
+          <button type="button" class="button" id="zoom" aria-pressed="false">Zoom in</button>
+        </div>
+      </div>
+      <p class="window__status" id="bp-status" role="status" aria-live="polite"></p>
+      <div
+        class="canvas"
+        id="bp-canvas"
+        tabindex="0"
+        role="region"
+        aria-label="The blueprint at level 1. Scroll to see all of it."
+        aria-describedby="bp-status"
+      ></div>
+    </section>
+
+    <section class="phone" aria-labelledby="ms-title">
+      <div class="phone__screen" id="ms-screen">
+        <div class="ms-bar">
+          <h2 class="ms-bar__title" id="ms-title">My step</h2>
+          <span class="ms-bar__where" id="ms-where"></span>
+        </div>
+        <div class="ms-main">
+          <p class="ms-intro">
+            Read what should happen in your part of the journey, then tell us how it really goes for
+            the people you support.
+          </p>
+
+          <fieldset class="ms-section roles">
+            <legend class="ms-heading">Your role</legend>
+            <p class="ms-hint" id="roles-hint">
+              Only your role is shown when you share, never your name.
+            </p>
+            <div class="roles__list" id="roles"></div>
+          </fieldset>
+
+          <div class="ms-brief" id="brief" hidden></div>
+
+          <section class="ms-section" aria-labelledby="account-heading">
+            <h3 class="ms-heading" id="account-heading">Tell us how it really works</h3>
+            <label class="ms-label" for="account">How it really works</label>
+            <p class="ms-hint" id="account-hint">
+              Say it as you would tell a colleague: what you do, who you wait for and what gets in
+              the way. Leave out names.
+            </p>
+            <textarea
+              class="field"
+              id="account"
+              rows="6"
+              aria-describedby="account-hint account-problem"
+            ></textarea>
+            <p class="ms-partial" id="partial" aria-hidden="true"></p>
+            <p class="ms-problem" id="account-problem" hidden></p>
+            <div class="ms-row">
+              <button type="button" class="button mic" id="mic" aria-pressed="false" hidden>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" />
+                  <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" />
+                </svg>
+                <span id="mic-label">Speak</span>
+              </button>
+              <button type="button" class="button button--link" id="example">Use an example</button>
+            </div>
+            <p class="ms-note" id="mic-note" hidden></p>
+            <p class="ms-note" id="mic-message" role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="ms-section" aria-labelledby="turn-heading">
+            <h3 class="ms-heading" id="turn-heading">Turn it into a branch</h3>
+            <p class="ms-hint">
+              Claude reads your account and version 1, and drafts what differs as a branch. You
+              check it before the team sees it.
+            </p>
+            <button type="button" class="button button--primary" id="turn" disabled>
+              Turn it into a branch
+            </button>
+            <div class="working" id="working" hidden>
+              <span class="working__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="working__text" id="working-text"></span>
+              <span class="working__time" id="working-time" aria-hidden="true"></span>
+              <button type="button" class="button button--ghost working__stop" id="stop">
+                Stop
+              </button>
+            </div>
+            <p class="ms-note" id="claude-status" role="status" aria-live="polite"></p>
+            <div class="problems" id="problems" hidden>
+              <h4 class="problems__heading" id="problems-heading" tabindex="-1">
+                The branch didn't pass the check
+              </h4>
+              <p class="ms-text" id="problems-intro"></p>
+              <ul class="problems__list" id="problems-list"></ul>
+              <button type="button" class="button" id="retry">Try again</button>
+            </div>
+          </section>
+
+          <section class="ms-section result" id="result" aria-labelledby="result-heading" hidden>
+            <h3 class="ms-heading" id="result-heading" tabindex="-1">Your branch</h3>
+            <p class="result__summary" id="result-summary"></p>
+            <p class="ms-hint" id="result-meta"></p>
+            <div class="ms-row">
+              <button type="button" class="button button--primary" id="share">
+                Share with the team
+              </button>
+              <button type="button" class="button" id="restart">Start again</button>
+            </div>
+            <p class="ms-note" id="shared-note" tabindex="-1" hidden></p>
+            <h4 class="ms-subheading">What changes</h4>
+            <ol class="result__lines" id="result-lines"></ol>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>
+      A hosted demo of journeymapper. The tool itself runs on your own computer; here Claude works
+      inside claude.ai. The example is fictional.
+    </p>
+  </footer>
+</div>
+
+<script>
+  /*SCRIPT*/
+</script>
