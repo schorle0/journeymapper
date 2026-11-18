@@ -82,7 +82,7 @@ describe('checkBranch', () => {
     expect(result.problems.join(' ')).toContain('$later');
   });
 
-  it('refuses commands a worker’s branch does not use, and pictures', () => {
+  it('refuses commands a worker’s branch does not use, and images', () => {
     const stage = check([{ type: 'addStage', stage: { name: 'Overnight' } }]);
     expect(stage).toEqual({
       ok: false,
@@ -91,9 +91,16 @@ describe('checkBranch', () => {
       ],
     });
     const go = titled('Go to the clinic at the booked time');
-    const picture = check([{ type: 'updateElement', elementId: go.id, patch: { picture: null } }]);
+    const image = { kind: 'image', imageId: 'x', description: 'A photo' };
+    const picture = check([{ type: 'updateElement', elementId: go.id, patch: { picture: image } }]);
     expect(picture.ok).toBe(false);
-    expect(picture.problems[0]).toContain('leave out "picture"');
+    expect(picture.problems[0]).toMatch(
+      /^Command 1 \(updateElement\), patch\.picture: this demo draws scene pictures only/,
+    );
+    // Taking a picture away is a change the model takes.
+    expect(check([{ type: 'updateElement', elementId: go.id, patch: { picture: null } }]).ok).toBe(
+      true,
+    );
   });
 
   it('refuses what is not a list', () => {

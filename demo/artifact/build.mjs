@@ -3,10 +3,13 @@
 //   node demo/artifact/build.mjs
 //
 // It bundles src/main.ts with the repo's own Vite (the web app's copy) into one IIFE, compiling
-// the model's and the app's TypeScript source straight in, and writes:
+// the model's and the app's TypeScript source straight in; and the app's drawing worker
+// (apps/web/src/pictures/draw.worker.ts) with the picture kit's render half and three into a
+// second one, which the page starts from a blob URL. It writes:
 //
-//   dist/index.html    the page content, with its stylesheet and the script inlined: no
-//                      <!doctype>, <html>, <head> or <body>, which the Artifact adds at publish
+//   dist/index.html    the page content, with its stylesheet, the script and the worker's script
+//                      (as text, in #jm-draw-worker) inlined: no <!doctype>, <html>, <head> or
+//                      <body>, which the Artifact adds at publish
 //   dist/pictures/     the seven drawings, which the page loads by relative URL
 //
 // The page reaches nothing but its own files and Google Fonts. The data comes in the bundle.
@@ -51,7 +54,8 @@ function noComponentCss() {
   };
 }
 
-async function bundle() {
+/** Bundles one entry into a minified IIFE, in memory, and returns its code. */
+async function bundle(entry, name) {
   const vite = await import(pathToFileURL(VITE).href);
   const output = await vite.build({
     configFile: false,
@@ -59,7 +63,17 @@ async function bundle() {
     logLevel: 'warn',
     plugins: [noComponentCss()],
     resolve: {
-      alias: { '@journeymapper/model': join(ROOT, 'packages', 'model', 'src', 'index.ts') },
+      alias: {
+        '@journeymapper/model': join(ROOT, 'packages', 'model', 'src', 'index.ts'),
+        '@journeymapper/scenes/recipe': join(
+          ROOT,
+          'packages',
+          'scenes',
+          'src',
+          'recipe',
+          'index.ts',
+        ),
+      },
       conditions: [SOURCE_CONDITION, ...vite.defaultClientConditions],
     },
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
@@ -69,12 +83,8 @@ async function bundle() {
       minify: true,
       sourcemap: false,
       reportCompressedSize: false,
-      lib: {
-        entry: join(DEMO, 'src', 'main.ts'),
-        formats: ['iife'],
-        name: 'journeymapperDemo',
-        fileName: () => 'page.js',
-      },
+      chunkSizeWarningLimit: 2048,
+      lib: { entry, formats: ['iife'], name, fileName: () => `${name}.js` },
     },
   });
   const results = Array.isArray(output) ? output : [output];
@@ -82,7 +92,7 @@ async function bundle() {
     .flatMap((result) => result.output)
     .find((item) => item.type === 'chunk' && item.isEntry);
   if (chunk === undefined) {
-    throw new Error('Vite wrote no entry chunk.');
+    throw new Error(`Vite wrote no entry chunk for ${entry}.`);
   }
   return chunk.code;
 }
@@ -93,16 +103,22 @@ function scriptSafe(code) {
 }
 
 async function main() {
-  const code = await bundle();
+  const code = await bundle(join(DEMO, 'src', 'main.ts'), 'journeymapperDemo');
+  const worker = await bundle(
+    join(ROOT, 'apps', 'web', 'src', 'pictures', 'draw.worker.ts'),
+    'journeymapperDrawWorker',
+  );
   const template = readFileSync(join(DEMO, 'src', 'page.html'), 'utf8');
   const css = readFileSync(join(DEMO, 'src', 'page.css'), 'utf8');
   const style = '/*STYLE*/';
   const script = '/*SCRIPT*/';
-  if (!template.includes(style) || !template.includes(script)) {
-    throw new Error('src/page.html has lost its /*STYLE*/ or /*SCRIPT*/ placeholder.');
+  const drawing = '/*WORKER*/';
+  if (![style, script, drawing].every((placeholder) => template.includes(placeholder))) {
+    throw new Error('src/page.html has lost its /*STYLE*/, /*SCRIPT*/ or /*WORKER*/ placeholder.');
   }
   const page = template
     .replace(style, () => css.replaceAll('</style', '<\\/style'))
+    .replace(drawing, () => scriptSafe(worker))
     .replace(script, () => scriptSafe(code));
 
   rmSync(DIST, { recursive: true, force: true });
@@ -112,7 +128,8 @@ async function main() {
   const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
   say(
     `Wrote dist/index.html (${kb(statSync(join(DIST, 'index.html')).size)}, of which the script ` +
-      `is ${kb(Buffer.byteLength(code))}) and dist/pictures/.`,
+      `is ${kb(Buffer.byteLength(code))} and the drawing worker ${kb(Buffer.byteLength(worker))}) ` +
+      'and dist/pictures/.',
   );
 }
 

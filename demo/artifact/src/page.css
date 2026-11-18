@@ -813,6 +813,23 @@ textarea {
   font-size: 12px;
 }
 
+/* The pictures for the steps a branch adds: quiet lines under the changes. */
+.picture-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.picture-notes:empty {
+  display: none;
+}
+
 /* --- The foot --------------------------------------------------------------------------------- */
 
 .foot {

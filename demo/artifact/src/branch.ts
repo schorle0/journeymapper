@@ -1,5 +1,8 @@
 import { branchOverlay, describeCommands, resolveDraft } from '@journeymapper/model';
 import type { Actor, Command, Id, JourneySnapshot, Overlay } from '@journeymapper/model';
+import type { CastMember } from '@journeymapper/scenes/recipe';
+
+import { castOf, recipeProblems } from './picture';
 
 // The check a branch goes through before it is drawn (demo/artifact/README.md): the same check
 // `record_branch` makes on the local server. The model's `resolveDraft` checks Claude's draft
@@ -57,10 +60,11 @@ function commandName(index: number, type: unknown): string {
 }
 
 /**
- * What the demo itself refuses before the model looks: a command of another type, and a
- * picture, which the page can't draw. Empty when there is nothing to refuse.
+ * What the demo itself refuses before the model looks: a command of another type, an image (the
+ * page has none to show), and a scene the picture kit can't draw with version 1's cast. Empty when
+ * there is nothing to refuse.
  */
-function demoProblems(input: readonly unknown[]): string[] {
+function demoProblems(input: readonly unknown[], cast: readonly CastMember[]): string[] {
   const allowed: readonly string[] = BRANCH_COMMANDS;
   const problems: string[] = [];
   input.forEach((command, index) => {
@@ -76,10 +80,20 @@ function demoProblems(input: readonly unknown[]): string[] {
     }
     const holder =
       type === 'addElement' ? command['element'] : type === 'updateElement' ? command['patch'] : {};
-    if (isRecord(holder) && holder['picture'] !== undefined) {
+    const picture = isRecord(holder) ? holder['picture'] : undefined;
+    if (picture === undefined || picture === null) {
+      return;
+    }
+    const field = type === 'addElement' ? 'element.picture' : 'patch.picture';
+    if (!isRecord(picture) || picture['kind'] !== 'scene') {
       problems.push(
-        `${commandName(index, type)}: leave out "picture". This demo can't draw new pictures.`,
+        `${commandName(index, type)}, ${field}: this demo draws scene pictures only, so give a ` +
+          'scene recipe ("kind": "scene") or leave out "picture".',
       );
+      return;
+    }
+    for (const problem of recipeProblems(picture['recipe'], cast)) {
+      problems.push(`${commandName(index, type)}, ${field}.recipe: ${problem}`);
     }
   });
   return problems;
@@ -101,7 +115,7 @@ export function checkBranch(
       problems: ['The branch must be a list of draft commands, such as [{"type": …}, …].'],
     };
   }
-  const refused = demoProblems(input);
+  const refused = demoProblems(input, castOf(base));
   if (refused.length > 0) {
     return { ok: false, problems: refused };
   }

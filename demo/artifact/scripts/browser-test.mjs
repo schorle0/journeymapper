@@ -27,7 +27,12 @@ import { URL, fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { launch } from '../../linkedin/capture/browser.mjs';
-import { brokenBranch, storyBranch } from '../test/story-branch.mjs';
+import {
+  brokenBranch,
+  brokenDeskRecipe,
+  nightDeskRecipe,
+  storyBranch,
+} from '../test/story-branch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEMO = resolve(HERE, '..');
@@ -45,6 +50,12 @@ const DEVICES = [
 ];
 
 const ALLOWED_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+
+/** The step STORY.md's branch adds, which gets a picture. */
+const NEW_STEP = "Send babies under three months straight to the children's emergency department";
+
+/** How long a picture may take: SwiftShader draws without a GPU, in 15 to 30 s or so. */
+const DRAW_WAIT_MS = 180_000;
 
 function say(line) {
   process.stderr.write(`${line}\n`);
@@ -121,12 +132,24 @@ const FONT_CSS = FACES.map(
 
 /**
  * Runs in the page before its script. `mode` is "full", "broken-first" or "none". The fakes keep
- * what happened on `window.__stub` for the test to read.
+ * what happened on `window.__stub` for the test to read. With `noDraw`, the page has no
+ * OffscreenCanvas, so a picture can't be drawn.
  */
-function installStub({ mode, account, good, broken }) {
-  const log = { checks: [], calls: 0, answered: 0, prompts: [], started: 0 };
+function installStub({ mode, account, good, broken, recipe, brokenRecipe, noDraw }) {
+  const log = {
+    checks: [],
+    calls: 0,
+    answered: 0,
+    prompts: [],
+    started: 0,
+    pictureCalls: 0,
+    recipeChecks: [],
+  };
   window.__stub = log;
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  if (noDraw) {
+    Object.defineProperty(window, 'OffscreenCanvas', { value: undefined, configurable: true });
+  }
 
   const dictation = (() => {
     const handlers = { partial: new Set(), final: new Set(), state: new Set() };
@@ -192,6 +215,28 @@ function installStub({ mode, account, good, broken }) {
   }
   sample.limits = () => Promise.resolve({ maxPromptBytes: 262144, tools: { maxCount: 8 } });
   sample.json = async (input, options = {}) => {
+    if (typeof input === 'string' && input.includes('Write the scene recipe for its picture.')) {
+      // A picture for the step the branch adds: one check with a broken recipe, then a good one.
+      log.pictureCalls += 1;
+      log.picturePrompt = input;
+      log.pictureOptions = {
+        tools: (options.tools ?? []).map((tool) => tool.name),
+        cache: options.cache,
+      };
+      await wait(800);
+      const check = (options.tools ?? []).find((tool) => tool.name === 'check_recipe');
+      if (check !== undefined) {
+        log.recipeChecks.push(await check.execute({ recipe: brokenRecipe }, {}));
+        log.recipeChecks.push(await check.execute({ recipe }, {}));
+      }
+      await wait(600);
+      if (options.signal?.aborted) throw { code: 'cancelled', message: 'Stopped' };
+      return {
+        recipe,
+        description:
+          "Lene at her desk at night, in her headset, sends the baby straight to children's emergency.",
+      };
+    }
     log.calls += 1;
     log.prompts.push(input);
     log.options = { tools: (options.tools ?? []).map((tool) => tool.name), cache: options.cache };
@@ -230,7 +275,7 @@ function installStub({ mode, account, good, broken }) {
 
 // --- Driving the page -----------------------------------------------------------------------------
 
-async function open(browser, device, origin, mode, log, options = {}) {
+async function open(browser, device, origin, mode, log, options = {}, noDraw = false) {
   const context = await browser.newContext({
     ...options,
     viewport: { width: device.width, height: device.height },
@@ -266,6 +311,9 @@ async function open(browser, device, origin, mode, log, options = {}) {
     account: ACCOUNT,
     good: storyBranch(DATA.snapshot),
     broken: brokenBranch(DATA.snapshot),
+    recipe: nightDeskRecipe(DATA.snapshot),
+    brokenRecipe: brokenDeskRecipe(DATA.snapshot),
+    noDraw,
   });
   await page.goto(`${origin}/`);
   await page.waitForFunction(() => document.querySelector('#bp-canvas svg') !== null);
@@ -362,7 +410,7 @@ async function runFull(browser, device, origin, dir, log) {
 
   await page.locator('#result').waitFor({ state: 'visible', timeout: 20_000 });
   const stub = await page.evaluate(() => window.__stub);
-  check(stub.calls === 1, 'one sample.json call');
+  check(stub.calls === 1, 'one sample.json call for the branch');
   check(
     stub.options.cache === false && stub.options.tools.includes('check_branch'),
     'the call offers check_branch, uncached',
@@ -380,6 +428,13 @@ async function runFull(browser, device, origin, dir, log) {
     !(await page.locator('#view-branch').isEnabled()),
     'the blueprint has no branch view before sharing',
   );
+  check(
+    (await page.locator('#picture-notes').textContent()).startsWith(
+      `Claude is sketching a picture for '${NEW_STEP}'`,
+    ),
+    'a picture for the new step is under way, after the branch shows',
+  );
+  const sketchStarted = Date.now();
   await page.waitForTimeout(800); // the scroll to the branch settles
   await shot(page, dir, device, '5-changes');
 
@@ -405,6 +460,64 @@ async function runFull(browser, device, origin, dir, log) {
     (await page.locator('#bp-status').textContent()).includes('1 new step and 4 changed steps'),
     'the status says what is marked',
   );
+  // The picture: Claude's recipe, the kit's check, then the drawing in the page's worker.
+  await page.waitForFunction(
+    () => /^(Drew|Couldn't)/.test(document.querySelector('#picture-notes li')?.textContent ?? ''),
+    null,
+    { timeout: DRAW_WAIT_MS },
+  );
+  const note = await page.locator('#picture-notes li').first().textContent();
+  check(note === `Drew a picture for '${NEW_STEP}'.`, `the picture is drawn (${note})`);
+  say(`        drawn ${Math.round((Date.now() - sketchStarted) / 1000)} s after the branch showed`);
+  const after = await page.evaluate(() => window.__stub);
+  check(after.pictureCalls === 1, 'one sample.json call for the picture');
+  check(
+    after.pictureOptions.cache === false && after.pictureOptions.tools.includes('check_recipe'),
+    'the picture call offers check_recipe, uncached',
+  );
+  check(
+    after.recipeChecks[0].startsWith("The kit can't draw this recipe") &&
+      after.recipeChecks[0].includes('telephone'),
+    'check_recipe reports the prop the kit lacks',
+  );
+  check(
+    after.recipeChecks[1].startsWith('You have had your one check'),
+    'check_recipe answers once only',
+  );
+  const lene = Object.values(DATA.snapshot.cast).find((member) => member.name === 'Lene');
+  check(
+    after.picturePrompt.includes(lene.id) &&
+      after.picturePrompt.includes('Night unless the step says otherwise') &&
+      after.picturePrompt.includes('"title":"Assess the baby by phone"'),
+    "the picture prompt carries the cast's ids, the night hint and a neighbour's recipe",
+  );
+  const hrefs = await page
+    .locator('#bp-canvas image')
+    .evaluateAll((images) => images.map((image) => image.getAttribute('href')));
+  check(
+    hrefs.length === 8 && hrefs.filter((href) => href.startsWith('blob:')).length === 1,
+    `the new card shows its drawn picture (${hrefs.length} pictures)`,
+  );
+  const drawn = await page.locator('#bp-canvas image[href^="blob:"]').evaluate(
+    (image) =>
+      new Promise((done) => {
+        const probe = new Image();
+        probe.onload = () => done(`${probe.naturalWidth}x${probe.naturalHeight}`);
+        probe.onerror = () => done('none');
+        probe.src = image.getAttribute('href');
+      }),
+  );
+  check(drawn === '192x192', `the drawing is a thumbnail, as the card's lane gives (${drawn})`);
+  const withPicture = await page.locator('#result-lines li').allTextContents();
+  check(
+    withPicture.length === 7 &&
+      withPicture[1].startsWith(`Draw a picture for '${NEW_STEP.slice(0, 20)}`),
+    'My step lists the picture as a change of the branch',
+  );
+  const marksAfter = await page
+    .locator('#bp-canvas .jmd-tag')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-mark')));
+  check(marksAfter.length === 5, 'the marks stay as they were');
   await page.waitForTimeout(600);
   await shot(page, dir, device, '6-shared-overlay');
   if (device.name === 'desktop') {
@@ -435,9 +548,15 @@ async function runFull(browser, device, origin, dir, log) {
 
 async function runBrokenFirst(browser, device, origin, dir, log) {
   say(`\n${device.name}: a branch that fails the page's own check, then Try again`);
-  const { context, page, errors } = await open(browser, device, origin, 'broken-first', log, {
-    reducedMotion: 'reduce',
-  });
+  const { context, page, errors } = await open(
+    browser,
+    device,
+    origin,
+    'broken-first',
+    log,
+    { reducedMotion: 'reduce' },
+    true,
+  );
   await page.locator('#example').click();
   check(
     (await page.locator('#account').inputValue()) === ACCOUNT,
@@ -479,6 +598,33 @@ async function runBrokenFirst(browser, device, origin, dir, log) {
   await page.locator('#result').waitFor({ state: 'visible', timeout: 20_000 });
   check((await page.evaluate(() => window.__stub.calls)) === calls + 1, 'Try again asks once more');
   check(await page.locator('#problems').isHidden(), 'the problems clear');
+  // This page has no OffscreenCanvas: the picture can't be drawn, and says so quietly.
+  await page.waitForFunction(
+    () => /^(Drew|Couldn't)/.test(document.querySelector('#picture-notes li')?.textContent ?? ''),
+    null,
+    { timeout: DRAW_WAIT_MS },
+  );
+  check(
+    (await page.locator('#picture-notes li').first().textContent()) ===
+      `Couldn't draw a picture for '${NEW_STEP}'.`,
+    'a drawing that fails leaves one quiet line',
+  );
+  check(
+    (await page.locator('#result-lines li').count()) === 6,
+    'and the branch keeps its six changes',
+  );
+  await page.locator('#share').click();
+  await page.waitForFunction(
+    () => document.querySelector('#view-branch').getAttribute('aria-pressed') === 'true',
+  );
+  check(
+    (await page.locator('#bp-canvas image[href^="blob:"]').count()) === 0 &&
+      (await page.locator('#bp-canvas .jmd-tag').count()) === 5,
+    'the new card stays without a picture, and Share still works',
+  );
+  await page.locator('#picture-notes').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await shot(page, dir, device, '7b-picture-failed');
   check(
     errors.length === 0,
     `no page errors${errors.length === 0 ? '' : `: ${errors.join(' | ')}`}`,

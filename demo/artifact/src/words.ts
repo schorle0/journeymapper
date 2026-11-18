@@ -93,6 +93,24 @@ export function fixingText(problems: number): string {
   return `The check found ${problems} problem${problems === 1 ? '' : 's'}. Claude is fixing ${problems === 1 ? 'it' : 'them'}…`;
 }
 
+// --- Pictures for the steps a branch adds -------------------------------------------------------
+
+export function pictureSketchingText(title: string): string {
+  return `Claude is sketching a picture for '${title}'…`;
+}
+
+export function pictureDrawingText(title: string): string {
+  return `Drawing the picture for '${title}'…`;
+}
+
+export function pictureAddedText(title: string): string {
+  return `Drew a picture for '${title}'.`;
+}
+
+export function pictureFailedText(title: string): string {
+  return `Couldn't draw a picture for '${title}'.`;
+}
+
 export const PASSED_TEXT = 'The check passed. Claude is writing its answer…';
 
 export const UNAVAILABLE_TEXT =

@@ -12,7 +12,10 @@ const SOURCE_CONDITION = '@journeymapper/source';
 export default defineConfig({
   root: HERE,
   resolve: {
-    alias: { '@journeymapper/model': join(ROOT, 'packages', 'model', 'src', 'index.ts') },
+    alias: {
+      '@journeymapper/model': join(ROOT, 'packages', 'model', 'src', 'index.ts'),
+      '@journeymapper/scenes/recipe': join(ROOT, 'packages', 'scenes', 'src', 'recipe', 'index.ts'),
+    },
     conditions: [SOURCE_CONDITION, 'module', 'browser', 'development|production'],
   },
   ssr: {

@@ -1,11 +1,27 @@
 import { myStepBrief, newId, rolesIn } from '@journeymapper/model';
-import type { MyStepBrief } from '@journeymapper/model';
+import type { Element, Id, MyStepBrief } from '@journeymapper/model';
 
 import { drawBlueprint } from './blueprint';
 import type { BlueprintDrawing } from './blueprint';
 import { checkBranch, checkReport } from './branch';
 import type { CheckedBranch } from './branch';
 import { DEMO, EXAMPLE_ACCOUNT, EXAMPLE_ROLE } from './data';
+import { drawPicture } from './draw';
+import {
+  buildPicturePrompt,
+  castOf,
+  CHECK_RECIPE_TOOL_DESCRIPTION,
+  CHECK_RECIPE_TOOL_NAME,
+  CHECK_RECIPE_TOOL_SCHEMA,
+  expressionOf,
+  framingFor,
+  pictureFrom,
+  readPictureAnswer,
+  recipeProblems,
+  recipeReport,
+  withPicture,
+} from './picture';
+import type { ScenePicture } from './picture';
 import {
   buildPrompt,
   CHECK_TOOL_DESCRIPTION,
@@ -30,6 +46,10 @@ import {
   HAPPENS_HEADING,
   inStageText,
   PASSED_TEXT,
+  pictureAddedText,
+  pictureDrawingText,
+  pictureFailedText,
+  pictureSketchingText,
   planStatus,
   problemsIntro,
   READING_TEXT,
@@ -47,6 +67,10 @@ import {
 const { snapshot: BASE, records: RECORDS, version: VERSION } = DEMO;
 /** The time the findings are judged at and new steps are verified at: when version 1 was made. */
 const NOW = DEMO.exportedAt;
+/** Version 1's cast, who the pictures are of. */
+const CAST = castOf(BASE);
+/** At most this many steps a branch adds get a picture. */
+const MAX_PICTURES = 2;
 
 // --- The DOM ---------------------------------------------------------------------------------------
 
@@ -133,6 +157,7 @@ const dom = {
   resultSummary: byId('result-summary'),
   resultMeta: byId('result-meta'),
   resultLines: byId('result-lines'),
+  pictureNotes: byId('picture-notes'),
   share: buttonById('share'),
   restart: buttonById('restart'),
   sharedNote: byId('shared-note'),
@@ -144,6 +169,8 @@ interface Branch {
   check: CheckedBranch;
   summary: string;
   role: string;
+  /** The pictures drawn in the page for the steps it adds, as object URLs, by element id. */
+  pictures: Readonly<Record<Id, string>>;
 }
 
 const state = {
@@ -156,6 +183,10 @@ const state = {
   sample: undefined as Sample | null | undefined,
   tools: false,
   working: null as AbortController | null,
+  /** The calls and drawings for the current branch's pictures; aborted when it goes. */
+  sketching: null as AbortController | null,
+  /** Object URLs of drawn pictures, revoked when their branch goes. */
+  urls: [] as string[],
 };
 
 // --- The blueprint panel -------------------------------------------------------------------------
@@ -173,13 +204,26 @@ function drawingFor(view: 'plan' | 'branch'): BlueprintDrawing {
             snapshot: branch.check.overlay.display,
             records: RECORDS,
             now: NOW,
-            pictures: DEMO.pictures,
+            pictures: picturesFor(branch),
             marks: branch.check.overlay.marks,
           })
         : drawBlueprint({ snapshot: BASE, records: RECORDS, now: NOW, pictures: DEMO.pictures });
     drawings.set(key, drawing);
   }
   return drawing;
+}
+
+/**
+ * The pictures the branch's grid shows: version 1's drawings for steps whose picture the branch
+ * left as it was, and the ones drawn in the page for the steps it adds.
+ */
+function picturesFor(branch: Branch): Record<Id, string> {
+  const display = branch.check.overlay.display;
+  const kept = Object.entries(DEMO.pictures).filter(
+    ([id]) =>
+      JSON.stringify(display.elements[id]?.picture) === JSON.stringify(BASE.elements[id]?.picture),
+  );
+  return { ...Object.fromEntries(kept), ...branch.pictures };
 }
 
 function renderBlueprint(): void {
@@ -494,14 +538,19 @@ function showProblems(problems: readonly string[], intro: string): void {
   reveal(dom.problems);
 }
 
+function renderLines(branch: Branch): void {
+  dom.resultLines.replaceChildren(...branch.check.lines.map((line) => el('li', { text: line })));
+}
+
 function showResult(branch: Branch): void {
+  forgetPictures();
   state.branch = branch;
   state.shared = false;
   drawings.delete('branch');
   dom.resultSummary.textContent =
     branch.summary === '' ? 'Here is what your account changes in version 1.' : branch.summary;
   dom.resultMeta.textContent = `As ${branch.role}, over version ${VERSION.number}. Checked by journeymapper's model. Nothing official has changed.`;
-  dom.resultLines.replaceChildren(...branch.check.lines.map((line) => el('li', { text: line })));
+  renderLines(branch);
   dom.share.hidden = false;
   dom.share.disabled = false;
   dom.sharedNote.hidden = true;
@@ -510,6 +559,179 @@ function showResult(branch: Branch): void {
   dom.resultHeading.focus();
   reveal(dom.result);
   renderBlueprint();
+  void sketchPictures();
+}
+
+// --- Pictures for the steps a branch adds ---------------------------------------------------------
+
+/** Stops any picture under way, takes its lines away and frees the drawings. */
+function forgetPictures(): void {
+  state.sketching?.abort();
+  state.sketching = null;
+  for (const url of state.urls) {
+    URL.revokeObjectURL(url);
+  }
+  state.urls = [];
+  dom.pictureNotes.replaceChildren();
+}
+
+/** The steps the branch adds, as they end up, in the order it adds them: the first two. */
+function addedSteps(check: CheckedBranch): Element[] {
+  return check.commands
+    .flatMap((command) => {
+      const step =
+        command.type === 'addElement' ? check.after.elements[command.element.id] : undefined;
+      return step === undefined ? [] : [step];
+    })
+    .slice(0, MAX_PICTURES);
+}
+
+/** The `check_recipe` tool: the kit's own check, once per picture. */
+function recipeTool(): SampleTool {
+  let used = false;
+  return {
+    name: CHECK_RECIPE_TOOL_NAME,
+    description: CHECK_RECIPE_TOOL_DESCRIPTION,
+    inputSchema: CHECK_RECIPE_TOOL_SCHEMA,
+    execute(input) {
+      if (used) {
+        return 'You have had your one check. Answer now with your best recipe.';
+      }
+      used = true;
+      let recipe: unknown = input['recipe'];
+      if (typeof recipe === 'string') {
+        try {
+          recipe = JSON.parse(recipe) as unknown;
+        } catch {
+          // the kit names it
+        }
+      }
+      return recipeReport(recipeProblems(recipe, CAST));
+    },
+  };
+}
+
+/** Claude's recipe for a step, checked by the kit: one call, one check round at most. */
+async function sketch(sample: Sample, step: Element, signal: AbortSignal): Promise<ScenePicture> {
+  const branch = state.branch;
+  const value = await sample.json(
+    buildPicturePrompt({
+      snapshot: branch?.check.after ?? BASE,
+      base: BASE,
+      element: step,
+      withTool: state.tools,
+    }),
+    { signal, cache: false, ...(state.tools ? { tools: [recipeTool()] } : {}) },
+  );
+  const answer = readPictureAnswer(value);
+  if (answer === null) {
+    throw new Error("Claude's answer wasn't a recipe.");
+  }
+  const checked = pictureFrom(answer, CAST, step.title);
+  if (!checked.ok) {
+    throw new Error(checked.problems.join(' '));
+  }
+  return checked.picture;
+}
+
+/**
+ * For each step the branch adds (two at most), one after the other: Claude writes a recipe, the
+ * kit checks it, the page draws it, and the picture goes into the branch and onto its card. Any
+ * failure leaves the card as it is with one quiet line; the branch, Share and Plan work throughout.
+ */
+async function sketchPictures(): Promise<void> {
+  const branch = state.branch;
+  const sample = state.sample;
+  if (branch === null) {
+    return;
+  }
+  const controller = new AbortController();
+  state.sketching = controller;
+  const current = (): boolean => state.sketching === controller && !controller.signal.aborted;
+
+  for (const step of addedSteps(branch.check)) {
+    const note = el('li', { text: pictureSketchingText(step.title) });
+    dom.pictureNotes.append(note);
+    try {
+      let picture: ScenePicture;
+      if (step.picture?.kind === 'scene') {
+        picture = {
+          ...step.picture,
+          recipe: step.picture.recipe as unknown as ScenePicture['recipe'],
+        };
+      } else {
+        if (sample === undefined || sample === null) {
+          throw new Error('Claude is not available.');
+        }
+        picture = await sketch(sample, step, controller.signal);
+      }
+      if (!current()) {
+        return;
+      }
+      note.textContent = pictureDrawingText(step.title);
+      const display = state.branch?.check.overlay.display ?? BASE;
+      const expression = expressionOf(step);
+      const png = await drawPicture({
+        recipe: picture.recipe,
+        cast: CAST,
+        framing: framingFor(display, step),
+        ...(expression === undefined ? {} : { expression }),
+      });
+      const now = state.branch;
+      if (!current() || now === null) {
+        return;
+      }
+      // The picture goes into the branch as a command, checked again by the model and the kit.
+      const commands =
+        step.picture === undefined
+          ? withPicture(now.check.commands, step.id, picture)
+          : now.check.commands;
+      const check = checkBranch(BASE, commands, { newId, now: NOW });
+      if (!check.ok) {
+        throw new Error(check.problems.join(' '));
+      }
+      const url = URL.createObjectURL(png);
+      state.urls.push(url);
+      state.branch = { ...now, check, pictures: { ...now.pictures, [step.id]: url } };
+      drawings.delete('branch');
+      renderLines(state.branch);
+      if (state.shared && state.view === 'branch') {
+        renderBlueprint();
+      }
+      note.textContent = pictureAddedText(step.title);
+    } catch (error) {
+      if (!current()) {
+        return;
+      }
+      note.textContent = pictureFailedText(step.title);
+      if (error instanceof Error) {
+        continue; // a drawing or a check that failed: the next step may still get one
+      }
+      const code = sampleErrorCode(error);
+      if (code === 'cancelled') {
+        note.remove();
+        return;
+      }
+      if (
+        [
+          'not_granted',
+          'sampling_disabled',
+          'not_declared',
+          'capability_disabled',
+          'capability_removed',
+        ].includes(code)
+      ) {
+        claudeUnavailable();
+        return;
+      }
+      if (code === 'rate_limited') {
+        return; // back off: no more pictures for this branch
+      }
+    }
+  }
+  if (state.sketching === controller) {
+    state.sketching = null;
+  }
 }
 
 /** The `check_branch` tool: the real check against version 1, run in the page. */
@@ -554,6 +776,8 @@ async function turnIntoBranch(): Promise<void> {
     return;
   }
   clearAccountProblem();
+  // A new branch is coming: the old one's pictures stop.
+  forgetPictures();
   const controller = new AbortController();
   state.working = controller;
   startWorking();
@@ -592,7 +816,7 @@ async function turnIntoBranch(): Promise<void> {
       showProblems(check.problems, problemsIntro(check.problems.length));
       return;
     }
-    showResult({ check, summary: answer.summary, role });
+    showResult({ check, summary: answer.summary, role, pictures: {} });
   } catch (error) {
     if (state.working !== controller) {
       return;
@@ -645,6 +869,7 @@ function share(): void {
 
 function startAgain(): void {
   state.working?.abort();
+  forgetPictures();
   state.branch = null;
   state.shared = false;
   state.view = 'plan';

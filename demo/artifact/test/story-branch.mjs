@@ -80,3 +80,34 @@ export function brokenBranch(snapshot) {
     { type: 'updateElement', elementId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', patch: { title: 'Ghost' } },
   ];
 }
+
+/**
+ * A night scene for the new decision, "Send babies under three months straight to the children's
+ * emergency department": Lene at her desk with a headset, as the assessment's own picture has her.
+ */
+export function nightDeskRecipe(snapshot) {
+  const lene = only(Object.values(snapshot.cast), 'name', 'Lene');
+  return {
+    v: 1,
+    frame: 'send-to-emergency',
+    step: "Send babies under three months straight to the children's emergency department",
+    description:
+      "At night Lene, at her desk with a headset, tells the parent to take the baby straight to children's emergency.",
+    subject: lene.id,
+    setting: { kind: 'office', light: 'night' },
+    people: [
+      { who: lene.id, at: 'desk.chair', action: 'phone', device: 'headset', bubble: 'dots' },
+    ],
+    props: [
+      { kind: 'laptop', on: 'desk.top' },
+      { kind: 'table-lamp', on: 'desk.top' },
+      { kind: 'wall-clock', on: 'wall', time: '02:20' },
+    ],
+  };
+}
+
+/** The same scene with a prop the kit doesn't have: what Claude might write before its check. */
+export function brokenDeskRecipe(snapshot) {
+  const recipe = nightDeskRecipe(snapshot);
+  return { ...recipe, props: [...recipe.props.slice(0, 2), { kind: 'telephone', on: 'desk.top' }] };
+}
