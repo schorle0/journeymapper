@@ -1,6 +1,9 @@
 import { LEVEL_METRICS, layoutGrid, routeConnectors } from '@journeymapper/model';
 import type {
+  CardBox,
   Connector,
+  GridLayout,
+  GridMetrics,
   Id,
   JourneyRecords,
   JourneySnapshot,
@@ -44,6 +47,23 @@ export function markOf(marks: OverlayMarks, id: Id): Mark | null {
   return marks.changed.has(id) ? 'changed' : null;
 }
 
+/**
+ * Level 1's metrics with more room between cards, so connectors read at the Fit zoom: a gap
+ * between stacked cards that holds a straight arrow (24, from 8), wider gutters for the tracks
+ * between columns and rows (32, from 24), and more padding (12, from 8), with a column 8 px
+ * wider so a card keeps its width (184) and the touchpoint chips their names. Settled by looking
+ * (ID-04): a 48 gutter added height without spreading the gutters' tracks further, which the
+ * router caps at 6 px apart, and shrank everything at Fit. The app's own level 1 is unchanged;
+ * everything the SVG export draws reads its sizes from the layout these give.
+ */
+export const DEMO_METRICS: GridMetrics = Object.freeze({
+  ...LEVEL_METRICS[1],
+  columnWidth: 208,
+  gutter: 32,
+  cardGap: 24,
+  cellPadding: 12,
+});
+
 export interface BlueprintInput {
   snapshot: JourneySnapshot;
   records: JourneyRecords;
@@ -53,6 +73,8 @@ export interface BlueprintInput {
   pictures: Readonly<Record<Id, string>>;
   /** The overlay's marks, when a branch is shown. */
   marks?: OverlayMarks;
+  /** The layout's metrics; `DEMO_METRICS` unless given. */
+  metrics?: GridMetrics;
 }
 
 export interface BlueprintDrawing {
@@ -163,11 +185,105 @@ function marksLayer(
   return `<g class="jmd-marks">${[...parts, ...tags].join('')}</g>`;
 }
 
+/** How far a connector inside a cell keeps from the card it enters, so its arrowhead shows. */
+const ARROW_ROOM = 8;
+/** And from the cell's edge on the other side. */
+const STRIP_EDGE = 2;
+
+/**
+ * The connectors within one cell, drawn so each reads at the Fit zoom. The model routes every
+ * link between two cards of one cell through the padding strip on their right, its tracks a few
+ * pixels apart (routeConnectors). Here a link from a card to the card right below it becomes a
+ * short straight arrow down the gap between them, as in a flowchart; any other link in the cell
+ * keeps the strip, the strip's tracks spread evenly across it in the model's order and clear of
+ * the cards' edges. Links between cells are as the model routes them.
+ */
+export function tidyCellConnectors(
+  layout: GridLayout,
+  connectors: readonly Connector[],
+): Connector[] {
+  const cards = new Map(layout.cards.map((card) => [card.elementId, card]));
+  const cellOf = (card: CardBox): string => `${card.stageId}|${card.laneId}`;
+  const cells = new Map<string, CardBox[]>();
+  for (const card of layout.cards) {
+    const cell = cells.get(cellOf(card)) ?? [];
+    cell.push(card);
+    cells.set(cellOf(card), cell);
+  }
+  const below = new Map<Id, Id>();
+  for (const cell of cells.values()) {
+    cell.sort((a, b) => a.rect.y - b.rect.y);
+    cell.forEach((card, index) => {
+      const next = cell[index + 1];
+      if (next !== undefined) {
+        below.set(card.elementId, next.elementId);
+      }
+    });
+  }
+
+  const straight = new Set<string>();
+  const strips = new Map<string, number[]>();
+  const result = connectors.map((connector, index) => {
+    const from = cards.get(connector.from);
+    const to = cards.get(connector.to);
+    if (from === undefined || to === undefined || cellOf(from) !== cellOf(to)) {
+      return connector;
+    }
+    const pair = `${connector.from}>${connector.to}`;
+    if (below.get(connector.from) === connector.to && !straight.has(pair)) {
+      straight.add(pair);
+      const x = from.rect.x + from.rect.width / 2;
+      return {
+        ...connector,
+        points: [
+          { x, y: from.rect.y + from.rect.height },
+          { x, y: to.rect.y },
+        ],
+      };
+    }
+    const strip = strips.get(cellOf(from)) ?? [];
+    strip.push(index);
+    strips.set(cellOf(from), strip);
+    return connector;
+  });
+
+  const padding = layout.metrics.cellPadding;
+  for (const indices of strips.values()) {
+    const trackOf = (index: number): number => result[index]?.points[1]?.x ?? 0;
+    const ordered = [...indices].sort((a, b) => trackOf(a) - trackOf(b));
+    ordered.forEach((index, rank) => {
+      const connector = result[index];
+      const card = connector === undefined ? undefined : cards.get(connector.from);
+      if (connector === undefined || card === undefined) {
+        return;
+      }
+      const edge = card.rect.x + card.rect.width;
+      const near = edge + Math.min(ARROW_ROOM, padding / 2);
+      const far = edge + padding - STRIP_EDGE;
+      const x =
+        ordered.length === 1
+          ? (near + far) / 2
+          : near + ((far - near) * rank) / (ordered.length - 1);
+      const last = connector.points.length - 1;
+      result[index] = {
+        ...connector,
+        points: connector.points.map((point, at) =>
+          at === 0 || at === last ? point : { ...point, x },
+        ),
+      };
+    });
+  }
+  return result;
+}
+
 /** The grid at level 1 as an SVG string, with a branch's marks when `marks` is given. */
 export function drawBlueprint(input: BlueprintInput): BlueprintDrawing {
-  const { snapshot, records, now, pictures, marks } = input;
-  const layout = layoutGrid(snapshot, { metrics: LEVEL_METRICS[1] });
-  const connectors = routeConnectors(layout, Object.values(snapshot.links));
+  const { snapshot, records, now, pictures, marks, metrics = DEMO_METRICS } = input;
+  const layout = layoutGrid(snapshot, { metrics });
+  const connectors = tidyCellConnectors(
+    layout,
+    routeConnectors(layout, Object.values(snapshot.links)),
+  );
   const marked = (connector: Connector): boolean =>
     marks !== undefined &&
     (marks.added.has(connector.linkId) || marks.removed.has(connector.linkId));

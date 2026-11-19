@@ -31,6 +31,10 @@ import {
   brokenBranch,
   brokenDeskRecipe,
   nightDeskRecipe,
+  PARENT_ACCOUNT,
+  PARENT_STEPS,
+  parentBranch,
+  parentRecipes,
   storyBranch,
 } from '../test/story-branch.mjs';
 
@@ -135,7 +139,7 @@ const FONT_CSS = FACES.map(
  * what happened on `window.__stub` for the test to read. With `noDraw`, the page has no
  * OffscreenCanvas, so a picture can't be drawn.
  */
-function installStub({ mode, account, good, broken, recipe, brokenRecipe, noDraw }) {
+function installStub({ mode, account, good, broken, recipe, recipes, brokenRecipe, noDraw }) {
   const log = {
     checks: [],
     calls: 0,
@@ -224,17 +228,21 @@ function installStub({ mode, account, good, broken, recipe, brokenRecipe, noDraw
         cache: options.cache,
       };
       await wait(800);
+      // The step's own recipe when the run gives one by title, else the nurse's desk scene.
+      const title = Object.keys(recipes ?? {}).find((name) =>
+        input.includes(`THE STEP\n{"title":${JSON.stringify(name)}`),
+      );
+      const answer = title === undefined ? recipe : recipes[title];
       const check = (options.tools ?? []).find((tool) => tool.name === 'check_recipe');
       if (check !== undefined) {
         log.recipeChecks.push(await check.execute({ recipe: brokenRecipe }, {}));
-        log.recipeChecks.push(await check.execute({ recipe }, {}));
+        log.recipeChecks.push(await check.execute({ recipe: answer }, {}));
       }
       await wait(600);
       if (options.signal?.aborted) throw { code: 'cancelled', message: 'Stopped' };
       return {
-        recipe,
-        description:
-          "Lene at her desk at night, in her headset, sends the baby straight to children's emergency.",
+        recipe: answer,
+        description: answer.description,
       };
     }
     log.calls += 1;
@@ -275,7 +283,7 @@ function installStub({ mode, account, good, broken, recipe, brokenRecipe, noDraw
 
 // --- Driving the page -----------------------------------------------------------------------------
 
-async function open(browser, device, origin, mode, log, options = {}, noDraw = false) {
+async function open(browser, device, origin, mode, log, options = {}, noDraw = false, stub = {}) {
   const context = await browser.newContext({
     ...options,
     viewport: { width: device.width, height: device.height },
@@ -314,6 +322,7 @@ async function open(browser, device, origin, mode, log, options = {}, noDraw = f
     recipe: nightDeskRecipe(DATA.snapshot),
     brokenRecipe: brokenDeskRecipe(DATA.snapshot),
     noDraw,
+    ...stub,
   });
   await page.goto(`${origin}/`);
   await page.waitForFunction(() => document.querySelector('#bp-canvas svg') !== null);
@@ -672,6 +681,70 @@ async function runWithout(browser, device, origin, dir, log) {
   await context.close();
 }
 
+/**
+ * Sebastian's case from the real viewer (ID-04): as Parent, a branch that adds two steps in Worry at
+ * home between "Notice the baby is hot and crying" and "Find the night helpline number", relinks
+ * the flow through them, and draws both pictures: four cards stacked in one cell. Each link
+ * between two stacked cards is a straight arrow down the gap between them.
+ */
+async function runParent(browser, device, origin, dir, log) {
+  say(`\n${device.name}: a parent's branch with four steps in one cell`);
+  const { context, page, errors } = await open(browser, device, origin, 'parent', log, {}, false, {
+    account: PARENT_ACCOUNT,
+    good: parentBranch(DATA.snapshot),
+    recipes: parentRecipes(DATA.snapshot),
+  });
+  await page.getByRole('radio', { name: 'Parent' }).click();
+  await page.locator('#account').fill(PARENT_ACCOUNT);
+  await page.locator('#turn').click();
+  await page.locator('#result').waitFor({ state: 'visible', timeout: 20_000 });
+  check(
+    (await page.locator('#result-lines li').count()) === 6,
+    "the parent's branch lists six changes",
+  );
+  await page.locator('#share').click();
+  await page.waitForFunction(
+    (count) =>
+      [...document.querySelectorAll('#picture-notes li')].filter((note) =>
+        /^(Drew|Couldn't)/.test(note.textContent ?? ''),
+      ).length === count,
+    PARENT_STEPS.length,
+    { timeout: 2 * DRAW_WAIT_MS },
+  );
+  const notes = await page.locator('#picture-notes li').allTextContents();
+  check(
+    notes.every((note) => note.startsWith('Drew a picture for')),
+    `both new steps get their pictures (${notes.join(' | ')})`,
+  );
+  check(
+    (await page.locator('#bp-canvas image[href^="blob:"]').count()) === 2,
+    'the two new cards show their drawings',
+  );
+  const added = await page
+    .locator('#bp-canvas .jmd-link[data-mark="added"]')
+    .evaluateAll((paths) => paths.map((path) => path.getAttribute('d') ?? ''));
+  const straight = added.filter((d) => /^M(\S+) \S+L\1 \S+$/.test(d));
+  check(
+    added.length === 3 && straight.length === 3,
+    `the three new links between stacked cards are straight arrows down the gaps (${straight.length} of ${added.length})`,
+  );
+  const removed = await page.locator('#bp-canvas .jmd-link[data-mark="removed"]').count();
+  check(removed === 1, 'the link the branch removes shows, dashed, on the cards’ right');
+  await page.locator('#bp-title').scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(600);
+  await shot(page, dir, device, 'parent-fit');
+  await page.locator('#zoom').click();
+  await page.locator('#bp-canvas').evaluate((canvas) => canvas.scrollTo(110, 40));
+  await page.waitForTimeout(400);
+  await shot(page, dir, device, 'parent-zoomed');
+  check(
+    errors.length === 0,
+    `no page errors${errors.length === 0 ? '' : `: ${errors.join(' | ')}`}`,
+  );
+  await context.close();
+}
+
 async function main() {
   const { values } = parseArgs({ options: { shots: { type: 'string' } } });
   const dir = resolve(values.shots ?? join(DEMO, 'test-results'));
@@ -684,6 +757,9 @@ async function main() {
       await runFull(browser, device, origin, dir, log);
       await runBrokenFirst(browser, device, origin, dir, log);
       await runWithout(browser, device, origin, dir, log);
+      if (device.name === 'desktop') {
+        await runParent(browser, device, origin, dir, log);
+      }
     }
   } finally {
     await browser.close();

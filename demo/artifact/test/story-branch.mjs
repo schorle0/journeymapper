@@ -111,3 +111,98 @@ export function brokenDeskRecipe(snapshot) {
   const recipe = nightDeskRecipe(snapshot);
   return { ...recipe, props: [...recipe.props.slice(0, 2), { kind: 'telephone', on: 'desk.top' }] };
 }
+
+/** A parent's account, as Sebastian gave one in the real viewer: two steps before the call. */
+export const PARENT_ACCOUNT =
+  'When she got so hot I searched online for her symptoms first. Then I texted a friend to ask what to do. Only after that did I look for the helpline number.';
+
+/** The two steps the parent's branch adds in Worry at home, in order. */
+export const PARENT_STEPS = ['Search online for symptoms', 'Text a friend for advice'];
+
+/**
+ * The parent's branch: two steps in Parent, Worry at home, between "Notice the baby is hot and
+ * crying" and "Find the night helpline number", with the flow relinked through them.
+ */
+export function parentBranch(snapshot) {
+  const steps = Object.values(snapshot.elements);
+  const worry = only(Object.values(snapshot.stages), 'name', 'Worry at home');
+  const parent = only(Object.values(snapshot.lanes), 'name', 'Parent');
+  const notice = only(steps, 'title', 'Notice the baby is hot and crying');
+  const find = only(steps, 'title', 'Find the night helpline number');
+  const direct = Object.values(snapshot.links).find(
+    (link) => link.from === notice.id && link.to === find.id,
+  );
+  const step = (id, slot, title, description) => ({
+    type: 'addElement',
+    element: {
+      id,
+      stageId: worry.id,
+      laneId: parent.id,
+      slot,
+      type: 'action',
+      title,
+      description,
+      ownerRole: 'Parent',
+    },
+  });
+  return [
+    step(
+      '$search',
+      1,
+      PARENT_STEPS[0],
+      'Before calling anyone, the parent searches online for what the symptoms might mean.',
+    ),
+    step(
+      '$text',
+      2,
+      PARENT_STEPS[1],
+      'The parent texts a friend to ask what to do before looking for the helpline number.',
+    ),
+    { type: 'unlinkElements', linkId: direct.id },
+    { type: 'linkElements', link: { from: notice.id, to: '$search', kind: 'flow' } },
+    { type: 'linkElements', link: { from: '$search', to: '$text', kind: 'flow' } },
+    { type: 'linkElements', link: { from: '$text', to: find.id, kind: 'flow' } },
+  ];
+}
+
+/** Night scenes of Maja for the parent's two new steps, by title. */
+export function parentRecipes(snapshot) {
+  const maja = only(Object.values(snapshot.cast), 'name', 'Maja');
+  return {
+    [PARENT_STEPS[0]]: {
+      v: 1,
+      frame: 'search',
+      step: PARENT_STEPS[0],
+      description: 'At night Maja sits at the kitchen table with the baby, reading her laptop.',
+      subject: maja.id,
+      setting: { kind: 'kitchen', light: 'night' },
+      people: [{ who: maja.id, at: 'table.chair-left', holds: ['baby'], toward: 'table.top' }],
+      props: [
+        { kind: 'laptop', on: 'table.top' },
+        { kind: 'mug', on: 'table.top' },
+      ],
+    },
+    [PARENT_STEPS[1]]: {
+      v: 1,
+      frame: 'text',
+      step: PARENT_STEPS[1],
+      description: 'At night Maja sits in the armchair with the baby, on her phone to a friend.',
+      subject: maja.id,
+      setting: { kind: 'living-room', light: 'night' },
+      people: [
+        {
+          who: maja.id,
+          at: 'armchair',
+          action: 'phone',
+          device: 'handset',
+          bubble: 'question',
+          holds: ['baby'],
+        },
+      ],
+      props: [
+        { kind: 'lamp', at: 'corner' },
+        { kind: 'rug', on: 'floor.centre' },
+      ],
+    },
+  };
+}
